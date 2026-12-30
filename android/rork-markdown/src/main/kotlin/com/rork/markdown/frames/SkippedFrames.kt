@@ -1,7 +1,7 @@
 package com.rork.markdown.frames
 
+import android.view.Choreographer
 import android.view.View
-import android.view.animation.AnimationUtils
 import java.util.WeakHashMap
 
 /**
@@ -12,9 +12,15 @@ import java.util.WeakHashMap
  */
 internal object SkippedFrames {
     /**
-     * The frame that a window left out last and its last drawing before that, both by their time.
+     * A frame that a window left out, with the time of its last drawing before that.
+     *
+     * The time of the frame itself does not tell it from the next one. After a late frame, Android
+     * can give two frames in a row the same time.
      */
-    private class SkippedFrame(val time: Long, val drawingTime: Long)
+    private class SkippedFrame(val drawingTime: Long) {
+        /** Whether the next frame of the screen has begun. */
+        var isOver = false
+    }
 
     /** The latest frame that each window left out, by the root of its views. */
     private val frames = WeakHashMap<View, SkippedFrame>()
@@ -25,10 +31,11 @@ internal object SkippedFrames {
      * Any number of views can ask for the same frame.
      */
     fun skip(view: View): Boolean {
-        val time = AnimationUtils.currentAnimationTimeMillis()
         val latest = frames[view.rootView]
-        if (latest?.drawingTime == view.drawingTime) return latest.time == time
-        frames[view.rootView] = SkippedFrame(time, view.drawingTime)
+        if (latest?.drawingTime == view.drawingTime) return !latest.isOver
+        val frame = SkippedFrame(view.drawingTime)
+        frames[view.rootView] = frame
+        Choreographer.getInstance().postFrameCallback { frame.isOver = true }
         return true
     }
 }
