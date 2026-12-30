@@ -80,8 +80,7 @@ internal class TextNodesTest {
     fun theFocusStaysOnItsTextAndMovesOnlyWhenThatIsGone() {
         val view = viewInWindow("One\n\nTw", isFinished = false)
         TestScreen(view).use { screen ->
-            val stop = screen.stops()[1]
-            assertTrue(stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+            screen.stops()[1].takeFocus()
             screen.onScreen { view.document!!.append("o\n\nThree") }
             screen.waitUntil { screen.focusedText() == "Two" }
             val event =
@@ -101,8 +100,7 @@ internal class TextNodesTest {
     fun theFocusMovesOnWhenAndroidLooksForItRightAfterAnEdit() {
         val view = viewInWindow("One\n\nTwo")
         TestScreen(view).use { screen ->
-            val stop = screen.stops()[1]
-            assertTrue(stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+            screen.stops()[1].takeFocus()
             val event =
                 eventAfter(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) {
                     screen.onScreen {
@@ -650,6 +648,18 @@ private fun eventAfter(type: Int, change: Int = 0, action: () -> Unit): Accessib
         },
         LONGEST_WAIT,
     )
+}
+
+/**
+ * Gives a stop the focus of the screen reader, and returns once its event arrived.
+ *
+ * Android takes an event of the same millisecond for one of the next action, so a test that waits for
+ * the next move of the focus could get this one.
+ */
+private fun AccessibilityNodeInfo.takeFocus() {
+    eventAfter(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) {
+        assertTrue(performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+    }
 }
 
 /** Runs a test while a service asks to explore the screen by touch, as TalkBack does. */

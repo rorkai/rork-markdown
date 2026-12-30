@@ -84,7 +84,11 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
 
     init {
         checkMainThread()
-        core = CoreDocument { view.get()?.onLayoutChanged() }
+        core =
+            CoreDocument(
+                beforeLayoutChange = { view.get()?.beforeLayoutChange() },
+                onLayoutChanged = { view.get()?.onLayoutChanged() },
+            )
         append(text)
     }
 

@@ -4,7 +4,7 @@ package import UIKit
 ///
 /// The core orders the ends of the selection and knows the part of each item. The places in the text
 /// of one document come from its layout.
-extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
+extension MarkdownScrollView: TouchedTextView, UITextInteractionDelegate {
     package var selectedTextRange: UITextRange? {
         get {
             layout.selection.map(CollectionTextRange.init)
@@ -16,6 +16,7 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
                 layout.endSelection()
             }
             selectionDidChange()
+            textTouch?.becomeFirstResponderAfterGesture()
         }
     }
 
@@ -250,11 +251,17 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
         return rects(for: range)
     }
 
-    /// Returns the place in the text nearest to a point.
+    /// Returns the place in the text nearest to a point, which is still on the text that a finger landed
+    /// on.
+    package func closestPosition(to point: CGPoint) -> UITextPosition? {
+        position(closestTo: textTouch?.point(movedWithText: point) ?? point)
+    }
+
+    /// Returns the place in the text that is nearest to a point now.
     ///
     /// Over a view of the app, that is the edge of the view that is closer. A document without any
     /// laid-out text also has only its edges.
-    package func closestPosition(to point: CGPoint) -> UITextPosition? {
+    func position(closestTo point: CGPoint) -> UITextPosition? {
         guard let place = item(nearestTo: point) else {
             return nil
         }
@@ -320,26 +327,26 @@ extension MarkdownScrollView: UITextInput, UITextInteractionDelegate {
         _ interaction: UITextInteraction,
         at point: CGPoint
     ) -> Bool {
-        documentViews.contains { number, view in
+        let point = textTouch?.point(movedWithText: point) ?? point
+        return documentViews.contains { number, view in
             layout.place(of: number)?.frame.contains(point) == true
                 && view.interactionShouldBegin(interaction, at: convert(point, to: view))
         }
     }
 
-    /// Shows the latest layout and makes the view the first responder, which lets the edit menu copy
-    /// the selection.
+    /// Shows the latest layout and makes the view the first responder, or does so at the end if a text
+    /// field has the keyboard.
     package func interactionWillBegin(_ interaction: UITextInteraction) {
         layoutIfNeeded()
         isInTextInteraction = true
-        if !isFirstResponder {
-            _ = becomeFirstResponder()
-        }
+        textTouch?.becomeFirstResponderOrWait()
     }
 
     /// Draws the selection where its text is now.
     package func interactionDidEnd(_ interaction: UITextInteraction) {
         isInTextInteraction = false
         setNeedsSelectionLayout()
+        textTouch?.gestureDidEnd()
     }
 }
 

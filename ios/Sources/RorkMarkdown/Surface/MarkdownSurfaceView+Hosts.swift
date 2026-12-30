@@ -425,6 +425,7 @@ extension MarkdownSurfaceView {
         _ interaction: UITextInteraction,
         at point: CGPoint
     ) -> Bool {
+        let point = textTouch?.point(movedWithText: point) ?? point
         guard shownLink(at: point) == nil, reactingTaskBox(at: point) == nil else {
             return false
         }
