@@ -1815,6 +1815,10 @@ package final class DocumentLayout {
     /// that space takes the difference instead. The text in view then stays where it was, so the
     /// anchor cannot cross the estimated space to text above it before a job lays it out.
     ///
+    /// If the visible area reaches the end of the document and the text there comes out shorter than
+    /// its estimate, the end moves up. The same call then also lays out the text above, as far as a
+    /// view at the new end shows it.
+    ///
     /// While no frame has shown the first screen that a job laid out for the blocks of a parse off
     /// the main actor, this lays out the visible blocks in another such job instead, and the view
     /// draws nothing of the document until it ends. It still lays out here when no job laid out the
