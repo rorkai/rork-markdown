@@ -301,6 +301,23 @@ internal class TextNodesTest {
         }
     }
 
+    /** The section ends after 200 stops, between a cell and the link at the end of its text. */
+    @Test
+    fun aSectionThatStartsWithALinkHasTheCellsBesideIt() {
+        val row = "| a | b | c |\n"
+        val long = "goes on over some lines ".repeat(9)
+        val text = "$row|---|---|---|\n${row.repeat(65)}| a | $long [link](/link) | c |"
+        val view = viewInWindow(text)
+        TestScreen(view).use { screen ->
+            val (link, cell) = screen.stops().takeLast(2)
+            assertEquals("link", link.words)
+            val section = cell.parent
+            assertEquals(2, section.childCount)
+            val (above, inside) = listOf(section, cell).map { Rect().also(it::getBoundsInScreen) }
+            assertEquals(inside.top, above.top)
+        }
+    }
+
     @Test
     fun aStopBelowTheScreenScrollsIntoView() {
         val view = viewInWindow(List(100) { "Paragraph $it" }.joinToString("\n\n"))

@@ -216,9 +216,9 @@ impl Document {
 
     /// Returns where a stop lies, or nothing past the last one.
     ///
-    /// Its left, top, right and bottom edge in whole pixels come first, and then the bottom of the
-    /// text that holds it, whether its text has a layout, which is 0 or 1, and the id of its table in
-    /// 64 bits.
+    /// Its left, top, right and bottom edge in whole pixels come first, and then the top and the
+    /// bottom of the text that holds it, whether its text has a layout, which is 0 or 1, and the id of
+    /// its table in 64 bits.
     ///
     /// The text that holds a link or an image is that of the stop before it in the same paragraph or
     /// cell. For any other stop it is the stop itself.
@@ -249,12 +249,13 @@ impl Document {
         let Some(frame) = frame else {
             return Vec::new();
         };
-        let bottom = shown.text_around(index, &element).map(|text| text.bottom);
+        let around = shown.text_around(index, &element).unwrap_or(frame);
         let mut answer = Answer::default();
         for edge in [frame.left, frame.top, frame.right, frame.bottom] {
             answer.number(whole(edge));
         }
-        answer.number(whole(bottom.unwrap_or(0.0).max(frame.bottom)));
+        answer.number(whole(around.top.min(frame.top)));
+        answer.number(whole(around.bottom.max(frame.bottom)));
         answer.number(laid_out.is_some().into());
         let table = if is_row { id.block.cast_signed() } else { -1 };
         answer.0.extend(table.to_be_bytes());

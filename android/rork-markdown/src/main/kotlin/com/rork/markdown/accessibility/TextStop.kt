@@ -132,6 +132,8 @@ internal class TextStop(bytes: ByteArray) {
  * the bytes.
  *
  * @property frame The place of the stop. In a table, it is the one with the table at its start.
+ * @property textTop Where the text starts that holds the stop, which for a link or an image can be
+ *   above its own place.
  * @property textBottom Where the text ends that holds the stop, which for a link or an image can be
  *   below its own place.
  * @property isLaidOut Whether the text of the stop has a layout. The frame is that of its whole block
@@ -140,6 +142,7 @@ internal class TextStop(bytes: ByteArray) {
  */
 internal class StopPlace(bytes: ByteArray) {
     val frame: Rect
+    val textTop: Int
     val textBottom: Int
     val isLaidOut: Boolean
     val table: Long?
@@ -147,6 +150,7 @@ internal class StopPlace(bytes: ByteArray) {
     init {
         val rest = ByteBuffer.wrap(bytes)
         frame = Rect(rest.getInt(), rest.getInt(), rest.getInt(), rest.getInt())
+        textTop = rest.getInt()
         textBottom = rest.getInt()
         isLaidOut = rest.getInt() != 0
         table = rest.getLong().takeIf { it >= 0 }

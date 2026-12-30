@@ -263,8 +263,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     }
 
     /**
-     * Describes a list, a table or a section, which goes from its first stop to the end of the text of
-     * its last one.
+     * Describes a list, a table or a section, which goes from the start of the text of its first stop
+     * to the end of that of its last one.
+     *
+     * A section can start with a link in a cell, and the cells after it start above that link.
      */
     private fun AccessibilityNodeInfo.describe(
         group: DocumentStops.Group,
@@ -286,10 +288,11 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             val number = child(group.children)
             return stops.group(number)?.let { end(it, child) } ?: number
         }
-        val first = place(end(group, List<Int>::first)) ?: return false
+        val first = stopPlace(end(group, List<Int>::first)) ?: return false
         val last = stopPlace(end(group, List<Int>::last)) ?: return false
-        val bottom = max(first.frame.bottom, view.viewY(last.textBottom))
-        setPlace(Rect(view.viewX(0), first.frame.top, view.width - view.paddingRight, bottom))
+        val (top, bottom) = first.textTop to max(first.textBottom, last.textBottom)
+        val right = view.width - view.paddingRight
+        setPlace(Rect(view.viewX(0), view.viewY(top), right, view.viewY(bottom)))
         return true
     }
 
