@@ -104,6 +104,17 @@ impl Read {
         self.focused = self.tree.update(layout, blocks, &mut texts, self.focused);
     }
 
+    /// Shows a finished text that differs only in the boxes of tasks, without a new start.
+    fn check(&mut self, markdown: &str) {
+        let parser = &mut self.document.parser;
+        *parser = Parser::with_math(MathDelimiters::ALL);
+        let _ = parser.push(markdown.as_bytes());
+        let _ = parser.finish();
+        let change = self.document.content.update(parser);
+        self.document.apply(&change);
+        self.push("", true);
+    }
+
     /// Shows another finished text, as an app does that edits the text or replaces it.
     fn replace(&mut self, markdown: &str) {
         let WrittenDocument {
@@ -732,6 +743,26 @@ fn a_task_that_is_checked_keeps_its_number() -> Result {
     assert_eq!(read.numbers(), numbers);
     let task = task(&read).ok_or("no task")?;
     assert_eq!((task.is_checked, task.marker_start), (true, 2));
+    Ok(())
+}
+
+/// The brackets in an address count as the box of a task when a text changes.
+#[test]
+fn a_cell_that_opens_another_address_gets_another_number() -> Result {
+    let table = "| a |\n|---|\n| [go](/b?c=[x])";
+    let mut read = Read::new(table, false)?;
+    read.focus("go")?;
+    let number = read.focused;
+    read.push(" on", false);
+    assert_eq!(read.focused_words().as_deref(), Some("go on"));
+    assert_eq!(read.focused, number);
+
+    let mut read = Read::new(table, true)?;
+    read.focus("go")?;
+    let number = read.focused;
+    read.check(&table.replace("[x]", "[X]"));
+    assert_eq!(read.focused_words().as_deref(), Some("go"));
+    assert_ne!(read.focused, number);
     Ok(())
 }
 

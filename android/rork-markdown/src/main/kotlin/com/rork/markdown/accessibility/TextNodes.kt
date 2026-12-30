@@ -68,6 +68,12 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** Whether the table of the cell with the focus still has to scroll to it. */
     private var isScrollWaiting = false
 
+    /** The room for the text at the latest look for a hidden cell, which less room can hide again. */
+    private var seenWidth = 0
+
+    private val textWidth: Int
+        get() = view.width - view.paddingLeft - view.paddingRight
+
     /** The number of the stop under the finger of a reader who explores the screen. */
     private var hovered: Int? = null
 
@@ -238,8 +244,9 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (focused != null) stops()
         val focused = focused
         val isChecked = focused?.let(::stop)?.isChecked
-        if (focused != reportedFocus) isScrollWaiting = true
+        if (focused != reportedFocus || textWidth != seenWidth) isScrollWaiting = true
         if (focused != null && isScrollWaiting) isScrollWaiting = !scrollTable(focused)
+        seenWidth = textWidth
         val (earlierFocus, earlierCheck) = reportedFocus to reportedCheck
         reportedFocus = focused
         reportedCheck = isChecked
@@ -470,6 +477,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         reportedFocus = number
         reportedCheck = stop(number)?.isChecked
         isScrollWaiting = !scrollTable(number)
+        seenWidth = textWidth
         send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
         return true
     }
