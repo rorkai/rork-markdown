@@ -6,11 +6,13 @@ import android.os.Bundle
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.rork.markdown.MarkdownDocument
+import com.rork.markdown.MarkdownStyle
 import com.rork.markdown.MarkdownView
 
 /**
@@ -18,12 +20,14 @@ import com.rork.markdown.MarkdownView
  *
  * A tap on the box of a task checks it, also while the text arrives.
  *
- * The extra `sample` of the intent names the text that shows first, such as `ARABIC`.
+ * The extra `sample` of the intent names the text that shows first, such as `ARABIC`. With the extra
+ * `style` as `true`, the text has the style of the app from the start.
  */
 class DemoActivity : Activity() {
     private lateinit var view: MarkdownView
     private lateinit var document: MarkdownDocument
     private var sample = Sample.ENGLISH
+    private var isStyled = false
 
     /** The part of the sample that has not arrived yet. */
     private var rest = ""
@@ -64,7 +68,7 @@ class DemoActivity : Activity() {
         val screen = LinearLayout(this)
         screen.orientation = LinearLayout.VERTICAL
         screen.fitsSystemWindows = true
-        screen.addView(buttons())
+        screen.addView(HorizontalScrollView(this).apply { addView(buttons()) })
         screen.addView(scrollView, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         setContentView(screen)
 
@@ -72,16 +76,20 @@ class DemoActivity : Activity() {
         if (kept == null) {
             val sample = Sample.entries.find { it.name == intent.getStringExtra("sample") }
             show(sample ?: Sample.ENGLISH)
+            isStyled = intent.getBooleanExtra("style", false)
         } else {
             document = kept.document
             sample = kept.sample
             rest = kept.rest
+            isStyled = kept.isStyled
             view.document = document
             if (rest.isNotEmpty()) view.post(addPiece)
         }
+        showStyle()
     }
 
-    override fun onRetainNonConfigurationInstance(): Any = KeptText(document, sample, rest)
+    override fun onRetainNonConfigurationInstance(): Any =
+        KeptText(document, sample, rest, isStyled)
 
     override fun onDestroy() {
         view.removeCallbacks(addPiece)
@@ -96,12 +104,18 @@ class DemoActivity : Activity() {
                 R.string.arabic to { show(Sample.ARABIC) },
                 R.string.images to { show(Sample.IMAGES) },
                 R.string.stream to { stream(sample) },
+                R.string.style to {
+                    isStyled = !isStyled
+                    showStyle()
+                },
             )
         for ((title, action) in actions) {
             val button = Button(this)
             button.setText(title)
             button.setOnClickListener { action() }
-            row.addView(button, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            button.minWidth = 0
+            button.minimumWidth = 0
+            row.addView(button)
         }
         return row
     }
@@ -113,6 +127,10 @@ class DemoActivity : Activity() {
         document = MarkdownDocument(sample.text)
         document.finish()
         view.document = document
+    }
+
+    private fun showStyle() {
+        view.style = if (isStyled) magazineStyle(this) else MarkdownStyle {}
     }
 
     private fun stream(sample: Sample) {
@@ -128,6 +146,7 @@ class DemoActivity : Activity() {
         val document: MarkdownDocument,
         val sample: Sample,
         val rest: String,
+        val isStyled: Boolean,
     )
 
     private companion object {

@@ -320,17 +320,9 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         toolbar.follow()
     }
 
-    /**
-     * Colors the selected text, on a canvas that starts at the top left corner of the text.
-     *
-     * @param card The frame of a card that draws its part itself because it is stretched, or `null`.
-     */
-    fun draw(canvas: Canvas, card: RectF? = null) {
-        val frames = areas?.frames ?: return
-        val untouched = canvas.save()
-        if (card != null) canvas.clipOutRect(card)
-        for (frame in frames) canvas.drawRect(frame, paint)
-        canvas.restoreToCount(untouched)
+    /** Colors the selected text, on a canvas that starts at the top left corner of the text. */
+    fun draw(canvas: Canvas) {
+        for (frame in areas?.frames.orEmpty()) canvas.drawRect(frame, paint)
     }
 
     private fun end() {

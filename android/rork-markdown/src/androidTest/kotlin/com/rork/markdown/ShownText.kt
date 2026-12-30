@@ -37,12 +37,14 @@ internal fun onMainThread(test: () -> Unit) {
 internal fun brightView(
     languages: LocaleList = LocaleList.getDefault(),
     densityDpi: Int = Configuration.DENSITY_DPI_UNDEFINED,
+    fontScale: Float = 1f,
 ): MarkdownView {
     val context = InstrumentationRegistry.getInstrumentation().context
     val configuration =
         Configuration().apply {
             setLocales(languages)
             this.densityDpi = densityDpi
+            this.fontScale = fontScale
         }
     return MarkdownView(
         ContextThemeWrapper(

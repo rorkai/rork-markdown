@@ -1,109 +1,162 @@
 package com.rork.markdown.text
 
 import android.content.res.Resources
+import com.rork.markdown.MarkdownStyle
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The sizes of a document in pixels, which follow the settings of the reader.
+ * The sizes of a document in pixels, which follow the style of the app and the settings of the
+ * reader.
  *
  * Sizes of text are in scale-independent pixels (sp) here, and distances in density-independent
  * pixels (dp). Distances between texts grow with the size of the body text. Every distance ends up
- * as a whole number of pixels, so that lines and shapes lie on pixels.
+ * as a whole number of pixels, so that lines and shapes lie on pixels. A distance that an app sets
+ * grows, or stays, like the one that it replaces.
  */
-internal class DocumentStyle(resources: Resources) {
+internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
+    /** The size of a text, its weight and its line height as a multiple of the size. */
+    private class Text(val size: Float, val weight: Int, val lineHeight: Float)
+
+    private val parts = style.parts
     private val settings = TextSettings(resources)
     private val density = resources.displayMetrics.density
-    private val scale = settings.pixels(BODY_SIZE) / BODY_SIZE
-
-    private val body = text(BODY_SIZE, REGULAR, 1.5f)
-
-    /** The headings from level 1 to level 6. */
-    private val headings =
-        text(24f, BOLD, 1.33f) +
-            text(20f, BOLD, 1.4f) +
-            text(18f, SEMIBOLD, 1.4f) +
-            text(BODY_SIZE, SEMIBOLD, 1.5f) +
-            text(14f, SEMIBOLD, 1.43f) +
-            text(14f, SEMIBOLD, 1.43f)
-    private val code = text(14f, REGULAR, 1.43f)
-    private val codeSpan = text(14.5f, REGULAR, 1.43f)
-
-    /** The weight of strong text, unless the text around it is bolder. */
-    private val boldWeight = settings.weight(BOLD).toFloat()
-
-    /** The space between two blocks. */
-    private val blockSpacing = grown(12f)
-
-    /** The space between two items of a loose list and between two blocks in an item or a quote. */
-    private val paragraphSpacing = grown(8f)
-    private val tabInterval = indent(22f)
-
-    /** The space between the marker of a list item and its text. */
-    private val markerSpacing = grown(8f)
-    private val taskBox = grown(16f)
-    private val taskBoxRadius = grown(4f)
-
-    /** The width of the outline of an open task. */
-    private val taskLine = line(1.5f)
-    private val quoteIndent = indent(16f)
-    private val quoteRule = line(3f)
-
-    /** The height of thematic breaks. */
-    private val rule = line(1f)
-    private val thematicBreakPadding = grown(12f)
-
-    /** The space above and below a display formula. */
-    private val formulaPadding = line(4f)
-    private val cardRadius = line(16f)
-    private val tableRadius = line(12f)
-
-    /** The width of the border of a code block or a table, and of the lines in a table. */
-    private val cardBorder = line(1f)
-
-    /** The space between a card and its code, first above and below it and then beside it. */
-    private val codePadding = floatArrayOf(line(12f), line(16f))
-
-    /** The space around the text of a table cell, first above and below it and then beside it. */
-    private val cellPadding = floatArrayOf(grown(8f), line(12f))
+    private val body = text(parts.text, Text(16f, REGULAR, 1.5f))
+    private val scale = settings.pixels(body.size) / body.size
+    private val blockSpacing = grown(parts.blockSpacing ?: 12f)
 
     /**
      * The numbers in the order in which the core reads them, as `Sizes::read` in
      * `crates/rork-markdown-android/src/style.rs` names them.
      */
     val numbers: FloatArray =
-        body +
-            headings +
-            code +
-            codeSpan +
-            floatArrayOf(
-                boldWeight,
-                blockSpacing,
-                paragraphSpacing,
-                tabInterval,
-                markerSpacing,
-                taskBox,
-                taskBoxRadius,
-                taskLine,
-                quoteIndent,
-                quoteRule,
-                rule,
-                thematicBreakPadding,
-                formulaPadding,
-                cardRadius,
-                tableRadius,
-                cardBorder,
-            ) +
-            codePadding +
-            cellPadding +
+        numbers(body) +
+            headings() +
+            codeBlock() +
+            codeSpan() +
+            flag(parts.link.isUnderlined ?: true) +
+            quote() +
+            list() +
+            table() +
+            mathBlock() +
+            flag(parts.inlineMath.color != null) +
+            thematicBreak() +
+            settings.weight(BOLD).toFloat() +
+            blockSpacing +
             density
 
-    /** Returns the size of a text, its weight and the distance between its baselines. */
-    private fun text(size: Float, weight: Int, lineHeight: Float): FloatArray {
-        val pixels = settings.pixels(size)
-        return floatArrayOf(pixels, settings.weight(weight).toFloat(), whole(pixels * lineHeight))
+    private fun headings(): FloatArray {
+        val defaults =
+            listOf(
+                Text(24f, BOLD, 1.33f),
+                Text(20f, BOLD, 1.4f),
+                Text(18f, SEMIBOLD, 1.4f),
+                Text(16f, SEMIBOLD, 1.5f),
+                Text(14f, SEMIBOLD, 1.43f),
+                Text(14f, SEMIBOLD, 1.43f),
+            )
+        return defaults.foldIndexed(floatArrayOf()) { index, numbers, default ->
+            val heading = parts.heading(index + 1)
+            val top = grown(heading.topPadding ?: 0f)
+            numbers + numbers(text(heading, default)) + block(heading.blockSpacing, top = top)
+        }
     }
+
+    private fun codeBlock(): FloatArray {
+        val code = parts.codeBlock
+        val vertical = line(code.verticalPadding ?: 12f)
+        val horizontal = line(code.horizontalPadding ?: 16f)
+        return numbers(text(code, Text(14f, REGULAR, 1.43f))) +
+            block(code.blockSpacing, vertical, horizontal, vertical) +
+            line(code.cornerRadius ?: 16f) +
+            line(code.borderWidth ?: 1f)
+    }
+
+    private fun codeSpan(): FloatArray {
+        val code = parts.codeSpan
+        val text = Text(code.size ?: 14.5f, code.weight ?: REGULAR, 1.43f)
+        return numbers(text) + flag(code.color != null)
+    }
+
+    private fun quote(): FloatArray {
+        val quote = parts.quote
+        return numbers(text(quote, body)) +
+            indent(quote.indentation ?: 16f) +
+            line(quote.borderWidth ?: 3f) +
+            grown(quote.paragraphSpacing ?: PARAGRAPH_SPACING)
+    }
+
+    private fun list(): FloatArray {
+        val list = parts.list
+        return floatArrayOf(
+            list.indentation?.let(::indent) ?: NOT_SET,
+            indent(22f),
+            max(grown(list.markerSpacing ?: 8f), 1f),
+            list.bulletSize?.let(::grown) ?: NOT_SET,
+            grown(16f),
+            grown(4f),
+            line(1.5f),
+            grown(list.paragraphSpacing ?: PARAGRAPH_SPACING),
+        )
+    }
+
+    private fun table(): FloatArray {
+        val table = parts.table
+        val rows = text(table, body)
+        val quotedRows = text(table, text(parts.quote, body))
+        fun header(rows: Text) =
+            numbers(Text(rows.size, table.headerWeight ?: rows.weight, rows.lineHeight))
+        val border = line(table.borderWidth ?: 1f)
+        val vertical = max(grown(table.verticalPadding ?: 8f), border)
+        val horizontal = max(line(table.horizontalPadding ?: 12f), border)
+        return numbers(rows) +
+            header(rows) +
+            numbers(quotedRows) +
+            header(quotedRows) +
+            flag(table.headerWeight == null) +
+            block(table.blockSpacing, vertical, horizontal, vertical) +
+            line(table.cornerRadius ?: 12f) +
+            border
+    }
+
+    private fun mathBlock(): FloatArray {
+        val formula = parts.mathBlock
+        val padding = line(formula.verticalPadding ?: 4f)
+        return floatArrayOf(formula.size?.let(settings::pixels) ?: NOT_SET) +
+            block(formula.blockSpacing, padding, bottom = padding) +
+            flag(formula.color != null)
+    }
+
+    private fun thematicBreak(): FloatArray {
+        val padding = grown(parts.thematicBreak.verticalPadding ?: 12f)
+        return floatArrayOf(line(1f)) +
+            block(parts.thematicBreak.blockSpacing, padding, bottom = padding)
+    }
+
+    /** Returns what an app set for a text, and the look of another text for the rest. */
+    private fun text(part: MarkdownStyle.TextStyle, otherwise: Text): Text {
+        val size = part.size ?: otherwise.size
+        val lineHeight = part.lineHeight?.let { min(it / size, Float.MAX_VALUE) }
+        return Text(size, part.weight ?: otherwise.weight, lineHeight ?: otherwise.lineHeight)
+    }
+
+    /** Returns the size of a text, its weight and the distance between its baselines. */
+    private fun numbers(text: Text): FloatArray {
+        val pixels = settings.pixels(text.size)
+        val weight = settings.weight(text.weight).toFloat()
+        return floatArrayOf(pixels, weight, whole(pixels * text.lineHeight))
+    }
+
+    /** Returns the space around the text of a block, and the space below the block. */
+    private fun block(
+        spacing: Float?,
+        top: Float = 0f,
+        side: Float = 0f,
+        bottom: Float = 0f,
+    ): FloatArray = floatArrayOf(top, side, bottom, spacing?.let(::grown) ?: blockSpacing)
+
+    private fun flag(isSet: Boolean): FloatArray = floatArrayOf(if (isSet) 1f else 0f)
 
     /** Returns a distance that grows with the text. */
     private fun grown(distance: Float): Float = whole(distance * scale)
@@ -114,15 +167,21 @@ internal class DocumentStyle(resources: Resources) {
      */
     private fun indent(distance: Float): Float = min(grown(distance), whole(2 * distance * density))
 
-    /** Returns a distance that the size of the text does not change. */
-    private fun line(distance: Float): Float = max(whole(distance * density), 1f)
+    /** Returns a distance that the size of the text does not change, which is a pixel at least. */
+    private fun line(distance: Float): Float =
+        if (distance > 0) max(whole(distance * density), 1f) else 0f
 
     private fun whole(pixels: Float): Float = pixels.roundToInt().toFloat()
 
     private companion object {
-        const val BODY_SIZE = 16f
         const val REGULAR = 400
         const val SEMIBOLD = 600
         const val BOLD = 700
+
+        /** The space between two items of a loose list and between two blocks in an item or a quote. */
+        const val PARAGRAPH_SPACING = 8f
+
+        /** What stands for a number that the core chooses. */
+        const val NOT_SET = -1f
     }
 }

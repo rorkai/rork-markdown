@@ -65,6 +65,8 @@ internal object CoreLibrary {
 
     external fun fontStateFont(state: Long, index: Int): ByteArray
 
+    external fun fontStateFontCount(state: Long): Int
+
     external fun fontStateLayout(
         state: Long,
         text: ByteArray,

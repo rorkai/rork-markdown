@@ -26,7 +26,7 @@ use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
 use crate::formula::WideFormula;
 use crate::images::{Images, PlacedImage};
-use crate::style::{self, Color, Sizes};
+use crate::style::{self, Sizes};
 
 /// What the document keeps for an element that is laid out.
 #[derive(Clone)]
@@ -116,14 +116,21 @@ impl Elements {
         };
         let digits = fonts.state.measure("0000", font(style::CODE)?);
         let mut is_missing = false;
-        let style = sizes.layout_style(digits.map_or(0.0, |line| line.width), |number| {
+        let mut heights: Vec<(u16, f64)> = Vec::new();
+        let code_tab_interval = digits.map_or(0.0, |line| line.width);
+        let [style, quoted_style] = sizes.layout_styles(code_tab_interval, |number| {
             let font = font(number);
             is_missing |= font.is_none();
-            font.map_or(0.0, |font| ink(fonts, "x", font).height)
+            font.map_or(0.0, |font| {
+                let known = heights.iter().find(|known| known.0 == font).copied();
+                let (_, height) = known.unwrap_or_else(|| {
+                    let height = (font, ink(fonts, "x", font).height);
+                    heights.push(height);
+                    height
+                });
+                height
+            })
         });
-        let mut quoted_style = style;
-        quoted_style.table.color = Color::QuotedText.number();
-        quoted_style.table_header.color = Color::QuotedText.number();
         (!is_missing).then(|| Self {
             fonts: fonts.clone(),
             style,
@@ -402,8 +409,8 @@ impl ElementHost for Elements {
     /// The text of every row stays clear of the line above it, which is the border of the card above
     /// the header row.
     fn row_metrics(&self, _: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {
-        let padding = self.sizes().cell_padding;
-        let border_width = self.sizes().card_border;
+        let padding = self.sizes().table_block.padding;
+        let border_width = self.sizes().table_border;
         RowMetrics {
             top_padding: padding.top + border_width,
             bottom_padding: padding.bottom,

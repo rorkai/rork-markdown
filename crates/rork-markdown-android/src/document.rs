@@ -461,7 +461,7 @@ impl Document {
     /// A view asks for them when it draws, so the document counts as drawn from then on.
     fn places(&mut self, heights: Range<f64>) -> Vec<u8> {
         let Some(shown) = &mut self.shown else {
-            return [0; 8].to_vec();
+            return [0; 12].to_vec();
         };
         shown.layout.did_draw();
         shown.was_drawn = true;
@@ -506,7 +506,7 @@ impl Document {
                 bytes.extend(number.to_be_bytes());
             }
         }
-        bytes.extend(background.bytes());
+        bytes.extend(background.to_bytes());
         bytes
     }
 
@@ -568,9 +568,10 @@ impl Shown {
             match (part.place.card, &part.drawing.columns) {
                 (Some(CardKind::Code), _) => {
                     let card = card.on_pixels();
-                    drawing.fill(Color::Card.number(), sizes.card_radius, card);
-                    let border = Color::CardBorder.number();
-                    drawing.outline(border, sizes.card_radius, sizes.card_border, card);
+                    let color = Color::CodeBackground.number();
+                    drawing.in_background(|drawing| drawing.fill(color, sizes.code_radius, card));
+                    let border = Color::CodeBorder.number();
+                    drawing.outline(border, sizes.code_radius, sizes.code_border, card);
                 }
                 (Some(CardKind::Table), Some(columns)) => {
                     let id = part.place.id;
@@ -1110,7 +1111,7 @@ unsafe extern "system" fn drawing(
             with_document(document, |document| {
                 let line = usize::try_from(line).ok();
                 let drawing = document.drawing(serial.cast_unsigned(), line, top.into());
-                environment.byte_array(drawing.as_deref().map_or(&[], Drawing::bytes))
+                environment.byte_array(&drawing.unwrap_or_default().to_bytes())
             })
         })
     }

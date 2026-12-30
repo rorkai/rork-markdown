@@ -9,11 +9,7 @@ import com.rork.markdown.text.FontState
 import com.rork.markdown.text.SystemFont
 import java.nio.ByteBuffer
 
-/**
- * Draws what the core wrote for a part of a document.
- *
- * The type `Drawing` in `crates/rork-markdown-android/src/drawing.rs` describes the bytes.
- */
+/** Draws what a [Drawing] holds. */
 @TargetApi(Build.VERSION_CODES.S)
 internal class DrawingPlayer(private val fonts: FontState, private val colors: DocumentColors) {
     private val glyphPaint =
@@ -25,7 +21,7 @@ internal class DrawingPlayer(private val fonts: FontState, private val colors: D
         }
     private val uprightLinePaint = Paint()
 
-    /** Draws everything from the position of the buffer to its end. */
+    /** Draws a layer, whose bytes go from the position of the buffer to its end. */
     fun draw(drawing: ByteBuffer, canvas: Canvas) {
         while (drawing.hasRemaining()) {
             when (val kind = drawing.getInt()) {

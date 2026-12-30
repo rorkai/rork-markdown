@@ -53,9 +53,8 @@ internal class DocumentPlaces(bytes: ByteArray) {
     /** The fragments from top to bottom. */
     val fragments: List<Fragment>
 
-    /** The cards of code and tables and the rules of quotes, as [DrawingPlayer] reads them. */
-    val background: ByteBuffer
-        get() = rest.duplicate()
+    /** The cards of code and tables and the rules of quotes. */
+    val background: Drawing
 
     private val rest: ByteBuffer = ByteBuffer.wrap(bytes)
 
@@ -68,6 +67,7 @@ internal class DocumentPlaces(bytes: ByteArray) {
             val id = Fragment.Id(rest.getLong(), rest.getInt())
             Fragment(id, rest.getInt(), rest.getInt(), cards.getOrNull(rest.getInt()))
         }
+        background = Drawing(rest)
     }
 
     private fun frame(): RectF = RectF(length(), length(), length(), length())

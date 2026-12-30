@@ -6,19 +6,21 @@ import android.graphics.Rect
 import android.graphics.RenderNode
 import android.os.Build
 import com.rork.markdown.core.CoreDocument
+import com.rork.markdown.drawing.Drawing.Layer
 import com.rork.markdown.text.FontState
 
 /**
- * Draws the part of a document near the window with one render node for each of its fragments.
+ * Draws the part of a document near the window with render nodes for each of its fragments.
  *
- * A node keeps the glyphs of its fragment, so a frame records only the fragments that are new. While
+ * A node keeps the glyphs of its fragment, so a frame records only the fragments that are new. A
+ * color behind the glyphs has a node of its own, because selected text shows in front of it. While
  * a text grows, those are the ones at its end. The nodes reach one window further up and down than
  * the window itself, and a scroll records nothing until it comes within half a window of their end.
  */
 @TargetApi(Build.VERSION_CODES.S)
 internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     private val player = DrawingPlayer(fonts, colors)
-    private var nodes = HashMap<DocumentPlaces.Fragment.Id, RenderNode>()
+    private var nodes = HashMap<DocumentPlaces.Fragment.Id, Map<Layer, RenderNode>>()
     private var window = Heights(0, 0)
 
     /** The heights whose fragments have nodes once the view drew. */
@@ -28,7 +30,10 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     /** The window of the latest drawing if it stretched a card, which it drew only for that window. */
     private var stretchedWindow: Heights? = null
 
-    /** The number of nodes, which hold most of the memory that the view needs for its drawing. */
+    /**
+     * The number of fragments with nodes, which hold most of the memory that the view needs for its
+     * drawing.
+     */
     val nodeCount: Int
         get() = nodes.size
 
@@ -62,8 +67,8 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      * When nothing on the screen has a node yet, such as in the first frame, this records only what
      * the screen shows, so that the frame is not late.
      *
-     * @param drawHighlight Draws what lies behind the glyphs of a stretched card, so that it is
-     *   stretched with them, on a canvas that starts at the top left corner of the text.
+     * @param drawHighlight Draws what lies between the backgrounds and the glyphs, on a canvas that
+     *   starts at the top left corner of the text. A stretched card stretches its part of that.
      * @return Whether the next frame has to draw what this one left out.
      */
     fun draw(
@@ -88,9 +93,9 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             }
         stretchedWindow = null
         val isMoving =
-            draw(places, drawn, offsets, stretch, canvas, drawHighlight) { fragment, target ->
-                val node = nodes.getOrPut(fragment.id) { record(fragment, document, width) }
-                target.drawRenderNode(node)
+            draw(places, drawn, offsets, stretch, canvas, drawHighlight) { fragment, layer, target ->
+                val layers = nodes.getOrPut(fragment.id) { record(fragment, document, width) }
+                layers[layer]?.let(target::drawRenderNode)
             }
         return isMoving || drawn.size < fragments.size
     }
@@ -98,16 +103,21 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
     /**
      * Draws the glyphs in some heights of the text themselves, for a canvas without hardware
      * acceleration, such as that of a bitmap, which cannot draw render nodes.
+     *
+     * The heights can be those of a whole long text, so this asks the core for each fragment twice
+     * and keeps none.
      */
     fun drawGlyphs(
         document: CoreDocument,
         offsets: CardOffsets,
         heights: Heights,
         canvas: Canvas,
+        drawHighlight: (Canvas) -> Unit,
     ) {
         val places = document.places(heights.top, heights.bottom)
-        draw(places, places.fragments, offsets, null, canvas, {}) { fragment, target ->
-            player.draw(document.drawing(fragment), target)
+        val fragments = places.fragments
+        draw(places, fragments, offsets, null, canvas, drawHighlight) { fragment, layer, target ->
+            player.draw(document.drawing(fragment)[layer], target)
         }
     }
 
@@ -125,36 +135,50 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         stretch: CardStretch?,
         canvas: Canvas,
         drawHighlight: (Canvas) -> Unit,
-        drawFragment: (DocumentPlaces.Fragment, Canvas) -> Unit,
+        drawFragment: (DocumentPlaces.Fragment, Layer, Canvas) -> Unit,
     ): Boolean {
-        fun draw(group: List<DocumentPlaces.Fragment>, target: Canvas) {
-            for (fragment in group) {
+        val groups = fragments.groupBy { it.card }
+        val stretched = groups.keys.find { it != null && stretch?.holds(it) == true }
+
+        fun drawGroup(card: DocumentPlaces.Card?, layer: Layer, target: Canvas) {
+            val untouched = target.save()
+            if (card != null) target.translate(-offsets[card].toFloat(), 0f)
+            for (fragment in groups.getValue(card)) {
                 val top = fragment.top.toFloat()
                 target.translate(0f, top)
-                drawFragment(fragment, target)
+                drawFragment(fragment, layer, target)
                 target.translate(0f, -top)
+            }
+            target.restoreToCount(untouched)
+        }
+
+        fun drawLayer(layer: Layer) {
+            player.draw(places.background[layer], canvas)
+            for (card in groups.keys) {
+                if (card != null && card == stretched) continue
+                val outside = canvas.save()
+                if (card != null) canvas.clipPath(card.outline)
+                drawGroup(card, layer, canvas)
+                canvas.restoreToCount(outside)
             }
         }
 
-        var isMoving = false
-        player.draw(places.background, canvas)
-        for ((card, group) in fragments.groupBy { it.card }) {
-            val outside = canvas.save()
-            if (card != null) canvas.clipPath(card.outline)
-            if (card != null && stretch?.holds(card) == true) {
-                val offset = offsets[card].toFloat()
-                val drawContent = { target: Canvas ->
-                    drawHighlight(target)
-                    target.translate(-offset, 0f)
-                    draw(group, target)
-                }
-                if (drawStretched(card, stretch, canvas, drawContent)) isMoving = true
-            } else {
-                if (card != null) canvas.translate(-offsets[card].toFloat(), 0f)
-                draw(group, canvas)
+        drawLayer(Layer.BACKGROUND)
+        val outside = canvas.save()
+        if (stretched != null) canvas.clipOutRect(stretched.frame)
+        drawHighlight(canvas)
+        canvas.restoreToCount(outside)
+        drawLayer(Layer.CONTENT)
+        if (stretched == null || stretch == null) return false
+        canvas.save()
+        canvas.clipPath(stretched.outline)
+        val isMoving =
+            drawStretched(stretched, stretch, canvas) { target ->
+                drawGroup(stretched, Layer.BACKGROUND, target)
+                drawHighlight(target)
+                drawGroup(stretched, Layer.CONTENT, target)
             }
-            canvas.restoreToCount(outside)
-        }
+        canvas.restoreToCount(outside)
         return isMoving
     }
 
@@ -198,29 +222,34 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      */
     private fun keepNodes(
         fragments: List<DocumentPlaces.Fragment>,
-    ): HashMap<DocumentPlaces.Fragment.Id, RenderNode> {
-        val kept = HashMap<DocumentPlaces.Fragment.Id, RenderNode>()
+    ): HashMap<DocumentPlaces.Fragment.Id, Map<Layer, RenderNode>> {
+        val kept = HashMap<DocumentPlaces.Fragment.Id, Map<Layer, RenderNode>>()
         for (fragment in fragments) {
-            val node = nodes[fragment.id] ?: continue
-            if (node.hasDisplayList()) kept[fragment.id] = node
+            val layers = nodes[fragment.id] ?: continue
+            if (layers.values.all(RenderNode::hasDisplayList)) kept[fragment.id] = layers
         }
         return kept
     }
 
+    /** Records the layers of a fragment, apart from a background that draws nothing. */
     private fun record(
         fragment: DocumentPlaces.Fragment,
         document: CoreDocument,
         width: Int,
-    ): RenderNode {
-        val node = RenderNode("MarkdownFragment")
-        node.clipToBounds = false
-        node.setPosition(0, 0, width, fragment.height)
-        val recording = node.beginRecording()
-        try {
-            player.draw(document.drawing(fragment), recording)
-        } finally {
-            node.endRecording()
+    ): Map<Layer, RenderNode> {
+        val drawing = document.drawing(fragment)
+        val layers = Layer.entries.filter { it == Layer.CONTENT || drawing[it].hasRemaining() }
+        return layers.associateWith { layer ->
+            val node = RenderNode("MarkdownFragment")
+            node.clipToBounds = false
+            node.setPosition(0, 0, width, fragment.height)
+            val recording = node.beginRecording()
+            try {
+                player.draw(drawing[layer], recording)
+            } finally {
+                node.endRecording()
+            }
+            node
         }
-        return node
     }
 }

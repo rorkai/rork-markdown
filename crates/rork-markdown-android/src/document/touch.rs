@@ -129,7 +129,7 @@ impl Shown {
         heights: Range<f64>,
         offset_of: impl Fn(CardId) -> f64,
     ) -> Vec<PlacedCard> {
-        let border = self.elements.sizes().card_border;
+        let border = self.elements.sizes().table_border;
         let (tables, _) = self.cards(heights.clone());
         let scrolled = |card: &Card, content, border: f64| PlacedCard {
             content,
