@@ -64,6 +64,82 @@ package struct DocumentSelectionRect: Equatable, Sendable {
     }
 }
 
+/// The rectangles of a selection in the fragments of a document near the screen.
+///
+/// While text streams in or the reader scrolls, most of these fragments and the selected part of them
+/// stay the same from one call to the next.
+struct KnownSelectionRects {
+    private struct Part {
+        let range: Range<Int>
+        let top: CGFloat
+        let rects: [DocumentSelectionRect]
+    }
+
+    /// The rectangles of the call before this one, by the serial numbers of the fragments' layouts.
+    private var earlier: [UInt64: Part] = [:]
+    private var latest: [UInt64: Part] = [:]
+
+    /// The fragments near the screen in the latest call, by their serial numbers, with their places.
+    fileprivate var places: [FragmentPlace] = []
+
+    fileprivate struct FragmentPlace: Equatable {
+        let serial: UInt64
+        let top: CGFloat
+
+        init(_ fragment: PlacedFragment) {
+            serial = fragment.serial
+            top = fragment.top
+        }
+    }
+
+    /// Whether another call follows, which makes the rectangles of whole fragments worth finding.
+    private let isKept: Bool
+
+    init(isKept: Bool = true) {
+        self.isKept = isKept
+    }
+
+    /// How far the cards were scrolled in the latest call.
+    private var offsets: [CardID: CGFloat] = [:]
+
+    /// Forgets the fragments that the latest call left out, or all of them after a card scrolled.
+    fileprivate mutating func startCall(
+        with fragments: [PlacedFragment],
+        scrolledBy offsets: [CardID: CGFloat]
+    ) {
+        places = fragments.map(FragmentPlace.init)
+        earlier = offsets == self.offsets ? latest : [:]
+        latest = [:]
+        self.offsets = offsets
+    }
+
+    /// Returns the rectangles that a selection of a range covers in a fragment that lies in the area
+    /// with all of its lines, or `nil` if the fragment or its place changed since the latest call.
+    fileprivate mutating func rects(
+        in range: Range<Int>,
+        of fragment: PlacedFragment
+    ) -> [DocumentSelectionRect]? {
+        guard let known = earlier[fragment.serial], known.range == range, known.top == fragment.top
+        else {
+            return nil
+        }
+        latest[fragment.serial] = known
+        return known.rects
+    }
+
+    /// Remembers the rectangles that a selection of a range covers in a fragment that lies in the area
+    /// with all of its lines.
+    fileprivate mutating func keep(
+        _ rects: [DocumentSelectionRect],
+        in range: Range<Int>,
+        of fragment: PlacedFragment
+    ) {
+        if isKept {
+            latest[fragment.serial] = Part(range: range, top: fragment.top, rects: rects)
+        }
+    }
+}
+
 extension DocumentLayout {
     /// The position before the first character of the laid-out fragments.
     package var textStart: DocumentTextPosition? {
@@ -809,6 +885,19 @@ extension DocumentLayout {
         in area: CGRect,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> [DocumentSelectionRect] {
+        var known = KnownSelectionRects(isKept: false)
+        return selectionRects(from: start, to: end, in: area, scrolledBy: offsets, known: &known)
+    }
+
+    /// Returns the rectangles of ``selectionRects(from:to:in:scrolledBy:)``, and finds only those of
+    /// fragments that changed since an earlier call with the same known ones.
+    func selectionRects(
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition,
+        in area: CGRect,
+        scrolledBy offsets: [CardID: CGFloat],
+        known: inout KnownSelectionRects
+    ) -> [DocumentSelectionRect] {
         guard compare(start, end) == .orderedAscending, let first = resolve(start),
             let last = resolve(end)
         else {
@@ -817,17 +906,25 @@ extension DocumentLayout {
         var rects: [DocumentSelectionRect] = []
         var holdsStart = false
         var holdsEnd = false
-        for fragment in fragments(drawingIn: area) {
-            if compare(fragment.id, first.fragment.id) == .orderedAscending {
-                continue
-            }
-            if compare(fragment.id, last.fragment.id) == .orderedDescending {
-                break
-            }
+        let fragments = fragments(drawingIn: area)
+        known.startCall(with: fragments, scrolledBy: offsets)
+        let from = fragments.partitioningIndex {
+            compare($0.id, first.fragment.id) != .orderedAscending
+        }
+        let through = fragments.partitioningIndex {
+            compare($0.id, last.fragment.id) == .orderedDescending
+        }
+        for fragment in fragments[from..<max(from, through)] {
             let lower = fragment.id == first.fragment.id ? first.offset : 0
             let upper =
                 fragment.id == last.fragment.id
                 ? max(lower, last.offset) : fragment.layout.textLength
+            if let part = known.rects(in: lower..<upper, of: fragment) {
+                rects += part
+                holdsStart = holdsStart || fragment.id == first.fragment.id && !part.isEmpty
+                holdsEnd = holdsEnd || fragment.id == last.fragment.id && !part.isEmpty
+                continue
+            }
             let band = (area.minY - fragment.top)..<(area.maxY - fragment.top)
             let parts = fragment.layout.selectionRects(in: lower..<upper, onLinesIn: band)
             if !parts.isEmpty {
@@ -838,7 +935,11 @@ extension DocumentLayout {
                     holdsEnd = fragment.layout.holdsCharacter(at: upper - 1, onLinesIn: band)
                 }
             }
+            let count = rects.count
             append(parts, of: fragment, scrolledBy: offsets, to: &rects)
+            if band.lowerBound <= 0, band.upperBound >= fragment.layout.height {
+                known.keep(Array(rects[count...]), in: lower..<upper, of: fragment)
+            }
         }
         if !holdsStart, let caret = caretRect(at: start, scrolledBy: offsets) {
             rects.insert(endRect(at: caret, isRightToLeft: isRightToLeft(at: start)), at: 0)
@@ -847,6 +948,12 @@ extension DocumentLayout {
             rects.append(endRect(at: caret, isRightToLeft: isRightToLeft(at: end)))
         }
         return rects
+    }
+
+    /// Returns whether an area has other fragments than it had in the latest call of
+    /// ``selectionRects(from:to:in:scrolledBy:known:)`` with some known rectangles.
+    func hasOtherFragments(than known: KnownSelectionRects, in area: CGRect) -> Bool {
+        fragments(drawingIn: area).map(KnownSelectionRects.FragmentPlace.init) != known.places
     }
 
     /// Returns a selection rectangle of no width at a caret, which marks an end of a selection
@@ -865,14 +972,16 @@ extension DocumentLayout {
         scrolledBy offsets: [CardID: CGFloat],
         to rects: inout [DocumentSelectionRect]
     ) {
+        let cardOfFragment = parts.isEmpty ? nil : card(of: fragment, formulaCard: nil)
         for part in parts {
-            let card = card(of: fragment, formulaCard: part.formulaCard)
+            let cardOfFormula = part.formulaCard.flatMap { card(of: fragment, formulaCard: $0) }
+            let interior = cardOfFormula ?? cardOfFragment
             let rect = part.rect.offsetBy(dx: 0, dy: fragment.top)
             rects.append(
                 DocumentSelectionRect(
-                    rect: visibleRect(rect, on: card, scrolledBy: offsets),
+                    rect: visibleRect(rect, on: interior, scrolledBy: offsets),
                     isRightToLeft: part.isRightToLeft,
-                    card: card?.id,
+                    card: interior?.id,
                     unscrolledRect: rect
                 )
             )

@@ -42,6 +42,7 @@ final class SectionListController: UIViewController {
         list.frame = view.bounds
         list.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         list.opensAtEnd = true
+        list.isSelectable = true
         list.configuration.codeHighlighter = DemoCodeHighlighter()
         view.addSubview(list)
         var sections: [MarkdownScrollView.Section] = []
@@ -127,6 +128,7 @@ final class SectionListController: UIViewController {
         background.backgroundColor = .systemIndigo
         background.cornerRadius = 18
         section.background = background
+        section.selectionHighlightColor = .white.withAlphaComponent(0.35)
         return section
     }
 }

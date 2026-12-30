@@ -434,6 +434,10 @@ package final class MarkdownSurfaceView: UIView {
     /// The highlight of the selected text outside of cards.
     let highlight = SelectionHighlight()
 
+    /// The color of the highlight that a scroll view gives the documents that it shows, or `nil` for the
+    /// one that UIKit gives this view.
+    var selectionHighlightColor: UIColor?
+
     /// The rectangles of the selected text near the visible part of the view.
     var highlightedRects: [DocumentSelectionRect] = []
 
@@ -1586,6 +1590,28 @@ package final class MarkdownSurfaceView: UIView {
             linkMenu = LinkMenu(on: self)
         }
         return view
+    }
+
+    /// The view that gets the touches on the text in place of this one, or `nil` if this one does.
+    ///
+    /// The gestures that scroll the content of cards then belong to that view.
+    weak var touchView: UIView? {
+        didSet {
+            guard touchView !== oldValue else {
+                return
+            }
+            for card in cardViews.values {
+                addGestures(of: card)
+            }
+        }
+    }
+
+    /// Called after the content of a card scrolls sideways, which moves the selected text there.
+    var onCardScroll: (() -> Void)?
+
+    /// Returns whether a touch at a point is for a link or the box of a task and not for the text.
+    func reactsToTouch(at point: CGPoint) -> Bool {
+        link(at: point) != nil || reactingTaskBox(at: point) != nil
     }
 
     /// Returns the link that the reader sees at a point of the view.
@@ -3427,10 +3453,17 @@ package final class MarkdownSurfaceView: UIView {
         card.fadeStart =
             id.formulaPiece.map { fadeStart(at: $0.formula) }
             ?? fadeStart(ofBlock: id.block)
-        addGestureRecognizer(card.scrollView.panGestureRecognizer)
-        addGestureRecognizer(card.touchRecognizer)
+        addGestures(of: card)
         cardViews[id] = card
         return card
+    }
+
+    /// Gives the gestures of a card to the view that gets the touches on the text, which takes them
+    /// from the one that had them.
+    private func addGestures(of card: CardView) {
+        let view = touchView ?? self
+        view.addGestureRecognizer(card.scrollView.panGestureRecognizer)
+        view.addGestureRecognizer(card.touchRecognizer)
     }
 
     /// Draws the columns that a sideways scroll of a card brings near the visible area, and moves
@@ -3444,6 +3477,7 @@ package final class MarkdownSurfaceView: UIView {
         if selection != nil {
             updateSelectionDisplay()
         }
+        onCardScroll?()
     }
 
     /// Copies the code of a block to the general pasteboard and shows a check mark on its copy
