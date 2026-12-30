@@ -61,8 +61,11 @@ extension MarkdownScrollView {
     /// What the view shows at one place.
     package struct Item {
         /// The content of an item.
+        ///
+        /// A configuration has many parts, so an item holds it by reference. Swift writes several
+        /// functions that copy each part of a value.
         enum Content {
-            case document(MarkdownDocument, configuration: MarkdownView.Configuration?)
+            indirect case document(MarkdownDocument, configuration: MarkdownView.Configuration?)
             case view(any UIContentConfiguration, estimatedHeight: CGFloat, text: String?)
 
             var document: MarkdownDocument? {
