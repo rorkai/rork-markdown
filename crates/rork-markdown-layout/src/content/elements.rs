@@ -289,6 +289,19 @@ impl TextElement {
         self.strings.text.get(start..end)
     }
 
+    /// Returns the word that names the language of a code block, which is the first one after its
+    /// fence, or `None` without one and in an element that does not start such a block.
+    #[must_use]
+    pub fn code_language(&self) -> Option<&str> {
+        let root = self.records.first()?;
+        if root.kind != RecordKind::Code {
+            return None;
+        }
+        let info = self.string(root.values[0])?;
+        let word = info.split(char::is_whitespace).next()?;
+        (!word.is_empty()).then_some(word)
+    }
+
     /// Returns the strings that the records reference as one text, and the offset in bytes where
     /// each of them ends.
     #[must_use]

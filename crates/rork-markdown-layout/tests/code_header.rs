@@ -5,7 +5,7 @@ mod written_font;
 #[path = "written_platform/mod.rs"]
 mod written_platform;
 
-use rork_markdown_layout::code_header::{CodeHeader, NameFont, language_name};
+use rork_markdown_layout::code_header::{CodeHeader, NameFont, fitted_name, language_name};
 use rork_markdown_layout::document::DocumentLayout;
 use rork_markdown_layout::geometry::Extent;
 use rork_markdown_layout::style::Padding;
@@ -46,6 +46,7 @@ fn a_row_mirrors_its_parts_and_keeps_them_in_a_narrow_block() {
         (36.0, 22.75, 11.0)
     );
     assert_eq!(CodeHeader::new(&font, 2.0).height, 56.0);
+    assert_eq!(CodeHeader::new(&font, 2.625).height, 69.0);
 
     let padding = Padding {
         left: 10.0,
@@ -64,6 +65,33 @@ fn a_row_mirrors_its_parts_and_keeps_them_in_a_narrow_block() {
     let place = header.place(30.0, &padding, false, 44.0);
     assert_eq!(place.name, extent(10.0, 10.0));
     assert_eq!(place.touch_area, extent(0.0, 30.0));
+}
+
+#[test]
+fn a_long_name_ends_where_its_room_does() {
+    let ten_each = |text: &str| text.chars().map(|_| 10.0).sum::<f64>();
+    for (name, width, fitted) in [
+        ("Kotlin", 60.0, "Kotlin"),
+        ("Kotlin", 59.0, "Kotl\u{2026}"),
+        ("Kotlin", 10.0, "\u{2026}"),
+        ("Kotlin", 9.0, ""),
+        ("", 0.0, ""),
+        ("ae\u{301}o", 35.0, "a\u{2026}"),
+    ] {
+        assert_eq!(
+            fitted_name(name, width, ten_each),
+            fitted,
+            "{name} in {width}"
+        );
+    }
+    let long = "a".repeat(100_000);
+    let mut longest = 0;
+    let fitted = fitted_name(&long, f64::INFINITY, |text| {
+        longest = longest.max(text.len());
+        0.0
+    });
+    assert_eq!(fitted.chars().count(), 501);
+    assert!(longest < 1_000);
 }
 
 /// Checks the code of each block, which is `None` for a block without code.

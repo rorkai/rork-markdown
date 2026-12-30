@@ -42,7 +42,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         }
     }
 
-    private val player = DrawingPlayer(fonts, colors)
+    val player = DrawingPlayer(fonts, colors)
     private var nodes = HashMap<DocumentPlaces.Fragment.Id, Nodes>()
     private var window = Heights(0, 0)
 

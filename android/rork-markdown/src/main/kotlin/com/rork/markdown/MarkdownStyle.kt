@@ -225,6 +225,42 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
         /** The space above and below the code in dp, which is 12 without a style. */
         public var verticalPadding: Float? by values.distance()
 
+        /**
+         * Whether a row above the code names its language and has a button that copies the code.
+         *
+         * It has both without a style. A block whose fence names no language has only the button.
+         */
+        public var isHeaderVisible: Boolean? by values.any()
+
+        /** The typeface of the language's name, which is that of [Builder.text] without a style. */
+        public var headerTypeface: Typeface? by values.any()
+
+        /**
+         * The size of the language's name in sp, which is 13 without a style.
+         *
+         * The row is as high as a line of that size and 20 dp more, and the symbol of the button
+         * grows with it.
+         */
+        public var headerSize: Float? by values.size()
+
+        /** The weight of the language's name from 1 to 1000, which is 500 without a style. */
+        public var headerWeight: Int? by values.weight()
+
+        /**
+         * The color of the language's name and of the button, which is `android:textColorSecondary`
+         * of the theme without a style.
+         */
+        public var headerColor: Int? by values.any()
+
+        /** The color of the line below the row, which is that of the border without a style. */
+        public var headerBorderColor: Int? by values.any()
+
+        /**
+         * The width of the line below the row in dp, which is that of the border without a style.
+         * There is none with 0.
+         */
+        public var headerBorderWidth: Float? by values.distance()
+
         /** The space below a block in dp, instead of [Builder.blockSpacing]. */
         public var blockSpacing: Float? by values.distance()
     }
