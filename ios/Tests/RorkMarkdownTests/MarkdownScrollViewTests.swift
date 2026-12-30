@@ -188,8 +188,7 @@ func viewsAreUsedAgain() async throws {
         #expect((1...4).contains(shown.count))
     }
     #expect(screen.list.subviews.filter { $0 is MarkdownSurfaceView }.count < 8)
-    screen.list.scrollToItem(7, at: .top)
-    screen.window.layoutIfNeeded()
+    screen.scroll(to: try #require(screen.list.frame(ofItem: 7)).minY - 10)
     let first = try #require(
         screen.list.subviews.filter { $0 is MarkdownSurfaceView && !$0.isHidden }
             .min { $0.frame.minY < $1.frame.minY } as? MarkdownSurfaceView
@@ -527,6 +526,11 @@ func itemsChangeInPlace() async throws {
     screen.list.apply([section(1, [item])])
     screen.window.layoutIfNeeded()
     #expect(try #require(screen.backgrounds.first).frame.width < 150)
+    for width in [0, 360.0] {
+        screen.list.frame.size.width = width
+        screen.window.layoutIfNeeded()
+    }
+    #expect(try #require(screen.backgrounds.first).frame.width < 150)
 
     let row = UIHostingConfiguration { Color.orange.frame(height: 80) }.margins(.all, 0)
     func shownViews() -> [UIView] {
@@ -548,6 +552,23 @@ func itemsChangeInPlace() async throws {
     screen.list.apply([.init(id: 2, view: row, estimatedHeight: 60)])
     screen.window.layoutIfNeeded()
     #expect(shownViews().count == 1 && screen.list.heights == [80])
+}
+
+@MainActor
+@Test("A shorter document in place of the one at the top stays at the top")
+func shorterDocumentTakesThePlace() async throws {
+    let screen = try Screen(Array(1...20))
+    screen.documents[5]?.append("\n\n" + Screen.text(5, paragraphs: 40))
+    await screen.settle()
+    screen.scroll(to: 3_000)
+    #expect(try screen.top().item == 5)
+    let summary = MarkdownDocument("A short summary.")
+    screen.list.apply(
+        (1...20).map { $0 == 5 ? .init(id: 5, document: summary) : screen.item($0) }
+    )
+    screen.window.layoutIfNeeded()
+    let frame = try #require(screen.list.frame(ofItem: 5))
+    #expect(frame.minY <= screen.list.contentOffset.y && frame.maxY > screen.list.contentOffset.y)
 }
 
 @MainActor
@@ -591,6 +612,27 @@ func backgroundGrowsWithTheText() async throws {
         width = background.frame.width
     }
     #expect(shorterLines > 0 && width <= 300)
+}
+
+@MainActor
+@Test("A background follows the text on the screen when text below the screen makes it wider")
+func backgroundGrowsWithTextBelowTheScreen() async throws {
+    let screen = try Screen([])
+    let long = Array(repeating: "Yes.", count: 40).joined(separator: "\n\n")
+    let items = [long, "No."].enumerated().map {
+        screen.item($0.offset, text: $0.element, margins: textMargins)
+    }
+    screen.list.apply([section(1, items)])
+    screen.window.layoutIfNeeded()
+    await screen.settle()
+    let view = try #require(screen.list.subviews.first { $0 is MarkdownSurfaceView })
+    let distance = { view.frame.minX - (screen.backgrounds.first?.frame.minX ?? 0) }
+    #expect(distance() == 12)
+    let width = screen.backgrounds[0].frame.width
+    screen.documents[1]?.append(" That one is too far away.")
+    await screen.documents[1]?.storage?.layout.waitForLayout()
+    screen.window.layoutIfNeeded()
+    #expect(screen.backgrounds[0].frame.width > width + 50 && distance() == 12)
 }
 
 @MainActor

@@ -4,7 +4,8 @@ import UIKit
 
 /// One scroll view that places documents and SwiftUI views itself, some of them on a background.
 ///
-/// The library does not offer the view to apps yet.
+/// The library does not offer the view to apps yet. The launch arguments `-AppleTextDirection YES`
+/// and `-NSForceRightToLeftWritingDirection YES` show it from right to left with texts in Arabic.
 struct SectionList: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> SectionListController {
         SectionListController()
@@ -15,10 +16,14 @@ struct SectionList: UIViewControllerRepresentable {
 
 /// Shows notes across the width with short formatted texts at the trailing side between them.
 ///
-/// The last note streams in.
+/// One of the short texts shares its background with a picture and two buttons. The last note
+/// streams in.
 final class SectionListController: UIViewController {
     private let list = MarkdownScrollView(frame: .zero)
     private let last = MarkdownDocument(isComplete: false)
+    private let texts =
+        UIApplication.shared.userInterfaceLayoutDirection == .rightToLeft
+        ? SectionTexts.arabic : .english
     private var stream: Task<Void, Never>?
 
     /// The look of the text on a background.
@@ -39,26 +44,13 @@ final class SectionListController: UIViewController {
         list.opensAtEnd = true
         list.configuration.codeHighlighter = DemoCodeHighlighter()
         view.addSubview(list)
-        let notes = [
-            SampleDocuments.gaugeAnswer, SampleDocuments.hikeAnswer, SampleDocuments.weekAnswer,
-        ]
-        let texts = [
-            "Which gauge do I need for **4 mm** needles?",
-            """
-            Two things for the hike:
-
-            1. What do I *pack*?
-            2. When does the `last` bus leave?
-            """,
-            "And the week after?",
-        ]
         var sections: [MarkdownScrollView.Section] = []
         for number in 0..<30 {
-            let index = number % notes.count
-            sections.append(short(texts[index], number: number, showsPicture: index == 1))
-            sections.append(note(MarkdownDocument(notes[index]), number: number))
+            let index = number % texts.notes.count
+            sections.append(short(texts.questions[index], number: number, showsMore: index == 1))
+            sections.append(note(MarkdownDocument(texts.notes[index]), number: number))
         }
-        sections.append(short("One more, *slowly*.", number: 30, showsPicture: false))
+        sections.append(short(texts.lastQuestion, number: 30, showsMore: false))
         sections.append(note(last, number: 30))
         list.apply(sections)
     }
@@ -68,8 +60,8 @@ final class SectionListController: UIViewController {
         guard stream == nil else {
             return
         }
-        stream = Task { [last] in
-            var rest = SampleDocuments.hikeAnswer[...]
+        stream = Task { [last, texts] in
+            var rest = texts.notes[1][...]
             while !rest.isEmpty, !Task.isCancelled {
                 last.append(String(rest.prefix(32)))
                 rest = rest.dropFirst(32)
@@ -94,11 +86,12 @@ final class SectionListController: UIViewController {
         return section
     }
 
-    /// Returns a section at the trailing side whose background is as wide as its longest line.
+    /// Returns a section at the trailing side whose background is as wide as its longest line, or
+    /// as wide as it can be with a picture above the text and buttons below it.
     private func short(
         _ text: String,
         number: Int,
-        showsPicture: Bool
+        showsMore: Bool
     ) -> MarkdownScrollView.Section {
         var items = [
             MarkdownScrollView.Item(
@@ -108,11 +101,21 @@ final class SectionListController: UIViewController {
                 margins: .init(top: 10, leading: 14, bottom: 10, trailing: 14)
             )
         ]
-        if showsPicture {
+        if showsMore {
             let picture = UIHostingConfiguration { Hills() }.margins(.all, 0)
             items.insert(
                 .init(id: "picture \(number)", view: picture, estimatedHeight: 130),
                 at: 0
+            )
+            let actions = UIHostingConfiguration { Actions(titles: texts.actions) }
+                .margins(.all, 0)
+            items.append(
+                .init(
+                    id: "actions \(number)",
+                    view: actions,
+                    estimatedHeight: 32,
+                    margins: .init(top: 0, leading: 14, bottom: 12, trailing: 14)
+                )
             )
         }
         var section = MarkdownScrollView.Section(id: "text \(number)", items: items)
@@ -126,6 +129,64 @@ final class SectionListController: UIViewController {
         section.background = background
         return section
     }
+}
+
+/// The texts of the list in one language.
+private struct SectionTexts {
+    let questions: [String]
+    let notes: [String]
+    let lastQuestion: String
+    let actions: [String]
+
+    static let english = SectionTexts(
+        questions: [
+            "Is the **ridge trail** open on Sunday?",
+            """
+            Two things for the hike:
+
+            1. What do I *pack*?
+            2. When does the `last` bus leave?
+            """,
+            "And the week after?",
+        ],
+        notes: [
+            """
+            Yes, **all year**. Snow can close the upper part in January.
+
+            - The north car park opens at 7:00.
+            - Dogs stay on a lead near the lake.
+            """,
+            SampleDocuments.hikeAnswer,
+            SampleDocuments.weekAnswer,
+        ],
+        lastQuestion: "One more, *slowly*.",
+        actions: ["Show map", "Share"]
+    )
+
+    static let arabic = SectionTexts(
+        questions: [
+            "هل المسار **مفتوح** يوم الأحد؟",
+            """
+            شيئان عن النزهة:
+
+            1. ماذا **أحمل** معي؟
+            2. متى تغادر آخر حافلة؟
+            """,
+            "والأسبوع الذي يليه؟",
+        ],
+        notes: [
+            """
+            نعم، **طوال العام**. قد يغلق الثلج الجزء العلوي في يناير.
+
+            - يفتح موقف السيارات الساعة 7:00.
+            - تبقى الكلاب مقيدة قرب البحيرة.
+            """,
+            SampleDocuments.arabicAnswer,
+            SampleDocuments.arabicAnswer,
+        ],
+        lastQuestion: "مرة أخرى، **ببطء**.",
+        actions: ["عرض الخريطة", "مشاركة"]
+    )
 }
 
 /// Lists whose markers have the color of the text on a background.
@@ -148,5 +209,22 @@ private struct Hills: View {
             }
             .frame(height: 130)
             .clipShape(.rect(topLeadingRadius: 18, topTrailingRadius: 18))
+    }
+}
+
+/// Two buttons below the text on a background.
+private struct Actions: View {
+    let titles: [String]
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(titles, id: \.self) { title in
+                Button(title) {}
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .background(.white.opacity(0.2), in: .capsule)
+            }
+        }
     }
 }

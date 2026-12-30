@@ -83,11 +83,6 @@ final class CoreCollectionLayout {
         var frame: CGRect
     }
 
-    /// Where in the part of the scroll view that no bar covers a scroll to an item puts it.
-    enum ScrollPosition {
-        case top, center, bottom
-    }
-
     /// What the content of an item did when its height changed.
     enum ContentChange {
         /// The content at the reader's place moved down in the item by this distance.
@@ -223,26 +218,6 @@ final class CoreCollectionLayout {
     /// Returns the items that have a layout and lie farther than a distance from the visible heights.
     func farItems(beyond reach: CGFloat) -> [Place] {
         all { rmd_collection_layout_far_items(layout, reach, $0, $1, &$2) }.map(Place.init)
-    }
-
-    /// Returns the offset that shows an item, or `nil` if the layout does not have it.
-    func offset(of id: UInt64, at position: ScrollPosition) -> CGFloat? {
-        let position =
-            switch position {
-            case .top: RMD_SCROLL_POSITION_TOP
-            case .center: RMD_SCROLL_POSITION_CENTER
-            case .bottom: RMD_SCROLL_POSITION_BOTTOM
-            }
-        var offset = 0.0
-        var hasItem = false
-        _ = rmd_collection_layout_offset_of_item(
-            layout,
-            id,
-            RmdScrollPosition(position),
-            &offset,
-            &hasItem
-        )
-        return hasItem ? offset : nil
     }
 
     /// Returns the items that lie in some heights of the content, from top to bottom.

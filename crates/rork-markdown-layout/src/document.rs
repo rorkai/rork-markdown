@@ -535,7 +535,9 @@ impl<T> DocumentLayout<T> {
                 .fragments_width
                 .is_some_and(|width| width.total_cmp(&self.width).is_ne());
             let waits = block.first_fragment > 0 || block.estimate() >= longest_estimate;
-            if self.frames_ink(block) || has_other_width || waits {
+            let kind = block.elements.kind().filter(|_| !block.is_plain_text());
+            let crosses = matches!(kind, Some(RecordKind::Table | RecordKind::ThematicBreak));
+            if self.frames_ink(block) || crosses || has_other_width || waits {
                 return None;
             }
             let fragments = block.fragments.iter().map(PlacedFragment::metrics);

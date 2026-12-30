@@ -160,6 +160,11 @@ package final class MarkdownScrollView: UIScrollView {
         let earlierHuggedItems = huggedItems
         let placed = takeSections(sections)
         for (number, item) in earlier {
+            if case .view = item.content, case .view = items[number]?.content {
+                items[number] = item
+            }
+        }
+        for (number, item) in earlier {
             if let document = item.content.document {
                 if document !== items[number]?.content.document {
                     letGo(of: document, number)
@@ -256,7 +261,10 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         let traits = lookTraits
-        var measuredItems = numbers
+        var changes: [UInt64: CoreCollectionLayout.ContentChange] = [:]
+        for number in numbers {
+            changes[number] = .moved(0)
+        }
         collectedShifts = [:]
         for place in layout.items(in: -.infinity ..< .infinity) {
             let number = place.id
@@ -273,17 +281,19 @@ package final class MarkdownScrollView: UIScrollView {
                 document.storage?.layout.onChange = { [weak self, unowned document] shift in
                     self?.documentDidChange(document, number, movedBy: shift)
                 }
-                measuredItems.insert(number)
+                changes[number] = .scaled
             }
             layout.setNeedsLayout(documentsWithoutLines.contains(number), of: number)
         }
-        var shifts = collectedShifts ?? [:]
-        collectedShifts = nil
-        for number in measuredItems {
-            shifts[number, default: 0] += 0
+        for (number, shift) in collectedShifts ?? [:] {
+            if case .scaled = changes[number] {
+                continue
+            }
+            changes[number] = .moved(shift)
         }
-        let sizes = shifts.compactMap { number, shift in
-            items[number]?.content.document.map { (number, size(of: $0, number, movedBy: shift)) }
+        collectedShifts = nil
+        let sizes = changes.compactMap { number, change in
+            items[number]?.content.document.map { (number, size(of: $0, number, after: change)) }
         }
         noteScroll()
         follow(layout.setSizes(sizes))
@@ -333,17 +343,6 @@ package final class MarkdownScrollView: UIScrollView {
         numbers[id].flatMap { layout.place(of: $0)?.frame }
     }
 
-    /// Scrolls to an item.
-    ///
-    /// - Parameters:
-    ///   - id: The id of the item.
-    ///   - position: Where in the view the item ends up with its margins.
-    func scrollToItem(_ id: AnyHashable, at position: CoreCollectionLayout.ScrollPosition) {
-        if let number = numbers[id], let offset = layout.offset(of: number, at: position) {
-            contentOffset.y = offset
-        }
-    }
-
     /// Takes the size of a document that changed.
     private func documentDidChange(
         _ document: MarkdownDocument,
@@ -354,7 +353,7 @@ package final class MarkdownScrollView: UIScrollView {
             collectedShifts?[number, default: 0] += shift
             return
         }
-        setSize(size(of: document, number, movedBy: shift), of: number)
+        setSize(size(of: document, number, after: .moved(shift)), of: number)
         if documentViews[number] == nil, document.isComplete {
             setNeedsLayout()
         }
@@ -365,16 +364,19 @@ package final class MarkdownScrollView: UIScrollView {
     private func size(
         of document: MarkdownDocument,
         _ number: UInt64,
-        movedBy shift: CGFloat
+        after change: CoreCollectionLayout.ContentChange
     ) -> CoreCollectionLayout.Size {
         var extent: ClosedRange<CGFloat>?
         if huggedItems.contains(number), let lines = document.storage?.layout.extent {
             extent = -inPixels(-lines.lowerBound)...inPixels(lines.upperBound)
         }
-        return .init(height: inPixels(document.height), extent: extent, change: .moved(shift))
+        return .init(height: inPixels(document.height), extent: extent, change: change)
     }
 
     /// Takes the new size of an item.
+    ///
+    /// The views need no layout pass when only text below the screen grew. That text can still make the
+    /// background around the text on the screen wider.
     private func setSize(_ size: CoreCollectionLayout.Size, of number: UInt64) {
         var movesText = false
         if case .moved(let distance) = size.change {
@@ -388,7 +390,8 @@ package final class MarkdownScrollView: UIScrollView {
         noteScroll()
         let change = layout.setSizes([(number, size)])
         let growsBelow = place.frame.minY >= bounds.maxY && size.height > place.frame.height
-        if growsBelow, change.offsetShift == 0, !isTracking, !isDecelerating {
+        let isMoving = change.offsetShift != 0 || isTracking || isDecelerating
+        if growsBelow, !huggedItems.contains(number), !isMoving {
             laterContentHeight = change.height ?? laterContentHeight
             placeViews()
         } else {
@@ -484,7 +487,7 @@ package final class MarkdownScrollView: UIScrollView {
         follow(layout.setViewport(latest))
         if hasNewWidth {
             contentSize.width = latest.width
-            updateDocuments()
+            updateDocuments(measuring: huggedItems)
         }
     }
 

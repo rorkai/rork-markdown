@@ -42,6 +42,18 @@ fn blocks_that_draw_across_the_document_take_its_width() -> Result {
     Ok(())
 }
 
+#[test]
+fn blocks_that_wait_for_their_layout_take_the_width_too() -> Result {
+    for block in ["```\na\n```\n", "---\n", "|a|\n|-|\n"] {
+        let mut document = WrittenDocument::new(None)?;
+        document.push("aaaa\n\n", false);
+        assert!(document.layout.extent().is_some());
+        document.add(block, false);
+        assert_eq!(document.layout.extent(), None, "{block}");
+    }
+    Ok(())
+}
+
 /// Shows a text that grows by a letter at a time in a box as wide as its longest line.
 #[test]
 fn the_box_around_growing_text_does_not_get_narrower() -> Result {
