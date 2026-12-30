@@ -1359,13 +1359,8 @@ package final class CoreBlockLayout: LayoutFragment {
         guard !stack.text.isEmpty, let index = heldLine(at: point.y, of: stack) else {
             return nil
         }
-        let characters = text as NSString
         let textStart = paragraphStart(ofLine: index)
-        let clusters = clusters(ofLine: index).filter {
-            let last = textStart + $0.textRange.upperBound - 1
-            return !Self.endsLine(characters.character(at: last))
-                || !formulas(in: last..<(last + 1)).isEmpty
-        }
+        let clusters = visibleClusters(ofLine: index)
         if let spanning = clusters.first(where: { $0.extent.contains(point.x) }) {
             return characterRange(containing: textStart + spanning.textRange.lowerBound)
         }
@@ -1378,6 +1373,48 @@ package final class CoreBlockLayout: LayoutFragment {
         return [caret, caret - 1].filter(stack.text.contains)
             .map { characterRange(containing: $0) }
             .min { distance(to: $0) < distance(to: $1) }
+    }
+
+    /// Returns the grapheme clusters of a line without the character that ends it, unless that belongs
+    /// to a formula.
+    private func visibleClusters(ofLine index: Int) -> [CoreDisplayList.GraphemeEdges] {
+        let characters = text as NSString
+        let textStart = paragraphStart(ofLine: index)
+        return clusters(ofLine: index).filter {
+            let last = textStart + $0.textRange.upperBound - 1
+            return !Self.endsLine(characters.character(at: last))
+                || !formulas(in: last..<(last + 1)).isEmpty
+        }
+    }
+
+    package func characters(
+        in columns: ClosedRange<CGFloat>,
+        onLineAt y: CGFloat
+    ) -> [CoreDisplayList.GraphemeEdges] {
+        characters(in: columns, onLineAt: y, of: onlyStack)
+    }
+
+    /// Returns the characters on the lines of a stack that ``characters(in:onLineAt:)`` describes.
+    func characters(
+        in columns: ClosedRange<CGFloat>,
+        onLineAt y: CGFloat,
+        of stack: LineStack
+    ) -> [CoreDisplayList.GraphemeEdges] {
+        guard !stack.text.isEmpty, let index = heldLine(at: y, of: stack) else {
+            return []
+        }
+        let textStart = paragraphStart(ofLine: index)
+        return visibleClusters(ofLine: index)
+            .filter {
+                $0.extent.lowerBound < columns.upperBound
+                    && $0.extent.upperBound > columns.lowerBound
+            }
+            .map {
+                var character = $0
+                let start = textStart + $0.textRange.lowerBound
+                character.textRange = characterRange(containing: start)
+                return character
+            }
     }
 
     /// Returns the card on the line that a height finds, as ``offset(closestTo:)`` describes, or

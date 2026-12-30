@@ -374,6 +374,14 @@ package final class TableRowLayout: LayoutFragment {
         cell(nearestTo: point.x).flatMap { block.characterRange(at: point, in: $0) }
     }
 
+    package func characters(
+        in columns: ClosedRange<CGFloat>,
+        onLineAt y: CGFloat
+    ) -> [CoreDisplayList.GraphemeEdges] {
+        cells.filter { $0.columns.overlaps(columns) }
+            .flatMap { block.characters(in: columns, onLineAt: y, of: $0) }
+    }
+
     package func isRightToLeft(at offset: Int) -> Bool {
         guard let cell = cell(at: offset) else {
             return columns.isRightToLeft

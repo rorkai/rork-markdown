@@ -154,6 +154,26 @@ impl<'a> ElementGeometry<'a> {
             .min_by(|first, second| distance(first).total_cmp(&distance(second)))
     }
 
+    /// Returns the left and right edges of the grapheme clusters between two distances from the left, with
+    /// their text. They lie on the line that a height finds, or on such a line of each column in a
+    /// table row.
+    ///
+    /// A formula can have several parts here, as the display list places them. The call reads each of
+    /// these lines once.
+    #[must_use]
+    pub fn clusters_between(&self, columns: &Range<f64>, y: f64) -> Vec<(Range<u32>, Range<f64>)> {
+        let overlaps = |edges: &Range<f64>| edges.start < columns.end && edges.end > columns.start;
+        self.stacks
+            .iter()
+            .filter(|stack| overlaps(&stack.columns))
+            .filter_map(|stack| self.line_at(stack, y))
+            .flat_map(|line| self.clusters(line))
+            .filter(|cluster| self.is_visible(cluster))
+            .map(|cluster| (cluster.text, cluster.left..cluster.right))
+            .filter(|(_, edges)| overlaps(edges))
+            .collect()
+    }
+
     /// Returns the caret of a position as a frame without width, or `None` without a line.
     ///
     /// White space at the end of a line in a table can reach past its column, and the caret after it

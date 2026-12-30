@@ -2,7 +2,6 @@
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::iter;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -25,10 +24,6 @@ use crate::text_units::TextUnits;
 
 /// How far in points from a height the search for the closest fragment starts.
 const FIRST_REACH: f64 = 64.0;
-
-/// How far apart in points the places are where a point at the edge of a card looks for text that
-/// shows. Hardly a letter is narrower.
-const STEP_ON_CARD: f64 = 2.0;
 
 /// How far a caret can lie past the edge of a card that shows it, because the edges of glyphs are
 /// rounded.
@@ -180,7 +175,7 @@ impl<'a, T> DocumentText<'a, T> {
         let x = match self.point_on_card(place.id, &geometry, x, y) {
             Some(point) if point.is_beside => {
                 let shown = point.closest_shown(&geometry, |_| true);
-                shown.unwrap_or(point.x)
+                shown.map_or(point.x, |edges| point.x.max(edges.start).min(edges.end))
             }
             Some(point) => point.x,
             None => x,
@@ -229,20 +224,27 @@ impl<'a, T> DocumentText<'a, T> {
         let Some(point) = self.point_on_card(place.id, &geometry, x, y) else {
             return Some(positions(place.id, &unit_at(x)?));
         };
+        let mut touched = None;
         if !point.is_beside {
-            let touched = unit_at(point.x)?;
+            let range = unit_at(point.x)?;
             let ends =
-                [touched.start, touched.end.saturating_sub(1)].map(|at| units.character_with(at));
-            let mut parts = ends.into_iter().flatten().chain([touched.clone()]);
+                [range.start, range.end.saturating_sub(1)].map(|at| units.character_with(at));
+            let mut parts = ends.into_iter().flatten().chain([range.clone()]);
             if parts.any(|part| point.can_mean(&geometry, &part)) {
-                return Some(positions(place.id, &touched));
+                return Some(positions(place.id, &range));
             }
+            touched = Some(range);
         }
         let is_meant = |character: &Range<u32>| {
             unit != TextUnit::Word || !is_white_space(&element.text, character)
         };
         let shown = point.closest_shown(&geometry, is_meant);
-        Some(positions(place.id, &unit_at(shown.unwrap_or(point.x))?))
+        let range = match (shown, touched) {
+            (Some(edges), _) => unit_at(f64::midpoint(edges.start, edges.end)),
+            (None, Some(touched)) => Some(touched),
+            (None, None) => unit_at(point.x),
+        }?;
+        Some(positions(place.id, &range))
     }
 
     /// Returns the text of the link that holds the character after a place, or `None` without a link
@@ -893,58 +895,48 @@ struct CardPoint {
 }
 
 impl CardPoint {
-    /// Returns the distance from the left of the closest place on the line where a character shows for
-    /// which `is_meant` returns `true`, or `None` when there is none.
+    /// Returns the edges of what shows of the closest character on the line for which `is_meant` returns
+    /// `true`, or `None` when the card shows none.
     fn closest_shown(
         &self,
         geometry: &ElementGeometry<'_>,
         is_meant: impl Fn(&Range<u32>) -> bool,
-    ) -> Option<f64> {
-        let Range { start, end } = self.shown;
-        let farthest = (self.x - start).max(end - self.x);
-        iter::successors(Some(0.0), |step| Some(step + STEP_ON_CARD))
-            .take_while(|step| farthest.is_finite() && *step < farthest + STEP_ON_CARD)
-            .flat_map(|step| [self.x - step, self.x + step])
-            .filter(|x| start - STEP_ON_CARD < *x && *x < end + STEP_ON_CARD)
-            .map(|x| x.min(end).max(start))
-            .find(|x| {
-                geometry.character_at(*x, self.y).is_some_and(|character| {
-                    is_meant(&character) && self.shows(geometry, &character)
-                })
-            })
-    }
-
-    /// Returns whether enough of a range of the text shows for a point beside it to find it.
-    fn shows(&self, geometry: &ElementGeometry<'_>, range: &Range<u32>) -> bool {
-        let mut areas = self.areas(geometry, range).into_iter();
-        areas.any(|(area, shown)| {
-            shown.end - shown.start >= ((area.right - area.left) / 2.0).min(SHOWN_WIDTH)
-        })
+    ) -> Option<Range<f64>> {
+        let distance = |edges: &Range<f64>| (edges.start - self.x).max(self.x - edges.end);
+        geometry
+            .clusters_between(&self.shown, self.y)
+            .into_iter()
+            .filter(|(text, _)| is_meant(text))
+            .filter_map(|(_, edges)| self.shown_part(&edges))
+            .min_by(|first, second| distance(first).total_cmp(&distance(second)))
     }
 
     /// Returns whether a point on the card can mean a range of the text, which it cannot where the card
     /// hides the text.
     fn can_mean(&self, geometry: &ElementGeometry<'_>, range: &Range<u32>) -> bool {
-        let mut areas = self.areas(geometry, range).into_iter();
-        self.shows(geometry, range)
-            || areas.any(|(_, shown)| shown.start <= self.x && self.x <= shown.end)
+        let areas = geometry.selection_areas(range, &(f64::NEG_INFINITY..f64::INFINITY));
+        areas.iter().any(|area| {
+            let edges = area.frame.left..area.frame.right;
+            let is_at_point = edges.start <= self.x && self.x <= edges.end;
+            let shown = self.cut(&edges);
+            (is_at_point && shown.end - shown.start > TOLERANCE)
+                || self.shown_part(&edges).is_some()
+        })
     }
 
-    /// Returns the areas of a range of the text that show, with what shows of each.
-    fn areas(
-        &self,
-        geometry: &ElementGeometry<'_>,
-        range: &Range<u32>,
-    ) -> Vec<(Frame, Range<f64>)> {
-        let areas = geometry.selection_areas(range, &(f64::NEG_INFINITY..f64::INFINITY));
-        let shown = |frame: Frame| {
-            let shown = frame.left.max(self.shown.start)..frame.right.min(self.shown.end);
-            (shown.end - shown.start > TOLERANCE).then_some((frame, shown))
-        };
-        areas
-            .into_iter()
-            .filter_map(|area| shown(area.frame))
-            .collect()
+    /// Returns what the card shows between two edges of the text, or `None` when that is too little
+    /// for a point beside it to find it.
+    fn shown_part(&self, edges: &Range<f64>) -> Option<Range<f64>> {
+        let shown = self.cut(edges);
+        let width = shown.end - shown.start;
+        let enough = ((edges.end - edges.start) / 2.0).min(SHOWN_WIDTH);
+        (width > TOLERANCE && width >= enough).then_some(shown)
+    }
+
+    /// Returns two edges of the text, cut off at the edges of the card. The start lies behind the end
+    /// when the card hides all between them.
+    fn cut(&self, edges: &Range<f64>) -> Range<f64> {
+        edges.start.max(self.shown.start)..edges.end.min(self.shown.end)
     }
 }
 

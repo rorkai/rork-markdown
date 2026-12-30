@@ -659,22 +659,26 @@ extension DocumentLayout {
         guard let card = card(of: fragment, at: local.y) else {
             return closest
         }
-        let shown = shownColumns(of: card, scrolledBy: offsets)
         let isBeside = !card.columns.contains(point.x)
-        let around = [offset - 1, offset].filter { (0..<layout.textLength).contains($0) }
-            .map(layout.characterRange(containing:))
-        let canShow = around.contains {
-            Self.shows($0, in: shown, of: layout, at: isBeside ? nil : local.x)
+        guard isBeside || layout is TableRowLayout else {
+            return closest
         }
-        let isInEmptyCell = layout.frames(of: around).joined().isEmpty
-        guard !canShow, isBeside || !isInEmptyCell,
-            let character = Self.characters(around: local, in: shown, of: layout).first(where: {
-                !$0.isEmpty
-            })
+        let shown = shownColumns(of: card, scrolledBy: offsets)
+        let characters = layout.characters(in: shown, onLineAt: local.y)
+        let canMean = characters.contains {
+            ($0.textRange.contains(offset - 1) || $0.textRange.contains(offset))
+                && (Self.shows($0, in: shown) || !isBeside && $0.extent.contains(local.x))
+        }
+        let isInEmptyCell = ![offset - 1, offset].contains {
+            layout.holdsCharacter(at: $0, onLinesIn: -.infinity..<(.infinity))
+        }
+        guard !canMean, isBeside || !isInEmptyCell,
+            let character = characters.filter({ Self.shows($0, in: shown) })
+                .min(by: { $0.distance(to: local.x) < $1.distance(to: local.x) })
         else {
             return closest
         }
-        let ends = [character.lowerBound, character.upperBound]
+        let ends = [character.textRange.lowerBound, character.textRange.upperBound]
         let distances = ends.map { abs(layout.caretRect(at: $0).minX - local.x) }
         return DocumentTextPosition(
             fragment: fragment.id,
@@ -713,6 +717,8 @@ extension DocumentLayout {
     /// Returns what a closure finds first at the characters that a card shows on the line of a point,
     /// from the closest one on.
     ///
+    /// White space does not count.
+    ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the document.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
@@ -731,10 +737,20 @@ extension DocumentLayout {
         guard let card = card(of: fragment, at: local.y) else {
             return nil
         }
-        let layout = fragment.layout
         let shown = shownColumns(of: card, scrolledBy: offsets)
-        for character in Self.characters(around: local, in: shown, of: layout) {
-            if let found = find(.init(fragment: fragment.id, offset: character.lowerBound)) {
+        let text = fragment.layout.text as NSString
+        let characters = fragment.layout.characters(in: shown, onLineAt: local.y)
+            .filter { character in
+                let unit = Unicode.Scalar(text.character(at: character.textRange.lowerBound))
+                return unit?.properties.isWhitespace != true && Self.shows(character, in: shown)
+            }
+            .sorted { $0.distance(to: local.x) < $1.distance(to: local.x) }
+        for character in characters {
+            let start = DocumentTextPosition(
+                fragment: fragment.id,
+                offset: character.textRange.lowerBound
+            )
+            if let found = find(start) {
                 return found
             }
         }
@@ -1113,42 +1129,15 @@ extension DocumentLayout {
         return (card.columns.lowerBound + offset)...(card.columns.upperBound + offset)
     }
 
-    /// Returns the characters on a line that a card shows, from the one closest to a point on.
-    ///
-    /// A wide character can come more than once.
-    private static func characters(
-        around point: CGPoint,
-        in shown: ClosedRange<CGFloat>,
-        of layout: any LayoutFragment
-    ) -> some Sequence<Range<Int>> {
-        let step: CGFloat = 2
-        let farthest = max(point.x - shown.lowerBound, shown.upperBound - point.x)
-        let around = stride(from: 0, to: farthest + step, by: step).lazy
-            .flatMap { distance -> [CGFloat] in [point.x - distance, point.x + distance] }
-            .filter { shown.lowerBound - step < $0 && $0 < shown.upperBound + step }
-        let places = around.map {
-            CGPoint(x: min(max($0, shown.lowerBound), shown.upperBound), y: point.y)
-        }
-        return places.compactMap { layout.characterRange(at: $0) }
-            .filter { shows($0, in: shown, of: layout) }
-    }
-
-    /// Returns whether a card shows 8 points or half of a character, or any of it at a horizontal place.
+    /// Returns whether a card shows 8 points or half of a character.
     private static func shows(
-        _ character: Range<Int>,
-        in shown: ClosedRange<CGFloat>,
-        of layout: any LayoutFragment,
-        at x: CGFloat? = nil
+        _ character: CoreDisplayList.GraphemeEdges,
+        in shown: ClosedRange<CGFloat>
     ) -> Bool {
-        layout.frames(of: [character]).joined().contains {
-            let left = max($0.minX, shown.lowerBound)
-            let right = min($0.maxX, shown.upperBound)
-            guard left < right else {
-                return false
-            }
-            return right - left >= min($0.width / 2, 8)
-                || x.map { (left...right).contains($0) } ?? false
-        }
+        let extent = character.extent
+        let width =
+            min(extent.upperBound, shown.upperBound) - max(extent.lowerBound, shown.lowerBound)
+        return width > 0 && width >= min((extent.upperBound - extent.lowerBound) / 2, 8)
     }
 
     /// Moves a rectangle by the scroll offset of its card and cuts it to the inside of the card,
