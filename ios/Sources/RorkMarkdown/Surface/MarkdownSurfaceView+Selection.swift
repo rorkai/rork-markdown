@@ -114,6 +114,8 @@ extension MarkdownSurfaceView {
                 removeInteraction(textInteraction)
             }
             textInteraction = nil
+            textTouch.map(removeGestureRecognizer)
+            textTouch = nil
             isInTextInteraction = false
             clearSelection()
             if isFirstResponder {
@@ -156,5 +158,8 @@ extension MarkdownSurfaceView {
         interaction.delegate = self
         addInteraction(interaction)
         textInteraction = interaction
+        let textTouch = TextTouch(self)
+        addGestureRecognizer(textTouch)
+        self.textTouch = textTouch
     }
 }

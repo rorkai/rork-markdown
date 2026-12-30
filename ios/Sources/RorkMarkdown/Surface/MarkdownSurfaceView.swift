@@ -325,6 +325,7 @@ package final class MarkdownSurfaceView: UIView {
         FormulaTokenizer(surface: self)
 
     var textInteraction: UITextInteraction?
+    var textTouch: TextTouch?
     var waitsToAddTextInteraction = false
 
     /// The distance that the changes since the view last scrolled moved the text at the anchor,
@@ -635,6 +636,8 @@ package final class MarkdownSurfaceView: UIView {
             removeHiddenCards()
             layout?.updateHeightsOffScreen()
             document?.viewDidLeaveWindow(self)
+            isInTextInteraction = false
+            textTouch?.viewDidLeaveWindow()
         } else {
             takeDocument()
             setParentOfHostingControllers(pageController)
@@ -994,6 +997,14 @@ package final class MarkdownSurfaceView: UIView {
     /// its text.
     package override var canBecomeFirstResponder: Bool {
         allowsTextSelection
+    }
+
+    /// Whether the view is the first responder, or becomes it when the finger lifts that selects text.
+    ///
+    /// UIKit cancels the press on a view that refuses to be the first responder (iOS 26.5 and 27.2
+    /// simulators, 2026-12-30).
+    package override var isFirstResponder: Bool {
+        super.isFirstResponder || textTouch?.waitsForFirstResponder == true
     }
 
     /// Stops being the first responder and ends the selection.

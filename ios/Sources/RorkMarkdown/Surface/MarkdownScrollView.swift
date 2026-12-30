@@ -52,6 +52,9 @@ package final class MarkdownScrollView: UIScrollView {
                 addInteraction(editMenu)
                 textInteraction = interaction
                 handleDrag = HandleDrag(self)
+                let textTouch = TextTouch(self)
+                addGestureRecognizer(textTouch)
+                self.textTouch = textTouch
             } else if let textInteraction {
                 _ = resignFirstResponder()
                 layout.endSelection()
@@ -63,6 +66,8 @@ package final class MarkdownScrollView: UIScrollView {
                 removeInteraction(editMenu)
                 handleDrag?.remove()
                 handleDrag = nil
+                textTouch.map(removeGestureRecognizer)
+                textTouch = nil
             }
         }
     }
@@ -143,6 +148,7 @@ package final class MarkdownScrollView: UIScrollView {
 
     private var textInteraction: UITextInteraction?
     private var handleDrag: HandleDrag?
+    private(set) var textTouch: TextTouch?
     private(set) lazy var editMenu = UIEditMenuInteraction(delegate: self)
 
     /// Whether a gesture of UIKit selects text, which keeps the new range to itself until it ends.
@@ -727,6 +733,23 @@ package final class MarkdownScrollView: UIScrollView {
     /// its text.
     package override var canBecomeFirstResponder: Bool {
         isSelectable
+    }
+
+    /// Whether the view is the first responder, or becomes it when the finger lifts that selects text.
+    ///
+    /// UIKit cancels the press on a view that refuses to be the first responder (iOS 26.5 and 27.2
+    /// simulators, 2026-12-30).
+    package override var isFirstResponder: Bool {
+        super.isFirstResponder || textTouch?.waitsForFirstResponder == true
+    }
+
+    /// Forgets a gesture that selected text when the view left its window.
+    package override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            isInTextInteraction = false
+            textTouch?.viewDidLeaveWindow()
+        }
     }
 
     /// Stops being the first responder and ends the selection.

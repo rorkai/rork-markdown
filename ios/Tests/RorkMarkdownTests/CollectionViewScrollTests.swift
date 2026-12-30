@@ -1556,6 +1556,114 @@ func readerKeepsTheirTextWhenARowGetsButtonsWhileItMoves() async throws {
     #expect(abs(list.distanceOfDocumentFromTop - distance) < 1)
 }
 
+/// UIKit moves the offset to the new end, and then makes the rest of its animation again from there.
+@MainActor
+@Test(
+    "A reader at the end stays there when a row changes its height while UIKit scrolls back to the end",
+    arguments: [0, 2, 3]
+)
+func readerStaysAtTheEndWhenARowChangesDuringTheReturn(row: Int) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.grow([3: 200])
+    list.scrollToEnd()
+    list.grow([3: -150])
+    try #require(list.view.isScrollAnimating)
+    list.grow([row: 60])
+    #expect(!list.view.isScrollAnimating)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+/// UIKit scrolls back to the end for them too, because their place is past the end of the shorter content.
+@MainActor
+@Test("A reader just above the end rests at the end when a row changes while UIKit scrolls there")
+func readerAboveTheEndRestsAtTheEndOfShorterContent() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 20
+    list.grow([3: 1])
+    list.grow([3: -81])
+    try #require(list.view.isScrollAnimating)
+    list.grow([0: 60])
+    #expect(!list.view.isScrollAnimating)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+@MainActor
+@Test("A document that grows below a reader just above the end ends UIKit's scroll back to the end")
+func documentEndsTheReturnToTheEndOfShorterContent() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 20
+    list.grow([3: 1])
+    list.grow([3: -81])
+    try #require(list.view.isScrollAnimating)
+    await list.stream(titled(9))
+    #expect(!list.view.isScrollAnimating)
+}
+
+@MainActor
+@Test("A list glides back to its end when a line there goes away and nothing else changes")
+func listGlidesBackToItsEnd() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.grow([3: -30])
+    #expect(list.view.isScrollAnimating)
+    #expect(list.view.contentOffset.y > list.end + 1)
+}
+
+/// The app adds a message while UIKit still scrolls back, because a status line went away.
+///
+/// UIKit makes no step of an animation in the test runner, so the test makes the first one of the app's
+/// scroll.
+@MainActor
+@Test("An app's scroll to a new row goes on when it takes the place of UIKit's return to the end")
+func appScrollsToANewRowDuringTheReturn() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.grow([3: -30])
+    try #require(list.view.isScrollAnimating)
+
+    list.addRow(height: 64)
+    list.view.setContentOffset(CGPoint(x: 0, y: list.end), animated: true)
+    list.view.contentOffset.y += 2
+    await list.change { $0.update(text: titled(8), isComplete: true) }
+    #expect(list.view.isScrollAnimating)
+}
+
+/// The distances are those of UIKit's scroll over 308 points, and of an app's scroll that took its place
+/// after the second frame (iOS 26.5 simulator, 2026-12-30).
+@Test("An app's scroll in place of UIKit's return to the end is ahead of it after four frames")
+func appScrollOvertakesTheReturnToTheEnd() {
+    func isOvertaken(after distance: CGFloat, frame: Int) -> Bool {
+        ScrollAnchor.ReturnToEnd(startTime: 0, start: 308, end: 0, offset: 308 - distance)
+            .isOvertaken(at: Double(frame) / 60)
+    }
+
+    let steps: [CGFloat] = [
+        2.4, 9.4, 20.7, 36, 55, 77, 101.4, 127.4, 154, 180.6, 206.6, 231, 253, 272, 287.3, 298.6,
+        305.6, 308,
+    ]
+    for (frame, distance) in steps.enumerated() {
+        #expect(!isOvertaken(after: distance, frame: frame))
+    }
+    #expect(isOvertaken(after: 222.4, frame: 6))
+}
+
+@MainActor
+@Test("An app's scroll goes on once it has passed the end that UIKit returned to")
+func appScrollsPastTheEndDuringTheReturn() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.grow([3: -30])
+    try #require(list.view.isScrollAnimating)
+
+    list.view.setContentOffset(.zero, animated: true)
+    list.view.contentOffset.y = list.end - 40
+    list.grow([0: 60])
+    await list.change { $0.update(text: titled(8), isComplete: true) }
+    #expect(list.view.isScrollAnimating)
+}
+
 extension SelectionTests {
     @Test("A selection stays when a collection view gets another width")
     func selectionStaysAtANewWidth() async throws {
