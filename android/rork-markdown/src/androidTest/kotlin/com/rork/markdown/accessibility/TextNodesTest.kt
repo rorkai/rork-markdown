@@ -301,6 +301,20 @@ internal class TextNodesTest {
         }
     }
 
+    @Test
+    fun aCellWithTheFocusShowsAgainInANarrowerView() {
+        val row = List(5) { "| column $it " }.joinToString("") + "|"
+        val view = viewInWindow("$row\n${"|---".repeat(5)}|")
+        TestScreen(view).use { screen ->
+            val cell = screen.stops()[1]
+            assertTrue(cell.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+            assertEquals(0, screen.onScreen { view.offset(view.cards.single()) })
+            val place = Rect().also(cell::getBoundsInScreen)
+            screen.onScreen { view.setPadding(0, 0, view.width - place.centerX(), 0) }
+            screen.waitUntil { screen.onScreen { view.offset(view.cards.single()) } != 0 }
+        }
+    }
+
     /** The section ends after 200 stops, between a cell and the link at the end of its text. */
     @Test
     fun aSectionThatStartsWithALinkHasTheCellsBesideIt() {
