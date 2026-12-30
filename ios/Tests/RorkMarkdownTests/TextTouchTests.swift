@@ -66,6 +66,16 @@ private struct PressedList {
         return list.text(in: word)
     }
 
+    /// Whether a press finds the text that is below the finger now.
+    var selectsTheTextBelow: Bool {
+        get throws {
+            let point = finger.location(in: list)
+            let below = try #require(list.position(closestTo: point))
+            let found = try #require(list.closestPosition(to: point))
+            return list.compare(below, to: found) == .orderedSame
+        }
+    }
+
     func beginSelecting() {
         list.interactionWillBegin(interaction)
     }
@@ -112,16 +122,20 @@ func doubleTapSelectsTheWordOfTheFirstTap() async throws {
 }
 
 @MainActor
-@Test("A press selects the text below the finger once the text that it landed on changed")
+@Test("A press selects the text below the finger once the text that it landed on is another one")
 func pressOnChangedTextSelectsTheTextBelow() async throws {
-    let pressed = try await PressedList("One b&am", word: "m")
-    let place = pressed.finger.place
-    pressed.screen.documents[1]?.append("p; c")
-    await pressed.screen.settle()
-    pressed.list.contentOffset.y += 60
-    let below = pressed.list.position(closestTo: pressed.list.convert(place, from: nil))
-    let asked = pressed.list.closestPosition(to: pressed.list.convert(place, from: nil))
-    #expect(try pressed.list.compare(#require(below), to: #require(asked)) == .orderedSame)
+    let changed = try await PressedList("One b&am", word: "m")
+    changed.screen.documents[1]?.append("p; c")
+    await changed.screen.settle()
+    changed.list.contentOffset.y += 60
+    #expect(try changed.selectsTheTextBelow)
+
+    let replaced = try await PressedList("One two", word: "two")
+    let other = MarkdownScrollView.Item(id: 1, document: MarkdownDocument("Six ten"))
+    replaced.list.apply([replaced.screen.item(0), other, replaced.screen.item(2)])
+    await replaced.screen.settle()
+    replaced.list.contentOffset.y += 60
+    #expect(try replaced.selectsTheTextBelow)
 }
 
 @MainActor
