@@ -22,6 +22,9 @@ final class FrameMeter: NSObject {
         var busyPeriodsOverOneFrameAt120Hertz: Int
         var busyPeriodsOverOneFrameAt120HertzOfCPU: Int
 
+        /// The CPU time that the main thread took while the run measured.
+        var mainThreadCPUMilliseconds: Double
+
         /// The CPU time that all threads of the process took while the run measured.
         var processCPUMilliseconds: Double
 
@@ -44,6 +47,7 @@ final class FrameMeter: NSObject {
     private var observers: [CFRunLoopObserver] = []
     private var warmUpEnds: CFTimeInterval = 0
     private var measuringSince: CFTimeInterval?
+    private var mainThreadCPUSince: UInt64 = 0
     private var processCPUSince: UInt64 = 0
     private var lastTimestamp: CFTimeInterval?
     private var lastFrameEnd: CFTimeInterval = 0
@@ -99,6 +103,9 @@ final class FrameMeter: NSObject {
         observers = []
         let seconds = max(0.001, lastFrameEnd - (measuringSince ?? lastFrameEnd))
         let updates = updateCPUTimes.sorted()
+        let mainThreadCPU =
+            measuringSince == nil
+            ? 0 : clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - mainThreadCPUSince
         let processCPU =
             measuringSince == nil
             ? 0 : clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - processCPUSince
@@ -112,6 +119,7 @@ final class FrameMeter: NSObject {
             longestBusyCPUMilliseconds: longestBusyCPU * 1_000,
             busyPeriodsOverOneFrameAt120Hertz: busyOverBudget,
             busyPeriodsOverOneFrameAt120HertzOfCPU: busyCPUOverBudget,
+            mainThreadCPUMilliseconds: Double(mainThreadCPU) / 1_000_000,
             processCPUMilliseconds: Double(processCPU) / 1_000_000,
             medianUpdateCPUMilliseconds: updates.isEmpty ? nil : updates[updates.count / 2] * 1_000,
             longestUpdateCPUMilliseconds: updates.last.map { $0 * 1_000 }
@@ -139,6 +147,7 @@ final class FrameMeter: NSObject {
         }
         guard measuringSince != nil, let last = lastTimestamp else {
             measuringSince = now
+            mainThreadCPUSince = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             processCPUSince = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
             return
         }
