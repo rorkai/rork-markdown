@@ -11,9 +11,22 @@ import UIKit
 func pageOfFinishedDocumentsLeavesTheReaderInPlace(kind: ListKind) async throws {
     let list = try await ListOfDocuments(kind: kind)
     let distance = list.distanceFromTop(ofRow: 7)
-    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) })
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
 
     #expect(abs(list.distanceFromTop(ofRow: 7) - distance) < 1)
+}
+
+@MainActor
+@Test(
+    "Older documents above a reader at the end leave them there",
+    arguments: ListKind.allCases
+)
+func olderDocumentsLeaveTheReaderAtTheEnd(kind: ListKind) async throws {
+    let list = try await ListOfDocuments(kind: kind)
+    let older = (0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }
+    await list.addRows(older, aboveOthers: true)
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
 /// Without a bar at the bottom, all new rows are below the screen and have no cell.
@@ -84,6 +97,8 @@ func tableViewFollowsAnAnswerBelowAQuestion(comesTogether: Bool) async throws {
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
+/// If the content gets shorter then, UIKit returns to the end with an animation, which the test runner does
+/// not play.
 @MainActor
 @Test(
     "A list stays at the end of finished rows that the app scrolled to",
@@ -95,7 +110,7 @@ func listStaysAtTheEndThatTheAppScrolledTo(kind: ListKind) async throws {
         $0.scrollToEnd()
     }
 
-    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+    #expect(list.view.contentOffset.y > list.end - 1)
 }
 
 private func paragraphs(_ count: Int) -> String {
@@ -117,6 +132,9 @@ enum ListKind: CaseIterable {
 private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollectionViewDataSource {
     let view: UIScrollView
     private var documents = (0..<8).map { MarkdownDocument("Row \($0)\n\n" + paragraphs(3)) }
+
+    /// The documents whose rows take the exact heights a moment after they come on screen.
+    private var laterDocuments: [MarkdownDocument] = []
     private let window: UIWindow
 
     init(kind: ListKind, barHeight: CGFloat = 40) async throws {
@@ -144,9 +162,12 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
             list.register(ListCell.self, forCellWithReuseIdentifier: "row")
             list.dataSource = self
         }
+        for document in documents {
+            await prepare(document)
+        }
         window.addSubview(view)
         window.isHidden = false
-        for _ in 0..<4 {
+        for _ in documents {
             await settle()
             view.contentOffset.y = max(0, end)
         }
@@ -159,13 +180,23 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         view.contentSize.height + view.contentInset.bottom - view.bounds.height
     }
 
-    /// Adds rows below the others and lets the app scroll in the same moment.
+    /// Adds rows below the others or above them, and lets the app scroll in the same moment.
     func addRows(
         _ added: [MarkdownDocument],
+        aboveOthers: Bool = false,
+        laysOutLater: Bool = false,
         scroll: (UIScrollView) -> Void = { _ in }
     ) async {
-        let paths = added.indices.map { IndexPath(row: documents.count + $0, section: 0) }
-        documents += added
+        if laysOutLater {
+            laterDocuments += added
+        } else {
+            for document in added {
+                await prepare(document)
+            }
+        }
+        let first = aboveOthers ? 0 : documents.count
+        let paths = added.indices.map { IndexPath(row: first + $0, section: 0) }
+        documents.insert(contentsOf: added, at: first)
         (view as? UITableView)?.insertRows(at: paths, with: .none)
         (view as? UICollectionView)?.insertItems(at: paths)
         scroll(view)
@@ -178,24 +209,42 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         await settle()
     }
 
-    /// Writes an answer in several parts and ends it.
+    /// Writes an answer of several lines into the last row and ends it.
     func write(_ answer: MarkdownDocument) async throws {
-        for _ in 0..<12 {
-            answer.append("Some more words that need a line. ")
-            await settle()
-        }
+        answer.storage?.layout.synchronousBudget = .seconds(10)
+        answer.append(String(repeating: "Some more words that need a line. ", count: 12))
+        await settle()
         answer.finish()
         await settle()
+        let height = try #require(answer.storage?.layout.height)
+        try #require(height > 100 && frame(ofRow: documents.count - 1).height >= height)
+    }
+
+    /// Lays a document out, and lets all its later layouts end at once.
+    ///
+    /// A row that sizes itself does not take later heights of its view in the test runner (iOS 26.5
+    /// simulator, 2026-12-23). In a new process, the usual time on the main actor would not be enough for
+    /// the first texts.
+    private func prepare(_ document: MarkdownDocument) async {
+        await document.prepareForDisplay(
+            width: 320,
+            configuration: MarkdownView().configuration,
+            compatibleWith: window.traitCollection
+        )
+        document.storage?.layout.synchronousBudget = .seconds(10)
     }
 
     /// Returns how far below the top of the list a row begins, which is less than 0 if the row begins
     /// above it.
     func distanceFromTop(ofRow row: Int) -> CGFloat {
+        frame(ofRow: row).minY - view.contentOffset.y
+    }
+
+    /// Returns the frame of a row in the content.
+    private func frame(ofRow row: Int) -> CGRect {
         let path = IndexPath(row: row, section: 0)
-        let frame =
-            (view as? UITableView)?.rectForRow(at: path)
-            ?? (view as? UICollectionView)?.layoutAttributesForItem(at: path)?.frame
-        return (frame?.minY ?? 0) - view.contentOffset.y
+        return (view as? UITableView)?.rectForRow(at: path)
+            ?? (view as? UICollectionView)?.layoutAttributesForItem(at: path)?.frame ?? .zero
     }
 
     /// Lets the list take the exact heights of the documents on screen, in several frames.
@@ -219,7 +268,9 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
-        (cell as? TableCell)?.markdownView.document = documents[indexPath.row]
+        if let cell = cell as? TableCell {
+            show(documents[indexPath.row], in: cell.markdownView)
+        }
         return cell
     }
 
@@ -233,8 +284,17 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         -> UICollectionViewCell
     {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath)
-        (cell as? ListCell)?.markdownView.document = documents[indexPath.item]
+        if let cell = cell as? ListCell {
+            show(documents[indexPath.item], in: cell.markdownView)
+        }
         return cell
+    }
+
+    private func show(_ document: MarkdownDocument, in markdownView: MarkdownView) {
+        markdownView.document = document
+        if laterDocuments.contains(where: { $0 === document }) {
+            document.storage?.layout.synchronousBudget = .zero
+        }
     }
 
     private final class TableCell: UITableViewCell {

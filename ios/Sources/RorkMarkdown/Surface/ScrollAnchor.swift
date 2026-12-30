@@ -191,8 +191,11 @@ final class ScrollAnchor {
         let distanceFromTop: CGFloat
     }
 
-    /// The rows when the place was last taken or a view last scrolled to the end, or `nil` if the place was
-    /// not at the end then.
+    /// The rows when the reader was last at the end, or `nil` if the place has left it since and the list
+    /// has another number of rows.
+    ///
+    /// UIKit can move the offset away from the end for a row above the reader before it reports the new size
+    /// of the content. The reader still follows the end then.
     private var rowsAtEnd: RowsAtEnd?
 
     /// Whether the reader is where the end was before the app added rows with finished documents below it.
@@ -2492,7 +2495,11 @@ final class ScrollAnchor {
         }
         followsEnd = followsEnd && !(staysAboveNewRows && offset < end - 1)
         isAboveNewRows = false
-        rowsAtEnd = followsEnd ? noteRowsAtEnd(of: scrollView) : nil
+        if followsEnd {
+            rowsAtEnd = noteRowsAtEnd(of: scrollView)
+        } else if rowsAtEnd?.count != Self.numberOfRows(in: scrollView) {
+            rowsAtEnd = nil
+        }
         isScrollToEndUnfinished = false
         takesNextChange = false
         moveToNewEnd = nil
