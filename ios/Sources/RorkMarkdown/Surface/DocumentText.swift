@@ -34,6 +34,27 @@ package struct FragmentText: Sendable {
 
     /// The length of ``text`` in UTF-16 code units.
     fileprivate let length: Int
+
+    fileprivate init(_ fragment: PlacedFragment) {
+        serial = fragment.serial
+        text = fragment.layout.text
+        length = fragment.layout.textLength
+    }
+}
+
+/// The text of a document that a finger landed on.
+///
+/// Every scroll and every tap starts with a finger that lands, so this holds only the fragment and the
+/// place of the finger. ``DocumentLayout/point(on:scrolledBy:)`` finds the character.
+struct TouchedText {
+    /// The number of the item with the document in a ``MarkdownScrollView``, and 0 in another view.
+    let item: UInt64
+
+    /// The fragment as the reader saw it.
+    fileprivate let fragment: PlacedFragment
+
+    /// Where the finger landed, in points from the top-left corner of the document.
+    fileprivate let point: CGPoint
 }
 
 /// A rectangle that a selection covers in a document.
@@ -170,9 +191,7 @@ extension DocumentLayout {
     /// - Parameter position: A position.
     /// - Returns: The text, or `nil` once the document removed or replaced the fragment's block.
     package func fragmentText(at position: DocumentTextPosition) -> FragmentText? {
-        fragment(position.fragment).map {
-            FragmentText(serial: $0.serial, text: $0.layout.text, length: $0.layout.textLength)
-        }
+        fragment(position.fragment).map(FragmentText.init)
     }
 
     /// Returns whether the text before a position is the same as in an earlier text of its
@@ -649,9 +668,44 @@ extension DocumentLayout {
         to point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> DocumentTextPosition? {
-        guard let fragment = fragment(nearestTo: point) else {
+        fragment(nearestTo: point).map {
+            position(closestTo: point, in: $0, scrolledBy: offsets)
+        }
+    }
+
+    /// Returns the text that a finger lands on, or `nil` if no fragment is laid out.
+    func touchedText(at point: CGPoint, item: UInt64 = 0) -> TouchedText? {
+        fragment(nearestTo: point).map { TouchedText(item: item, fragment: $0, point: point) }
+    }
+
+    /// Returns where a finger would be if it had moved along with the character that it landed on.
+    ///
+    /// - Parameters:
+    ///   - text: The text that the finger landed on.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id.
+    /// - Returns: A point in points from the top-left corner of the document, or `nil` once the
+    ///   document changed the text before the character or removed its block.
+    func point(on text: TouchedText, scrolledBy offsets: [CardID: CGFloat]) -> CGPoint? {
+        let position = position(closestTo: text.point, in: text.fragment, scrolledBy: offsets)
+        guard let fragment = fragment(position.fragment),
+            hasSameText(before: position, as: FragmentText(text.fragment))
+        else {
             return nil
         }
+        let earlier = text.fragment.layout.caretRect(at: position.offset)
+        let caret = fragment.layout.caretRect(at: position.offset)
+        return CGPoint(
+            x: text.point.x + caret.midX - earlier.midX,
+            y: text.point.y + caret.midY - earlier.midY + fragment.top - text.fragment.top
+        )
+    }
+
+    private func position(
+        closestTo point: CGPoint,
+        in fragment: PlacedFragment,
+        scrolledBy offsets: [CardID: CGFloat]
+    ) -> DocumentTextPosition {
         let local = local(point, in: fragment, scrolledBy: offsets)
         let layout = fragment.layout
         let offset = layout.offset(closestTo: local)

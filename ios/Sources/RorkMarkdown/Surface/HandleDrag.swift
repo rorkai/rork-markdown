@@ -119,7 +119,7 @@ final class HandleDrag: NSObject {
         }
         let finger = gesture.location(in: scrollView)
         let point = CGPoint(x: finger.x + drag.grip.dx, y: finger.y + drag.grip.dy)
-        guard let end = scrollView.closestPosition(to: point),
+        guard let end = scrollView.position(closestTo: point),
             scrollView.compare(end, to: drag.fixed) != .orderedSame
         else {
             return

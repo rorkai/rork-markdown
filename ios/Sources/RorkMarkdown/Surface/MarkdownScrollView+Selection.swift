@@ -264,6 +264,23 @@ extension MarkdownScrollView {
         }
     }
 
+    func touchedText(at point: CGPoint) -> TouchedText? {
+        item(nearestTo: point).flatMap { place in
+            layoutOfDocument(place.id)?.touchedText(at: local(point, in: place), item: place.id)
+        }
+    }
+
+    func point(on text: TouchedText) -> CGPoint? {
+        let offsets = documentViews[text.item]?.cardOffsets ?? [:]
+        guard let place = layout.place(of: text.item),
+            let point = layoutOfDocument(text.item)?.point(on: text, scrolledBy: offsets)
+        else {
+            return nil
+        }
+        let origin = origin(of: place)
+        return CGPoint(x: origin.x + point.x, y: origin.y + point.y)
+    }
+
     func select(
         from first: CoreCollectionLayout.Position,
         to second: CoreCollectionLayout.Position
