@@ -109,15 +109,13 @@ fn an_end_moves_to_the_closest_selected_item_when_its_own_is_gone() {
 }
 
 #[test]
-fn a_selection_whose_last_item_goes_away_ends_at_the_edge_above_it() {
-    let mut screen = Screen::new(1..=3, 0.0);
-    let _ = select(
-        &mut screen.layout,
-        at(1, ItemPosition::End),
-        at(2, ItemPosition::End),
-    );
-    screen.set_items([1, 3]);
-    assert_eq!(screen.layout.selection(), None);
+fn a_selection_ends_when_only_edges_of_other_items_are_left() {
+    for end in [at(2, ItemPosition::End), at(3, ItemPosition::Start)] {
+        let mut screen = Screen::new(1..=3, 0.0);
+        let _ = select(&mut screen.layout, at(1, ItemPosition::End), end);
+        screen.set_items([1, 3]);
+        assert_eq!(screen.layout.selection(), None);
+    }
 }
 
 #[test]

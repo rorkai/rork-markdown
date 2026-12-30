@@ -113,7 +113,9 @@ pub unsafe extern "C" fn rmd_collection_layout_select(
 ) -> RmdStatus {
     let empty = RmdCollectionSelection::default();
     guarded(RMD_PANIC, || {
-        let order = match text_order(document, first, second) {
+        let has_arguments =
+            layout.is_some() && out_selection.is_some() && out_has_selection.is_some();
+        let order = match text_order(document.filter(|_| has_arguments), first, second) {
             Ok(order) => order,
             Err(status) => return fail(status, out_selection, empty, out_has_selection),
         };
@@ -305,7 +307,8 @@ pub unsafe extern "C" fn rmd_collection_layout_position_order(
     out_has_order: Option<&mut MaybeUninit<bool>>,
 ) -> RmdStatus {
     guarded(RMD_PANIC, || {
-        let text_order = match text_order(document, first, second) {
+        let has_arguments = layout.is_some() && out_order.is_some() && out_has_order.is_some();
+        let text_order = match text_order(document.filter(|_| has_arguments), first, second) {
             Ok(order) => order,
             Err(status) => return fail(status, out_order, 0, out_has_order),
         };

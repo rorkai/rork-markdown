@@ -202,8 +202,8 @@ impl CollectionLayout {
     /// Moves each end of the selection whose item is gone to the edge of the closest item inside the
     /// selection that is still there.
     ///
-    /// The selection ends when none of its items is left, when only the edge of one is, and when the
-    /// items came in another order that puts its end above its start.
+    /// The selection ends when no item is left in it, and when the items came in another order that
+    /// puts its end above its start.
     pub(super) fn keep_ends(
         &mut self,
         earlier: &[PlacedItem],
@@ -217,7 +217,6 @@ impl CollectionLayout {
             index.copied().unwrap_or(0)
         };
         let is_there = |item: &u64| self.indexes.contains_key(item);
-        let has_ends = is_there(&start.item) && is_there(&end.item);
         let selected = earlier.get(index(start)..=index(end)).unwrap_or_default();
         let mut left = selected.iter().map(|item| item.id).filter(is_there);
         let new_start = if is_there(&start.item) {
@@ -239,8 +238,10 @@ impl CollectionLayout {
         self.selection = new_start
             .zip(new_end)
             .map(|(start, end)| CollectionSelection { start, end })
-            .filter(|selection| has_ends || selection.start != selection.end)
             .filter(|selection| self.index(selection.start.item) <= self.index(selection.end.item));
+        if self.selected_items().next().is_none() {
+            self.selection = None;
+        }
     }
 
     fn index(&self, id: u64) -> Option<usize> {
