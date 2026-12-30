@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownCodeHighlighter
+import com.rork.markdown.MarkdownContentTransition
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownMathDelimiter
 import com.rork.markdown.MarkdownSelectionAction
@@ -62,6 +63,7 @@ internal class MarkdownTest {
                 isTextSelectable = index == 0,
                 selectionActions = if (index == 0) emptyList() else actions,
                 codeHighlighter = highlighter.takeIf { index == 1 },
+                contentTransition = MarkdownContentTransition.entries[index],
             )
         }.use { screen ->
             val view = screen.views.single()
@@ -70,6 +72,7 @@ internal class MarkdownTest {
                 assertSame(MarkdownStyle.DEFAULT, view.style)
                 assertTrue(view.isTextSelectable)
                 assertNull(view.codeHighlighter)
+                assertEquals(MarkdownContentTransition.NONE, view.contentTransition)
                 index = 1
             }
             screen.waitUntil("The view keeps its document.") { view.document === documents[1] }
@@ -78,6 +81,7 @@ internal class MarkdownTest {
                 assertFalse(view.isTextSelectable)
                 assertEquals(actions, view.selectionActions)
                 assertSame(highlighter, view.codeHighlighter)
+                assertEquals(MarkdownContentTransition.FADE_IN, view.contentTransition)
             }
         }
     }

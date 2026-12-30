@@ -191,14 +191,18 @@ internal class LoadedImage(
      * @param mark What goes over the picture, or `null` for nothing. A blend mode such as
      *   [BlendMode.SRC_ATOP][android.graphics.BlendMode.SRC_ATOP] keeps it off the corners that a
      *   picture leaves free.
+     * @param opacity How much of the picture shows, from 0 to 1.
      */
-    fun draw(canvas: Canvas, mark: Paint?) {
-        earlier?.takeIf { it.shown != null }?.let { return it.draw(canvas, mark) }
+    fun draw(canvas: Canvas, mark: Paint?, opacity: Float = 1f) {
+        if (opacity == 0f) return
+        earlier?.takeIf { it.shown != null }?.let { return it.draw(canvas, mark, opacity) }
         val drawable = shown ?: return
         val save = canvas.save()
         canvas.translate(place.frame.left.toFloat(), place.frame.top.toFloat())
         val (width, height) = place.frame.width().toFloat() to place.frame.height().toFloat()
-        if (mark != null) canvas.saveLayer(0f, 0f, width, height, null)
+        if (mark != null || opacity < 1) {
+            canvas.saveLayerAlpha(0f, 0f, width, height, (255 * opacity).roundToInt())
+        }
         try {
             if (canvas.isHardwareAccelerated) {
                 drawInWindow(canvas, drawable)

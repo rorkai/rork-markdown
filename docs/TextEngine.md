@@ -442,6 +442,10 @@ On iOS, Core Animation runs the fade, so nothing draws again and the main thread
 
 Changing the alpha of the glyphs in the drawing was the alternative. It draws the tile again in every frame of the fade, on the main thread.
 
+On Android, a view that fades something in draws again in every frame until the last word shows, and in none after that. After an update it records a render node for each word that fades and one for everything around them. Each of them draws the fragment, cut to its part, so no glyph is recorded again. A frame then only gives each node its opacity. The view asks for 60 frames a second meanwhile, which a view can do from Android 15 on. A card and all that lies on it share the opacity of the card. Nothing fades in while the reader turned animations off in the settings.
+
+The drawing of a document on Android does not keep its lines, but the places of the words come from them. A document whose view fades text in therefore keeps the lines of the last 32 elements that it laid out, until everything shows. Without them, the core would lay out the paragraph that grows a second time on the main thread, which took about 10 ms at 20,000 UTF-16 code units (Android 14 emulator on an Apple silicon Mac, 2026-12-30).
+
 ## Drawing on Android
 
 A `MarkdownView` draws single glyphs, which the `Canvas` of Android can do from version 12 on. On Android 10 and 11 the view takes the room that the text needs and stays empty for now.

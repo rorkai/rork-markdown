@@ -3,6 +3,7 @@ package com.rork.markdown.images
 import android.graphics.Canvas
 import android.graphics.Paint
 import com.rork.markdown.core.CoreDocument
+import com.rork.markdown.drawing.FadingFrame
 import com.rork.markdown.drawing.Heights
 
 /**
@@ -77,12 +78,21 @@ internal class DocumentImages(private val events: LoadedImage.Events) {
      * A bitmap of the view can need text that no frame laid out before. The pictures then move to
      * their boxes in that layout, and those of another size show with the next frame.
      *
+     * @param fades How much of the new content shows, or `null` when all of it does.
      * @param markOf Returns what goes over the picture of an image, or `null` for nothing.
      */
-    fun draw(core: CoreDocument, canvas: Canvas, markOf: (PlacedImage) -> Paint?) {
+    fun draw(
+        core: CoreDocument,
+        fades: FadingFrame?,
+        canvas: Canvas,
+        markOf: (PlacedImage) -> Paint?,
+    ) {
         if (images.isEmpty()) return
         if (core.revision == revision) {
-            for (image in images.values) image.draw(canvas, markOf(image.place))
+            for (image in images.values) {
+                val place = image.place
+                image.draw(canvas, markOf(place), fades?.opacityOf(place.id) ?: 1f)
+            }
             return
         }
         for (place in core.images(0, core.height)) {

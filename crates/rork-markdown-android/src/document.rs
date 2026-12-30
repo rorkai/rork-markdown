@@ -2,6 +2,7 @@
 
 pub mod accessibility;
 pub mod code;
+pub mod fades;
 pub mod highlights;
 pub mod images;
 pub mod selection;
@@ -337,6 +338,9 @@ impl Document {
         })?;
         if let Some(shown) = &mut self.shown {
             elements.set_code_colors(Arc::clone(shown.elements.code_colors()));
+            if shown.elements.keeps_recent() {
+                elements.keep_recent();
+            }
             shown.elements = elements;
             let width = shown.layout.width();
             self.set_width_and_style(width);
@@ -433,6 +437,7 @@ impl Document {
     fn discard_lines(&mut self) {
         if let Some(shown) = &mut self.shown {
             shown.layout.discard_lines();
+            shown.elements.forget_recent();
             shown.code_reaches.get_mut().clear();
             drop(shown.layout.take_dropped());
         }
