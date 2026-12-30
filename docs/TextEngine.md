@@ -757,6 +757,40 @@ After a change, a view waits until the host gives it its new height. A table vie
 
 The offset stops at the top and at the end of the content while the place keeps its value. A document that is shorter for a moment therefore returns the reader to the same text once it grows again. While the end keeps the offset above the place, a view keeps its anchor on the text at the place. A change of the text above it then moves the place with that text. While the reader drags the scroll view or it decelerates, the offset stops at neither edge, and UIKit bounces it back. The part of its text that a view lays out is the part that this scroll will show, so a change during a drag lays out only that part.
 
+### Following the end
+
+The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. No host uses it yet. The iOS views still decide this with code of their own, as described above, and go to a new end at once.
+
+| What happens | What the reader gets |
+| --- | --- |
+| The end is at most one point below the screen, or all content fits on it | They follow the end from then on, however they got there. |
+| A text grows | A reader who follows the end sees the new text. |
+| Other content comes in at the end, such as a row of buttons | It moves the reader only if a text in the list has grown or ended since the last touch. |
+| A new row shows a text that is still open | It counts as a text that grows. |
+| A new row shows a finished text | It does not move the reader, unless a text in the list has grown since the last touch. If a text grows later, a reader who has not scrolled meanwhile goes to the end. |
+| A finger comes down | The content stops in the same frame and stays until the finger lifts. |
+| The reader or the app scrolls up | The reader no longer follows the end. |
+| The reader or the app scrolls down, but not to the end | The reader still follows the end, unless they were above new rows that did not move them. |
+| The app and the module scroll in the same frame | The scroll of the app wins. |
+| The reader selects text, or a screen reader reads a line | The reader no longer follows the end, and the text stays where it is. |
+| Another document takes the place of the one on the screen | The reader no longer follows the end. |
+| The view gets another size, for example when the phone turns or a keyboard comes up | A reader who follows the end is there again in the same frame. Any other reader keeps their text, and so does one whose content only fit on the screen while nobody scrolled and no text grew. |
+
+A host that cannot see a finger rest on a view of the app reports the touch when that finger first moves. The content then stops in that frame, without a jump.
+
+The content moves like a critically damped spring, which never goes past the end. A text arrives in lines, and a spring that aims at the end would slow down before each new one. While a text grows, the module therefore measures the speed of the end and aims ahead of it, so the content trails a fast text by about one line at a steady speed. Once the text ends, the spring gets shorter and the content comes to rest. If the end is more than two screens away, or the reader has turned animations off, the content goes there at once.
+
+This table shows the motion for lines of 45 characters and 24 points, on a screen with three pixels to a point that shows 60 frames a second. The numbers come from the module and not from a device. The last row is a text of 500 characters a second that arrives in pieces of 250.
+
+| Characters a second | Largest change between two frames, at once | Largest change between two frames, gliding | Frames without a move, at once | Frames without a move, gliding | Average distance to the end, gliding |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 | 24 points | 0.3 points | 98% | 13% | 10 points |
+| 200 | 24 points | 0.7 points | 93% | 0% | 29 points |
+| 600 | 24 points | 0.7 points | 78% | 0% | 26 points |
+| 500 in pieces | 144 points | 2.3 points | 97% | 7% | 48 points |
+
+The module counts in the distance to the end and not in offsets, because a list on Android has no offset. A list may not have laid out its last rows yet, and the distance to the last row with a layout is then not the distance to the end. The host says so, and the content does not slow down until the list has laid out the last row. A reader who goes there at once goes one screen farther in each frame until then. The host asks for frames of its own only while the content moves, so nothing runs while the text rests.
+
 ### Sizing rows
 
 A host sizes each row from its document's `height`, so no cell measures itself while it enters. A collection view of cells that size themselves ran 7 to 14 self-sizing passes in a frame where a cell entered, and the longest main-thread turn of such a frame took 9.4 ms (iPhone 17 Pro, 2026-12-17). In a `UICollectionViewCompositionalLayout` with estimated heights, UIKit also solves the rows again when a row gives its real height for the first time. With 140 rows, that took about 8 ms of one frame in a fling, and a `UICollectionViewFlowLayout` with the documents' heights had no such frame (iOS 27.2 simulator at the pace of an iPhone 17 Pro, 2026-12-30).
