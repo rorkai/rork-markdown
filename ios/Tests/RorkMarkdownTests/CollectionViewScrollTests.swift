@@ -1844,6 +1844,19 @@ private final class ListWithDocument {
     }
 }
 
+/// UIKit moves the offset away from the end before it reports the new size of the content.
+@MainActor
+@Test("A new row leaves a reader at the end in place if a row above them has just got shorter")
+func newRowLeavesTheReaderInPlaceAfterARowAboveGotShorter() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    let distance = list.distanceFromTop(ofRow: 2)
+    list.addRow(height: 300, afterRowAboveGrowsBy: -40)
+    list.returnToPlace()
+
+    #expect(abs(list.distanceFromTop(ofRow: 2) - distance) < 1)
+}
+
 /// A collection view with a streaming document in row 2, whose other rows are empty.
 ///
 /// At its end, row 0 lies above the screen, row 1 at its top edge, and row 3 below the document.
@@ -2051,8 +2064,17 @@ private final class ListWithRowsAroundADocument {
         window.layoutIfNeeded()
     }
 
-    /// Adds an empty row with a height below the others.
-    func addRow(height: CGFloat) {
+    /// Adds an empty row with a height below the others, right after the first row has grown by some points.
+    ///
+    /// The empty update makes the collection view take that height, and no view lays out before the new row.
+    func addRow(height: CGFloat, afterRowAboveGrowsBy growth: CGFloat = 0) {
+        if growth != 0 {
+            let context = UICollectionViewLayoutInvalidationContext()
+            context.contentOffsetAdjustment.y = growth
+            layout.heights[0] += growth
+            layout.invalidateLayout(with: context)
+            view.performBatchUpdates(nil)
+        }
         var snapshot = source.snapshot()
         snapshot.appendItems([layout.heights.count])
         layout.heights.append(height)
@@ -2142,6 +2164,13 @@ private final class ListWithRowsAroundADocument {
             resizeDocumentView()
         }
         resizeDocumentRow()
+    }
+
+    /// Lets the view of the document scroll to the reader's place, as the view of a new row does once it has
+    /// laid out its text.
+    func returnToPlace() {
+        surface.returnToScrollAnchor()
+        window.layoutIfNeeded()
     }
 
     /// Gives the view of the document the height of its layout, but not its row.

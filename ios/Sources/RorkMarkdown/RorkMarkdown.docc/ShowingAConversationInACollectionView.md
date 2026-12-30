@@ -98,6 +98,10 @@ message that your app scrolls to the top of the chat without an animation stays 
 rows around it take their heights and while it grows, unless the chat is at its end then. None of
 this needs code of yours.
 
+A new row with a finished text does not move the reader, as in any list of UIKit, unless a text in
+the list has grown since they last touched it. To show a new row, scroll to it, and the views then
+follow its text.
+
 In a `UITableView`, the views only follow the end, once the reader or your app has scrolled to it. A
 chat that is too short to scroll stays at its top as a reply grows past the bottom edge. The table
 view sets the content offset in all other cases, and a new width can move the text on the screen.
