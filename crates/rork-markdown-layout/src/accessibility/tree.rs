@@ -119,6 +119,10 @@ struct NumberedPart {
     /// the marks at its own start can still turn into formatting or a link. A cell has its column,
     /// and a link also has its address.
     name: u64,
+    /// A hash of the address that a cell opens, or `None` when its text is not one link.
+    ///
+    /// It is no part of the name, because text can still arrive after the link.
+    cell_address: Option<u64>,
     /// A hash of the text and the kind, which finds the part after a text that starts over.
     text_hash: u64,
 }
@@ -292,12 +296,24 @@ impl AccessibilityTree {
         let mut previous = None;
         for part in parts {
             let name = name(&part, element, &sources, &mut previous);
+            let cell_address = match part.kind {
+                AccessibilityKind::Cell { destination, .. } => {
+                    destination.map(|_| hash(CELL, address_of(element, destination), &[]))
+                }
+                _ => None,
+            };
+            let opens_other = |found: usize| {
+                let earlier = gone[found].cell_address;
+                earlier.is_some() && cell_address.is_some() && earlier != cell_address
+            };
             let found = known.find(name, 0).map(|found| first + found);
+            let found = found.filter(|&found| !opens_other(found));
             let number = found.map_or(UNNUMBERED, |found| {
                 std::mem::replace(&mut gone[found].element.number, UNNUMBERED)
             });
             self.parts.push(NumberedPart {
                 name,
+                cell_address,
                 text_hash: text_hash(&part, &whole),
                 element: AccessibilityElement {
                     number,
