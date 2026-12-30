@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.InternalMarkdownApi
+import com.rork.markdown.MarkdownCodeHighlighter
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.MarkdownStyle
@@ -50,11 +51,13 @@ internal class MarkdownTest {
         val documents = List(2) { documentOf("Text $it") }
         var index by mutableStateOf(0)
         val style = MarkdownStyle { text.size = 40f }
+        val highlighter = MarkdownCodeHighlighter { emptyList() }
         TestScreen {
             Markdown(
                 documents[index],
                 style = if (index == 0) MarkdownStyle.DEFAULT else style,
                 isTextSelectable = index == 0,
+                codeHighlighter = highlighter.takeIf { index == 1 },
             )
         }.use { screen ->
             val view = screen.views.single()
@@ -62,12 +65,14 @@ internal class MarkdownTest {
                 assertSame(documents[0], view.document)
                 assertSame(MarkdownStyle.DEFAULT, view.style)
                 assertTrue(view.isTextSelectable)
+                assertNull(view.codeHighlighter)
                 index = 1
             }
             screen.waitUntil("The view keeps its document.") { view.document === documents[1] }
             screen.onScreen {
                 assertSame(style, view.style)
                 assertFalse(view.isTextSelectable)
+                assertSame(highlighter, view.codeHighlighter)
             }
         }
     }
