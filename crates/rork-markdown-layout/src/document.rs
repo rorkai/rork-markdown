@@ -687,6 +687,16 @@ impl<T> DocumentLayout<T> {
         block.map_or(&[], |block| block.elements.items())
     }
 
+    /// Returns the code of a block in UTF-16 as a reader copies it, or `None` when the document has no
+    /// code block with the id.
+    ///
+    /// The lines of the latest text are joined by line feeds, whatever ends them in the source, and
+    /// the last one ends without one. The call takes time that grows with the length of the block.
+    #[must_use]
+    pub fn code(&self, id: u64) -> Option<Vec<u16>> {
+        self.blocks[self.index(id)?].elements.code()
+    }
+
     /// Returns the style that places a block, which is that of its fragments.
     ///
     /// `place` is one that the document gave since its last change.

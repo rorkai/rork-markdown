@@ -434,6 +434,24 @@ func callEveryAccessibilityExport(source: [UInt8], display: Bool) -> [RmdStatus]
     ]
 }
 
+func callEveryCodeHeaderExport(word: [UInt8], isRightToLeft: Bool) -> [RmdStatus] {
+    var name: UnsafePointer<UInt8>?
+    var length: Int = 0
+    var header = RmdCodeHeader(height: 0, baseline: 0, symbol_size: 0)
+    var place = RmdCodeHeaderPlace()
+    let padding = RmdPadding(top: 0, left: 16, bottom: 0, right: 16)
+    let statuses: [RmdStatus] = [
+        rmd_code_language_name(word, word.count, &name, &length),
+        rmd_code_header_measure(13, 15.5, 12.4, &header),
+        rmd_code_header_place(header, 300, padding, isRightToLeft, 44, &place),
+    ]
+    let extents: [RmdExtent] = [place.name, place.button, place.touch_area]
+    let lengths: [Double] = [header.height, header.baseline, header.symbol_size]
+    let isKnown =
+        extents.allSatisfy { $0.start >= 0 && $0.length >= 0 } && lengths.allSatisfy { $0 > 0 }
+    return statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
+}
+
 func recordKinds() -> [RmdRecordKind] {
     [
         RmdRecordKind(RMD_RECORD_PARAGRAPH), RmdRecordKind(RMD_RECORD_HEADING),
@@ -879,6 +897,7 @@ private func callEveryCodeExport(_ layout: OpaquePointer?) -> [RmdStatus] {
     let heights = [RmdViewHeight(block: 1, height: 40)]
     let blocks: [UInt64] = [1]
     var events = [RmdCodeEvent](repeating: RmdCodeEvent(), count: 4)
+    var code = [UInt16](repeating: 0, count: 8)
     var count: Int = 0
     let statuses: [RmdStatus] = [
         rmd_document_layout_code_views_changed(layout, true, &change),
@@ -887,6 +906,7 @@ private func callEveryCodeExport(_ layout: OpaquePointer?) -> [RmdStatus] {
         rmd_document_layout_measure_views_again(layout, blocks, blocks.count, &change),
         rmd_document_layout_set_highlighted_lines(layout, 1, true, 3),
         rmd_document_layout_code_colors_changed(layout, 1, 0, true),
+        rmd_document_layout_code(layout, 1, &code, code.count, &count),
         rmd_document_layout_take_events(layout, &events, events.count, &count),
     ]
     let isKnown = events.prefix(count).allSatisfy { event in

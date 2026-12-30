@@ -15,17 +15,18 @@
 //! [`mod@fragment`] module stacks the paragraphs and finds where their backgrounds, links,
 //! strikethroughs and underlines lie. The [`mod@document`] module places the blocks of a whole
 //! document while its text changes and is laid out. The [`mod@collection`] module places the
-//! documents and the views of an app in a scrolling list. The [`excerpt`] module writes the selected part
-//! of some elements as Markdown or as HTML. The [`text_units`] module finds the characters, the
-//! words and the paragraphs of a text. The [`table`] module sets the widths of a table's columns
-//! from the measures of its cells. The [`mod@font_state`] module holds the fonts and the answers of
-//! the platform that every layout shares, and lays out a paragraph, the text of an element or a
-//! table row with them. The [`mod@element_layout`] module puts these together for the elements of a
-//! document. The [`element_geometry`] module finds the carets and the selection of a laid-out
-//! element. The [`mod@images`] module finds the images in the text of an element and sets the sizes
-//! of their boxes. The [`accessibility`] module finds where a screen reader stops in a document and
-//! what it reads there. The [`math`] module typesets the formulas that the math crate reads, by TeX's
-//! rules and the math font's `MATH` table.
+//! documents and the views of an app in a scrolling list. The [`excerpt`] module writes the
+//! selected part of some elements as Markdown or as HTML. The [`text_units`] module finds the
+//! characters, the words and the paragraphs of a text. The [`table`] module sets the widths of a
+//! table's columns from the measures of its cells. The [`mod@font_state`] module holds the fonts
+//! and the answers of the platform that every layout shares, and lays out a paragraph, the text of
+//! an element or a table row with them. The [`mod@element_layout`] module puts these together for
+//! the elements of a document. The [`element_geometry`] module finds the carets and the selection
+//! of a laid-out element. The [`mod@code_header`] module names the language of a code block and
+//! measures the row above the code. The [`mod@images`] module finds the images in the text of an
+//! element and sets the sizes of their boxes. The [`accessibility`] module finds where a screen
+//! reader stops in a document and what it reads there. The [`math`] module typesets the formulas
+//! that the math crate reads, by TeX's rules and the math font's `MATH` table.
 //!
 //! # Examples
 //!
@@ -49,6 +50,7 @@ pub mod accessibility;
 pub mod analysis;
 pub mod attributed_text;
 pub mod block_text;
+pub mod code_header;
 pub mod collection;
 pub mod content;
 pub mod display_list;

@@ -240,6 +240,12 @@ impl Elements {
         }
         result
     }
+
+    /// Returns the lines of a code block joined by line feeds, or `None` for another block.
+    pub(super) fn code(&self) -> Option<Vec<u16>> {
+        let is_code = self.kind() == Some(RecordKind::Code);
+        is_code.then(|| self.code_lines(0..usize::MAX).join(&LINE_FEED))
+    }
 }
 
 /// Returns the script of a few characters that are spread over the text of some elements, or `None`

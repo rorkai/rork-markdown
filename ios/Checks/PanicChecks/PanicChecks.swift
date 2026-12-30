@@ -46,6 +46,7 @@ enum PanicChecks {
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
             + [formulaAccessibilityFree(), textCounts()]
             + [tableMeasuresContents()]
+            + [codeLanguageName(), codeHeaderMeasure(), codeHeaderPlace()]
             + documentLayoutChecks() + collectionLayoutChecks()
     }
 
@@ -1342,6 +1343,57 @@ enum PanicChecks {
             rmd_text_counts(text, text.count, &counts) == RMD_OK
                 && counts.half_ems == text.count && counts.lines == 1,
             "counted \(counts.half_ems) half ems once the panic was over"
+        )
+        return check.result
+    }
+
+    private static func codeLanguageName() -> PanicCheck {
+        var check = Expectations(export: "rmd_code_language_name")
+        let word: [UInt8] = Array("js".utf8)
+        var name: UnsafePointer<UInt8>? = UnsafePointer(bitPattern: 1)
+        var length = 9
+        let status = panicking(in: check.export) {
+            rmd_code_language_name(word, word.count, &name, &length)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(name == nil && length == 0, "left a name in its outputs")
+        check.expect(
+            rmd_code_language_name(word, word.count, &name, &length) == RMD_OK && length == 10,
+            "gave a name of \(length) bytes once the panic was over"
+        )
+        return check.result
+    }
+
+    private static func codeHeaderMeasure() -> PanicCheck {
+        var check = Expectations(export: "rmd_code_header_measure")
+        var header = RmdCodeHeader(height: 1, baseline: 1, symbol_size: 1)
+        let status = panicking(in: check.export) { rmd_code_header_measure(13, 15.5, 12, &header) }
+        check.expect(status, RMD_PANIC)
+        check.expect(
+            header.height == 0 && header.baseline == 0 && header.symbol_size == 0,
+            "left measures in its output"
+        )
+        check.expect(
+            rmd_code_header_measure(13, 15.5, 12, &header) == RMD_OK && header.height == 36,
+            "measured a height of \(header.height) once the panic was over"
+        )
+        return check.result
+    }
+
+    private static func codeHeaderPlace() -> PanicCheck {
+        var check = Expectations(export: "rmd_code_header_place")
+        let header = RmdCodeHeader(height: 36, baseline: 22, symbol_size: 11)
+        var place = RmdCodeHeaderPlace()
+        place.touch_area.length = 1
+        let status = panicking(in: check.export) {
+            rmd_code_header_place(header, 300, RmdPadding(), false, 44, &place)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(place.touch_area.length == 0, "left a place in its output")
+        check.expect(
+            rmd_code_header_place(header, 300, RmdPadding(), false, 44, &place) == RMD_OK
+                && place.touch_area.length == 44,
+            "gave a touch area of \(place.touch_area.length) points once the panic was over"
         )
         return check.result
     }

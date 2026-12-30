@@ -806,6 +806,25 @@ fn text_of(document: &TestDocument, block: u64) -> Vec<u16> {
 }
 
 #[test]
+fn a_document_gives_the_code_of_its_code_blocks() {
+    let _exclusive = exclusive();
+    let document = TestDocument::new("a\n\n> ```\n> b\n>\n> c\n> ```\n");
+    let blocks = document.blocks(EVERY_HEIGHT);
+    let code = |id, capacity| {
+        // SAFETY: The document is valid, and `list` passes room for the capacity.
+        list(capacity, |code, capacity, count| unsafe {
+            rmd_document_layout_code(document.get(), id, code, capacity, count)
+        })
+    };
+    let (none, text) = (Vec::new(), "b\n\nc".encode_utf16().collect::<Vec<_>>());
+    assert_eq!(code(blocks[0].id, 8), (RMD_OK, none.clone(), 0));
+    assert_eq!(code(u64::MAX, 8), (RMD_OK, none.clone(), 0));
+    assert_eq!(code(blocks[1].id, 8), (RMD_OK, text.clone(), 4));
+    assert_eq!(code(blocks[1].id, 2), (RMD_OK, text[..2].to_vec(), 4));
+    assert_eq!(code(blocks[1].id, 0), (RMD_OK, none, 4));
+}
+
+#[test]
 fn an_element_of_a_document_outlives_it() {
     let _exclusive = exclusive();
     let document = TestDocument::new("ab\n");
