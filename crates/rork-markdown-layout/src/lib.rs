@@ -15,7 +15,8 @@
 //! [`mod@fragment`] module stacks the paragraphs and finds where their backgrounds, links,
 //! strikethroughs and underlines lie. The [`mod@document`] module places the blocks of a whole
 //! document while its text changes and is laid out. The [`mod@collection`] module places the
-//! documents and the views of an app in a scrolling list. The [`excerpt`] module writes the
+//! documents and the views of an app in a scrolling list. The [`end_follower`] module keeps a reader
+//! at the end of a scrolling view while its content grows. The [`excerpt`] module writes the
 //! selected part of some elements as Markdown or as HTML. The [`text_units`] module finds the
 //! characters, the words and the paragraphs of a text. The [`table`] module sets the widths of a
 //! table's columns from the measures of its cells. The [`mod@font_state`] module holds the fonts
@@ -59,6 +60,7 @@ pub mod display_list;
 pub mod document;
 pub mod element_geometry;
 pub mod element_layout;
+pub mod end_follower;
 pub mod excerpt;
 pub mod fallback;
 pub mod font;
