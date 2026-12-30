@@ -400,17 +400,20 @@ typedef struct {
 } RmdPadding;
 
 /**
- * A part of a width, in points.
+ * From where to where a part of the row above the code reaches, in points from the left edge of the
+ * block.
+ *
+ * A part without any room has both edges at the same place.
  */
 typedef struct {
   /**
-   * The distance from the left edge.
+   * The left edge.
    */
-  double start;
+  double left;
   /**
-   * The length, at least 0.
+   * The right edge.
    */
-  double length;
+  double right;
 } RmdExtent;
 
 /**

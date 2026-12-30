@@ -1384,16 +1384,16 @@ enum PanicChecks {
         var check = Expectations(export: "rmd_code_header_place")
         let header = RmdCodeHeader(height: 36, baseline: 22, symbol_size: 11)
         var place = RmdCodeHeaderPlace()
-        place.touch_area.length = 1
+        place.touch_area.right = 1
         let status = panicking(in: check.export) {
             rmd_code_header_place(header, 300, RmdPadding(), false, 44, &place)
         }
         check.expect(status, RMD_PANIC)
-        check.expect(place.touch_area.length == 0, "left a place in its output")
+        check.expect(place.touch_area.right == 0, "left a place in its output")
         check.expect(
             rmd_code_header_place(header, 300, RmdPadding(), false, 44, &place) == RMD_OK
-                && place.touch_area.length == 44,
-            "gave a touch area of \(place.touch_area.length) points once the panic was over"
+                && place.touch_area.right == 300,
+            "gave a touch area up to \(place.touch_area.right) points once the panic was over"
         )
         return check.result
     }

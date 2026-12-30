@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use super::{ContentChange, ItemSize, Viewport, is_length, length};
+use crate::geometry::Extent;
 
 /// The space around a section or an item.
 ///
@@ -134,47 +135,6 @@ pub struct Item {
     ///
     /// [`CollectionLayout::set_size`]: super::CollectionLayout::set_size
     pub estimated_height: f64,
-}
-
-/// From where to where the content of an item reaches in the width that it was laid out at.
-///
-/// Both edges are distances from the left edge of that width. A text reports the space that its
-/// lines take, starting at the leading edge of each paragraph, as
-/// [`DocumentLayout::extent`](crate::document::DocumentLayout::extent) returns it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Extent {
-    /// The left edge.
-    pub left: f64,
-    /// The right edge.
-    pub right: f64,
-}
-
-impl Extent {
-    /// The extent of nothing, which leaves another one as it is when both are joined.
-    pub(crate) const EMPTY: Self = Self {
-        left: f64::INFINITY,
-        right: f64::NEG_INFINITY,
-    };
-
-    /// Returns the extent that holds this one and another one.
-    pub(crate) const fn joined(self, other: Self) -> Self {
-        Self {
-            left: self.left.min(other.left),
-            right: self.right.max(other.right),
-        }
-    }
-
-    /// Returns the part of the extent that lies in a width, or `None` when it has no edges.
-    fn within(self, width: f64) -> Option<Self> {
-        let left = self.left.max(0.0);
-        let right = self.right.min(width);
-        (self.left.is_finite() && self.right.is_finite() && left <= right)
-            .then_some(Self { left, right })
-    }
-
-    fn width(&self) -> f64 {
-        self.right - self.left
-    }
 }
 
 /// Where the box of a section lies.

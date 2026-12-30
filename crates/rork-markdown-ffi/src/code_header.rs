@@ -3,9 +3,8 @@
 use std::mem::MaybeUninit;
 use std::{ptr, str};
 
-use rork_markdown_layout::code_header::{
-    CodeHeader, CodeHeaderPlace, Extent, NameFont, language_name,
-};
+use rork_markdown_layout::code_header::{CodeHeader, CodeHeaderPlace, NameFont, language_name};
+use rork_markdown_layout::geometry::Extent;
 
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdPadding, RmdStatus, clear, guarded,
@@ -27,14 +26,17 @@ pub struct RmdCodeHeader {
     pub symbol_size: f64,
 }
 
-/// A part of a width, in points.
+/// From where to where a part of the row above the code reaches, in points from the left edge of the
+/// block.
+///
+/// A part without any room has both edges at the same place.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct RmdExtent {
-    /// The distance from the left edge.
-    pub start: f64,
-    /// The length, at least 0.
-    pub length: f64,
+    /// The left edge.
+    pub left: f64,
+    /// The right edge.
+    pub right: f64,
 }
 
 /// Where the parts of the row above the code lie, each over the whole height of the row.
@@ -184,8 +186,8 @@ impl From<RmdCodeHeader> for CodeHeader {
 impl From<Extent> for RmdExtent {
     fn from(extent: Extent) -> Self {
         Self {
-            start: extent.start,
-            length: extent.length,
+            left: extent.left,
+            right: extent.right,
         }
     }
 }

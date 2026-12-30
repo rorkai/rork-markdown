@@ -174,7 +174,12 @@ package final class CardView: UIView, UIScrollViewDelegate {
             &place
         )
         func frame(_ extent: RmdExtent) -> CGRect {
-            CGRect(x: extent.start, y: 0, width: extent.length, height: measures.height)
+            CGRect(
+                x: extent.left,
+                y: 0,
+                width: extent.right - extent.left,
+                height: measures.height
+            )
         }
         return (
             label: frame(place.name),

@@ -448,7 +448,7 @@ func callEveryCodeHeaderExport(word: [UInt8], isRightToLeft: Bool) -> [RmdStatus
     let extents: [RmdExtent] = [place.name, place.button, place.touch_area]
     let lengths: [Double] = [header.height, header.baseline, header.symbol_size]
     let isKnown =
-        extents.allSatisfy { $0.start >= 0 && $0.length >= 0 } && lengths.allSatisfy { $0 > 0 }
+        extents.allSatisfy { $0.left >= 0 && $0.right >= $0.left } && lengths.allSatisfy { $0 > 0 }
     return statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
 }
 

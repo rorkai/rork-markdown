@@ -55,9 +55,9 @@ fn the_row_above_the_code_has_measures_and_places() {
     assert_eq!(status, RMD_OK);
     // SAFETY: The call wrote its output.
     let place = unsafe { place.assume_init() };
-    let extent = |start, length| RmdExtent { start, length };
-    assert_eq!(place.name, extent(44.0, 232.0));
-    assert_eq!(place.button, extent(10.0, 34.0));
+    let extent = |left, right| RmdExtent { left, right };
+    assert_eq!(place.name, extent(44.0, 276.0));
+    assert_eq!(place.button, extent(10.0, 44.0));
     assert_eq!(place.touch_area, extent(0.0, 44.0));
 }
 

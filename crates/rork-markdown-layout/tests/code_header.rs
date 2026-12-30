@@ -5,8 +5,9 @@ mod written_font;
 #[path = "written_platform/mod.rs"]
 mod written_platform;
 
-use rork_markdown_layout::code_header::{CodeHeader, Extent, NameFont, language_name};
+use rork_markdown_layout::code_header::{CodeHeader, NameFont, language_name};
 use rork_markdown_layout::document::DocumentLayout;
+use rork_markdown_layout::geometry::Extent;
 use rork_markdown_layout::style::Padding;
 
 use written_platform::{Shown, WrittenDocument, lay_out};
@@ -51,17 +52,17 @@ fn a_row_mirrors_its_parts_and_keeps_them_in_a_narrow_block() {
         right: 24.0,
         ..Padding::default()
     };
-    let extent = |start, length| Extent { start, length };
+    let extent = |left, right| Extent { left, right };
     let place = header.place(300.0, &padding, false, 44.0);
-    assert_eq!(place.name, extent(10.0, 244.0));
-    assert_eq!(place.button, extent(254.0, 22.0));
-    assert_eq!(place.touch_area, extent(254.0, 46.0));
+    assert_eq!(place.name, extent(10.0, 254.0));
+    assert_eq!(place.button, extent(254.0, 276.0));
+    assert_eq!(place.touch_area, extent(254.0, 300.0));
     let place = header.place(300.0, &padding, true, 44.0);
-    assert_eq!(place.name, extent(44.0, 232.0));
-    assert_eq!(place.button, extent(10.0, 34.0));
+    assert_eq!(place.name, extent(44.0, 276.0));
+    assert_eq!(place.button, extent(10.0, 44.0));
     assert_eq!(place.touch_area, extent(0.0, 44.0));
     let place = header.place(30.0, &padding, false, 44.0);
-    assert_eq!(place.name, extent(10.0, 0.0));
+    assert_eq!(place.name, extent(10.0, 10.0));
     assert_eq!(place.touch_area, extent(0.0, 30.0));
 }
 

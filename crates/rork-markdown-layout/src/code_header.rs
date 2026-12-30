@@ -16,10 +16,11 @@
 //!
 //! let padding = Padding { left: 16.0, right: 16.0, ..Padding::default() };
 //! let place = header.place(300.0, &padding, false, 44.0);
-//! assert_eq!(place.touch_area.start + place.touch_area.length, 300.0);
+//! assert_eq!(place.touch_area.right, 300.0);
 //! assert_eq!(language_name("js"), Some("JavaScript"));
 //! ```
 
+use crate::geometry::Extent;
 use crate::style::Padding;
 
 /// The names of the languages, each with the words that code blocks give for it.
@@ -195,9 +196,14 @@ impl CodeHeader {
         };
         let touch_width = shortest_side.max(trailing + 2.0 * self.symbol_size);
         let touch_start = (width - touch_width).max(0.0);
-        let extent = |start: f64, end: f64| Extent {
-            start: if is_right_to_left { width - end } else { start },
-            length: (end - start).max(0.0),
+        let extent = |start: f64, end: f64| {
+            let end = end.max(start);
+            let (left, right) = if is_right_to_left {
+                (width - end, width - start)
+            } else {
+                (start, end)
+            };
+            Extent { left, right }
         };
         CodeHeaderPlace {
             name: extent(leading, touch_start),
@@ -216,13 +222,4 @@ pub struct CodeHeaderPlace {
     pub button: Extent,
     /// The part of the row where a touch means the button.
     pub touch_area: Extent,
-}
-
-/// A part of a width.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Extent {
-    /// The distance from the left edge.
-    pub start: f64,
-    /// The length, at least 0.
-    pub length: f64,
 }
