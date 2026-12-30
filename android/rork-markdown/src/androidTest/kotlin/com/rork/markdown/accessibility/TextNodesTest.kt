@@ -122,10 +122,11 @@ internal class TextNodesTest {
     fun aNodeOfAnEarlierDocumentIsGone() {
         val view = viewInWindow("[One](/one)")
         TestScreen(view).use { screen ->
-            val link = screen.stops()[1]
-            screen.onScreen { view.document = MarkdownDocument("[Two](/two)") }
+            val (text, link) = screen.stops()
+            screen.onScreen { view.document = MarkdownDocument("[Two](/two)\n\n".repeat(300)) }
             assertFalse(link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             assertFalse(link.refresh())
+            assertFalse(text.refresh())
             assertEquals(emptyList(), screen.onScreen { addresses.toList() })
         }
     }

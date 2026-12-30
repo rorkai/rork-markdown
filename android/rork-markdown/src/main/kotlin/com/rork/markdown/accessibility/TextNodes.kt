@@ -157,7 +157,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             for (number in stops?.roots.orEmpty()) node.addChild(view, idOf(number))
             return node
         }
-        val number = numberOf(id)
+        val number = numberOf(id) ?: return null
         val group = stops?.group(number)
         if (stops == null || group == null && stops.index(number) == null) return null
         val node = AccessibilityNodeInfo(view, id)
@@ -174,7 +174,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** Returns the id of the node with a number, which for a section is the number itself. */
     private fun idOf(number: Int): Int = if (number < 0) number else firstId + number
 
-    private fun numberOf(id: Int): Int = if (id < 0) id else id - firstId
+    /** Returns the number of the node with an id, or `null` for one of an earlier document. */
+    private fun numberOf(id: Int): Int? = if (id < 0) id else (id - firstId).takeIf { it >= 0 }
 
     override fun findFocus(focus: Int): AccessibilityNodeInfo? {
         if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || stops() == null) return null
@@ -183,7 +184,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
 
     override fun performAction(id: Int, action: Int, arguments: Bundle?): Boolean {
         if (id == HOST_VIEW_ID) return view.performAccessibilityAction(action, arguments)
-        val number = numberOf(id)
+        val number = numberOf(id) ?: return false
         if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) {
             return clearFocus(number)
         }
