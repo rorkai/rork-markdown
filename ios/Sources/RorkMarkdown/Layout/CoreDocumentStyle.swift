@@ -77,7 +77,7 @@ extension RmdDocumentStyleValues {
         self.init(
             body: RmdTextMetrics(
                 point_size: font.pointSize,
-                line_height: font.lineHeight,
+                line_height: style.body.lineDistance,
                 paragraph_spacing: style.paragraphSpacing,
                 block_spacing: style.blockSpacing
             ),

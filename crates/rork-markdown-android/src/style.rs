@@ -405,7 +405,7 @@ impl Sizes {
         let cell_padding = self.table_block.padding;
         let cell_spacing = cell_padding.top + cell_padding.bottom;
         Arc::new(DocumentStyle {
-            body: text(self.body, self.block_spacing),
+            body: text(self.body, self.list_paragraph_spacing),
             table: text(self.table, cell_spacing),
             quoted_table: text(self.quoted_table, cell_spacing),
             cell_left_padding: cell_padding.left,

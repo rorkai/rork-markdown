@@ -6,6 +6,7 @@ use rork_markdown_core::TextCounts;
 
 use super::block::{Block, ChangedElements};
 use super::elements::{CodeExcerpt, Elements};
+use super::samples::Samples;
 use super::{DocumentLayout, DocumentLayoutChange, Host, InkOverflow, TextElement};
 use crate::content::{
     ChangedPart, DocumentContent, DocumentContentChange, PART_BLOCK_BITS, PLAIN_TEXT_PART,
@@ -120,11 +121,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
         is_complete: bool,
         host: &mut dyn Host,
     ) -> DocumentLayoutChange {
-        let awaited_height = self
-            .text
-            .awaited
-            .take()
-            .map(|text| text.estimated_height(&self.style.body, self.width, 0.0));
+        let awaited = self.text.awaited.take();
+        let awaited_height = awaited.map(|text| self.awaited_height(&text, self.width));
         let is_edit = std::mem::take(&mut self.text.awaits_edit);
         let completes = is_complete && !self.text.is_complete;
         self.text.is_complete = is_complete;
@@ -433,6 +431,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         self.source_formulas = Arc::default();
         self.indexes.clear();
         self.queue.clear();
+        self.samples = Samples::default();
         self.block_count = 0;
         self.first_layout.forget_fragments();
         self.first_layout.arrived_with_estimates = false;

@@ -7,10 +7,12 @@ use std::sync::Arc;
 use rork_markdown_core::{RecordKind, TextCounts};
 
 use super::{App, LINE_HEIGHT, Lines, Page, assert_near, height, selection_of};
+use crate::content::TextElement;
 use crate::document::{
-    CodeViewKind, DocumentLayoutChange, ElementRequest, FragmentId, FragmentMetrics, KeptFragments,
-    LayoutElements, LayoutJob, RecentLayouts, TextSelection, VisibleAreaOptions,
+    CodeViewKind, DocumentLayoutChange, DocumentStyle, ElementRequest, FragmentId, FragmentMetrics,
+    KeptFragments, LayoutElements, LayoutJob, RecentLayouts, TextSelection, VisibleAreaOptions,
 };
+use crate::script_sample::{SampledScript, ScriptSample};
 use crate::table::{CellWidths, RowWidths, TableMeasures};
 
 pub(super) const SCREEN: f64 = 600.0;
@@ -71,6 +73,16 @@ impl LayoutElements<Lines> for App {
         true
     }
 
+    fn sample(
+        &mut self,
+        script: SampledScript,
+        _: &Arc<TextElement>,
+        _: &Arc<DocumentStyle>,
+    ) -> Option<Arc<ScriptSample>> {
+        self.sampled.push(script);
+        Some(Arc::new(ScriptSample::of_letters(12.0, LINE_HEIGHT)))
+    }
+
     fn should_continue(&mut self) -> bool {
         self.time = self.time.saturating_sub(1);
         self.time > 0
@@ -92,7 +104,7 @@ impl Page {
         self.show_area(top..top + SCREEN)
     }
 
-    fn show_area(&mut self, visible: Range<f64>) -> DocumentLayoutChange {
+    pub(super) fn show_area(&mut self, visible: Range<f64>) -> DocumentLayoutChange {
         let height = visible.end - visible.start;
         self.layout.set_visible_area(visible.start, height);
         let options = VisibleAreaOptions {
@@ -520,8 +532,6 @@ fn an_edit_shows_if_an_older_job_ends_before_that_of_the_first_screen() {
     page.push(&text("one", "two"));
     let top = page.layout.take_first_screen_job(&mut page.app);
     page.finish_taken(top.as_ref());
-    let near = page.take_job();
-    page.finish_taken(near.as_ref());
     let older = page.take_job();
     page.replace(&text("new one", "two"));
     page.show(page.layout.height() - SCREEN);

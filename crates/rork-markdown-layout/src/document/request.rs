@@ -12,6 +12,7 @@ use super::{
     LARGEST_FRAME_ELEMENT, MeasuredTable, TextElement,
 };
 use crate::display_list::WritingDirection;
+use crate::script_sample::{SampledScript, ScriptSample};
 use crate::table::{
     AvailableTableWidth, CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures,
     TableOptions,
@@ -61,6 +62,21 @@ pub trait LayoutElements<T> {
     fn appearance(&mut self, block: &BlockRequest<'_>) -> u64 {
         let _ = block;
         0
+    }
+
+    /// Lays out the sentence of a script in the text of the body, or returns `None` when the host
+    /// does not find a font or the typesetter refuses the text.
+    ///
+    /// The document asks only in a job or a frame that also lays out its own text in that script.
+    /// `element` belongs to a block in the script, for which the host finds the font of the body.
+    fn sample(
+        &mut self,
+        script: SampledScript,
+        element: &Arc<TextElement>,
+        style: &Arc<DocumentStyle>,
+    ) -> Option<Arc<ScriptSample>> {
+        let _ = (script, element, style);
+        None
     }
 
     /// Returns whether to go on, which a layout without a visible area to fill asks before each
@@ -129,6 +145,8 @@ pub struct BlockRequest<'a> {
     /// and find other columns than the estimate that the earlier rows lie in.
     pub(super) joins_rows: bool,
     pub(super) table: Option<TableRequest>,
+    /// The script whose sentence a job lays out after the block.
+    pub(super) sampled_script: Option<SampledScript>,
 }
 
 /// Where a layout stops before the end of its elements.
@@ -234,6 +252,7 @@ impl<'a> BlockRequest<'a> {
             joins_rows: false,
             table: None,
             card_insets: CardInsets::default(),
+            sampled_script: None,
         }
     }
 }
@@ -321,6 +340,7 @@ impl BlockRequest<'_> {
             table,
             card_insets: self.card_insets.clone(),
             keeps_fragments_after: self.keeps_fragments_after,
+            sample: None,
         }
     }
 
@@ -598,6 +618,7 @@ impl<T> DocumentLayout<T> {
             joins_rows: false,
             table: is_table.then(|| self.table_request(index, &card_insets, style)),
             card_insets,
+            sampled_script: None,
         }
     }
 

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use super::block::{Block, PlacedFragment};
 use super::{CardInsets, DocumentLayout, DocumentLayoutChange, Fragment, Host, MeasuredTable};
 use crate::fragment::FragmentLines;
+use crate::script_sample::{SampledScript, ScriptSample};
 use crate::table::TableColumns;
 
 /// The fragments that a layout of a block gave.
@@ -31,6 +32,8 @@ pub struct BlockLayoutResult<T> {
     /// Whether the block needs no other layout, because every element has a fragment and the columns
     /// of a table fit every row.
     pub is_complete: bool,
+    /// How the sentence of a script lays out, if the job laid one out after the block.
+    pub sample: Option<(SampledScript, Arc<ScriptSample>)>,
 }
 
 impl<T: FragmentLines> DocumentLayout<T> {
@@ -49,7 +52,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
         let anchor = self.locate_anchor(None);
         let mut first_moved = self.blocks.len();
         let mut discarded = Vec::new();
-        for result in results {
+        let mut samples = Vec::new();
+        for mut result in results {
+            samples.extend(result.sample.take());
             let Some(index) = self.index_of_version(result.block, result.version) else {
                 self.dropped.results.push(result);
                 continue;
@@ -60,6 +65,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
             } else {
                 self.await_lines(index);
             }
+            first_moved = first_moved.min(index);
+        }
+        if let Some(index) = self.learn_scripts(samples, host) {
             first_moved = first_moved.min(index);
         }
         self.restack(first_moved);
@@ -162,10 +170,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
         } else {
             let shown = block.fragments.len();
             self.queue.add(block.id, shown);
-            let elements = shown..block.elements.len();
-            let estimate = self.estimate(index, elements, self.width, host);
-            self.blocks[index].set_estimate(estimate);
+            self.estimate_from(index, shown, host);
         }
+        self.show_script(index, kept..kept + added_count);
         self.include_fragments(index, kept..kept + added_count);
         self.first_layout.has_fragments = true;
     }

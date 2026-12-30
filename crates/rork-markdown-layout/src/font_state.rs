@@ -57,12 +57,14 @@ pub use self::row::{CellPlacement, MeasuredRow, RowPlacement};
 
 use self::fonts::{LayoutFonts, SharedFallback};
 use self::formulas::MathState;
-use crate::analysis::BreakIterator;
+use crate::analysis::{Analysis, BreakIterator};
 use crate::block_text::{MarkerWidths, MeasuredLine};
 use crate::display_list as line_group;
 use crate::fallback::BaseCoverage;
 use crate::fragment::GlyphInkCache;
+use crate::script_sample::{SampledScript, ScriptSample};
 use crate::shape::FontInstance;
+use crate::style::{StyleFont, TextStyle};
 use crate::typesetter::{self, ParagraphStyle, StyleRun, Typesetter};
 
 /// The longest paragraph, in bytes of UTF-8, whose typesetter goes back to the pool.
@@ -72,6 +74,10 @@ use crate::typesetter::{self, ParagraphStyle, StyleRun, Typesetter};
 /// keeps about 330 KB at most. Most paragraphs of the benchmark documents are shorter, and a longer
 /// one lays out about 2% slower or less with a fresh typesetter.
 const POOLED_TEXT_LIMIT: usize = 1024;
+
+/// The most samples of scripts that a font state keeps, which is more than the scripts of a document
+/// need in a few text sizes.
+const SAMPLE_LIMIT: usize = 64;
 
 /// The most typesetters that a font state's pool keeps.
 ///
@@ -203,6 +209,7 @@ pub struct FontState {
     math: MathState,
     glyph_ink: Mutex<GlyphInkCache>,
     marker_widths: Mutex<Arc<MarkerWidths>>,
+    samples: Mutex<Samples>,
 }
 
 impl fmt::Debug for FontState {
@@ -214,6 +221,28 @@ impl fmt::Debug for FontState {
             .finish_non_exhaustive()
     }
 }
+
+/// The samples of scripts by the font and the line height of their text.
+///
+/// No call holds their lock while it measures, because a frame would then wait for the fonts of a
+/// job.
+#[derive(Default)]
+struct Samples {
+    known: Vec<(SampleKey, Arc<ScriptSample>)>,
+    /// The number of times that a new fallback or break iterator cleared the samples, so that a call
+    /// that measured with an earlier one adds nothing.
+    clear_count: usize,
+}
+
+impl Samples {
+    fn clear(&mut self) {
+        self.known.clear();
+        self.clear_count += 1;
+    }
+}
+
+/// A script, the place of a font in its state, and the bits of the line height and line spacing.
+type SampleKey = (SampledScript, u16, [u64; 2]);
 
 /// Locks what a state holds, also after a layout panicked while it held the lock.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -256,6 +285,7 @@ impl FontState {
         let earlier = std::mem::replace(&mut *lock(&self.fallback), fallback);
         self.math.clear_boxes();
         *lock(&self.marker_widths) = Arc::default();
+        lock(&self.samples).clear();
         drop(earlier);
     }
 
@@ -265,6 +295,7 @@ impl FontState {
     /// rest of its text. The earlier one goes away with the last layout that uses it.
     pub fn set_break_iterator(&self, break_iterator: Option<Arc<dyn BreakIterator>>) {
         let earlier = std::mem::replace(&mut *lock(&self.break_iterator), break_iterator);
+        lock(&self.samples).clear();
         drop(earlier);
     }
 
@@ -277,12 +308,81 @@ impl FontState {
         Arc::clone(&lock(&self.marker_widths))
     }
 
+    /// Returns how the sentence of a script lays out in a style of text in `font`, or `None` when the
+    /// typesetter refuses it.
+    ///
+    /// The state lays the sentence out once and keeps the result for every document. It keeps at most
+    /// 64 results, and starts again with none when it needs another one. The first call for a script
+    /// can load the font that the platform falls back to, so a frame calls this only for a script
+    /// whose text it just laid out.
+    #[must_use]
+    pub fn script_sample(
+        &self,
+        script: SampledScript,
+        text: &TextStyle,
+        font: &StyleFont,
+    ) -> Option<Arc<ScriptSample>> {
+        let mut style = ParagraphStyle {
+            width: text.point_size * ScriptSample::WIDTH,
+            ..ParagraphStyle::default()
+        };
+        text.set_line_height(font, &mut style);
+        let heights = [style.minimum_line_height, style.line_spacing].map(f64::to_bits);
+        let key: SampleKey = (script, font.index(), heights);
+        let samples = lock(&self.samples);
+        if let Some((_, sample)) = samples.known.iter().find(|(known, _)| *known == key) {
+            return Some(Arc::clone(sample));
+        }
+        let clear_count = samples.clear_count;
+        drop(samples);
+        let sample = Arc::new(self.measure_sample(script, font.index(), &style)?);
+        let mut samples = lock(&self.samples);
+        if samples.clear_count == clear_count {
+            if samples.known.len() >= SAMPLE_LIMIT {
+                samples.known.clear();
+            }
+            samples.known.push((key, Arc::clone(&sample)));
+        }
+        Some(sample)
+    }
+
+    fn measure_sample(
+        &self,
+        script: SampledScript,
+        font: u16,
+        style: &ParagraphStyle<'_>,
+    ) -> Option<ScriptSample> {
+        let mut breaks = Vec::new();
+        let lines = self.lines_in_font(script.sentence(), font, style, &mut |analysis| {
+            let places = analysis.break_opportunities().iter();
+            breaks.extend(places.map(|place| place.offset as usize));
+        })?;
+        ScriptSample::new(script, &lines, &breaks, style.line_spacing)
+    }
+
     /// Lays out a text on one line in the font at `font`, or returns `None` when the typesetter
     /// refuses it.
     ///
     /// The text has neither a tab nor a character that ends a line, such as a line feed.
     #[must_use]
     pub fn measure(&self, text: &str, font: u16) -> Option<MeasuredLine> {
+        let style = ParagraphStyle {
+            width: f64::INFINITY,
+            ..ParagraphStyle::default()
+        };
+        let lines = self.lines_in_font(text, font, &style, &mut |_| ())?;
+        Some(MeasuredLine::new(&lines, text.encode_utf16().count()))
+    }
+
+    /// Lays out a text whose characters all have the font at `font`, and calls `read` with the
+    /// analysis of the text.
+    fn lines_in_font(
+        &self,
+        text: &str,
+        font: u16,
+        style: &ParagraphStyle<'_>,
+        read: &mut dyn FnMut(&Analysis),
+    ) -> Option<Vec<line_group::LineGroupContents>> {
         let runs = [StyleRun {
             range: 0..u32::try_from(text.len()).ok()?,
             font,
@@ -293,14 +393,10 @@ impl FontState {
             runs: &runs,
             ..ParagraphText::default()
         };
-        let style = ParagraphStyle {
-            width: f64::INFINITY,
-            ..ParagraphStyle::default()
-        };
         let fallback = self.fallback();
         let mut fonts = self.layout_fonts(fallback.as_deref());
-        let line_groups = self.line_groups(&mut fonts, &paragraph, &[], &style).ok()?;
-        Some(MeasuredLine::new(&line_groups, text.encode_utf16().count()))
+        let lines = self.line_groups_reading(&mut fonts, &paragraph, &[], style, read);
+        lines.ok()
     }
 
     /// Returns the fallback for a layout.
