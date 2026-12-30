@@ -287,9 +287,10 @@ internal class TextNodesTest {
     /** A mouse sends the same events, which find no stop while nobody explores by touch. */
     @Test
     fun aFingerThatExploresFindsTheStopUnderIt() {
-        val view = viewInWindow("One [two](/two) three\n\nFour")
+        val view = viewInWindow("One [two](/two) three\n\n> - [ ] Four\n> - [ ] Five")
         TestScreen(view).use { screen ->
-            val (one, two, four) = screen.stops()
+            val stops = screen.stops()
+            val two = stops[1]
             val found = mutableListOf<String>()
             fun hover(action: Int, node: AccessibilityNodeInfo) {
                 val place = Rect().also(node::getBoundsInScreen)
@@ -306,7 +307,7 @@ internal class TextNodesTest {
             assertEquals(listOf("two false"), found)
             exploreByTouch {
                 val type = AccessibilityEvent.TYPE_VIEW_HOVER_ENTER
-                for (node in listOf(one, two, four)) {
+                for (node in stops) {
                     val event = eventAfter(type) { hover(MotionEvent.ACTION_HOVER_MOVE, node) }
                     assertEquals(node.words, event.source?.words)
                 }

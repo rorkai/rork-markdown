@@ -9,7 +9,8 @@ use rork_markdown_layout::accessibility::{
 };
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
-    self, CopiedText, DocumentText, FragmentId, LaidOutText, TextPosition, TextSelection, TextUnit,
+    self, CopiedText, DocumentText, FragmentId, FragmentPlace, LaidOutText, TextPosition,
+    TextSelection, TextUnit,
 };
 use rork_markdown_layout::fragment::FragmentLines;
 use rork_markdown_math::Spoken;
@@ -18,6 +19,7 @@ use super::selection::{KeptTexts, ScrolledCards, SelectedTexts, in_format, unit}
 use super::{Document, Shown, with_document};
 use crate::call;
 use crate::drawing::{Frame, whole};
+use crate::elements::Fragment;
 use crate::font_state::SystemBreaks;
 use crate::jni::{NativeMethod, RawEnvironment, Reference};
 
@@ -278,6 +280,11 @@ impl Document {
             let columns = area.frame.left..area.frame.right;
             columns.contains(&x) && (area.frame.top..area.frame.bottom).contains(&y)
         });
+        let line = line_at(&shown.layout.fragment(place.fragment)?, y);
+        let is_on_line = |(_, element): &Found<'_>| {
+            let Range { start, end } = element.part.range;
+            start < line.end && line.start < end.max(start.saturating_add(1))
+        };
         let beside = |(_, element): &Found<'_>| element.fragment == place.fragment;
         let holds = |(_, element): &Found<'_>| {
             let Range { start, end } = element.part.range;
@@ -294,13 +301,14 @@ impl Document {
         let found = if is_on_character {
             found.last()
         } else {
-            found.find(is_around)
+            found.filter(is_on_line).find(is_around)
         };
         let closest = || {
-            let distance = |(_, element): &Found<'_>| {
-                let Range { start, end } = element.part.range;
+            let distance = |stop: &Found<'_>| {
+                let Range { start, end } = stop.1.part.range;
                 let offset = place.offset;
-                start.saturating_sub(offset).max(offset.saturating_sub(end))
+                let distance = start.saturating_sub(offset).max(offset.saturating_sub(end));
+                (!is_on_line(stop), distance)
             };
             let stops = tree.elements().enumerate().filter(beside);
             stops.min_by_key(distance)
@@ -406,6 +414,23 @@ impl Shown {
         }
         Some(lines)
     }
+}
+
+/// Returns the text of the line at a height of the document, whose end is open for the last line.
+///
+/// The cells of a row lie beside each other, so a row counts as one line.
+fn line_at(place: &FragmentPlace<'_, Fragment>, y: f64) -> Range<u32> {
+    let mut line = 0..u32::MAX;
+    let fragment = place.fragment.value.as_ref();
+    let lines = fragment.filter(|fragment| fragment.columns.is_none());
+    for start in lines.iter().flat_map(|fragment| fragment.line_starts()) {
+        if place.top + start.top > y {
+            line.end = start.text_start;
+            break;
+        }
+        line.start = start.text_start;
+    }
+    line
 }
 
 /// Adds a token of a formula as its place in `FormulaToken`, two numbers and a text.
