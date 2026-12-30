@@ -121,8 +121,12 @@ internal class DocumentColors(context: Context, style: MarkdownStyle) {
         set(ColorRole.INLINE_FORMULA, parts.inlineMath.color ?: text)
     }
 
-    /** Returns the color that the core names by a number. */
-    operator fun get(role: Int): Int = colors[role]
+    /**
+     * Returns the color that the core names by a number.
+     *
+     * A number past the first 64 is a color of the highlighter itself.
+     */
+    operator fun get(number: Int): Int = if (number in 0 until 64) colors[number] else number
 
     private fun set(role: ColorRole, color: Int) {
         colors[role.ordinal] = color
