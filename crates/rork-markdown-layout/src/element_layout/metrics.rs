@@ -4,6 +4,7 @@ use rork_markdown_core::RecordKind;
 
 use super::LaidOutElement;
 use crate::block_text::{BlockText, DrawnShape};
+use crate::collection::Extent;
 use crate::document::FragmentMetrics;
 use crate::font_state::ElementLayout;
 use crate::fragment::Line;
@@ -54,6 +55,10 @@ pub(super) fn of_element(
         .next()
         .map(|first| first.style.line_spacing);
     let joins_lines = matches!(kind, Some(RecordKind::Code | RecordKind::Html));
+    let is_wide = kind == Some(RecordKind::Math) && is_wide(lines, text.padding.right, width);
+    let fills_width = is_wide
+        || kind == Some(RecordKind::Code)
+        || thematic_breaks(text, layout, style, width).next().is_some();
     FragmentMetrics {
         height: fragment.height,
         advance: fragment.advance,
@@ -62,7 +67,12 @@ pub(super) fn of_element(
         clear_ink: if joins_lines { clear_ink } else { ink_and_room },
         can_overflow: true,
         first_baseline: lines.first().map(|line| line.baseline),
-        is_wide: kind == Some(RecordKind::Math) && is_wide(lines, text.padding.right, width),
+        extent: if fills_width {
+            None
+        } else {
+            extent(lines, kind == Some(RecordKind::Math), width)
+        },
+        is_wide,
         open_formulas: open_formulas(text, layout),
     }
 }
@@ -83,9 +93,28 @@ pub(super) fn of_row(row: Option<&LaidOutElement>, minimum_height: f64) -> Fragm
         clear_ink: ink,
         can_overflow: false,
         first_baseline: first.map(|line| line.baseline),
+        extent: None,
         is_wide: false,
         open_formulas: row.map_or_else(Box::default, |row| open_formulas(&row.text, &row.layout)),
     }
+}
+
+/// Returns from where to where some lines reach, or `None` without lines.
+///
+/// A line starts at the leading edge of its paragraph, so that the text keeps its indents in a
+/// narrower box. A formula on lines of its own has no such edge and lies in the middle.
+fn extent(lines: &[Line], is_centered: bool, width: f64) -> Option<Extent> {
+    let extents = lines.iter().map(|line| {
+        let (left, right) = (line.left, line.left + line.width);
+        if is_centered {
+            Extent { left, right }
+        } else if line.is_right_to_left {
+            Extent { left, right: width }
+        } else {
+            Extent { left: 0.0, right }
+        }
+    });
+    extents.reduce(Extent::joined)
 }
 
 /// Returns the heights that hold two others.

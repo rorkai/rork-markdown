@@ -9,6 +9,7 @@ use super::elements::Elements;
 use super::estimate::EstimatedHeights;
 use super::view::CodeView;
 use super::{DocumentStyle, INK_TOLERANCE, TextElement};
+use crate::collection::Extent;
 use crate::content::PLAIN_TEXT_PART;
 use crate::script_sample::SampledScript;
 use crate::table::{TableColumns, TableMeasures};
@@ -35,6 +36,9 @@ pub struct FragmentMetrics {
     pub can_overflow: bool,
     /// The baseline of the first line, or `None` without lines.
     pub first_baseline: Option<f64>,
+    /// From where to where the lines reach, or `None` for an element that draws across the width of
+    /// the document, such as a code block, and for one without lines.
+    pub extent: Option<Extent>,
     /// Whether the content is wider than the document, so that a display formula scrolls on a card.
     pub is_wide: bool,
     /// The formulas that show their source although they have not closed, by the

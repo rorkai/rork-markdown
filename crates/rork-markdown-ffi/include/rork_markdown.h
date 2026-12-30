@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 42u
+#define RMD_ABI_VERSION 43u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -3247,6 +3247,31 @@ typedef struct {
 } RmdDocumentLayoutState;
 
 /**
+ * From where to where the text of a document reaches, in points from its left edge.
+ *
+ * The extent starts at the leading edge of each paragraph, so a narrower background around the text
+ * leaves the indents of lists and quotes as they are. A scroll view gives it to
+ * `rmd_collection_layout_set_sizes`.
+ */
+typedef struct {
+  /**
+   * The left edge.
+   */
+  double left;
+  /**
+   * The right edge.
+   */
+  double right;
+  /**
+   * Whether a part of the document takes its whole width.
+   *
+   * Code blocks, tables, thematic breaks and views of the app do. So does text without a layout
+   * that is estimated at more than a line.
+   */
+  bool fills_width;
+} RmdDocumentExtent;
+
+/**
  * What lies on the card of a block.
  */
 typedef uint32_t RmdCardKind;
@@ -6422,6 +6447,20 @@ RmdStatus rmd_document_layout_did_draw(const RmdDocumentLayout *layout);
  */
 RmdStatus rmd_document_layout_state(const RmdDocumentLayout *layout,
                                     RmdDocumentLayoutState *out_state);
+
+/**
+ * Returns from where to where the text reaches in the width of the document.
+ *
+ * The call returns the same statuses as `rmd_document_layout_state`. Every other status than
+ * `RMD_OK` leaves zeros and false in `*out_extent`.
+ *
+ * # Safety
+ *
+ * `layout` is null or a document from `rmd_document_layout_create` that no other thread uses.
+ * `out_extent` is null or points to aligned storage for an extent, which may be uninitialized.
+ */
+RmdStatus rmd_document_layout_extent(const RmdDocumentLayout *layout,
+                                     RmdDocumentExtent *out_extent);
 
 /**
  * Returns whether the height of the document can still change without a new change of the text.

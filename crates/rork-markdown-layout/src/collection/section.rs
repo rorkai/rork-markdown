@@ -138,7 +138,8 @@ pub struct Item {
 /// From where to where the content of an item reaches in the width that it was laid out at.
 ///
 /// Both edges are distances from the left edge of that width. A text reports the space that its
-/// lines take, starting at the leading edge of each paragraph.
+/// lines take, starting at the leading edge of each paragraph, as
+/// [`DocumentLayout::extent`](crate::document::DocumentLayout::extent) returns it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Extent {
     /// The left edge.
@@ -148,6 +149,14 @@ pub struct Extent {
 }
 
 impl Extent {
+    /// Returns the extent that holds this one and another one.
+    pub(crate) const fn joined(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            right: self.right.max(other.right),
+        }
+    }
+
     /// Returns the part of the extent that lies in a width, or `None` when it has no edges.
     fn within(self, width: f64) -> Option<Self> {
         let left = self.left.max(0.0);

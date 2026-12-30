@@ -16,6 +16,7 @@ use super::{
     Host, KeptFragments, TextElement, TextPosition, TextSelection,
 };
 use crate::block_text::ImageRequest;
+use crate::collection::Extent;
 use crate::content::{DocumentContent, DocumentContentChange};
 use crate::fragment::{FragmentLines, LineStart};
 use crate::script_sample::SampledScript;
@@ -264,6 +265,30 @@ fn height(height: f64) -> FragmentMetrics {
 #[track_caller]
 fn assert_near(value: f64, expected: f64) {
     assert!((value - expected).abs() < 1e-9, "{value} is not {expected}");
+}
+
+#[test]
+fn text_that_waits_for_its_layout_takes_the_width_when_it_wraps() {
+    let mut page = Page::of("One\n\nTwo\n");
+    let lines = Extent {
+        left: 0.0,
+        right: 30.0,
+    };
+    let metrics = FragmentMetrics {
+        extent: Some(lines),
+        ..height(LINE_HEIGHT)
+    };
+    page.install(0, &metrics);
+    assert_eq!(page.layout.extent(), Some(lines));
+    page.layout.blocks[1].set_estimate(LINE_HEIGHT + SPACING);
+    assert_eq!(page.layout.extent(), Some(lines));
+    page.layout.blocks[1].set_estimate(2.0 * LINE_HEIGHT);
+    assert_eq!(page.layout.extent(), None);
+    page.install(1, &metrics);
+    assert_eq!(page.layout.extent(), Some(lines));
+    page.layout
+        .wait_for_blocks(TextCounts::default(), &mut page.app);
+    assert_eq!(page.layout.extent(), None);
 }
 
 #[test]
