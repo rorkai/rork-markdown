@@ -202,8 +202,8 @@ impl CollectionLayout {
     /// Moves each end of the selection whose item is gone to the edge of the closest item inside the
     /// selection that is still there.
     ///
-    /// The selection ends when no item is left between its ends, and when the items came in another
-    /// order that puts its end above its start.
+    /// The selection ends when none of its items is left, when only the edge of one is, and when the
+    /// items came in another order that puts its end above its start.
     pub(super) fn keep_ends(
         &mut self,
         earlier: &[PlacedItem],
@@ -216,28 +216,30 @@ impl CollectionLayout {
             let index = earlier_indexes.get(&position.item);
             index.copied().unwrap_or(0)
         };
-        let is_there = |item: &&PlacedItem| self.indexes.contains_key(&item.id);
-        let start = if self.indexes.contains_key(&start.item) {
+        let is_there = |item: &u64| self.indexes.contains_key(item);
+        let has_ends = is_there(&start.item) && is_there(&end.item);
+        let selected = earlier.get(index(start)..=index(end)).unwrap_or_default();
+        let mut left = selected.iter().map(|item| item.id).filter(is_there);
+        let new_start = if is_there(&start.item) {
             Some(start)
         } else {
-            let next = earlier[index(start)..].iter().find(is_there);
-            next.map(|item| CollectionPosition {
-                item: item.id,
+            left.clone().next().map(|item| CollectionPosition {
+                item,
                 position: ItemPosition::Start,
             })
         };
-        let end = if self.indexes.contains_key(&end.item) {
+        let new_end = if is_there(&end.item) {
             Some(end)
         } else {
-            let last = earlier[..index(end)].iter().rfind(is_there);
-            last.map(|item| CollectionPosition {
-                item: item.id,
+            left.next_back().map(|item| CollectionPosition {
+                item,
                 position: ItemPosition::End,
             })
         };
-        self.selection = start
-            .zip(end)
+        self.selection = new_start
+            .zip(new_end)
             .map(|(start, end)| CollectionSelection { start, end })
+            .filter(|selection| has_ends || selection.start != selection.end)
             .filter(|selection| self.index(selection.start.item) <= self.index(selection.end.item));
     }
 

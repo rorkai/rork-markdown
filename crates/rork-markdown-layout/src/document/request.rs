@@ -8,8 +8,8 @@ use rork_markdown_core::{RecordKind, TextMetrics};
 
 use super::block::distance;
 use super::{
-    BlockLayoutResult, CardInsets, DocumentLayout, DocumentStyle, Fragment, FragmentMetrics, Host,
-    LARGEST_FRAME_ELEMENT, MeasuredTable, TextElement,
+    BlockLayoutResult, CardInsets, DocumentLayout, DocumentStyle, Fragment, FragmentId,
+    FragmentMetrics, Host, LARGEST_FRAME_ELEMENT, MeasuredTable, TextElement,
 };
 use crate::display_list::WritingDirection;
 use crate::script_sample::{SampledScript, ScriptSample};
@@ -253,6 +253,19 @@ impl<'a> BlockRequest<'a> {
             table: None,
             card_insets: CardInsets::default(),
             sampled_script: None,
+        }
+    }
+
+    /// Returns the request of [`of_element`](Self::of_element) with the place that the element has in
+    /// a document.
+    pub(crate) fn at(self, id: FragmentId) -> Self {
+        BlockRequest {
+            block: id.block,
+            version: id.version,
+            elements_start: id.element,
+            element_count: id.element + 1,
+            range: id.element..id.element + 1,
+            ..self
         }
     }
 }

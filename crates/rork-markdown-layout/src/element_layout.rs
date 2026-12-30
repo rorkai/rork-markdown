@@ -21,7 +21,7 @@ use crate::block_text::{
 };
 use crate::content::TextElement;
 use crate::document::{
-    BlockRequest, CodeViewKind, DocumentStyle, ElementRequest, FragmentMetrics, Host,
+    BlockRequest, CodeViewKind, DocumentStyle, ElementRequest, FragmentId, FragmentMetrics, Host,
     LayoutElements,
 };
 use crate::font_state::{
@@ -271,8 +271,26 @@ impl<'a, H: ElementHost> ElementLayouts<'a, H> {
         width: f64,
         simplification: Simplification,
     ) -> Option<BlockText> {
-        let block = BlockRequest::of_element(element, style, width);
-        let request = block.element(0);
+        let id = FragmentId {
+            block: element.block,
+            version: 0,
+            element: 0,
+        };
+        self.text_at(id, element, style, width, simplification)
+    }
+
+    /// Builds the text of an element as [`text`](Self::text) does, for a platform that finds what it
+    /// keeps for the element by its place in the document.
+    pub fn text_at(
+        &mut self,
+        id: FragmentId,
+        element: &Arc<TextElement>,
+        style: &Arc<DocumentStyle>,
+        width: f64,
+        simplification: Simplification,
+    ) -> Option<BlockText> {
+        let block = BlockRequest::of_element(element, style, width).at(id);
+        let request = block.element(id.element);
         let area = TextArea {
             cell: None,
             width,

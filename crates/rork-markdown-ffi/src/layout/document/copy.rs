@@ -11,7 +11,7 @@ use rork_markdown_layout::element_layout::{ElementLayouts, LaidOutElement, Simpl
 
 use super::super::host::{Fragment, Platform};
 use super::RmdDocumentLayout;
-use crate::{Function, RmdStatus};
+use crate::{Function, RMD_POISONED, RMD_RECURSIVE_CALL, RmdStatus};
 
 /// The texts of a document for a copy, which needs no lines.
 struct Texts<'a> {
@@ -36,24 +36,26 @@ impl LaidOutText for Texts<'_> {
         ]
         .into_iter();
         texts
-            .find_map(|simplification| layouts.text(element, style, width, simplification))
+            .find_map(|simplification| layouts.text_at(id, element, style, width, simplification))
             .map(Arc::new)
     }
 }
 
 impl RmdDocumentLayout {
     /// Returns the order of two places in the text, or `None` when the document no longer has one of
-    /// them, while a call on it runs and after a panic.
+    /// them.
+    ///
+    /// The call fails while another one on the document runs and after a panic.
     pub(in crate::layout) fn position_order(
         &self,
         first: TextPosition,
         second: TextPosition,
-    ) -> Option<Ordering> {
+    ) -> Result<Option<Ordering>, RmdStatus> {
         if self.is_poisoned.get() {
-            return None;
+            return Err(RMD_POISONED);
         }
-        let state = self.state.try_borrow().ok()?;
-        state.layout.position_order(first, second)
+        let state = self.state.try_borrow().map_err(|_| RMD_RECURSIVE_CALL)?;
+        Ok(state.layout.position_order(first, second))
     }
 
     /// Takes the text of a selection for the clipboard.

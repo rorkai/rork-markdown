@@ -97,6 +97,7 @@ fn an_end_moves_to_the_closest_selected_item_when_its_own_is_gone() {
             vec![1, 9, 4],
             &[(1, Some(5), None), (9, None, None), (4, None, Some(2))],
         ),
+        (vec![5, 0], &[]),
     ] {
         let mut screen = Screen::new(0..=5, 0.0);
         let _ = select(&mut screen.layout, at(1, text(5)), at(4, text(2)));
@@ -105,6 +106,18 @@ fn an_end_moves_to_the_closest_selected_item_when_its_own_is_gone() {
         assert_eq!(selected(&screen.layout), expected, "{ids:?}");
         assert_eq!(screen.layout.selection().is_some(), is_kept, "{ids:?}");
     }
+}
+
+#[test]
+fn a_selection_whose_last_item_goes_away_ends_at_the_edge_above_it() {
+    let mut screen = Screen::new(1..=3, 0.0);
+    let _ = select(
+        &mut screen.layout,
+        at(1, ItemPosition::End),
+        at(2, ItemPosition::End),
+    );
+    screen.set_items([1, 3]);
+    assert_eq!(screen.layout.selection(), None);
 }
 
 #[test]
