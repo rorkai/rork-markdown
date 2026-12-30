@@ -5737,19 +5737,24 @@ private final class ScrollAnchor {
         else {
             return false
         }
-        return Self.rowCount(of: list) != earlierRowCount || Self.showsRemovedRow(in: list)
+        return Self.rowCount(of: list) != earlierRowCount || Self.hasJustRemovedRow(from: list)
     }
 
-    /// Returns whether a collection view still shows the cell of a row that the app has removed.
+    /// Returns whether the app has removed a row from a collection view in the same work.
     ///
-    /// The number of rows does not tell that if another row takes its place. UIKit shows the cell
-    /// without an index path until the animation ends (iOS 26.5 and 27.2 simulators, 2026-12-30).
-    private static func showsRemovedRow(in list: UICollectionView) -> Bool {
+    /// The number of rows does not tell that if another row takes its place. UIKit shows the cell of the
+    /// removed row without an index path until its animation ends. The animation has no start time until
+    /// Core Animation commits it, so one from earlier work has a time (iOS 26.5 and 27.2 simulators,
+    /// 2026-12-30).
+    private static func hasJustRemovedRow(from list: UICollectionView) -> Bool {
         list.subviews.contains {
-            guard let cell = $0 as? UICollectionViewCell, !cell.isHidden else {
+            guard let cell = $0 as? UICollectionViewCell, !cell.isHidden,
+                list.indexPath(for: cell) == nil
+            else {
                 return false
             }
-            return list.indexPath(for: cell) == nil
+            let animations = (cell.layer.animationKeys() ?? []).compactMap(cell.layer.animation)
+            return animations.contains { $0.beginTime == 0 }
         }
     }
 

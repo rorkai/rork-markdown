@@ -1481,6 +1481,25 @@ func appPutsItsOffsetBackWhileItOpensARow() async throws {
     #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
+@MainActor
+@Test("An app can put its offset back while it opens a row as a removed one fades out")
+func appPutsItsOffsetBackWhileARemovedRowFadesOut() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.stream(titled(41))
+    list.addRowAndRemoveAnother(growingRowOfDocumentBy: 52)
+    await showFrames(2)
+    let offset = list.view.contentOffset.y
+
+    UIView.animate(withDuration: 0.4) {
+        list.addContentToTheRow(height: 52, isAbove: false, isCentered: false)
+        list.view.contentOffset.y = offset
+    }
+    await showFrames(2)
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
 /// UIKit gives no new height to a row that has left the screen.
 @MainActor
 @Test("A row stays in place when the document above it grows and only its margin is on the screen")
