@@ -1605,7 +1605,10 @@ final class ScrollAnchor {
     }
 
     /// Ends the animation that UIKit itself started in a table view if the views will scroll to the
-    /// end, or if the reader follows the end and is not past it.
+    /// end, or if the reader follows the end and is at most a point past it.
+    ///
+    /// UIKit rounds the offset to a pixel, so the reader can be a fraction of a point past the end when UIKit
+    /// has moved them there.
     ///
     /// It ends before the app can start one of its own, which would look the same. It would also go
     /// on to an offset that belongs to earlier heights of the rows, which can be above the end
@@ -1613,7 +1616,8 @@ final class ScrollAnchor {
     private func endAnimationOfUIKit(in scrollView: UIScrollView) {
         guard isAnimationOfUIKit == true, scrollView is UITableView,
             pendingLayout != nil && hasFollowedHeight
-                || followsEnd && !isPastEnd(of: scrollView)
+                || followsEnd
+                    && scrollView.contentOffset.y <= Self.end(of: scrollView, growth: 0) + 1
         else {
             return
         }
@@ -2503,7 +2507,8 @@ final class ScrollAnchor {
     /// Returns whether the reader stays where the end was before the app added rows below it.
     ///
     /// A row whose document was complete before it was shown is like any other content that the app adds.
-    /// It takes the reader along only if a document has grown since they last touched the scroll view.
+    /// It takes the reader along only if a document has grown since they last touched the scroll view, or if
+    /// the document at their place at the end got another text.
     private func staysAboveNewRows(in scrollView: UIScrollView) -> Bool {
         isAboveNewRows || followsEnd && hasNewRowsBelowText(in: scrollView)
     }

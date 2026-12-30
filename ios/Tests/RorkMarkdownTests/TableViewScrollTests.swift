@@ -420,9 +420,10 @@ func readerStaysAtTheEndOfATableViewThatScrollsByItself() async throws {
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
+/// UIKit rounds the offset to a pixel, which can be a fraction of a point past the end.
 @MainActor
-@Test("A reader whom a table view scrolls back to its end stays there")
-func readerStaysAtTheEndOfATableViewThatScrollsBackToIt() async throws {
+@Test("A reader whom a table view scrolls back to its end stays there", arguments: [0, 0.2])
+func readerStaysAtTheEndOfATableViewThatScrollsBackToIt(roundingError: CGFloat) async throws {
     let table = try await TableWithDocumentInARow(text: paragraphs(6))
     table.view.contentOffset.y = table.end
     await table.stream(paragraphs(30))
@@ -432,7 +433,7 @@ func readerStaysAtTheEndOfATableViewThatScrollsBackToIt() async throws {
     table.view.contentSize.height -= 60
     table.moveAsAnimation(to: table.end + 20)
     try #require(table.view.isScrollAnimating)
-    table.moveAsAnimation(to: table.end)
+    table.moveAsAnimation(to: table.end + roundingError)
     #expect(!table.view.isScrollAnimating)
 }
 

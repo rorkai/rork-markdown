@@ -777,7 +777,7 @@ The `end_follower` module of the core decides who follows the end of a scrolling
 | A text grows | A reader who follows the end sees the new text. |
 | Other content comes in at the end, such as a row of buttons | It moves the reader only if a text in the list has grown or ended since the last touch. |
 | A new row shows a text that is still open | It counts as a text that grows. |
-| A new row shows a finished text | It does not move the reader, unless a text in the list has grown since the last touch. If a text grows later, a reader who has not scrolled meanwhile goes to the end. |
+| A new row shows a finished text | It does not move the reader, unless a text in the list has grown since the last touch or the text at their place at the end was replaced. If a text grows later, a reader who has not scrolled meanwhile goes to the end. |
 | A finger comes down | The content stops in the same frame and stays until the finger lifts. |
 | The reader or the app scrolls up | The reader no longer follows the end. |
 | The reader or the app scrolls down, but not to the end | The reader still follows the end, unless they were above new rows that did not move them. |
