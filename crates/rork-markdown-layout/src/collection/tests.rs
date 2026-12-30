@@ -235,6 +235,7 @@ fn a_content_that_is_shorter_for_a_moment_brings_the_reader_back() {
     screen.set_height(5, 0.0, ContentChange::Moved(0.0));
     assert_near(screen.offset, 150.0);
     screen.layout.set_follows_end(true);
+    screen.layout.set_follows_end(false);
     screen.set_height(5, 100.0, ContentChange::Moved(0.0));
     assert_near(screen.top(2), top);
 }

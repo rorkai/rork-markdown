@@ -6079,7 +6079,7 @@ RmdStatus rmd_collection_layout_place(const RmdCollectionLayout *layout,
  * Items on the screen come first, from top to bottom. The others follow by their distance up to
  * `reach` points, and one that the reader scrolls away from counts as twice as far.
  * `*out_has_item` is false when none of them waits for a layout. The call returns the same statuses
- * as `rmd_collection_layout_place`.
+ * as `rmd_collection_layout_place`, and `RMD_INVALID_ARGUMENT` also when `reach` is not a number.
  *
  * # Safety
  *

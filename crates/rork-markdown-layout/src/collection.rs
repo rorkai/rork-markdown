@@ -492,7 +492,9 @@ impl CollectionLayout {
         }
         let offset = self.offset();
         self.follows_end = follows_end;
-        self.place = self.place_of(offset);
+        if follows_end || matches!(self.place, Some(Place::End)) {
+            self.place = self.place_of(offset);
+        }
     }
 
     /// Returns what the reader sees at an offset, or `None` without items.
