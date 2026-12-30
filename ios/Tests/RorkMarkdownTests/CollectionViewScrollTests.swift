@@ -1379,6 +1379,26 @@ func readerKeepsTheirTextWhenALineAboveGoesAway(isCentered: Bool) async throws {
     #expect(abs(list.distanceOfDocumentFromTop - distance) < 1)
 }
 
+/// The list puts its offset back in every layout pass, so the views must give way at some point.
+@MainActor
+@Test("A list that holds its offset wins while the app adds rows with an animation")
+func listThatHoldsItsOffsetWinsWhileRowsArrive() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    await list.stream(titled(41))
+    let offset = list.view.contentOffset.y
+
+    list.view.heldOffset = offset
+    UIView.animate(withDuration: 0.4) {
+        list.addRowsWithAnimation(2, growingRowOfDocumentBy: 52)
+        list.view.layoutIfNeeded()
+    }
+    await showFrames(2)
+    #expect(list.view.holdCount < 10)
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
+}
+
 @MainActor
 @Test("A list does not scroll through content that a reader opens with a tap at its end")
 func listStaysAboveContentThatOpensAtItsEnd() async throws {
@@ -2138,6 +2158,20 @@ private final class ListWithRowsAroundADocument {
 /// A collection view that counts as touched while a test says so, because a test cannot make a touch.
 private final class TouchedCollectionView: UICollectionView {
     var isTouched = false
+
+    /// The offset that the collection view goes back to in each layout pass, or `nil` if it holds none.
+    var heldOffset: CGFloat?
+
+    /// How often the collection view has gone back to ``heldOffset``, which it does up to 100 times.
+    private(set) var holdCount = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let heldOffset, contentOffset.y != heldOffset, holdCount < 100 {
+            holdCount += 1
+            contentOffset.y = heldOffset
+        }
+    }
 
     override var isTracking: Bool { isTouched }
 

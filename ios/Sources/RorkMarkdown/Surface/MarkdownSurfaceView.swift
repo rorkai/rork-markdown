@@ -4675,6 +4675,9 @@ private final class ScrollAnchor {
     /// The offset from which a scroll view last went back in that work, or `nil` if it undid no move.
     private var offsetOfUndoneMove: CGFloat?
 
+    /// How many moves a collection view has undone in that work while UIKit animated new rows.
+    private var movesUndoneForNewRows = 0
+
     /// The number of rows of a collection view when the reader or the app last scrolled or the main actor
     /// last finished work in which the views moved, or `nil` before that.
     private var earlierRowCount: Int?
@@ -5698,15 +5701,16 @@ private final class ScrollAnchor {
         (scrollView as? UICollectionView).map { !Self.changedRows(in: $0).isEmpty } ?? false
     }
 
-    /// Returns whether UIKit sets up the animation of rows that the app has just added or removed.
+    /// Returns how many rows the app has just added or removed if UIKit sets up their animation, or 0
+    /// at any other time.
     ///
     /// An app can also scroll in an animation, for example to keep the text in place while a row opens.
     /// The number of rows then stays the same.
-    private func isAnimatingNewRows(in scrollView: UIScrollView) -> Bool {
+    private func countOfAnimatedNewRows(in scrollView: UIScrollView) -> Int {
         guard UIView.inheritedAnimationDuration > 0, let earlierRowCount else {
-            return false
+            return 0
         }
-        return Self.rowCount(of: scrollView) != earlierRowCount
+        return abs(Self.rowCount(of: scrollView) - earlierRowCount)
     }
 
     /// Returns the points that the Markdown views above a view in the same cell have grown and the
@@ -6512,6 +6516,7 @@ private final class ScrollAnchor {
                 self?.offsetBeforeMove = nil
                 self?.heightAtUndoneMove = nil
                 self?.offsetOfUndoneMove = nil
+                self?.movesUndoneForNewRows = 0
             }
         }
         offsetBeforeMove = offset
@@ -6529,7 +6534,8 @@ private final class ScrollAnchor {
     /// scroll. A second move back at the same height of the content counts as one too. If the app adds
     /// rows with an animation, UIKit also takes a scroll of the views back once for each row while it
     /// sets the animation up, although the cells have their heights. It can also make its own move
-    /// again there after it took it back (iOS 26.5 and 27.2 simulators, 2026-12-30).
+    /// again there after it took it back (iOS 26.5 and 27.2 simulators, 2026-12-30). A list that holds
+    /// its offset goes back more often than that, and its offset then stays.
     ///
     /// A table view moves without a report before its content grows, sometimes twice. The views do
     /// not answer the second move at once, because that could go on forever. They scroll again
@@ -6546,21 +6552,24 @@ private final class ScrollAnchor {
         guard canMoveBack, followsEnd, !isTouched(scrollView), !scrollView.isDecelerating else {
             return false
         }
-        let isAnimatingNewRows = isAnimatingNewRows(in: scrollView)
-        if isAnimatingNewRows, scrollView.contentOffset.y == offsetOfUndoneMove {
+        let changedRowCount = countOfAnimatedNewRows(in: scrollView)
+        if changedRowCount > 0, scrollView.contentOffset.y == offsetOfUndoneMove {
+            offsetOfUndoneMove = nil
             returnToEnd()
             return true
         }
+        let isForNewRow = movesUndoneForNewRows < changedRowCount
         guard scrollView.contentOffset.y == offsetBeforeMove else {
             return false
         }
         guard
             scrollView is UITableView || hasGrowthBeforeRow || hasChangedRows(in: scrollView)
-                || isAnimatingNewRows
+                || isForNewRow
         else {
             return false
         }
-        if scrollView.contentSize.height != heightAtUndoneMove || isAnimatingNewRows {
+        if scrollView.contentSize.height != heightAtUndoneMove || isForNewRow {
+            movesUndoneForNewRows += isForNewRow ? 1 : 0
             heightAtUndoneMove = scrollView.contentSize.height
             offsetOfUndoneMove = observedOffset
             returnToEnd()
