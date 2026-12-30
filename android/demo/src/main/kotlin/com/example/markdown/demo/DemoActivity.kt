@@ -109,7 +109,8 @@ class DemoActivity : Activity() {
                     isStyled = !isStyled
                     showStyle()
                 },
-                R.string.compose to { startActivity(Intent(this, ComposeActivity::class.java)) },
+                R.string.compose to { showList(isFromEnd = false) },
+                R.string.compose_from_end to { showList(isFromEnd = true) },
             )
         for ((title, action) in actions) {
             val button = Button(this)
@@ -131,6 +132,10 @@ class DemoActivity : Activity() {
         view.document = document
     }
 
+    private fun showList(isFromEnd: Boolean) {
+        startActivity(Intent(this, ComposeActivity::class.java).putExtra("fromEnd", isFromEnd))
+    }
+
     private fun showStyle() {
         view.style = if (isStyled) magazineStyle(this) else MarkdownStyle.DEFAULT
     }
@@ -150,9 +155,4 @@ class DemoActivity : Activity() {
         val rest: String,
         val isStyled: Boolean,
     )
-
-    private companion object {
-        const val PIECE_LENGTH = 6
-        const val PIECE_INTERVAL = 30L
-    }
 }

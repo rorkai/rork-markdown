@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -29,14 +30,28 @@ import androidx.lifecycle.ViewModel
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownStyle
 import com.rork.markdown.compose.Markdown
+import kotlinx.coroutines.delay
 
-/** Shows the texts of the demo as the rows of a list in Jetpack Compose. */
+/**
+ * Shows the texts of the demo as the rows of a list in Jetpack Compose.
+ *
+ * With the extra `fromEnd` as `true`, the list starts at its end, where one more text arrives in
+ * pieces. A reader who stays there follows it, and one who scrolls up keeps their line.
+ */
 class ComposeActivity : ComponentActivity() {
     private val samples: SampleDocuments by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { DocumentList(samples.documents) }
+        val isFromEnd = intent.getBooleanExtra("fromEnd", false)
+        setContent {
+            if (isFromEnd) {
+                LaunchedEffect(samples) { samples.addPieces() }
+                DocumentList(samples.documents + samples.arriving, isFromEnd = true)
+            } else {
+                DocumentList(samples.documents, isFromEnd = false)
+            }
+        }
     }
 }
 
@@ -44,11 +59,27 @@ class ComposeActivity : ComponentActivity() {
 internal class SampleDocuments : ViewModel() {
     val documents = Sample.entries.map { MarkdownDocument(it.text).apply { finish() } }
 
-    override fun onCleared() = documents.forEach(MarkdownDocument::close)
+    /** The text that arrives in pieces at the end of a list that starts there. */
+    val arriving = MarkdownDocument()
+
+    /** The part of that text that has not arrived yet. */
+    private var rest = Sample.ENGLISH.text
+
+    /** Adds piece after piece, and goes on where it stopped when another activity calls it. */
+    suspend fun addPieces() {
+        while (rest.isNotEmpty()) {
+            arriving.append(rest.take(PIECE_LENGTH))
+            rest = rest.drop(PIECE_LENGTH)
+            delay(PIECE_INTERVAL)
+        }
+        arriving.finish()
+    }
+
+    override fun onCleared() = (documents + arriving).forEach(MarkdownDocument::close)
 }
 
 @Composable
-private fun DocumentList(documents: List<MarkdownDocument>) {
+private fun DocumentList(documents: List<MarkdownDocument>, isFromEnd: Boolean) {
     val context = LocalContext.current
     val textColor = colorResource(R.color.ink).toArgb()
     val linkColor = colorResource(R.color.accent).toArgb()
@@ -64,6 +95,7 @@ private fun DocumentList(documents: List<MarkdownDocument>) {
         modifier = Modifier.fillMaxSize(),
         state = state,
         contentPadding = WindowInsets.safeDrawing.asPaddingValues(),
+        reverseLayout = isFromEnd,
         verticalArrangement = Arrangement.spacedBy(48.dp),
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -75,7 +107,7 @@ private fun DocumentList(documents: List<MarkdownDocument>) {
                 )
             }
         }
-        items(documents) { document ->
+        items(if (isFromEnd) documents.asReversed() else documents) { document ->
             Markdown(
                 document = document,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -83,8 +115,9 @@ private fun DocumentList(documents: List<MarkdownDocument>) {
                 scrollState = state,
                 imageLoader = images,
                 onTaskClick = { task ->
+                    val isFinished = document.isFinished
                     document.text = task.toggleIn(document.text)
-                    document.finish()
+                    if (isFinished) document.finish()
                 },
                 onImageClick = { image ->
                     Toast.makeText(context, image.alternativeText, Toast.LENGTH_SHORT).show()
