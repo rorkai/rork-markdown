@@ -1362,9 +1362,33 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Whether the host has given the view the height of its document, up to a pixel.
+    ///
+    /// In a row with a separator line, the view can also be taller than its document by
+    /// ``separatorHeight``, up to a pixel.
     private var hasDocumentHeight: Bool {
-        abs(bounds.height - intrinsicContentSize.height)
-            <= 1.01 / max(1, traitCollection.displayScale)
+        let excess = bounds.height - intrinsicContentSize.height
+        return [0, separatorHeight].contains {
+            abs(excess - $0) <= 1.01 / max(1, traitCollection.displayScale)
+        }
+    }
+
+    /// The points that a table view adds to a row that sizes itself for its separator line, or 0 if it
+    /// draws no lines.
+    ///
+    /// UIKit adds the line's height to the one that the content of the cell needs, and Auto Layout then
+    /// gives all of it to the content. The line is one point high at every scale of the screen (iOS 26.5 and
+    /// 27.2 simulators, 2026-12-30).
+    ///
+    /// The view cannot tell whether the app sets the height of the row instead. If its document then gets
+    /// one point shorter, the view scrolls before the row has the new height, and the table view moves to
+    /// its new end by itself.
+    private var separatorHeight: CGFloat {
+        guard let table = scrollView as? UITableView, table.separatorStyle != .none,
+            enclosingCell is UITableViewCell
+        else {
+            return 0
+        }
+        return 1
     }
 
     /// Returns whether the view scrolls in a turn of a collection view before its row has the document's
