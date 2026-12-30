@@ -20,6 +20,7 @@ import com.rork.markdown.MarkdownCodeHighlighter
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
+import com.rork.markdown.MarkdownMathDelimiter
 import com.rork.markdown.MarkdownStyle
 import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
@@ -153,6 +154,10 @@ public fun Markdown(
  *   complete, only what is new is read and laid out.
  * @param isComplete Whether the text is final. Until then, its end can stay hidden for a moment,
  *   because the next characters can change what it means.
+ * @param mathDelimiters The TeX delimiters to read as math, which are all of them at first. The empty
+ *   set turns math off. An equal set changes nothing, so an app needs no `remember` for it. A set
+ *   with other delimiters reads the whole text again, once, and drops the reader's selection. The
+ *   other variant takes the delimiters of its document.
  * @param style The typefaces, sizes, colors and spacing of the text. An app keeps the same style
  *   with `remember`, because each new one that differs causes another layout.
  * @param scrollState The state of the `LazyColumn` or of the `verticalScroll` that scrolls the text,
@@ -173,6 +178,7 @@ public fun Markdown(
     text: String,
     modifier: Modifier = Modifier,
     isComplete: Boolean = true,
+    mathDelimiters: Set<MarkdownMathDelimiter> = MarkdownMathDelimiter.ALL,
     style: MarkdownStyle = MarkdownStyle.DEFAULT,
     scrollState: ScrollableState? = null,
     isTextSelectable: Boolean = true,
@@ -186,7 +192,8 @@ public fun Markdown(
         BasicText(text, modifier)
         return
     }
-    val content = remember { TextContent() }
+    val delimiters = mathDelimiters.toSet()
+    val content = remember(delimiters) { TextContent(delimiters) }
     SideEffect { content.show(text, isComplete) }
     Markdown(
         document = content.document,
