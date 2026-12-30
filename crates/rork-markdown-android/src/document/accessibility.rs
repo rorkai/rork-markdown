@@ -212,8 +212,11 @@ impl Document {
         answer.0
     }
 
-    /// Returns where a stop lies, as its left, top, right and bottom edge in whole pixels, the bottom
-    /// of the text that holds it and the id of its table in 64 bits, or nothing past the last stop.
+    /// Returns where a stop lies, or nothing past the last one.
+    ///
+    /// Its left, top, right and bottom edge in whole pixels come first, and then the bottom of the
+    /// text that holds it, whether its text has a layout, which is 0 or 1, and the id of its table in
+    /// 64 bits.
     ///
     /// The text that holds a link or an image is that of the stop before it in the same paragraph or
     /// cell. For any other stop it is the stop itself.
@@ -231,7 +234,8 @@ impl Document {
         let place = shown.layout.fragment(id);
         let fragment = place.and_then(|place| place.fragment.value.as_ref());
         let is_row = fragment.is_some_and(|fragment| fragment.columns.is_some());
-        let frame = shown.frame_of(&element).or_else(|| {
+        let laid_out = shown.frame_of(&element);
+        let frame = laid_out.or_else(|| {
             let block = shown.layout.block(id.block)?;
             Some(Frame {
                 left: 0.0,
@@ -249,6 +253,7 @@ impl Document {
             answer.number(whole(edge));
         }
         answer.number(whole(bottom.unwrap_or(0.0).max(frame.bottom)));
+        answer.number(laid_out.is_some().into());
         let table = if is_row { id.block.cast_signed() } else { -1 };
         answer.0.extend(table.to_be_bytes());
         answer.0

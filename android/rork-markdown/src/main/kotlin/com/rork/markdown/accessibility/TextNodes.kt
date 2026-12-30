@@ -79,9 +79,9 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      * The links that a screen reader found, by the number of their stop.
      *
      * TalkBack opens a link from its list of links by the span that it got with the node, so a node
-     * has the same span each time.
+     * has the same span as long as its link has the same address.
      */
-    private val links = HashMap<Int, ClickableSpan>()
+    private val links = HashMap<Int, Link>()
 
     private val core: CoreDocument?
         get() = view.document?.core?.takeIf { view.drawsText }
@@ -305,7 +305,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             isChecked = stop.isChecked
         }
         if (stop.destination != null) {
-            text = words.asLink(number)
+            text = words.asLink(number, stop.destination)
             extras.putCharSequence(ROLE, view.context.getString(R.string.markdown_link))
         }
         if (clickOn(stop, place) != null) {
@@ -393,7 +393,11 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      * The frame ends at the edges of the card. A cell that the card hides has a narrow frame at the
      * edge past which it lies, because Android counts what lies outside of the window as not seen.
      */
-    private class Place(val frame: Rect, val card: DocumentPlaces.Card?)
+    private class Place(
+        val frame: Rect,
+        val card: DocumentPlaces.Card?,
+        val isLaidOut: Boolean,
+    )
 
     private fun place(number: Int): Place? {
         val core = core ?: return null
@@ -411,7 +415,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             frame.right = frame.right.coerceIn(frame.left + 1, right)
         }
         frame.offset(view.viewX(0), view.viewY(0))
-        return Place(frame, card)
+        return Place(frame, card, place.isLaidOut)
     }
 
     private fun focus(number: Int): Boolean {
@@ -444,7 +448,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             return { taps.checkTask(stop.markerStart) }
         }
         if (stop.destination != null) return { taps.openLink(stop.destination) }
-        if (stop.kind != TextStop.Kind.IMAGE) return null
+        if (stop.kind != TextStop.Kind.IMAGE || !place.isLaidOut) return null
         return taps.imageIn(place.frame)?.let { { taps.openImage(it) } }
     }
 
@@ -526,16 +530,17 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     }
 
     /** Marks a text as a link, so that a screen reader finds it when the reader looks for links. */
-    private fun CharSequence.asLink(number: Int): CharSequence {
+    private fun CharSequence.asLink(number: Int, destination: String): CharSequence {
         val text = SpannableString(this)
-        val link = links.getOrPut(number) { Link(number) }
+        val known = links[number]?.takeIf { it.destination == destination }
+        val link = known ?: Link(destination).also { links[number] = it }
         text.setSpan(link, 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         return text
     }
 
-    private inner class Link(private val number: Int) : ClickableSpan() {
+    private inner class Link(val destination: String) : ClickableSpan() {
         override fun onClick(widget: View) {
-            if (view.isEnabled) stop(number)?.destination?.let(taps::openLink)
+            if (view.isEnabled) taps.openLink(destination)
         }
     }
 

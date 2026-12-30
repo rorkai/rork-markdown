@@ -36,7 +36,7 @@ internal fun View.scale(): PointF? {
 internal fun View.frameOnScreen(frame: Rect): Rect {
     val shown = RectF(frame)
     Matrix().also(::transformMatrixToGlobal).mapRect(shown)
-    return Rect().also(shown::round)
+    return Rect().also(shown::roundOut)
 }
 
 private fun Matrix.map(x: Float, y: Float): PointF {
