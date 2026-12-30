@@ -473,6 +473,20 @@ fn an_item_that_turns_into_a_task_keeps_its_number() -> Result {
 
 /// Text after a single `$` shows when the closing one takes too long, and can still become a formula.
 #[test]
+fn a_task_of_one_picture_gives_the_focus_to_its_text_with_the_box() -> Result {
+    for picture in ["![Photo](a.png)", "[![Photo](a.png)](/photo)"] {
+        let mut read = Read::new(&format!("- [ ] {picture}"), false)?;
+        read.focus("Photo")?;
+        read.push(" of us", false);
+        let focused = read.focused.and_then(|number| read.tree.element(number));
+        let focused = focused.ok_or("no focus")?;
+        assert_eq!(focused.part.kind, AccessibilityKind::Text, "{picture}");
+        assert!(focused.part.task.is_some(), "{picture}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_text_that_turns_into_a_formula_gives_the_focus_to_it() -> Result {
     let mut read = Read::new("$x + y", false)?;
     let change = read.document.content.show_waiting_text();

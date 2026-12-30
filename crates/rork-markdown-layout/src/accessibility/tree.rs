@@ -589,6 +589,10 @@ const NUMBER: u8 = 2;
 ///
 /// `sources` are the places in the source of each code unit of the text. `previous` has the start of
 /// the paragraph of the text or the formula before the part, and the end of that text or formula.
+///
+/// A link or an image that is all of a task has the box of the task. Once the task gets text, the
+/// box goes to the text, so the link or the image gets another name and the focus stays with the
+/// box.
 fn name(
     part: &AccessibilityPart,
     element: &TextElement,
@@ -627,10 +631,11 @@ fn name(
             CELL
         }
     };
+    let has_box = matches!(kind, LINK | IMAGE) && part.task.is_some();
     hash(
         kind,
         address_of(element, destination),
-        &[place.cast_unsigned()],
+        &[place.cast_unsigned(), has_box.into()],
     )
 }
 
