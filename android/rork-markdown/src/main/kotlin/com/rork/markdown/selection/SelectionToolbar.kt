@@ -5,6 +5,7 @@ import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import com.rork.markdown.MarkdownSelectionAction
 
 /**
  * The floating toolbar beside a selection.
@@ -17,6 +18,9 @@ internal class SelectionToolbar(private val view: View, private val selection: S
         /** Whether all of the text is selected, so that there is nothing more to select. */
         val holdsEverything: Boolean
 
+        /** The entries that the app adds. */
+        val actions: List<MarkdownSelectionAction>
+
         /**
          * Puts where the selection and its handles show in the view into [frame], which is a place
          * outside the view when none of the selection shows.
@@ -26,6 +30,9 @@ internal class SelectionToolbar(private val view: View, private val selection: S
         fun copy()
 
         fun selectAll()
+
+        /** Ends the selection and runs an action with it. */
+        fun run(action: MarkdownSelectionAction)
 
         /** Runs when the reader or the app closed the toolbar, which ends the selection. */
         fun onToolbarClosed()
@@ -58,6 +65,11 @@ internal class SelectionToolbar(private val view: View, private val selection: S
         mode?.hide(ActionMode.DEFAULT_HIDE_DURATION.toLong())
     }
 
+    /** Follows the titles of [Selection.actions], and leaves a toolbar without a new title alone. */
+    fun followActions() {
+        mode?.invalidate()
+    }
+
     /** Moves the toolbar with the text, and offers to select all when text arrived. */
     fun follow() {
         val mode = mode ?: return
@@ -73,6 +85,8 @@ internal class SelectionToolbar(private val view: View, private val selection: S
     }
 
     private inner class Actions(private val custom: ActionMode.Callback?) : ActionMode.Callback2() {
+        private var items: SelectionActionItems? = null
+
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             mode.title = null
             mode.subtitle = null
@@ -81,6 +95,7 @@ internal class SelectionToolbar(private val view: View, private val selection: S
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
             menu.add(Menu.NONE, android.R.id.selectAll, 1, android.R.string.selectAll)
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            items = SelectionActionItems(menu).apply { follow(selection.actions) }
             return custom?.onCreateActionMode(mode, menu) ?: true
         }
 
@@ -88,9 +103,10 @@ internal class SelectionToolbar(private val view: View, private val selection: S
             val all = menu.findItem(android.R.id.selectAll)
             heldEverything = selection.holdsEverything
             val canSelectMore = !heldEverything
-            val changes = all != null && all.isVisible != canSelectMore
+            val offersOther = all != null && all.isVisible != canSelectMore
             all?.isVisible = canSelectMore
-            return (custom?.onPrepareActionMode(mode, menu) ?: false) || changes
+            val hasNewTitles = items?.follow(selection.actions) == true
+            return (custom?.onPrepareActionMode(mode, menu) ?: false) || offersOther || hasNewTitles
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
@@ -98,7 +114,10 @@ internal class SelectionToolbar(private val view: View, private val selection: S
             when (item.itemId) {
                 android.R.id.copy -> selection.copy()
                 android.R.id.selectAll -> selection.selectAll()
-                else -> return false
+                else -> {
+                    val index = items?.indexOf(item) ?: return false
+                    selection.run(selection.actions.getOrNull(index) ?: return false)
+                }
             }
             return true
         }

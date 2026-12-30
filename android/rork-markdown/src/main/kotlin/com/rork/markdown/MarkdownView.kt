@@ -456,12 +456,41 @@ public class MarkdownView @JvmOverloads constructor(
     }
 
     /**
+     * The entries that the app adds to the menu of selected text, which are none at first.
+     *
+     * They come after "Copy" and "Select all", in the toolbar of a selection and in the menu of a
+     * right click. Choosing one ends the selection and runs the action with the text that was
+     * selected.
+     *
+     * ```kotlin
+     * val quote = MarkdownSelectionAction(context.getString(R.string.quote)) { selection ->
+     *     notes.quote(selection.markdown)
+     * }
+     * markdownView.selectionActions = listOf(quote)
+     * ```
+     *
+     * The view copies the list. An open menu runs the actions of the newest list, and it changes only
+     * when a title does. Android then lays the toolbar out again, which closes the list of entries that
+     * had no room in it. TalkBack does not offer the entries yet.
+     */
+    public var selectionActions: List<MarkdownSelectionAction>
+        get() {
+            checkMainThread()
+            return textSelection.actions
+        }
+        set(value) {
+            checkMainThread()
+            textSelection.actions = value
+        }
+
+    /**
      * Sets what changes the floating toolbar of a selection, or `null` for the usual commands.
      *
-     * The callback works as that of a `TextView`. The menu holds "Copy" with the id
-     * `android.R.id.copy` and "Select all" with `android.R.id.selectAll` when the callback gets it.
-     * If the callback handles an item, the view does nothing for it. Finishing the mode ends the
-     * selection.
+     * An app that only adds entries sets [selectionActions] instead. The callback can also remove
+     * and reorder them, and it works as that of a `TextView`. When it gets the menu, the menu already
+     * holds "Copy" with the id `android.R.id.copy`, "Select all" with `android.R.id.selectAll` and
+     * the entries of [selectionActions]. If the callback handles an item, the view does nothing for
+     * it. Finishing the mode ends the selection.
      *
      * A selection with a mouse has no toolbar on Android 14 and later. A right click opens a menu
      * instead, to which an [OnCreateContextMenuListener][setOnCreateContextMenuListener] can add
@@ -470,18 +499,13 @@ public class MarkdownView @JvmOverloads constructor(
      * ```kotlin
      * markdownView.setCustomSelectionActionModeCallback(object : ActionMode.Callback {
      *     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-     *         menu.add(Menu.NONE, R.id.quote, Menu.NONE, R.string.quote)
+     *         menu.removeItem(android.R.id.selectAll)
      *         return true
      *     }
      *
      *     override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
      *
-     *     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-     *         if (item.itemId != R.id.quote) return false
-     *         notes.quote(markdownView.selectedMarkdown ?: return false)
-     *         mode.finish()
-     *         return true
-     *     }
+     *     override fun onActionItemClicked(mode: ActionMode, item: MenuItem) = false
      *
      *     override fun onDestroyActionMode(mode: ActionMode) {}
      * })
