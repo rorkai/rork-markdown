@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::{ItemSize, Viewport, is_length, length};
+use super::{ContentChange, ItemSize, Viewport, is_length, length};
 
 /// The space around a section or an item.
 ///
@@ -371,7 +371,7 @@ impl PlacedItem {
     }
 
     pub(super) fn set_size(&mut self, size: &ItemSize) {
-        if size.height < self.height {
+        if size.height < self.height || size.content == ContentChange::Scaled {
             self.kept_width = 0.0;
         } else if size.height > self.height
             && let Some(extent) = self.extent

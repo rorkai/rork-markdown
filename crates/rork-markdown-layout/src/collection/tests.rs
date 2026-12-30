@@ -657,6 +657,14 @@ fn a_shorter_text_and_a_new_width_make_the_box_narrow_again() {
     assert_eq!(next.map(|place| place.content_width), Some(194.0));
     let _ = layout.set_size(1, reaching(40.0, 0.0, 50.0));
     assert_eq!(sides(&layout, 0), Some((160.0, 74.0)));
+
+    let _ = layout.set_size(1, reaching(40.0, 0.0, 150.0));
+    let other_document = ItemSize {
+        content: ContentChange::Scaled,
+        ..reaching(60.0, 0.0, 50.0)
+    };
+    let _ = layout.set_size(1, other_document);
+    assert_eq!(sides(&layout, 0), Some((160.0, 74.0)));
 }
 
 #[test]

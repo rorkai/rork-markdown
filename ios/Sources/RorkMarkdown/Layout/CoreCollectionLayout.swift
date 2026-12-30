@@ -89,7 +89,7 @@ final class CoreCollectionLayout {
         case moved(CGFloat)
 
         /// Nothing tells where the content went, so the same part of the height stays above the
-        /// reader's place.
+        /// reader's place. A box that hugs its content keeps no earlier width.
         case scaled
     }
 
