@@ -17,6 +17,7 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityNodeInfo.CollectionInfo
 import android.view.accessibility.AccessibilityNodeInfo.CollectionItemInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import android.widget.CheckBox
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.R
 import com.rork.markdown.core.CoreDocument
@@ -308,7 +309,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
                 }
             is DocumentStops.Section, null -> {}
         }
-        if (stop.startsQuote) stateDescription = view.context.getString(R.string.markdown_blockquote)
+        if (stop.startsQuote) stateDescription = quoteState(stop.isChecked)
         if (stop.kind == TextStop.Kind.IMAGE) {
             className = IMAGE
             text = null
@@ -369,6 +370,20 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             .setHeading(isHeading)
             .setColumnTitle(header?.words?.trimToParcel()?.toString())
             .build()
+    }
+
+    /**
+     * Returns the state of a stop that starts a quote, which can be a task.
+     *
+     * TalkBack leaves out its own words for a box when a node describes its state, so they come from
+     * a check box of Android here.
+     */
+    private fun quoteState(isChecked: Boolean?): String {
+        val quote = view.context.getString(R.string.markdown_blockquote)
+        if (isChecked == null) return quote
+        val box = CheckBox(view.context)
+        box.isChecked = isChecked
+        return listOfNotNull(box.stateDescription, quote).joinToString()
     }
 
     /**

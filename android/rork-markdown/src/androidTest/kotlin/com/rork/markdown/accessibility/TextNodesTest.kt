@@ -262,6 +262,17 @@ internal class TextNodesTest {
         }
     }
 
+    @Test
+    fun aTaskAtTheStartOfAQuoteTellsWhetherItIsDone() {
+        val view = viewInWindow("> - [ ] Water\n> - [x] Book")
+        TestScreen(view).use { screen ->
+            val task = screen.stops().first()
+            assertEquals("not checked, Blockquote", task.stateDescription)
+            screen.onScreen { view.document!!.text = "> - [x] Water\n> - [x] Book" }
+            screen.waitUntil { task.refresh() && task.stateDescription == "checked, Blockquote" }
+        }
+    }
+
     /** A service opens a link from a list of links by the span in the text of its node. */
     @Test
     fun aTaskWithOnlyALinkedImageIsCheckedAndItsLinkOpensToo() {
