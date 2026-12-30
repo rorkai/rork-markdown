@@ -30,11 +30,14 @@ internal class DocumentPlaces(bytes: ByteArray) {
         val offsets: IntRange,
         val lacksLines: Boolean,
     ) {
-        val outline =
-            Path().apply {
-                val radii = FloatArray(8) { if (it < 4) topRadius else radius }
-                addRoundRect(frame, radii, Path.Direction.CW)
-            }
+        /**
+         * The outline of the [frame], which only drawing needs. A view asks for the cards more than
+         * once for each frame, and it would otherwise make a path each time.
+         */
+        val outline by lazy(LazyThreadSafetyMode.NONE) {
+            val radii = FloatArray(8) { if (it < 4) topRadius else radius }
+            Path().apply { addRoundRect(frame, radii, Path.Direction.CW) }
+        }
 
         /**
          * Names a card for as long as the document has it.
