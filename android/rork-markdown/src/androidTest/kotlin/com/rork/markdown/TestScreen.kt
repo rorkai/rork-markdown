@@ -256,8 +256,20 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
         return answer!!.getOrThrow()
     }
 
-    /** Returns what the window shows of a view, as the device drew it. */
+    /**
+     * Returns what the window shows of a view, as the device drew it.
+     *
+     * The device draws on a thread of its own, and the window can still have an earlier frame when
+     * the main thread is done with the latest. The picture therefore waits for a frame that the
+     * window got.
+     */
     fun pictureOf(view: View): Bitmap {
+        val frame = CountDownLatch(1)
+        onMainThread {
+            content.viewTreeObserver.registerFrameCommitCallback(frame::countDown)
+            content.invalidate()
+        }
+        frame.await()
         val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         val end = CountDownLatch(1)
         var result = PixelCopy.ERROR_UNKNOWN
