@@ -39,12 +39,13 @@ internal class ScrollAnchor(private val view: View) {
     /** Whether the view gets its whole height in the next layout. */
     private var getsHeight = false
 
-    /**
-     * Where the view was in its scrolling view before it got its whole height, or `null` until then.
-     */
-    private var topBefore: Int? = null
+    /** Where a view was in its scrolling view, and how high it was, before a layout. */
+    private class Before(val top: Int, val height: Int)
 
-    /** The part of [shift] that the view got as height in the latest layout. */
+    /** Where the view was before the layout that measures it, or `null` between two layouts. */
+    private var before: Before? = null
+
+    /** The part of [shift] that the view got as height in the latest layout, or 0. */
     private var addedHeight = 0
 
     /**
@@ -52,6 +53,9 @@ internal class ScrollAnchor(private val view: View) {
      * hidden.
      */
     private var notedPlace: Int? = null
+
+    /** The rows of the list around the view at the latest [noteList]. */
+    private var rows: ListRows? = null
 
     /** The time of the first frame since which the screen shows the view, or `null` if it does not. */
     private var shownSince: Long? = null
@@ -72,9 +76,9 @@ internal class ScrollAnchor(private val view: View) {
     val hasMoved: Boolean
         get() = notedPlace != scrollingParent()?.let(::contentTopIn)
 
-    /** Whether the view got its whole height, and its scrolling view has not moved for it yet. */
+    /** Whether the latest layout gave the view another height, and nothing has moved for it yet. */
     val hasNewHeight: Boolean
-        get() = topBefore != null
+        get() = before?.let { getsHeight || it.height != view.height } == true
 
     /** Where the view was in its window when it last showed text there. */
     private var shownPlace: Int? = null
@@ -104,11 +108,14 @@ internal class ScrollAnchor(private val view: View) {
      * @param top The height from the start of the view's content down to its [readerTop].
      */
     private fun followJump(top: Int) {
-        val place = top()
-        val moved = abs(place - (shownPlace ?: place))
-        shownPlace = place
-        val screen = scrollingParent()?.height ?: Int.MAX_VALUE
-        if (moved >= screen && top < abs(shift)) shift = 0
+        if (hasJumped() && top < abs(shift)) shift = 0
+        shownPlace = top()
+    }
+
+    /** Returns whether the view moved by a screen or more since the latest frame that showed it. */
+    fun hasJumped(): Boolean {
+        val place = shownPlace ?: return false
+        return abs(top() - place) >= (scrollingParent()?.height ?: Int.MAX_VALUE)
     }
 
     /** Moves the text up to the reader when there would be empty room above it. */
@@ -173,6 +180,31 @@ internal class ScrollAnchor(private val view: View) {
         shownSince = shownSince ?: AnimationUtils.currentAnimationTimeMillis()
     }
 
+    /**
+     * Notes what the list around the view shows in this frame.
+     *
+     * A list takes its rows out while it lays them out, so this is the last time to look.
+     */
+    fun noteList() {
+        rows = scrollingParent()?.let(ListRows::of)
+    }
+
+    /** Whether the list around the view got another width since the latest frame. */
+    val hasNewListWidth: Boolean
+        get() = rows?.hasNewWidth == true
+
+    /**
+     * Returns how many pixels the view started below where the reader reads from in the frame before,
+     * or `null` when it did not show.
+     */
+    fun latestStart(): Int? = notedInset?.let { inset -> notedPlace?.minus(inset) }
+
+    /** Returns the rows of a list before the layout that measures the view now. */
+    fun rowsIn(list: ViewGroup): ListRows? {
+        val noted = notedPlace ?: return null
+        return rows?.movedBy(contentTopIn(list) - noted)
+    }
+
     /** Notes that the screen shows nothing of the view. */
     fun forgetReader() {
         notedPlace = null
@@ -187,27 +219,33 @@ internal class ScrollAnchor(private val view: View) {
      */
     fun dropShift() {
         getsHeight = false
-        topBefore = null
+        before = null
+        addedHeight = 0
         shift = 0
     }
 
     /** Returns how much shorter than its text the view is in the layout that measures it now. */
     fun onMeasure(): Int {
+        if (getsHeight || wasShown) {
+            before = before ?: Before(topIn(scrollingParent()), view.height)
+        }
         if (!getsHeight) return shift
-        topBefore = topBefore ?: topIn(scrollingParent())
         addedHeight = shift
         return 0
     }
 
     /**
-     * Ends the part of the distance that the view got as height.
+     * Forgets where the view was before the layout, and ends the part of the distance that it got as
+     * height.
      *
      * A text that got another width in the same layout can have moved farther than that.
      */
-    private fun takeHeight() {
+    fun finishLayout() {
+        before = null
+        if (!getsHeight) return
         getsHeight = false
-        topBefore = null
         val rest = shift - addedHeight
+        addedHeight = 0
         shift = 0
         if (rest != 0) add(rest)
     }
@@ -284,10 +322,12 @@ internal class ScrollAnchor(private val view: View) {
         view.removeCallbacks(nextFrame)
         isWaiting = false
         getsHeight = false
-        topBefore = null
+        before = null
+        addedHeight = 0
         shownPlace = null
         notedPlace = null
         notedInset = null
+        rows = null
         shift = 0
     }
 
@@ -366,14 +406,13 @@ internal class ScrollAnchor(private val view: View) {
     /**
      * Returns the top of the view in a view around it, or in its window for `null`.
      *
-     * A scrolling view can itself move in the window, such as in another scrolling view.
+     * This is the place that the layout gave it. The item animator of a list can show the row at its
+     * earlier place at first, so that it slides to the new one.
      */
-    private fun topIn(parent: ViewGroup?): Int {
-        val top = top()
-        if (parent == null) return top
-        parent.getLocationInWindow(place)
-        return top - place[1]
-    }
+    private fun topIn(parent: ViewGroup?): Int =
+        generateSequence(view) { it.parent as? View }
+            .takeWhile { it !== parent }
+            .sumOf { it.top - ((it.parent as? View)?.scrollY ?: 0) }
 
     /** Returns the top of the view in its window. */
     private fun top(): Int {
@@ -393,6 +432,12 @@ internal class ScrollAnchor(private val view: View) {
                 (canScroll(it, 1) || canScroll(it, -1))
         }
 
+    /**
+     * Returns the nearest view around the text that delays the pressed state of its children, such
+     * as a list that does not know yet whether it can scroll, or `null` without any.
+     */
+    fun container(): ViewGroup? = parents().firstOrNull { it.shouldDelayChildPressedState() }
+
     private fun parents(): Sequence<ViewGroup> =
         generateSequence(view.parent as? ViewGroup) { it.parent as? ViewGroup }
 
@@ -411,19 +456,44 @@ internal class ScrollAnchor(private val view: View) {
         /**
          * Moves a scrolling view by the heights that its texts got in the latest layout.
          *
-         * If the scrolling view moved during that layout, the app moved it and knows the new
-         * heights, so its place counts. The exception is a scrolling view that came to its end
-         * because the texts became shorter.
+         * A `RecyclerView` can start at its end. It then keeps the lower edge of its rows, and all
+         * that grows below the reader moves them up. What gets shorter there moves them down, but not
+         * past the top of the list. Such a list moves back, unless the reader is at its end, where it
+         * follows the text.
+         *
+         * If the scrolling view moved in any other way during that layout, the app moved it and
+         * knows the new heights, so its place counts. The exception is a scrolling view that came to
+         * its end because the texts became shorter.
          */
         fun takeHeights(parent: ViewGroup?, anchors: List<ScrollAnchor>) {
             val moved = anchors.filter { it.hasNewHeight }
             val topmost = moved.minByOrNull { it.top() } ?: return
-            val movedDown = topmost.topIn(parent) - topmost.topBefore!!
+            val movedDown = topmost.topIn(parent) - topmost.before!!.top
+            val growth = moved.sumOf { it.view.height - it.before!!.height }
             val distance = moved.sumOf { it.addedHeight } + movedDown
-            for (anchor in moved) anchor.takeHeight()
-            if (parent == null) return
-            val isAtEnd = movedDown > 0 && distance < 0 && !canScroll(parent, 1)
-            if (movedDown == 0 || isAtEnd) scroll(parent, distance)
+            for (anchor in moved) anchor.finishLayout()
+            if (parent == null || distance == 0) return
+            val isList = parent !is FrameLayout
+            val isAtEnd = !canScroll(parent, 1)
+            val keptEnd = isList && movedDown == -growth && !isAtEnd
+            val cameToStart = isList && movedDown in 1..-growth && !canScroll(parent, -1)
+            val cameToEnd = movedDown > 0 && distance < 0 && isAtEnd
+            if (movedDown != 0 && !keptEnd && !cameToStart && !cameToEnd) return
+            scroll(parent, distance)
+            if (isList) stopSlides(parent, distance)
+        }
+
+        /**
+         * Shows the rows in their places that a list moved in its layout and that moved back now.
+         *
+         * The item animator of a `RecyclerView` shows such a row at its earlier place at first, and
+         * the row would slide from there although it is where it was.
+         */
+        private fun stopSlides(parent: ViewGroup, distance: Int) {
+            for (index in 0 until parent.childCount) {
+                val row = parent.getChildAt(index)
+                if (row.translationY == -distance.toFloat()) row.translationY = 0f
+            }
         }
 
         /**
