@@ -177,10 +177,10 @@ final class ScrollAnchor {
     /// Whether the views also scroll to the end when the app adds other content, such as a row of
     /// buttons below a finished document.
     ///
-    /// They do so once a document has got more text or has ended, or has got another text while the reader
-    /// was at the end. A new row below the reader with a document that is still open counts too. A touch in
-    /// the scroll view ends it. A section that opens under a tap and a feed that loads its next page
-    /// therefore stay in place.
+    /// They do so once a document has got more text or has ended. In a collection view or a table view, a
+    /// document that has got another text while the reader was at the end counts too, and so does a new row
+    /// below the reader with a document that is still open. A touch in the scroll view ends it. A section
+    /// that opens under a tap and a feed that loads its next page therefore stay in place.
     private var followsOtherContent = false
 
     /// The rows of a collection view or a table view whose reader came to its end, with the first text on
@@ -2253,7 +2253,8 @@ final class ScrollAnchor {
     ) {
         let current = scrollView.contentOffset.y
         followsOtherContent =
-            followsOtherContent || isUpdate || replacesText && followsEnd
+            followsOtherContent || isUpdate
+            || replacesText && followsEnd && scrollView.isListOrTable
             || showsOpenDocument && staysAboveNewRows(in: scrollView)
         isAboveNewRows = isAboveNewRows && !followsOtherContent
         if isSettlingAtNewWidth || isAtOtherWidth(than: scrollView) {
