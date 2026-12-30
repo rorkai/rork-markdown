@@ -309,6 +309,23 @@ public class MarkdownView @JvmOverloads constructor(
     }
 
     /**
+     * Opens the links that the listener of the app did not handle, or `null` to open them in the app
+     * that the reader uses for them.
+     *
+     * It gets only addresses that the view would open, so none that is relative or that starts with
+     * `file:` or `content:`.
+     *
+     * @suppress
+     */
+    @InternalMarkdownApi
+    public var linkOpener: ((Uri) -> Unit)?
+        get() = textTaps.linkOpener
+        set(value) {
+            checkMainThread()
+            textTaps.linkOpener = value
+        }
+
+    /**
      * Sets what a tap on the box of a task does, or `null` for boxes that only show whether a task
      * is done.
      *
