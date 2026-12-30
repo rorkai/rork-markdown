@@ -974,8 +974,8 @@ extension DocumentLayout {
     ) {
         let cardOfFragment = parts.isEmpty ? nil : card(of: fragment, formulaCard: nil)
         for part in parts {
-            let card = part.formulaCard.flatMap { card(of: fragment, formulaCard: $0) }
-            let interior = card ?? cardOfFragment
+            let cardOfFormula = part.formulaCard.flatMap { card(of: fragment, formulaCard: $0) }
+            let interior = cardOfFormula ?? cardOfFragment
             let rect = part.rect.offsetBy(dx: 0, dy: fragment.top)
             rects.append(
                 DocumentSelectionRect(
