@@ -9,6 +9,8 @@ import com.rork.markdown.accessibility.TextStop
 import com.rork.markdown.drawing.CodeRows
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.Drawing
+import com.rork.markdown.highlight.CodeHighlighting
+import com.rork.markdown.highlight.HighlightCall
 import com.rork.markdown.images.ImageReader
 import com.rork.markdown.images.ImageSizes
 import com.rork.markdown.images.PlacedImage
@@ -36,6 +38,9 @@ import java.nio.ByteBuffer
  */
 internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoCloseable {
     private val document = CoreObject(this, CoreLibrary.documentCreate(), ::free)
+
+    /** The calls of the highlighter for the code. */
+    val highlighting = CodeHighlighting(this, onLayoutChanged)
 
     /** The threads that lay out the text, which a test replaces to decide when they run. */
     var workers: LayoutWorkers = SharedLayoutWorkers
@@ -68,6 +73,10 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     /** Whether the document got its first text and waits for [measure] to lay it out. */
     val needsFirstLayout: Boolean
         get() = call(CoreLibrary::documentNeedsFirstLayout)
+
+    /** Whether nothing closed the document yet. */
+    val isOpen: Boolean
+        get() = document.isOpen
 
     /** Throws an [IllegalStateException] when the document is closed. */
     fun requireOpen() {
@@ -102,6 +111,7 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
     fun setText(text: String): Boolean {
         val earlierHeight = height
         val startsOver = call { CoreLibrary.documentSetText(it, text.encodeToByteArray()) }
+        if (startsOver) highlighting.stop()
         if (readerTop in height until earlierHeight) setVisibleArea(0, 0)
         prepareMathFont()
         return startsOver
@@ -415,13 +425,14 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
 
     /**
      * Lets the workers lay out the next part of the text, unless they do so already or nothing
-     * waits.
+     * waits, and calls the highlighter for new code.
      *
      * The next part follows by itself only when [onLayoutChanged] calls this again. The workers
      * hold no strong reference to the document, so the garbage collector can free one that the app
      * lost.
      */
     fun startJob() {
+        highlighting.start()
         val address = call(CoreLibrary::documentTakeJob)
         if (address == 0L) return
         val job = LayoutJob(address)
@@ -443,9 +454,29 @@ internal class CoreDocument(private val onLayoutChanged: () -> Unit) : AutoClose
         onLayoutChanged()
     }
 
+    /** Colors code with another highlighter from now on, or with none. */
+    fun highlightCode(isOn: Boolean) {
+        call { CoreLibrary.documentHighlightCode(it, isOn) }
+    }
+
+    /** Returns the address of the next call of the highlighter, or `null` when no code needs one. */
+    fun takeHighlight(): Long? = call(CoreLibrary::documentTakeHighlight).takeIf { it != 0L }
+
+    /** Gives the code of a call its colors, and returns whether it needs another layout. */
+    fun showHighlight(highlight: HighlightCall): Boolean =
+        call { document ->
+            highlight.withAddress { CoreLibrary.documentShowHighlight(document, it) }
+        }
+
+    /** Lets the code of a call have the next one if it needs one. */
+    fun endPause(highlight: HighlightCall) {
+        call { document -> highlight.withAddress { CoreLibrary.documentEndPause(document, it) } }
+    }
+
     /** Frees the document and stops its job. Closing it again does nothing. */
     override fun close() {
         checkMainThread()
+        highlighting.stop()
         document.close()
         sentImages = emptyMap()
     }

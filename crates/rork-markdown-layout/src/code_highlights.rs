@@ -13,6 +13,7 @@ use std::hash::Hash;
 use std::ops::Range;
 
 use crate::block_text::CodeColor;
+use crate::content::LINES_PER_ELEMENT;
 
 /// A part of some code that a highlighter colors.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +80,26 @@ pub fn line_colors(highlights: &[CodeHighlight], line_lengths: &[u32]) -> Vec<Co
         }
     }
     colors
+}
+
+/// Returns the colors of an element, whose lines count from its first one.
+///
+/// `colors` are those of the whole code in the order of [`line_colors`], and `element` is the index of
+/// the element in the block. The time that the call takes grows with the colors of the element.
+pub fn colors_of_element(
+    colors: &[CodeColor],
+    element: usize,
+) -> impl Iterator<Item = CodeColor> + '_ {
+    let first = element * LINES_PER_ELEMENT;
+    let start = colors.partition_point(|color| (color.line as usize) < first);
+    let of_element = colors[start..].iter().map_while(move |color| {
+        let line = (color.line as usize).checked_sub(first)?;
+        (line < LINES_PER_ELEMENT).then(|| (u32::try_from(line).unwrap_or(u32::MAX), color))
+    });
+    of_element.map(|(line, color)| CodeColor {
+        line,
+        ..color.clone()
+    })
 }
 
 /// Returns the first line whose colors differ, or `None` when both color every line alike.
@@ -311,6 +332,17 @@ mod tests {
         latest[2] = color(3, 0..1, 1);
         assert_eq!(first_changed_line(&earlier, &latest), Some(3));
         assert_eq!(first_changed_line(&latest, &earlier), Some(3));
+    }
+
+    #[test]
+    fn an_element_has_the_colors_of_its_own_lines() {
+        let colors = [31, 32, 33, 63, 64].map(|line| color(line, 0..3, line));
+        let of = |element| colors_of_element(&colors, element).collect::<Vec<_>>();
+        assert_eq!(of(0), [color(31, 0..3, 31)]);
+        let expected = [color(0, 0..3, 32), color(1, 0..3, 33), color(31, 0..3, 63)];
+        assert_eq!(of(1), expected);
+        assert_eq!(of(2), [color(0, 0..3, 64)]);
+        assert_eq!(of(3), []);
     }
 
     #[test]

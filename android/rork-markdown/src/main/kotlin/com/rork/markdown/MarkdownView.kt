@@ -116,7 +116,8 @@ import kotlin.math.min
  *
  * The row above a block of code names its language, such as "JavaScript" for `js`, and has a button
  * that copies the code. After a tap, the button shows a check mark for a while. A style leaves the
- * row out when [MarkdownStyle.CodeBlockStyle.isHeaderVisible] is `false` in it.
+ * row out when [MarkdownStyle.CodeBlockStyle.isHeaderVisible] is `false` in it. The code has one
+ * color until the app sets a [codeHighlighter].
  *
  * A reader selects text with a long press or a double tap and copies it with its formatting, as in
  * a `TextView`. An app turns that off with [isTextSelectable].
@@ -296,6 +297,27 @@ public class MarkdownView @JvmOverloads constructor(
             documentImages.clear()
             if (document?.core?.setImageLoader(field) == true) onTextChanged()
             invalidate()
+        }
+
+    /**
+     * Colors the blocks of code by their syntax, or `null` to show them in the color of the [style],
+     * as at first.
+     *
+     * The colors come a moment after the code, because the highlighter runs on another thread. A
+     * highlighter that equals the one before changes nothing. With another one, the code keeps its
+     * colors until the new ones are there. The document keeps them for the next view that has an equal
+     * highlighter.
+     */
+    public var codeHighlighter: MarkdownCodeHighlighter? = null
+        get() {
+            checkMainThread()
+            return field
+        }
+        set(value) {
+            checkMainThread()
+            if (value == field) return
+            field = value
+            if (document?.core?.highlighting?.setHighlighter(field) == true) onTextChanged()
         }
 
     /**
