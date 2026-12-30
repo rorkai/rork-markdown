@@ -43,10 +43,20 @@ package final class IdleQueue {
 
     /// How long a turn or its frame may have run for the queue to start another piece of work.
     ///
-    /// The rest of a frame at 120 Hz has to hold the last piece. In the heaviest frames of a fling on
-    /// an iPhone 17 Pro, the main thread did about two million instructions in a millisecond
-    /// (2026-12-30), and a full tile of Japanese text takes about six million.
+    /// The limit is meant for a frame at 120 Hz, whose rest has to hold the last piece. In the
+    /// heaviest frames of a fling on an iPhone 17 Pro, the main thread did about two million
+    /// instructions in a millisecond (2026-12-30), and a full tile of Japanese text takes about six
+    /// million.
     static let turnLimit: CFTimeInterval = 0.004
+
+    /// How long after the start of a frame a turn starts another one, although the queue still waits
+    /// for the next frame.
+    ///
+    /// The display link that wakes the queue fires at 60 Hz at most on an iPhone, unless the app sets
+    /// `CADisableMinimumFrameDurationOnPhone` in its Info.plist. UIKit still scrolls at 120 Hz there,
+    /// and every second frame of the scroll would get no time. The value is a little less than a
+    /// frame at 120 Hz, because a frame's first turn can start late.
+    private static let shortestFrame: CFTimeInterval = 0.0075
 
     /// The order of the observer that does the work, just after Core Animation's commit at
     /// 2,000,000.
@@ -163,7 +173,7 @@ package final class IdleQueue {
     /// Starts a turn.
     package func startTurn() {
         turnStart = now()
-        if !waitsForNextFrame {
+        if !waitsForNextFrame || turnStart - frameStart > Self.shortestFrame {
             frameStart = turnStart
         }
         turn &+= 1

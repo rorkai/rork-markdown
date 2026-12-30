@@ -101,3 +101,28 @@ func earlierWorkOfTheFrameCounts() {
     queue.doWaitingWork()
     #expect(work.pieces == 1)
 }
+
+@MainActor
+@Test("Each frame of a scroll at 120 Hz gets time if the display link fires in every second one")
+func framesBetweenDisplayLinkCallsGetTime() {
+    var time = 0.0
+    let frames = Frames()
+    let queue = IdleQueue(now: { time }, nextFrame: { frames.schedule($0) })
+    let works = (0..<12).map { _ in TimedWork(pieces: 1) { time += TimedWork.duration } }
+    var pieces: [Int] = []
+    for frame in 0..<4 {
+        let done = works.map(\.pieces).reduce(0, +)
+        time = Double(frame) / 120
+        queue.startTurn()
+        if frame == 0 {
+            for work in works {
+                queue.add(work)
+            }
+        } else if frame.isMultiple(of: 2) {
+            frames.run()
+        }
+        queue.doWaitingWork()
+        pieces.append(works.map(\.pieces).reduce(0, +) - done)
+    }
+    #expect(pieces == [2, 2, 2, 2])
+}
