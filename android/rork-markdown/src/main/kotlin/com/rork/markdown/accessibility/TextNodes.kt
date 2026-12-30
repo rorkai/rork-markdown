@@ -215,8 +215,13 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private fun stopPlace(number: Int): StopPlace? =
         stops()?.index(number)?.let { core?.stopPlace(it) }
 
+    /**
+     * Sends what waits, unless the reader turned the screen reader off in the meantime, because
+     * Android throws for an event that nobody asked for.
+     */
     private fun report() {
         isReportWaiting = false
+        if (!manager.isEnabled) return
         if (focused != null) stops()
         val focused = focused
         val isChecked = focused?.let(::stop)?.isChecked
