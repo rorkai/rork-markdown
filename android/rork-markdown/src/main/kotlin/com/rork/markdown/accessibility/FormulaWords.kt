@@ -113,20 +113,20 @@ internal class FormulaWords(private val language: FormulaLanguage) {
      * A character that is not a digit, such as a decimal point, joins the run beside it.
      */
     private fun numberName(digits: String): String {
-        val runs = ArrayList<Pair<List<String>?, String>>()
+        val runs = ArrayList<Pair<List<String>?, StringBuilder>>()
         for (character in digits.codePoints()) {
             val styles =
                 stylesOf(character) ?: if (Character.isDigit(character)) emptyList() else null
             val plain = plain(String(Character.toChars(character)))
             val last = runs.lastOrNull()
             if (last != null && (styles == null || last.first == null || styles == last.first)) {
-                runs[runs.lastIndex] = (last.first ?: styles) to last.second + plain
+                runs[runs.lastIndex] = (last.first ?: styles) to last.second.append(plain)
             } else {
-                runs += styles to plain
+                runs += styles to StringBuilder(plain)
             }
         }
         return runs.joinToString(" ") { (styles, text) ->
-            (styles.orEmpty() + text).joinToString(" ")
+            (styles.orEmpty() + text.toString()).joinToString(" ")
         }
     }
 

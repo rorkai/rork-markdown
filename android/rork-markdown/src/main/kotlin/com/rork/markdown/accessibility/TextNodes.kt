@@ -181,10 +181,12 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     override fun performAction(id: Int, action: Int, arguments: Bundle?): Boolean {
         if (id == HOST_VIEW_ID) return view.performAccessibilityAction(action, arguments)
         val number = numberOf(id)
+        if (action == AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS) {
+            return clearFocus(number)
+        }
         if (stops()?.index(number) == null) return false
         return when (action) {
             AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> focus(number)
-            AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS -> clearFocus(number)
             AccessibilityNodeInfo.ACTION_CLICK -> click(number)
             AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY ->
                 step(number, action, arguments, isForward = true)
@@ -220,15 +222,16 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         val isChecked = focused?.let(::stop)?.isChecked
         if (focused != null && (focused != reportedFocus || hasTablesAtStart)) scrollTable(focused)
         hasTablesAtStart = false
-        if (focused != null && focused != reportedFocus) {
+        val (earlierFocus, earlierCheck) = reportedFocus to reportedCheck
+        reportedFocus = focused
+        reportedCheck = isChecked
+        if (focused != null && focused != earlierFocus) {
             send(focused, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
-        } else if (focused != null && isChecked != reportedCheck) {
+        } else if (focused != null && isChecked != earlierCheck) {
             send(focused, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
                 it.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
             }
         }
-        reportedFocus = focused
-        reportedCheck = isChecked
         val event = AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
         view.sendAccessibilityEventUnchecked(event)
@@ -429,8 +432,12 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         return true
     }
 
+    /**
+     * Takes the focus from a stop, or from the one in its place while the screen reader does not know
+     * of that one yet.
+     */
     private fun clearFocus(number: Int): Boolean {
-        if (number != focused) return false
+        if (number != focused && number != reportedFocus) return false
         forgetFocus()
         send(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
         return true

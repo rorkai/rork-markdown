@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -41,8 +42,8 @@ internal class TextNodesTest {
     private val formula = Regex("""\{(.*?)\}""")
 
     @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    fun skipVersionsWithoutQueries() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     }
 
     @Test
@@ -81,13 +82,39 @@ internal class TextNodesTest {
             val stop = screen.stops()[1]
             assertTrue(stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
             screen.onScreen { view.document!!.append("o\n\nThree") }
-            screen.waitUntil { focusedText() == "Two" }
+            screen.waitUntil { screen.focusedText() == "Two" }
             val event =
                 eventAfter(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) {
                     screen.onScreen { view.document!!.text = "One\n\nAnother\n\nThree" }
                 }
             assertEquals("Another", event.source?.words)
-            assertEquals("Another", focusedText())
+            assertEquals("Another", screen.focusedText())
+        }
+    }
+
+    /**
+     * Another view takes the focus right after an edit, before this one told of the new stop.
+     *
+     * The second stop of the first document that a view shows has the id 1.
+     */
+    @Test
+    fun theFocusDoesNotComeBackToAViewThatLostIt() {
+        val view = viewInWindow("One\n\nTwo")
+        TestScreen(view).use { screen ->
+            val focus = AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS
+            val clear = AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS
+            val nodes = screen.onScreen { view.accessibilityNodeProvider!! }
+            fun focused() = nodes.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)?.words
+            eventAfter(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+                screen.onScreen {
+                    assertTrue(nodes.performAction(1, focus, null))
+                    assertEquals("Two", focused())
+                    view.document!!.text = "One\n\nAnother"
+                    assertEquals("Another", focused())
+                    assertTrue(nodes.performAction(1, clear, null))
+                }
+            }
+            assertNull(screen.onScreen { focused() })
         }
     }
 
@@ -421,19 +448,19 @@ private val AccessibilityNodeInfo.words: String
 private val AccessibilityNodeInfo.canCopy: Boolean
     get() = actionList.any { it.id == R.id.markdown_copy }
 
-private fun focusedText(): String? =
-    automation.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)?.words
+private fun TestScreen<*>.focusedText(): String? =
+    scrollNode().findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)?.words
 
 private fun TestScreen<*>.stops(): List<AccessibilityNodeInfo> =
     buildList { scrollNode().forEachStop { node, _ -> add(node) } }
 
-/** Returns once a service sees what a test expects, which is some time after the change. */
+/** Returns once a screen reader can see what a test expects, which is some time after a change. */
 private fun TestScreen<*>.waitUntil(isThere: () -> Boolean) {
     repeat(MOST_FRAMES) {
         if (isThere()) return
         idleFrame()
     }
-    error("No service ever sees the change.")
+    error("No screen reader ever sees the change.")
 }
 
 /** Returns the event that an action sends to the services of Android. */
@@ -475,22 +502,19 @@ private const val MOST_FRAMES = 1_000
 private const val LONGEST_WAIT = 10_000L
 
 /**
- * Returns the node of the scrolling view as a screen reader gets it, which is from another process.
+ * Returns the node of the scrolling view, whose children answer as they do for a screen reader.
  *
- * Android tells its services of a new window some time after the window has the focus.
+ * Android tells its services of a new window only after some time. From Android 14 on, a test can
+ * ask the window itself.
  */
 private fun TestScreen<*>.scrollNode(): AccessibilityNodeInfo {
-    waitForFocus()
     rest()
-    repeat(MOST_FRAMES) {
-        automation.rootInActiveWindow?.find("android.widget.ScrollView")?.let { return it }
-        idleFrame()
+    return onScreen {
+        scrollView.createAccessibilityNodeInfo().apply {
+            setQueryFromAppProcessEnabled(scrollView, true)
+        }
     }
-    error("No service sees the window.")
 }
-
-private fun AccessibilityNodeInfo.find(className: String): AccessibilityNodeInfo? =
-    if (this.className == className) this else children().firstNotNullOfOrNull { it.find(className) }
 
 private fun AccessibilityNodeInfo.children(): Sequence<AccessibilityNodeInfo> =
     (0 until childCount).asSequence().map { getChild(it) ?: error("A child of $this is gone.") }
