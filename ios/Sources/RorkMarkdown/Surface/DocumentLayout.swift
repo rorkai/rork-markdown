@@ -1362,12 +1362,9 @@ package final class DocumentLayout {
     ///
     /// - Parameter id: The id of the block.
     /// - Returns: Every line of the block that has arrived, or `nil` if the document has no code
-    ///   block with the id or the core no longer gives its lines.
+    ///   block with the id.
     package func code(ofBlock id: UInt64) -> String? {
-        guard let elements = codeElements(ofBlock: id), let counts = elements.codeLineCounts else {
-            return nil
-        }
-        return elements.codeLines(0..<counts.all).joined(separator: "\n")
+        core.code(ofBlock: id)
     }
 
     /// Returns the elements of a code block, or `nil` for another block and without one.

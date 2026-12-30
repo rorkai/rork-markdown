@@ -84,6 +84,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rork_markdown_core::{MathDelimiters, Parser, TextCounts, TextMetrics};
 
 mod accessibility;
+mod code_header;
 mod content;
 mod excerpt;
 #[cfg(feature = "panic-injection")]
@@ -171,12 +172,13 @@ pub use layout::{
     rmd_display_list_selection_rects, rmd_document_layout_apply,
     rmd_document_layout_awaits_heights_for_width, rmd_document_layout_block,
     rmd_document_layout_block_fragments, rmd_document_layout_blocks,
-    rmd_document_layout_card_place, rmd_document_layout_code_colors_changed,
-    rmd_document_layout_code_views_changed, rmd_document_layout_create,
-    rmd_document_layout_did_draw, rmd_document_layout_did_show_first_screen,
-    rmd_document_layout_discard_lines, rmd_document_layout_element, rmd_document_layout_extent,
-    rmd_document_layout_fragment, rmd_document_layout_fragment_above,
-    rmd_document_layout_fragment_below, rmd_document_layout_fragments, rmd_document_layout_free,
+    rmd_document_layout_card_place, rmd_document_layout_code,
+    rmd_document_layout_code_colors_changed, rmd_document_layout_code_views_changed,
+    rmd_document_layout_create, rmd_document_layout_did_draw,
+    rmd_document_layout_did_show_first_screen, rmd_document_layout_discard_lines,
+    rmd_document_layout_element, rmd_document_layout_extent, rmd_document_layout_fragment,
+    rmd_document_layout_fragment_above, rmd_document_layout_fragment_below,
+    rmd_document_layout_fragments, rmd_document_layout_free,
     rmd_document_layout_has_current_layout, rmd_document_layout_height_at_width,
     rmd_document_layout_images_changed, rmd_document_layout_install,
     rmd_document_layout_is_height_estimated, rmd_document_layout_keep_heights_off_screen,
@@ -201,6 +203,10 @@ pub use excerpt::{
     RMD_EXPORT_HTML, RMD_EXPORT_MARKDOWN, RmdExportFormat, rmd_text_elements_export,
 };
 
+pub use code_header::{
+    RmdCodeHeader, RmdCodeHeaderPlace, RmdExtent, rmd_code_header_measure, rmd_code_header_place,
+    rmd_code_language_name,
+};
 pub use content::{
     RMD_LINES_PER_ELEMENT, RMD_PART_BLOCK_BITS, RMD_PART_CARD, RMD_PART_ELEMENTS_CHANGED,
     RMD_PART_MARKER, RMD_PART_NEW, RMD_PART_REPLACED, RMD_PART_TEXT, RMD_PLAIN_TEXT_PART,
@@ -270,7 +276,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 43_u32;
+pub const RMD_ABI_VERSION: u32 = 44_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -397,6 +403,9 @@ enum Function {
     FormulaAccessibilityText,
     FormulaAccessibilityFree,
     TextCounts,
+    CodeLanguageName,
+    CodeHeaderMeasure,
+    CodeHeaderPlace,
     LayoutJobRun,
     LayoutJobFree,
     TableMeasuresContents,
@@ -445,6 +454,7 @@ enum Function {
     DocumentLayoutFragmentBelow,
     DocumentLayoutFragmentAbove,
     DocumentLayoutElement,
+    DocumentLayoutCode,
     DocumentLayoutCardPlace,
     DocumentLayoutCodeViewsChanged,
     DocumentLayoutViewIsReady,
@@ -1130,6 +1140,9 @@ impl Function {
             Self::FormulaAccessibilityText => "rmd_formula_accessibility_text",
             Self::FormulaAccessibilityFree => "rmd_formula_accessibility_free",
             Self::TextCounts => "rmd_text_counts",
+            Self::CodeLanguageName => "rmd_code_language_name",
+            Self::CodeHeaderMeasure => "rmd_code_header_measure",
+            Self::CodeHeaderPlace => "rmd_code_header_place",
             Self::LayoutJobRun => "rmd_layout_job_run",
             Self::LayoutJobFree => "rmd_layout_job_free",
             Self::TableMeasuresContents => "rmd_table_measures_contents",
@@ -1184,6 +1197,7 @@ impl Function {
             Self::DocumentLayoutFragmentBelow => "rmd_document_layout_fragment_below",
             Self::DocumentLayoutFragmentAbove => "rmd_document_layout_fragment_above",
             Self::DocumentLayoutElement => "rmd_document_layout_element",
+            Self::DocumentLayoutCode => "rmd_document_layout_code",
             Self::DocumentLayoutCardPlace => "rmd_document_layout_card_place",
             Self::DocumentLayoutCodeViewsChanged => "rmd_document_layout_code_views_changed",
             Self::DocumentLayoutViewIsReady => "rmd_document_layout_view_is_ready",

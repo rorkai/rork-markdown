@@ -412,6 +412,8 @@ The frame meter cannot show text and views apart. It measures gaps between displ
 
 The card of a code block is a view with the card's background and border. It holds the row with the language and the copy button, the line below them, and a horizontal scroll view that clips the code to the card's rounded corners. The tiles of the code lie in that scroll view, so they follow a sideways drag or a flick without drawing again.
 
+The core knows the names of common languages, such as "JavaScript" for `js`, in its `code_header` module. The module also gives the row's height, the places of the name and the button, and the part of the row where a touch means the button. The button copies the lines that `rmd_document_layout_code` gives, joined by line feeds whatever ends them in the source.
+
 The tiles of a card are at most 512 points wide. A card keeps only the tiles near the part of the code that the reader sees, however long a line is, and the main thread draws those outside the card in its spare time.
 
 `card-sideways` in the benchmark drags a card's code sideways, flicks it, and pulls it past its start.

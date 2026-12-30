@@ -451,6 +451,38 @@ pub unsafe extern "C" fn rmd_document_layout_element(
     )
 }
 
+/// Gives the code of a block as a reader copies it, in UTF-16.
+///
+/// The lines of the latest text are joined by line feeds, whatever ends them in the source, and the
+/// last one ends without one. There are none when the document has no code block with the id. The
+/// outputs and the statuses are those of `rmd_document_layout_blocks`.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_fragments`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_code(
+    layout: Option<&RmdDocumentLayout>,
+    id: u64,
+    out_code: *mut u16,
+    capacity: usize,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    // SAFETY: The caller guarantees that `out_code` points to `capacity` writable values that
+    // nothing else uses during the call, unless `capacity` is 0.
+    let out_code = unsafe { outputs(out_code, capacity) };
+    list(
+        Function::DocumentLayoutCode,
+        layout,
+        out_code,
+        out_count,
+        |state, out_code| {
+            let code = state.layout.code(id).unwrap_or_default();
+            write_all(code.into_iter(), out_code)
+        },
+    )
+}
+
 /// Tells where a block with a card, or with a view of the app, lies between the edges of the
 /// document, and where the rules of the quotes around it are.
 ///
