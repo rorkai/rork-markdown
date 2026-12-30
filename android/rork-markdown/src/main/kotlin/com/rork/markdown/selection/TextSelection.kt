@@ -10,15 +10,19 @@ import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.rork.markdown.MarkdownSelection
+import com.rork.markdown.MarkdownSelectionAction
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.drawing.highlightColor
+import java.util.Collections
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -42,6 +46,24 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         }
 
     val toolbar = SelectionToolbar(view, this)
+
+    /**
+     * The entries that the app adds to the menus.
+     *
+     * A composable passes new ones many times in a second while text arrives. A menu that is open
+     * finds the action of an entry when the reader chooses it, so it changes only with the titles.
+     */
+    override var actions: List<MarkdownSelectionAction> = emptyList()
+        set(value) {
+            val hasNewTitles = field.map { it.title } != value.map { it.title }
+            field = Collections.unmodifiableList(ArrayList(value))
+            if (!hasNewTitles) return
+            toolbar.followActions()
+            clickItems?.follow(field)
+        }
+
+    /** The entries of the app in the menu of the latest right click on selected text. */
+    private var clickItems: SelectionActionItems? = null
     private val touchSlop = ViewConfiguration.get(view.context).scaledTouchSlop
     private val doubleTapSlop = ViewConfiguration.get(view.context).scaledDoubleTapSlop
     private val longPress = Runnable(::startLongPress)
@@ -215,8 +237,18 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     fun onCreateContextMenu(menu: Menu) {
         if (!isMenuOfClick) return
         if (hasText) menu.addCommand(android.R.id.copy, android.R.string.copy, 'c', ::copy)
-        if (holdsEverything) return
-        menu.addCommand(android.R.id.selectAll, android.R.string.selectAll, 'a', ::selectAll)
+        if (!holdsEverything) {
+            menu.addCommand(android.R.id.selectAll, android.R.string.selectAll, 'a', ::selectAll)
+        }
+        if (!hasText) return
+        val items = SelectionActionItems(menu) { it.setOnMenuItemClickListener(::runActionOf) }
+        clickItems = items
+        items.follow(actions)
+    }
+
+    private fun runActionOf(item: MenuItem): Boolean {
+        clickItems?.let { actions.getOrNull(it.indexOf(item)) }?.let(::run)
+        return true
     }
 
     private fun Menu.addCommand(id: Int, title: Int, key: Char, command: () -> Unit) {
@@ -267,6 +299,14 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         val text = text(CopyFormat.PLAIN_TEXT) ?: return
         val html = text(CopyFormat.HTML)?.takeIf(String::isNotEmpty)
         if (view.context.copyText(text, html) && toolbar.isOpen) clear()
+    }
+
+    override fun run(action: MarkdownSelectionAction) {
+        if (!canSelect) return
+        val text = text(CopyFormat.PLAIN_TEXT) ?: return
+        val selection = MarkdownSelection(text, text(CopyFormat.MARKDOWN) ?: return)
+        clear()
+        action.onClick(selection)
     }
 
     override fun onToolbarClosed() = clear()
@@ -409,6 +449,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         if (!isOnSelection) clear()
         isFromMouse = true
         isMenuOfClick = true
+        clickItems = null
         isUsed = view.showContextMenu(event.x, event.y)
         isMenuOfClick = false
         if (!isUsed) return

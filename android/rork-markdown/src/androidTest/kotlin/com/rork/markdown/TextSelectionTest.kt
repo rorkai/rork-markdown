@@ -23,6 +23,7 @@ import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.ListView
 import android.widget.ScrollView
+import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.rork.markdown.selection.SelectionHandle
@@ -646,6 +647,52 @@ internal class TextSelectionTest {
         }
     }
 
+    /** A composable passes new actions many times in a second, also while the toolbar is open. */
+    @Test
+    fun theToolbarRunsTheNewestActionAndChangesOnlyWithATitle() {
+        val view = viewInWindow("One **two**")
+        val callback = Commands()
+        val chosen = mutableListOf<Pair<Int, MarkdownSelection>>()
+        fun MarkdownView.offer(version: Int, vararg titles: String) {
+            selectionActions = titles.map { MarkdownSelectionAction(it) { chosen += version to it } }
+        }
+        view.onMain {
+            setCustomSelectionActionModeCallback(callback)
+            offer(0, "Ask")
+        }
+        TestScreen(view).use { screen ->
+            val line = screen.onScreen { view.line(0) }
+            screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+            screen.waitFor { callback.mode != null }
+            screen.rest()
+            val (copy, all) =
+                listOf(android.R.string.copy, android.R.string.selectAll).map(view.context::getString)
+            fun assertShows(vararg titles: String) {
+                screen.waitFor { toolbarButtons().map { "${it.text}" } == titles.toList() }
+            }
+            assertShows(copy, "Quote", all, "Ask")
+            val buttons = screen.onScreen(::toolbarButtons)
+            val preparations = callback.preparations
+            screen.frame { for (version in 1..100) view.offer(version, "Ask") }
+            screen.rest()
+            assertEquals(preparations, callback.preparations)
+            assertEquals(buttons, screen.onScreen(::toolbarButtons))
+
+            screen.onScreen { view.offer(101, "Find", "Ask") }
+            assertShows(copy, "Quote", all, "Find", "Ask")
+            screen.onScreen { view.offer(102, "Look", "Ask") }
+            assertShows(copy, "Quote", all, "Look", "Ask")
+            screen.onScreen { view.offer(103, "Ask", "Look") }
+            assertShows(copy, "Quote", all, "Ask", "Look")
+            assertEquals(0, callback.closings)
+            screen.onScreen { (toolbarButtons().last().parent as View).performClick() }
+            assertEquals(listOf(103 to MarkdownSelection("two", "**two**")), chosen)
+            assertFalse(screen.onScreen(view::hasSelection))
+            screen.frame { }
+            assertEquals(1, callback.closings)
+        }
+    }
+
     @Test
     fun theToolbarOffersToSelectTheTextThatArrives() {
         val view = viewInWindow("One two")
@@ -706,7 +753,17 @@ internal class TextSelectionTest {
     fun aRightClickOpensAMenuWithTheCommands() {
         val view = viewInWindow("One two")
         var menu: ContextMenu? = null
-        view.onMain { setOnCreateContextMenuListener { opened, _, _ -> menu = opened } }
+        val chosen = mutableListOf<String>()
+        fun MarkdownView.offer(version: Int, vararg titles: String = arrayOf("Ask")) {
+            selectionActions =
+                titles.map { title ->
+                    MarkdownSelectionAction(title) { chosen += "$title ${it.text} $version" }
+                }
+        }
+        view.onMain {
+            setOnCreateContextMenuListener { opened, _, _ -> menu = opened }
+            offer(0)
+        }
         val (copy, all) = android.R.id.copy to android.R.id.selectAll
         TestScreen(view).use { screen ->
             val line = screen.onScreen { view.line(0) }
@@ -718,6 +775,7 @@ internal class TextSelectionTest {
                 }
                 return screen.onScreen { menu!!.let { List(it.size()) { item -> it.getItem(item).itemId } } }
             }
+            fun last() = menu!!.getItem(menu!!.size() - 1)
             screen.onScreen {
                 val (down, up) = MotionEvent.ACTION_DOWN to MotionEvent.ACTION_UP
                 for (action in listOf(down, up, down, up)) {
@@ -725,7 +783,8 @@ internal class TextSelectionTest {
                 }
             }
             screen.rest()
-            assertEquals(listOf(copy, all), click(line.right - 4))
+            val offered = click(line.right - 4)
+            assertEquals(listOf(copy, all, last().itemId), offered)
             screen.onScreen { menu!!.performIdentifierAction(copy, 0) }
             screen.onScreen { menu!!.close() }
             assertEquals("two", screen.copiedText())
@@ -735,6 +794,16 @@ internal class TextSelectionTest {
             screen.onScreen { menu!!.performIdentifierAction(all, 0) }
             assertEquals("One two", screen.onScreen(view::selectedText))
             screen.onScreen { menu!!.close() }
+            screen.rest()
+            assertEquals(2, click(line.right - 4).size)
+            screen.onScreen {
+                view.offer(1, "Find", "Ask")
+                assertEquals(listOf("Find", "Ask"), (1..2).map { "${menu!!.getItem(it).title}" })
+                menu!!.performIdentifierAction(last().itemId, 0)
+                menu!!.close()
+            }
+            assertEquals(listOf("Ask One two 1"), chosen)
+            assertFalse(screen.onScreen(view::hasSelection))
             screen.rest()
             screen.onScreen { view.showContextMenu(1f, 1f) }
             assertEquals(0, screen.onScreen { menu!!.size() })
@@ -980,10 +1049,23 @@ internal class TextSelectionTest {
 
     private fun ViewGroup.children(): List<View> = List(childCount, ::getChildAt)
 
+    /** Returns the texts of the buttons that the toolbar shows, which is a window of its own. */
+    private fun toolbarButtons(): List<TextView> {
+        fun texts(view: View): List<TextView> =
+            when (view) {
+                is TextView -> listOf(view).filter { it.isShown && it.text.isNotEmpty() }
+                is ViewGroup -> view.children().flatMap(::texts)
+                else -> emptyList()
+            }
+        val windows = WindowInspector.getGlobalWindowViews().filter { "Popup" in it.javaClass.name }
+        return windows.filter { it.isAttachedToWindow }.flatMap(::texts)
+    }
+
     /** Commands that an app adds to the toolbar. */
     private class Commands : ActionMode.Callback {
         var mode: ActionMode? = null
         var quotes = 0
+        var preparations = 0
         var closings = 0
         var onClose: () -> Unit = {}
 
@@ -995,7 +1077,10 @@ internal class TextSelectionTest {
             return true
         }
 
-        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+            preparations++
+            return false
+        }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
             if (item.itemId != QUOTE) return false
