@@ -51,6 +51,13 @@ final class SelectionHighlight {
 }
 
 extension UITextSelectionDisplayInteraction {
+    /// The color that UIKit gives its own highlight, or `nil` until UIKit shows a selection.
+    ///
+    /// UIKit makes it from the tint color of the view, and it is opaque before.
+    var highlightColor: UIColor? {
+        highlightView.tintColor.flatMap { $0.cgColor.alpha < 1 ? $0 : nil }
+    }
+
     /// Makes the highlight of UIKit invisible, and leaves its rectangles, the handles and the menu as
     /// they are.
     ///

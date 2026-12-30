@@ -10,6 +10,25 @@ final class ContentItemView: UIView {
     /// Called after the content needs another height than the latest one.
     var onHeightChange: ((CGFloat) -> Void)?
 
+    /// The color that covers the content while it is selected, or `nil`.
+    ///
+    /// The content can be opaque, so nobody would see a highlight below it.
+    var highlightColor: UIColor? {
+        didSet {
+            guard highlightColor != oldValue else {
+                return
+            }
+            if highlightColor != nil, highlight.superview == nil {
+                highlight.frame = bounds
+                highlight.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                highlight.isUserInteractionEnabled = false
+                addSubview(highlight)
+            }
+            highlight.backgroundColor = highlightColor
+        }
+    }
+
+    private lazy var highlight = UIView()
     private let content: any UIView & UIContentView
 
     /// The width and the height that the content needed there, or `nil` before the view measured it.
@@ -22,6 +41,7 @@ final class ContentItemView: UIView {
     init(_ configuration: any UIContentConfiguration) {
         content = configuration.makeContentView()
         super.init(frame: .zero)
+        insetsLayoutMarginsFromSafeArea = false
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
         NSLayoutConstraint.activate([
@@ -34,7 +54,8 @@ final class ContentItemView: UIView {
     /// No insets, because the scroll view keeps its items out of the safe area.
     ///
     /// SwiftUI would add them to the content while the item lies under a bar, and its height would
-    /// then depend on its place.
+    /// then depend on its place. The content also takes its margins from this view, and UIKit adds the
+    /// insets to those unless ``insetsLayoutMarginsFromSafeArea`` is off (iOS 27.2, 2026-12-30).
     override var safeAreaInsets: UIEdgeInsets {
         .zero
     }

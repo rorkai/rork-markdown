@@ -169,6 +169,26 @@ struct HiddenViewTests {
         case document
     }
 
+    @Test("A cell that comes back shows the highlight of the text on screen in that frame")
+    func cellThatComesBackShowsItsHighlight() async throws {
+        let list = try await NoteList()
+        let surface = try #require(list.firstSurface)
+        surface.allowsTextSelection = true
+        surface.selectedTextRange = surface.textRange(
+            from: surface.beginningOfDocument,
+            to: surface.endOfDocument
+        )
+        surface.selectionDisplay?.isActivated = true
+        CATransaction.flush()
+        for offset in [40, 1_200] {
+            try await list.hideFirstRow()
+            try #require(!list.takesPartInScroll(surface))
+            list.scroll(to: CGFloat(offset), frames: 1)
+            #expect(list.firstRowShowsItsText)
+            #expect(try list.highlightsItsSelection(surface))
+        }
+    }
+
     @Test("A cell that comes back keeps its selection, its elements of VoiceOver and its menu")
     func cellThatComesBackKeepsItsState() async throws {
         let list = try await NoteList()
@@ -459,6 +479,16 @@ private final class NoteList {
     func asksForLayoutPass(of surface: MarkdownSurfaceView) -> Bool {
         view.contentOffset.y += 1
         return surface.layer.needsLayout()
+    }
+
+    /// Returns whether the highlight covers all selected text that is on screen, and there is some.
+    func highlightsItsSelection(_ surface: MarkdownSurfaceView) throws -> Bool {
+        let highlight = try #require(surface.highlight.layer.path)
+        let visible = view.convert(view.bounds, to: surface)
+        let rects = try surface.selectionRects(for: #require(surface.selectedTextRange))
+            .map(\.rect).filter { !$0.isEmpty && visible.contains($0) }
+        return !rects.isEmpty && surface.highlight.layer.fillColor != nil
+            && rects.allSatisfy { highlight.contains(CGPoint(x: $0.midX, y: $0.midY)) }
     }
 
     func elements(of surface: MarkdownSurfaceView) -> [UIAccessibilityElement] {
