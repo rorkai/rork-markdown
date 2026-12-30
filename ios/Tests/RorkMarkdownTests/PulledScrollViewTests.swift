@@ -217,6 +217,32 @@ func contentThatGrowsInATurnKeepsTheReaderAtTheEnd() async throws {
 }
 
 @MainActor
+@Test("A scroll of the app away from the end counts after the content got wider as a text grew")
+func scrollAwayFromTheEndOfWiderContentIsNotUndone() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 30)
+    chat.scrollView.contentSize.width += 40
+    chat.scrollView.contentOffset.y = chat.end - 200
+    let offset = chat.scrollView.contentOffset.y
+    await chat.stream(paragraphs: 40)
+
+    #expect(chat.scrollView.contentOffset.y == offset)
+}
+
+@MainActor
+@Test("A scroll of the app to the end counts after the content got wider as a text grew")
+func scrollToTheEndOfWiderContentIsFollowed() async throws {
+    let chat = try await PulledChat()
+    chat.scrollView.contentOffset.y = chat.end - 200
+    await chat.stream(paragraphs: 30)
+    chat.scrollView.contentSize.width += 40
+    chat.scrollView.contentOffset.y = chat.end
+    await chat.stream(paragraphs: 40)
+
+    #expect(chat.scrollView.contentOffset.y == chat.end)
+}
+
+@MainActor
 @Test("Content that loads below a text that replaced another leaves the reader where they are")
 func contentBelowATextThatReplacedAnotherDoesNotScroll() async throws {
     let chat = try await PulledChat()

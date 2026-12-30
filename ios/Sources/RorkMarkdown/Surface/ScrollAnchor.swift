@@ -318,6 +318,12 @@ final class ScrollAnchor {
     /// The width of the content that the place belongs to.
     private var contentWidth: CGFloat = 0
 
+    /// Whether the content of a stack has got another width and the scroll view has then moved above the
+    /// end.
+    ///
+    /// That is a scroll by the reader or the app if the scroll view does not get another width too.
+    private var isAboveEndBeforeNewWidth = false
+
     /// The height of the scroll view that the place belongs to.
     private var height: CGFloat = 0
 
@@ -640,6 +646,8 @@ final class ScrollAnchor {
     func takeNewWidth(of scrollView: UIScrollView) {
         if width.map({ $0 != scrollView.bounds.width }) ?? false {
             startTurn(of: scrollView)
+        } else if isAboveEndBeforeNewWidth {
+            take(from: scrollView)
         }
         guard isAtOtherWidth(than: scrollView) else {
             noteSize(of: scrollView)
@@ -1341,7 +1349,9 @@ final class ScrollAnchor {
     ///
     /// SwiftUI gives the content its new width first. Then it changes the insets, and UIKit moves the
     /// offset by the change of the top inset. A `LazyVStack` also moves the offset by itself, because it
-    /// estimates its rows again. A reader who follows the end leaves it by none of these moves.
+    /// estimates its rows again. A reader who follows the end leaves it by none of these moves. The content
+    /// can also get another width without a turn, as a text grows. The next layout pass then finds the
+    /// scroll view at its earlier width, and ``takeNewWidth(of:)`` takes the place from it.
     ///
     /// When the phone turns back, the scroll view gets taller before the documents do. UIKit then moves the
     /// offset up to the end that the content has at that moment (iOS 26.5 and 27.2 simulators,
@@ -1351,14 +1361,18 @@ final class ScrollAnchor {
     /// Every view reports each move. After the first report the offset has not moved any more, so the
     /// other reports change nothing.
     private func movedInTurnOfStack(_ scrollView: UIScrollView) -> Bool {
-        guard !scrollView.isListOrTable, let width, let observedOffset,
-            width != scrollView.bounds.width || contentWidth != scrollView.contentSize.width
-        else {
+        guard !scrollView.isListOrTable, let width, let observedOffset else {
+            return false
+        }
+        let hasNewWidth = width != scrollView.bounds.width
+        guard hasNewWidth || contentWidth != scrollView.contentSize.width else {
             return false
         }
         let end = Self.end(of: scrollView, growth: 0)
+        isAboveEndBeforeNewWidth = followsEnd && scrollView.contentOffset.y < end - 1
+        let isMoveToEnd = observedOffset > end && abs(scrollView.contentOffset.y - end) < 0.5
         return followsEnd || scrollView.contentOffset.y == observedOffset
-            || observedOffset > end && abs(scrollView.contentOffset.y - end) < 0.5
+            || hasNewWidth && isMoveToEnd
     }
 
     /// Returns whether UIKit has moved the offset for a new height of a collection view in a turn, and
@@ -1428,6 +1442,7 @@ final class ScrollAnchor {
         height = scrollView.bounds.height
         heightAboveInset = Self.heightAboveInset(of: scrollView)
         contentWidth = scrollView.contentSize.width
+        isAboveEndBeforeNewWidth = false
     }
 
     private static func heightAboveInset(of scrollView: UIScrollView) -> CGFloat {
