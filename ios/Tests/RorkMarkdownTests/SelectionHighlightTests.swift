@@ -111,6 +111,22 @@ func highlightLiesAboveAnOpaqueBackground() async throws {
 }
 
 @MainActor
+@Test("Lines that a scroll shows get the highlight, also if UIKit asks for the selection before")
+func highlightFollowsAScroll() async throws {
+    let text = (0..<200).map { "Paragraph \($0)" }.joined(separator: "\n\n")
+    let screen = try await SelectedSurface(text: text, viewportHeight: 300)
+    let surface = screen.surface
+    let scrollView = screen.hosted.scrollView
+    scrollView.contentOffset.y = 3_000
+    let whole = try #require(surface.selectedTextRange)
+    #expect(surface.selectionRects(for: whole).count == 2)
+    surface.setNeedsLayout()
+    surface.layoutIfNeeded()
+    let highlighted = try #require(surface.highlight.layer.path).boundingBox
+    #expect(highlighted.minY <= 3_000 && highlighted.maxY >= 3_300)
+}
+
+@MainActor
 @Test("The highlight takes a new tint color")
 func highlightTakesTheTintColor() async throws {
     let screen = try await SelectedSurface(text: "Words")
@@ -130,9 +146,10 @@ private struct SelectedSurface {
     init(
         text: String,
         style: LayoutStyle = TextSize.standard.style,
-        images: ImageRenderer? = nil
+        images: ImageRenderer? = nil,
+        viewportHeight: CGFloat? = nil
     ) async throws {
-        hosted = try await HostedSurface(text: text, style: style)
+        hosted = try await HostedSurface(text: text, style: style, viewportHeight: viewportHeight)
         if let images {
             hosted.document.layout.setImageRenderer(images)
             await hosted.document.layout.waitForLayout()

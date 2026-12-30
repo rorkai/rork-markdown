@@ -515,17 +515,17 @@ extension MarkdownSurfaceView {
         guard let layout, let bounds = positions(of: range) else {
             return []
         }
-        selectionArea = selectionAreaNearScreen()
         return layout.selectionRects(
             from: bounds.start,
             to: bounds.end,
-            in: selectionArea,
+            in: selectionAreaNearScreen(),
             scrolledBy: cardOffsets
         )
     }
 
-    /// Highlights rectangles in place of the earlier ones.
+    /// Highlights rectangles near the visible part of the view in place of the earlier ones.
     func showHighlight(_ rects: [DocumentSelectionRect]) {
+        selectionArea = selectionAreaNearScreen()
         guard !rects.isEmpty || !highlightedRects.isEmpty else {
             return
         }
@@ -546,11 +546,11 @@ extension MarkdownSurfaceView {
         }
     }
 
-    /// Returns the opaque backgrounds that the text near the screen draws itself, such as that of inline
-    /// code, by the card that they scroll with.
+    /// Returns the backgrounds that the text near the screen draws itself and that would hide a highlight
+    /// below them, such as that of inline code, by the card that they scroll with.
     private func opaqueBackgroundsOfText() -> [CardID?: [CGRect]] {
         func isOpaque(_ color: UIColor) -> Bool {
-            color.resolvedColor(with: traitCollection).cgColor.alpha == 1
+            color.resolvedColor(with: traitCollection).cgColor.alpha > 0.5
         }
         guard let layout,
             [layout.style.codeSpan.background, layout.style.table.headerBackground]
@@ -561,8 +561,11 @@ extension MarkdownSurfaceView {
         let scale = max(1, traitCollection.displayScale)
         var backgrounds: [CardID?: [CGRect]] = [:]
         for fragment in layout.fragments(drawingIn: selectionArea) {
-            let lines = fragment.layout.lines.indices
-            for part in fragment.layout.rectangles(lines: lines, scale: scale)
+            let lines = fragment.lineRuns.filter {
+                fragment.top + fragment.layout.top(ofLines: $0) < selectionArea.maxY
+                    && fragment.top + fragment.layout.bottom(ofLines: $0) > selectionArea.minY
+            }
+            for part in lines.flatMap({ fragment.layout.rectangles(lines: $0, scale: scale) })
             where part.kind == .background && isOpaque(part.color) {
                 backgrounds[fragment.card, default: []]
                     .append(part.frame.offsetBy(dx: 0, dy: fragment.top))
