@@ -1449,11 +1449,15 @@ final class ScrollAnchor {
     /// Rows that take new heights leave the offset there in two cases. UIKit moves the offset
     /// before it changes the size of the content, and it scrolls back to the end with an animation
     /// after a row on screen got shorter. A reader who followed the end makes neither move.
+    ///
+    /// UIKit rounds every offset to a pixel, so an offset that is at most half a pixel past the end is at the
+    /// end. The method allows a thousandth of a pixel more for the rounding error of the comparison.
     private func isPastEnd(of scrollView: UIScrollView) -> Bool {
-        scrollView.isListOrTable
+        let scale = max(1, scrollView.traitCollection.displayScale)
+        return scrollView.isListOrTable
             && !scrollView.isTracking && !scrollView.isDecelerating
             && !Self.isTableViewAtTop(scrollView)
-            && scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0)
+            && (scrollView.contentOffset.y - Self.end(of: scrollView, growth: 0)) * scale > 0.501
     }
 
     /// Returns whether a scroll view shows its whole content and rests at its top, which is its end
@@ -1605,10 +1609,7 @@ final class ScrollAnchor {
     }
 
     /// Ends the animation that UIKit itself started in a table view if the views will scroll to the
-    /// end, or if the reader follows the end and is at most a point past it.
-    ///
-    /// UIKit rounds the offset to a pixel, so the reader can be a fraction of a point past the end when UIKit
-    /// has moved them there.
+    /// end, or if the reader follows the end and is not past it.
     ///
     /// It ends before the app can start one of its own, which would look the same. It would also go
     /// on to an offset that belongs to earlier heights of the rows, which can be above the end
@@ -1616,8 +1617,7 @@ final class ScrollAnchor {
     private func endAnimationOfUIKit(in scrollView: UIScrollView) {
         guard isAnimationOfUIKit == true, scrollView is UITableView,
             pendingLayout != nil && hasFollowedHeight
-                || followsEnd
-                    && scrollView.contentOffset.y <= Self.end(of: scrollView, growth: 0) + 1
+                || followsEnd && !isPastEnd(of: scrollView)
         else {
             return
         }
