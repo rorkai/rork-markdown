@@ -216,14 +216,9 @@ final class ScrollAnchor {
         let contentHeight: CGFloat
 
         /// Notes where the first visible cell is.
-        ///
-        /// It reads the subviews, because the table view can be in the middle of an update.
         @MainActor
         init(of table: UITableView) {
-            cell = table.subviews.lazy
-                .compactMap { $0 as? UITableViewCell }
-                .filter { !$0.isHidden && $0.frame.intersects(table.bounds) }
-                .min { $0.frame.minY < $1.frame.minY }
+            cell = ScrollAnchor.firstCell(in: table)
             top = (cell?.frame.minY ?? 0) - table.bounds.minY
             contentHeight = table.contentSize.height
         }
@@ -311,6 +306,30 @@ final class ScrollAnchor {
 
     /// UIKit's scroll back to the end that runs, or `nil` if none does.
     private var returnToEndOfUIKit: ReturnToEnd?
+
+    /// An animated scroll of the app, and the end that the content had when it began.
+    private struct AnimatedScroll {
+        /// The offset of that end, which moves with the rows on screen.
+        var end: CGFloat
+
+        /// The number of rows that the list had.
+        let rowCount: Int
+
+        /// The first cell on screen after the latest step, or `nil` if there was none.
+        weak var cell: UIView?
+
+        /// The row of that cell.
+        var indexPath: IndexPath?
+
+        /// Where that cell began in the content.
+        var top: CGFloat = 0
+    }
+
+    /// The animated scroll of the app that the views watch, or `nil` if they watch none.
+    private var animatedScroll: AnimatedScroll?
+
+    /// Whether the views look in the next frame whether ``animatedScroll`` has stopped.
+    private var isWaitingForAnimatedScroll = false
 
     /// The width of the scroll view that the place belongs to, or `nil` for a new place.
     private var width: CGFloat?
@@ -1283,6 +1302,7 @@ final class ScrollAnchor {
         defer {
             observedOffset = scrollView.contentOffset.y
             noteWhetherAtEnd(of: scrollView)
+            watchAnimatedScroll(of: scrollView)
         }
         let hasContentChangedInReturn = returnToEndOfUIKit?.hasContentChanged == true
         returnToEndOfUIKit?.hasContentChanged = false
@@ -1453,6 +1473,84 @@ final class ScrollAnchor {
         } else if scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) + 1 {
             isAnimationOfUIKit = isAnimationOfUIKit ?? true
         }
+    }
+
+    /// Watches an animated scroll of the app, and follows the end once the scroll has stopped at the end
+    /// that the content had when it began.
+    ///
+    /// The app has scrolled to the end then, although a document has grown meanwhile. UIKit still animates
+    /// when it reports the last step, so the views look again in the next frame.
+    private func watchAnimatedScroll(of scrollView: UIScrollView) {
+        guard isAnimatedScrollAtEnd(in: scrollView), !isWaitingForAnimatedScroll else {
+            return
+        }
+        isWaitingForAnimatedScroll = true
+        NextFrame.main.schedule { [weak self, weak scrollView] in
+            self?.isWaitingForAnimatedScroll = false
+            guard let self, let scrollView, isAnimatedScrollAtEnd(in: scrollView) else {
+                return
+            }
+            guard !scrollView.isScrollAnimating, let scroll = animatedScroll else {
+                watchAnimatedScroll(of: scrollView)
+                return
+            }
+            animatedScroll = nil
+            followsEnd = true
+            lastEnd = Self.end(of: scrollView, growth: 0)
+            rowsAtEnd = noteRowsAtEnd(of: scrollView, count: scroll.rowCount)
+            returnToEnd()
+        }
+    }
+
+    /// Returns whether an animated scroll of the app has reached the end that the content had when it
+    /// began.
+    ///
+    /// If rows above the reader take other heights, UIKit keeps the first row on screen in place and moves
+    /// the target of its animation with that row (iOS 26.5 and 27.2 simulators, 2026-12-30).
+    private func isAnimatedScrollAtEnd(in scrollView: UIScrollView) -> Bool {
+        if animatedScroll == nil, scrollView.isScrollAnimating {
+            animatedScroll = AnimatedScroll(
+                end: Self.end(of: scrollView, growth: 0),
+                rowCount: Self.numberOfRows(in: scrollView)
+            )
+        }
+        guard var scroll = animatedScroll else {
+            return false
+        }
+        if let cell = scroll.cell, scroll.indexPath == Self.indexPath(of: cell, in: scrollView) {
+            scroll.end += cell.frame.minY - scroll.top
+        }
+        let isAtEnd = scrollView.contentOffset.y >= scroll.end - 1
+        guard isAtEnd || scrollView.isScrollAnimating, isAnimationOfUIKit != true, !leavesEndToHost,
+            !isTouched(scrollView), !scrollView.isDecelerating
+        else {
+            animatedScroll = nil
+            return false
+        }
+        scroll.cell = Self.firstCell(in: scrollView)
+        scroll.indexPath = scroll.cell.flatMap { Self.indexPath(of: $0, in: scrollView) }
+        scroll.top = scroll.cell?.frame.minY ?? 0
+        animatedScroll = scroll
+        return isAtEnd
+    }
+
+    /// Returns the first visible cell of a collection view or a table view, or `nil` if no cell is in the
+    /// visible area.
+    ///
+    /// It reads the subviews, because the list can be in the middle of an update.
+    private static func firstCell<Cell: UIView>(in scrollView: UIScrollView) -> Cell? {
+        scrollView.subviews.lazy
+            .filter { $0 is UITableViewCell || $0 is UICollectionViewCell }
+            .compactMap { $0 as? Cell }
+            .filter { !$0.isHidden && $0.frame.intersects(scrollView.bounds) }
+            .min { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// Returns the row that a cell of a collection view or a table view shows, or `nil` if it shows none.
+    private static func indexPath(of cell: UIView, in scrollView: UIScrollView) -> IndexPath? {
+        (cell as? UITableViewCell).flatMap { (scrollView as? UITableView)?.indexPath(for: $0) }
+            ?? (cell as? UICollectionViewCell)
+            .flatMap { (scrollView as? UICollectionView)?.indexPath(for: $0) }
     }
 
     /// Notes a step of UIKit's scroll back to the end, which begins as the content of a collection view gets
@@ -1673,6 +1771,7 @@ final class ScrollAnchor {
     ///   - isPrior: Whether the size is about to change. Otherwise it has changed.
     func contentSizeChanges(in scrollView: UIScrollView, isPrior: Bool) {
         lookForPlaceInRow(of: scrollView)
+        watchAnimatedScroll(of: scrollView)
         guard !isPrior else {
             if leavesEndToHost, followsEnd {
                 noteEnd(of: scrollView)
@@ -2429,7 +2528,7 @@ final class ScrollAnchor {
         defer {
             isScrolling = false
             if followsEnd, !followsOtherContent, !isAboveNewRows {
-                rowsAtEnd = noteRowsAtEnd(of: scrollView)
+                rowsAtEnd = noteRowsAtEnd(of: scrollView, count: Self.numberOfRows(in: scrollView))
             }
         }
         if target >= Self.end(of: scrollView, growth: 0) {
@@ -2496,7 +2595,7 @@ final class ScrollAnchor {
         followsEnd = followsEnd && !(staysAboveNewRows && offset < end - 1)
         isAboveNewRows = false
         if followsEnd {
-            rowsAtEnd = noteRowsAtEnd(of: scrollView)
+            rowsAtEnd = noteRowsAtEnd(of: scrollView, count: Self.numberOfRows(in: scrollView))
         } else if rowsAtEnd?.count != Self.numberOfRows(in: scrollView) {
             rowsAtEnd = nil
         }
@@ -2509,14 +2608,18 @@ final class ScrollAnchor {
         noteSize(of: scrollView)
     }
 
-    /// Returns the rows of a collection view or a table view whose reader is at the end, or `nil` if no
-    /// text of a document is on screen.
-    private func noteRowsAtEnd(of scrollView: UIScrollView) -> RowsAtEnd? {
+    /// Returns the rows of a collection view or a table view whose reader is at the end.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The scroll view.
+    ///   - count: The number of rows that the list had when the reader or the app chose that end.
+    /// - Returns: The rows, or `nil` if no text of a document is on screen.
+    private func noteRowsAtEnd(of scrollView: UIScrollView, count: Int) -> RowsAtEnd? {
         guard scrollView.isListOrTable, let view = firstViewWithVisibleText(in: scrollView) else {
             return nil
         }
         return RowsAtEnd(
-            count: Self.numberOfRows(in: scrollView),
+            count: count,
             view: view,
             document: view.layout,
             distanceFromTop: Self.distanceFromTop(of: view, in: scrollView)
