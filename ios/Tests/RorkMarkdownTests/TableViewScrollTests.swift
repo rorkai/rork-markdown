@@ -1011,6 +1011,31 @@ func readerAtTheEndOfATableViewWithLinesSeesANewLastRow(measuresRowsAgain: Bool)
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
+@MainActor
+@Test("A reader at the end of a table view sees the first line of a reply that starts empty")
+func readerAtTheEndOfATableViewSeesTheFirstLineOfAReply() async throws {
+    let texts = (0..<8).map { "Row \($0)\n\n" + paragraphs(6) }
+    let table = try await TableWithLines(texts: texts + [""], isLastComplete: false)
+    let end = table.end
+    await table.addToLastRow("The first words")
+
+    #expect(table.end > end)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+@MainActor
+@Test("A reader at the end of a table view sees a line that the app adds to a finished document")
+func readerAtTheEndOfATableViewSeesANewLineOfAFinishedDocument() async throws {
+    let table = try await TableWithLines(
+        texts: (0..<8).map { "Row \($0)\n\n" + paragraphs(6) }
+    )
+    let end = table.end
+    await table.addToLastRow("\n\nAnother line")
+
+    #expect(table.end > end)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
 /// A table view with separator lines and a ``MarkdownView`` in each row, whose reader is at the end.
 ///
 /// The rows size themselves, so UIKit makes them taller than their documents for the lines.
@@ -1022,9 +1047,13 @@ private final class TableWithLines: NSObject, UITableViewDataSource {
 
     /// Shows a text in each row.
     ///
-    /// If `measuresRowsAgain` is `false`, a row keeps its first height.
-    init(texts: [String], measuresRowsAgain: Bool) async throws {
-        documents = texts.map { MarkdownDocument($0) }
+    /// If `measuresRowsAgain` is `false`, a row keeps its first height. If `isLastComplete` is `false`, the
+    /// text of the last row is still being written.
+    init(texts: [String], measuresRowsAgain: Bool = true, isLastComplete: Bool = true) async throws
+    {
+        documents = texts.enumerated().map { row, text in
+            MarkdownDocument(text, isComplete: isLastComplete || row < texts.count - 1)
+        }
         window = try makeWindow()
         super.init()
         view.contentInsetAdjustmentBehavior = .never
@@ -1053,6 +1082,12 @@ private final class TableWithLines: NSObject, UITableViewDataSource {
         view.deleteRows(at: [path], with: .none)
         documents.append(MarkdownDocument(text))
         view.insertRows(at: [path], with: .none)
+        await settle()
+    }
+
+    /// Adds text to the end of the document in the last row.
+    func addToLastRow(_ text: String) async {
+        documents.last?.text += text
         await settle()
     }
 

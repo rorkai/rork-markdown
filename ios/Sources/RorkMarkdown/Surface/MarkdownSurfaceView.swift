@@ -399,6 +399,9 @@ package final class MarkdownSurfaceView: UIView {
         let cellHeight: CGFloat
         let height: CGFloat
         let top: CGFloat
+
+        /// The height of the scroll view's content, which can take the growth after the view and the cell.
+        let contentHeight: CGFloat?
         var scrolledDistance: CGFloat = 0
     }
 
@@ -1359,7 +1362,7 @@ package final class MarkdownSurfaceView: UIView {
                 hasSelection: hasSelection(in: scrollView)
             )
             anchorBeforeGrowth?.scrolledDistance += distance
-            if scrollAnchor.followsEnd, growthBeforeCell != 0, !isInCellWithoutRow {
+            if scrollAnchor.followsEnd, hasGrowthBeforeContent, !isInCellWithoutRow {
                 scrollAnchor.scrollsAfterContentGrows = true
             }
         }
@@ -1439,6 +1442,20 @@ package final class MarkdownSurfaceView: UIView {
         return bounds.height - anchorBeforeGrowth.height
     }
 
+    /// Whether the view has another height than before a change of a document in its cell, and the content
+    /// of the scroll view has not taken it yet.
+    ///
+    /// With Auto Layout, a table view gives a new height to the cell and to the view in one layout pass, and
+    /// adds it to its content after that (iOS 26.5 and 27.2 simulators, 2026-12-30).
+    private var hasGrowthBeforeContent: Bool {
+        guard let anchorBeforeGrowth else {
+            return false
+        }
+        return growthBeforeCell != 0
+            || bounds.height != anchorBeforeGrowth.height
+                && scrollView?.contentSize.height == anchorBeforeGrowth.contentHeight
+    }
+
     /// The distance that the view has scrolled for changes whose growth its cell has not taken yet.
     fileprivate var distanceScrolledBeforeCell: CGFloat {
         growthBeforeCell == 0 ? 0 : anchorBeforeGrowth?.scrolledDistance ?? 0
@@ -1449,7 +1466,8 @@ package final class MarkdownSurfaceView: UIView {
         anchorBeforeGrowth = AnchorBeforeGrowth(
             cellHeight: cell.bounds.height,
             height: bounds.height,
-            top: convert(CGPoint.zero, to: cell).y
+            top: convert(CGPoint.zero, to: cell).y,
+            contentHeight: scrollView?.contentSize.height
         )
     }
 
