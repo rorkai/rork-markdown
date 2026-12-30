@@ -306,6 +306,26 @@ func highlightFollowsAnotherView() async throws {
 }
 
 @MainActor
+@Test("Items that come back on screen show their part of the highlight in that frame")
+func highlightComesBackWithItsItems() async throws {
+    let screen = try ListScreen(
+        items: ["Before", "@A view"] + (2..<40).map { ListScreen.text($0) }
+    )
+    await screen.settle()
+    try screen.select(from: screen.position(2, in: 0), to: screen.position(90, in: 2))
+    let highlights = screen.highlights
+    #expect(try #require(screen.highlightCount) > 3)
+
+    for offset in [100.0, 6_000] {
+        screen.scroll(to: offset)
+        #expect(screen.highlights.count < highlights.count)
+        screen.scroll(to: 0)
+        #expect(screen.highlightCount == highlights.count)
+        #expect(screen.highlights.map(\.color) == highlights.map(\.color))
+    }
+}
+
+@MainActor
 @Test("The highlight goes away with the selection, and a question about other text leaves it")
 func highlightShowsOnlyTheSelection() async throws {
     let screen = try ListScreen(items: ["One", "Two"])
