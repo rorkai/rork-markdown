@@ -415,50 +415,69 @@ impl AccessibilityTree {
 
 /// Gives the parts without a number those of the parts in `gone` with the same text.
 ///
-/// A text that comes only once before and only once now is the same part. From each of these, and
-/// from both ends of the change, the match goes on to the parts beside it. A text that comes more
-/// often is known by what stands above it, as a task by its heading, and only then by what stands
-/// below it. Without a match beside it, it gets a new number, because nobody can tell which of the
-/// parts it was.
+/// A text that comes only once before and only once now is the same part. One that comes more often
+/// is known by the parts beside it, such as a task by the heading above it or by the item below it.
+/// It gets a new number when no side knows it, when the two sides name different parts, or when two
+/// parts would be the same one. Nobody can tell then which of the parts it was, and with a new number
+/// a screen reader has it read.
 fn find_moved_parts(gone: &[NumberedPart], parts: &mut [NumberedPart]) {
+    let is_known = |part: &NumberedPart| part.element.number != UNNUMBERED;
+    let gone: Vec<&NumberedPart> = gone.iter().filter(|part| is_known(part)).collect();
     let new = parts.iter_mut();
-    let mut new: Vec<&mut NumberedPart> = new
-        .filter(|part| part.element.number == UNNUMBERED)
-        .collect();
+    let mut new: Vec<&mut NumberedPart> = new.filter(|part| !is_known(part)).collect();
     if new.is_empty() || gone.is_empty() {
         return;
     }
     let before = Places::new(gone.iter().map(|part| part.text_hash).collect());
     let now = Places::new(new.iter().map(|part| part.text_hash).collect());
-    let mut numbers: Vec<Option<u32>> = gone.iter().map(|part| Some(part.element.number)).collect();
-    for goes_down in [true, false] {
-        let mut next = Some(if goes_down { 0 } else { gone.len() - 1 });
-        for step in 0..new.len() {
-            let place = if goes_down {
-                step
-            } else {
-                new.len() - 1 - step
-            };
-            let hash = now.values[place];
-            let only = before.only(hash).filter(|_| now.only(hash).is_some());
-            let beside = next.filter(|&next| before.values.get(next) == Some(&hash));
-            let found = only.or(beside);
-            let number = &mut new[place].element.number;
-            if let Some(found) = found
-                && *number == UNNUMBERED
-                && let Some(known) = numbers[found].take()
-            {
-                *number = known;
-            }
-            next = found.and_then(|found| {
-                if goes_down {
-                    found.checked_add(1)
-                } else {
-                    found.checked_sub(1)
-                }
-            });
+    let above = same_places(&before, &now, true);
+    let below = same_places(&before, &now, false);
+    let mut claims = vec![0_u8; gone.len()];
+    let sides: Vec<_> = above.into_iter().zip(below).collect();
+    for &(above, below) in &sides {
+        let other = below.filter(|_| above != below);
+        for found in above.into_iter().chain(other) {
+            claims[found] = claims[found].saturating_add(1);
         }
     }
+    for (part, (above, below)) in new.iter_mut().zip(sides) {
+        let is_clear = above.is_none() || below.is_none() || above == below;
+        let found = above
+            .or(below)
+            .filter(|&found| is_clear && claims[found] == 1);
+        if let Some(found) = found {
+            part.element.number = gone[found].element.number;
+        }
+    }
+}
+
+/// Returns the place that each value of `now` had in `before`, as far as the values on one side of
+/// it tell, which are those above it when the search goes down.
+///
+/// The search starts at an end of both lists, and again at each value that both have only once.
+fn same_places(before: &Places, now: &Places, goes_down: bool) -> Vec<Option<usize>> {
+    let count = now.values.len();
+    let mut places = vec![None; count];
+    let mut next = Some(if goes_down {
+        0
+    } else {
+        before.values.len() - 1
+    });
+    for step in 0..count {
+        let place = if goes_down { step } else { count - 1 - step };
+        let value = now.values[place];
+        let only = before.only(value).filter(|_| now.only(value).is_some());
+        let beside = next.filter(|&next| before.values.get(next) == Some(&value));
+        places[place] = only.or(beside);
+        next = places[place].and_then(|found| {
+            if goes_down {
+                found.checked_add(1)
+            } else {
+                found.checked_sub(1)
+            }
+        });
+    }
+    places
 }
 
 /// Finds where a value stands in a list.
