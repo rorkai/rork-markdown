@@ -82,18 +82,22 @@ impl WideFormula {
 
     /// Returns the card of the formula in an element that starts at a height of the document.
     pub fn card(&self, block: u64, top: f64) -> Card {
+        let frame = Frame {
+            top: top + self.frame.top,
+            bottom: top + self.frame.bottom,
+            ..self.frame
+        };
         Card {
             id: CardId {
                 block,
                 formula: Some(self.part),
             },
-            frame: Frame {
-                top: top + self.frame.top,
-                bottom: top + self.frame.bottom,
-                ..self.frame
-            },
+            outside: frame,
+            frame,
             radius: 0.0,
+            top_radius: 0.0,
             offsets: 0.0..self.farthest,
+            lacks_lines: false,
         }
     }
 }

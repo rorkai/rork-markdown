@@ -8,6 +8,8 @@ mod text;
 mod touch;
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
@@ -25,7 +27,7 @@ use rork_markdown_layout::document::{
 use rork_markdown_layout::element_layout::ElementLayouts;
 use rork_markdown_layout::images::ImageSizes;
 
-use crate::card::Card;
+use crate::card::{Card, CardId};
 use crate::drawing::{Drawing, Frame, whole};
 use crate::elements::{Elements, Fragment, Stop};
 use crate::font_state::FontState;
@@ -167,6 +169,18 @@ struct Shown {
     kept: KeptTexts,
     /// What a screen reader reads, which is nothing until one asks.
     stops: Stops,
+    /// How far the lines of the blocks of code reach that a view asked for since the last change of
+    /// the layout.
+    code_reaches: RefCell<HashMap<u64, CodeReach>>,
+}
+
+/// How far the lines of a block of code reach.
+#[derive(Clone, Copy, Default)]
+struct CodeReach {
+    /// The right edge of the widest line with the space after it.
+    right: f64,
+    /// The number of fragments that have their lines.
+    fragment_count: usize,
 }
 
 impl Document {
@@ -326,6 +340,7 @@ impl Document {
                 was_drawn: false,
                 kept: KeptTexts::default(),
                 stops: Stops::default(),
+                code_reaches: RefCell::default(),
             });
             self.apply(&all_parts(&self.content), true);
         }
@@ -407,6 +422,7 @@ impl Document {
     fn discard_lines(&mut self) {
         if let Some(shown) = &mut self.shown {
             shown.layout.discard_lines();
+            shown.code_reaches.get_mut().clear();
             drop(shown.layout.take_dropped());
         }
     }
@@ -463,11 +479,12 @@ impl Document {
     ///
     /// - The number of [cards](Card) comes first. These numbers follow for each card.
     ///   1. The id of its block.
-    ///   2. The UTF-16 offset of the formula in the source text, or -1 for a table.
-    ///   3. The UTF-16 offset of the part on the card in the text of the formula, or 0 for a table.
+    ///   2. The UTF-16 offset of the formula in the source text, or -1 for a table and for code.
+    ///   3. The UTF-16 offset of the part on the card in the text of the formula, or 0 without one.
     ///   4. The left, top, right and bottom edge of its frame.
-    ///   5. The radius of its corners.
+    ///   5. The radius of its lower corners and that of its upper ones.
     ///   6. The smallest and the largest distance that its content can move to the left.
+    ///   7. Whether it lacks lines that can be longer, which is 0 or 1.
     /// - Then comes the number of drawings. A fragment has one for its text and one more for each of
     ///   its wide formulas in these heights. These numbers follow for each drawing.
     ///   1. The serial number of the fragment.
@@ -486,21 +503,23 @@ impl Document {
         shown.was_drawn = true;
         let (mut cards, background) = shown.cards(heights.clone());
         let mut drawings = Vec::new();
-        let mut table = 0;
+        let block_cards = cards.len();
+        let mut next = 0;
         for place in shown.layout.fragments_drawing_in(heights.clone()) {
             let block = place.id.block;
             let Some(fragment) = &place.fragment.value else {
                 continue;
             };
-            let is_row = fragment.columns.is_some();
-            while is_row && cards.get(table).is_some_and(|card| card.id.block != block) {
-                table += 1;
-            }
+            let is_on_card = fragment.columns.is_some() || fragment.code_right > 0.0;
+            let mut below = cards[next..block_cards].iter();
+            let card = is_on_card.then(|| below.position(|card| card.id.block == block));
+            let card = card.flatten().map(|distance| next + distance);
+            next = card.unwrap_or(next);
             let height = place.fragment.metrics.height;
             let mut add = |line: Option<usize>, card: Option<usize>| {
                 drawings.push((place.serial, line, place.top, height, card));
             };
-            add(None, is_row.then_some(table));
+            add(None, card);
             let first = fragment
                 .formulas
                 .partition_point(|formula| place.top + formula.frame.bottom <= heights.start);
@@ -559,9 +578,10 @@ impl Document {
 }
 
 impl Shown {
-    /// Adds up how far the text of the reader moved.
+    /// Adds up how far the text of the reader moved, and forgets how far the code reached.
     fn follow(&mut self, change: DocumentLayoutChange) {
         self.shift += change.anchor_shift.unwrap_or(0.0);
+        self.code_reaches.get_mut().clear();
         let _ = self.layout.take_events();
     }
 
@@ -570,8 +590,8 @@ impl Shown {
         top..top + self.visible_height
     }
 
-    /// Returns the cards of the tables in some heights and draws the borders of these cards, the
-    /// cards of code blocks and the rules of the quotes beside all of them.
+    /// Returns the cards of the tables and the code in some heights, and draws these cards without
+    /// what scrolls on them and the rules of the quotes beside them.
     ///
     /// A rule can lie in these heights while its card does not. [`heights_of_rule`] looks past the
     /// markers of a card at one more part on each side, so two neighbors are enough.
@@ -595,6 +615,7 @@ impl Shown {
                     if let Some((style, text)) = header.zip(part.drawing.code_header.as_ref()) {
                         style.draw(&mut drawing, text, card, sizes);
                     }
+                    cards.push(self.code_card(part, card));
                 }
                 (Some(CardKind::Table), Some(columns)) => {
                     let id = part.place.id;
@@ -619,6 +640,56 @@ impl Shown {
             }
         }
         (cards, drawing)
+    }
+
+    /// Returns the card of a block of code, which covers `outside` with its border.
+    ///
+    /// The code scrolls below the row above it, and inside the border unless a style has less space
+    /// around the code than that.
+    fn code_card(&self, part: &Part<'_>, outside: Frame) -> Card {
+        let sizes = self.elements.sizes();
+        let reach = self.code_reach(part.place.id);
+        let radius = (sizes.code_radius - sizes.code_border).max(0.0);
+        let padding = sizes.code_padding(None);
+        let mut frame = outside.inset(sizes.code_border);
+        frame.left = frame.left.min(outside.left + padding.left);
+        frame.right = frame.right.max(outside.right - padding.right);
+        frame.top = frame.top.min(outside.top + padding.top);
+        frame.bottom = frame.bottom.max(outside.bottom - padding.bottom);
+        let header = self.elements.code_header();
+        if let Some(style) = header {
+            frame.top = outside.top + style.header.height;
+            frame.bottom = frame.bottom.max(frame.top);
+        }
+        Card {
+            id: CardId {
+                block: part.place.id,
+                formula: None,
+            },
+            outside,
+            frame,
+            radius,
+            top_radius: if header.is_some() { 0.0 } else { radius },
+            offsets: 0.0..(reach.right - outside.right).max(0.0).ceil(),
+            lacks_lines: reach.fragment_count < part.place.element_count,
+        }
+    }
+
+    /// Returns how far the lines of a block of code reach.
+    ///
+    /// The widest line can be in any fragment of the block, and a long block has thousands of them.
+    /// A view asks for the cards several times in each frame of a scroll, so this goes over the
+    /// fragments only once after each change of the layout.
+    fn code_reach(&self, block: u64) -> CodeReach {
+        let mut reaches = self.code_reaches.borrow_mut();
+        *reaches.entry(block).or_insert_with(|| {
+            let fragments = self.layout.fragments_of(block);
+            let fragments = fragments.filter_map(|place| place.fragment.value.as_ref());
+            fragments.fold(CodeReach::default(), |reach, fragment| CodeReach {
+                right: fragment.code_right.max(reach.right),
+                fragment_count: reach.fragment_count + 1,
+            })
+        })
     }
 
     /// Returns the part of the document that a card can take.

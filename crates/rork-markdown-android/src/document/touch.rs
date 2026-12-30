@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use rork_markdown_core::is_task_unchanged;
-use rork_markdown_layout::document::{self, CardContent, CardKind, PlacedCard, TaskReach};
+use rork_markdown_layout::document::{self, CardContent, PlacedCard, TaskReach};
 
 use super::{Document, Shown, whole, with_document};
 use crate::card::{Card, CardId};
@@ -135,19 +135,16 @@ impl Shown {
         heights: Range<f64>,
         offset_of: impl Fn(CardId) -> f64,
     ) -> Vec<PlacedCard> {
-        let border = self.elements.sizes().table_border;
-        let (tables, _) = self.cards(heights.clone());
-        let scrolled = |card: &Card, content, border: f64| PlacedCard {
+        let (blocks, _) = self.cards(heights.clone());
+        let scrolled = |card: &Card, content| PlacedCard {
             content,
-            frame: placed(card.frame.inset(-border)),
+            frame: placed(card.outside),
             columns: card.frame.left..card.frame.right,
             offset: offset_of(card.id),
         };
-        let tables = tables.iter().map(|card| {
-            let content = CardContent::Block(card.id.block);
-            scrolled(card, content, border)
-        });
-        let fragments = self.layout.fragments_drawing_in(heights.clone());
+        let blocks = blocks.iter();
+        let blocks = blocks.map(|card| scrolled(card, CardContent::Block(card.id.block)));
+        let fragments = self.layout.fragments_drawing_in(heights);
         let formulas = fragments.flat_map(|place| {
             let formulas = place
                 .fragment
@@ -160,23 +157,10 @@ impl Shown {
                     fragment: place.id,
                     line: formula.line,
                 };
-                scrolled(&card, content, 0.0)
+                scrolled(&card, content)
             })
         });
-        let parts = self.layout.blocks_in(heights);
-        let code = parts
-            .filter(|place| place.card == Some(CardKind::Code))
-            .filter_map(|place| self.part(place))
-            .map(|part| {
-                let frame = self.room(&part).on_pixels();
-                PlacedCard {
-                    content: CardContent::Block(part.place.id),
-                    frame: placed(frame),
-                    columns: frame.left..frame.right,
-                    offset: 0.0,
-                }
-            });
-        tables.chain(formulas).chain(code).collect()
+        blocks.chain(formulas).collect()
     }
 }
 
