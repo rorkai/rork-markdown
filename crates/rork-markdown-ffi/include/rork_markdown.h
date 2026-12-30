@@ -7656,6 +7656,25 @@ RmdStatus rmd_layout_fragment_contents(const RmdLayoutFragment *fragment,
                                        RmdLayoutFragmentContents *out_contents);
 
 /**
+ * Gives how far the lines of a layout fragment reach to the right in points, or 0 without lines.
+ *
+ * Code that does not wrap scrolls this far, with the space after it. The whitespace at the end of a
+ * line counts up to `limit`, which is the right edge of the width that the lines were laid out in.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `fragment` or `out_right` is null. That and a panic
+ * leave `*out_right` at 0.
+ *
+ * # Safety
+ *
+ * `fragment` is null or a layout fragment of this library that is not being freed. `out_right` is
+ * null or points to aligned storage for a `double`, which may be uninitialized and which nothing
+ * else reads or writes during the call.
+ */
+RmdStatus rmd_layout_fragment_right_of_lines(const RmdLayoutFragment *fragment,
+                                             double limit,
+                                             double *out_right);
+
+/**
  * Gives a paragraph of a layout fragment by its index.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `fragment` or `out_paragraph` is null and when the

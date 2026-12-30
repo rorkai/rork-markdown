@@ -32,7 +32,7 @@ enum PanicChecks {
             + [displayListGraphemeEdges(), displayListFormulasShownAsSource()]
             + [displayListFree()]
             + [layoutJobRun(), layoutJobFree()]
-            + [layoutFragmentContents(), layoutFragmentParagraph()]
+            + [layoutFragmentContents(), layoutFragmentParagraph(), layoutFragmentRightOfLines()]
             + [layoutFragmentDecorations(), layoutFragmentFree()]
             + [documentContentCreate(), documentContentUpdate()]
             + [documentContentShowPlainText(), documentContentShowWaitingText()]
@@ -699,6 +699,26 @@ enum PanicChecks {
             rmd_layout_fragment_paragraph(fragment, 0, &paragraph) == RMD_OK
                 && paragraph.text_length == UInt32(paragraphText.utf16.count),
             "gave \(paragraph.text_length) code units once the panic was over"
+        )
+        _ = rmd_layout_fragment_free(&fragment)
+        return check.result
+    }
+
+    private static func layoutFragmentRightOfLines() -> PanicCheck {
+        var check = Expectations(export: "rmd_layout_fragment_right_of_lines")
+        var fragment = DocumentSample(of: struckParagraph).takeFragment()
+        guard fragment != nil else {
+            return check.failing("could not lay out an element before the check")
+        }
+        var right = 1.0
+        let status = panicking(in: check.export) {
+            rmd_layout_fragment_right_of_lines(fragment, 100, &right)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(right == 0, "left a distance in its output")
+        check.expect(
+            rmd_layout_fragment_right_of_lines(fragment, 100, &right) == RMD_OK && right > 0,
+            "gave a distance of \(right) once the panic was over"
         )
         _ = rmd_layout_fragment_free(&fragment)
         return check.result

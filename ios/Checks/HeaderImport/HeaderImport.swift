@@ -350,9 +350,11 @@ final class LayoutHost {
         var contents = RmdLayoutFragmentContents()
         var decorations = [RmdFragmentRectangle](repeating: RmdFragmentRectangle(), count: 4)
         var count = 0
+        var right = 0.0
         return [
             rmd_layout_fragment_contents(fragment, &contents),
             rmd_layout_fragment_paragraph(fragment, 0, &paragraph),
+            rmd_layout_fragment_right_of_lines(fragment, 100, &right),
             rmd_layout_fragment_decorations(
                 fragment,
                 0,

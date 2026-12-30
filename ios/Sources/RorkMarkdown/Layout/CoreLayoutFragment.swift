@@ -83,6 +83,17 @@ final class CoreLayoutFragment: Sendable {
         Values(owner: self, base: contents.source_formulas, count: contents.source_formula_count)
     }
 
+    /// Returns how far the lines reach to the right, for code that does not wrap.
+    ///
+    /// - Parameter limit: The right edge of the width that the lines were laid out in. The
+    ///   whitespace at the end of a line counts up to it.
+    /// - Returns: The right edge of the widest line, or 0 without lines.
+    func rightOfLines(upTo limit: CGFloat) -> CGFloat {
+        var right = 0.0
+        _ = rmd_layout_fragment_right_of_lines(pointer, limit, &right)
+        return right
+    }
+
     /// Returns the display lists of the paragraphs in the order of the text, which keep the layout.
     ///
     /// - Throws: ``CoreFontState/Failure/status(_:)`` if the core does not give a paragraph.

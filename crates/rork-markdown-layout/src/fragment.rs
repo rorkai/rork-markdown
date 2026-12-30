@@ -345,6 +345,28 @@ impl LayoutFragment {
     }
 }
 
+/// Returns how far the lines of some code that does not wrap reach to the right, or 0 without lines.
+///
+/// The code scrolls this far, with the space after it. `lines` gives two right edges for each line,
+/// that of its text and that with the whitespace at its end. The whitespace counts up to `limit`,
+/// the right edge of the width that the lines were laid out in, because a line wraps there.
+///
+/// # Examples
+///
+/// ```
+/// use rork_markdown_layout::fragment::right_of_lines;
+///
+/// let lines = [(28.0, 28.0), (20.0, 90.0)];
+/// assert_eq!(right_of_lines(lines, 1000.0), 90.0);
+/// assert_eq!(right_of_lines(lines, 60.0), 60.0);
+/// assert_eq!(right_of_lines(lines, 10.0), 28.0);
+/// ```
+#[must_use]
+pub fn right_of_lines(lines: impl IntoIterator<Item = (f64, f64)>, limit: f64) -> f64 {
+    let right = |(text, whitespace): (f64, f64)| text.max(whitespace.min(limit));
+    lines.into_iter().map(right).fold(0.0, f64::max)
+}
+
 /// Lays out the lines of a fragment.
 ///
 /// `cache` keeps the ink of the glyphs of `input.fonts` for the next fragment with the same fonts.

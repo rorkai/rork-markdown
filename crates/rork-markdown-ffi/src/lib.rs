@@ -204,8 +204,9 @@ pub use layout::{
     rmd_font_state_create, rmd_font_state_free, rmd_font_state_set_break_iterator,
     rmd_font_state_set_fallback_provider, rmd_grapheme_cluster_ends, rmd_layout_fragment_contents,
     rmd_layout_fragment_decorations, rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
-    rmd_layout_job_free, rmd_layout_job_run, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_recent_layouts_add, rmd_recent_layouts_create, rmd_recent_layouts_free,
+    rmd_layout_fragment_right_of_lines, rmd_layout_job_free, rmd_layout_job_run,
+    rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
+    rmd_recent_layouts_create, rmd_recent_layouts_free,
 };
 
 pub use excerpt::{
@@ -395,6 +396,7 @@ enum Function {
     AttributedTextFree,
     LayoutFragmentContents,
     LayoutFragmentParagraph,
+    LayoutFragmentRightOfLines,
     LayoutFragmentDecorations,
     LayoutFragmentFree,
     DocumentContentCreate,
@@ -1146,6 +1148,7 @@ impl Function {
             Self::AttributedTextFree => "rmd_attributed_text_free",
             Self::LayoutFragmentContents => "rmd_layout_fragment_contents",
             Self::LayoutFragmentParagraph => "rmd_layout_fragment_paragraph",
+            Self::LayoutFragmentRightOfLines => "rmd_layout_fragment_right_of_lines",
             Self::LayoutFragmentDecorations => "rmd_layout_fragment_decorations",
             Self::LayoutFragmentFree => "rmd_layout_fragment_free",
             Self::DocumentContentCreate => "rmd_document_content_create",

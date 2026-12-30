@@ -51,6 +51,16 @@ pub(super) fn paragraph(
     (status, found)
 }
 
+/// Returns how far the lines reach, counting the whitespace at their ends up to a limit.
+fn right_of_lines(fragment: *mut RmdLayoutFragment, limit: f64) -> (RmdStatus, f64) {
+    let mut right = MaybeUninit::uninit();
+    let out = Some(&mut right);
+    // SAFETY: The fragment is null or came from a document and has not been freed.
+    let status = unsafe { rmd_layout_fragment_right_of_lines(fragment.as_ref(), limit, out) };
+    // SAFETY: `rmd_layout_fragment_right_of_lines` writes its output before anything else.
+    (status, unsafe { right.assume_init() })
+}
+
 /// Returns the left and right edges of the strikethroughs and underlines, and their number.
 fn decorations(
     fragment: *mut RmdLayoutFragment,
@@ -139,6 +149,8 @@ fn the_fragment_exports_reject_an_invalid_argument_and_empty_their_outputs() {
     assert!(empty.lines.is_null() && empty.line_count == 0);
     assert_eq!(paragraph(ptr::null_mut(), 0), (RMD_INVALID_ARGUMENT, None));
     assert_eq!(paragraph(fragment, 1), (RMD_INVALID_ARGUMENT, None));
+    let rejected = (RMD_INVALID_ARGUMENT, 0.0);
+    assert_eq!(right_of_lines(ptr::null_mut(), 1.0), rejected);
     let rejected = (RMD_INVALID_ARGUMENT, Vec::new(), 0);
     assert_eq!(decorations(ptr::null_mut(), 1.0, 1), rejected);
     for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
@@ -153,6 +165,10 @@ fn the_fragment_exports_reject_an_invalid_argument_and_empty_their_outputs() {
         );
         assert_eq!(
             rmd_layout_fragment_paragraph(fragment, 0, None),
+            RMD_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            rmd_layout_fragment_right_of_lines(fragment, 0.0, None),
             RMD_INVALID_ARGUMENT
         );
         let mut count = MaybeUninit::new(usize::MAX);
@@ -181,6 +197,10 @@ fn an_injected_panic_in_a_fragment_export_empties_its_outputs() {
     assert_eq!((status, empty.line_count), (RMD_PANIC, 0));
     let outcome = inject(Function::LayoutFragmentParagraph, || paragraph(fragment, 0));
     assert_eq!(outcome, (RMD_PANIC, None));
+    let outcome = inject(Function::LayoutFragmentRightOfLines, || {
+        right_of_lines(fragment, 1.0)
+    });
+    assert_eq!(outcome, (RMD_PANIC, 0.0));
     let outcome = inject(Function::LayoutFragmentDecorations, || {
         decorations(fragment, 1.0, 1)
     });

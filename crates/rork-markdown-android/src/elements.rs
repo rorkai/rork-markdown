@@ -15,7 +15,7 @@ use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
 };
 use rork_markdown_layout::font_state::FormulaFonts;
-use rork_markdown_layout::fragment::{FragmentLines, Line, LineStart, RowMetrics};
+use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics, right_of_lines};
 use rork_markdown_layout::math::TextFonts;
 use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
 use rork_markdown_layout::table::{TableColumns, TableMeasures};
@@ -233,16 +233,6 @@ impl Elements {
     }
 }
 
-/// Returns how far some lines of code reach to the right with the space after them.
-///
-/// The whitespace at the end of a line counts, unless it is past the width at which code wraps.
-fn right_of_code(lines: &[Line], sizes: &Sizes) -> f64 {
-    let padding = sizes.code_padding(None).right;
-    let longest = LONGEST_CODE_LINE - padding;
-    let right = |line: &Line| (line.left + line.width).max(line.reach.min(longest));
-    lines.iter().map(right).fold(0.0, f64::max) + padding
-}
-
 /// Returns the font that a style takes for a face of one of its fonts, or `None` when the core
 /// cannot read it.
 fn style_font(
@@ -454,7 +444,11 @@ impl ElementHost for Elements {
             simplification = laid_out.simplification;
             let LaidOutElement { text, layout, .. } = laid_out;
             if is_code {
-                code_right = right_of_code(&layout.fragment.lines, self.sizes());
+                let padding = self.sizes().code_padding(None).right;
+                let limit = LONGEST_CODE_LINE - padding;
+                let lines = layout.fragment.lines.iter();
+                let edges = lines.map(|line| (line.left + line.width, line.reach));
+                code_right = right_of_lines(edges, limit) + padding;
             }
             let insets = &element.block.card_insets;
             let width = element.block.width - insets.right();
