@@ -400,7 +400,10 @@ package final class MarkdownSurfaceView: UIView {
         let height: CGFloat
         let top: CGFloat
 
-        /// The height of the scroll view's content, which can take the growth after the view and the cell.
+        /// The height of the scroll view's content, which can take the growth after the view and the cell,
+        /// or `nil` if the view had no layout pass with its document yet.
+        ///
+        /// The view of a new row takes its first height then, which is no growth of a document.
         let contentHeight: CGFloat?
         var scrolledDistance: CGFloat = 0
     }
@@ -1467,7 +1470,7 @@ package final class MarkdownSurfaceView: UIView {
             cellHeight: cell.bounds.height,
             height: bounds.height,
             top: convert(CGPoint.zero, to: cell).y,
-            contentHeight: scrollView?.contentSize.height
+            contentHeight: heightAfterLatestPass == nil ? nil : scrollView?.contentSize.height
         )
     }
 

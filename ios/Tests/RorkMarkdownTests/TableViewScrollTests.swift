@@ -1036,6 +1036,23 @@ func readerAtTheEndOfATableViewSeesANewLineOfAFinishedDocument() async throws {
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
+/// The table view has only estimated the rows above, and it estimates them again for the new row.
+///
+/// That moves the offset, but not the text on the screen.
+@MainActor
+@Test("The text at the end of a table view stays in place if the app only adds a row")
+func textAtTheEndOfATableViewStaysIfTheAppAddsARow() async throws {
+    let table = try await TableWithLines(
+        texts: (0..<8).map { "Row \($0)\n\n" + paragraphs(6) },
+        bottomInset: 100
+    )
+    let distance = table.distanceFromTop(ofRow: 7)
+    await table.addRow("A short question")
+
+    try #require(table.showsLastRow)
+    #expect(abs(table.distanceFromTop(ofRow: 7) - distance) < 1)
+}
+
 /// A table view with separator lines and a ``MarkdownView`` in each row, whose reader is at the end.
 ///
 /// The rows size themselves, so UIKit makes them taller than their documents for the lines.
@@ -1049,14 +1066,19 @@ private final class TableWithLines: NSObject, UITableViewDataSource {
     ///
     /// If `measuresRowsAgain` is `false`, a row keeps its first height. If `isLastComplete` is `false`, the
     /// text of the last row is still being written.
-    init(texts: [String], measuresRowsAgain: Bool = true, isLastComplete: Bool = true) async throws
-    {
+    init(
+        texts: [String],
+        measuresRowsAgain: Bool = true,
+        isLastComplete: Bool = true,
+        bottomInset: CGFloat = 0
+    ) async throws {
         documents = texts.enumerated().map { row, text in
             MarkdownDocument(text, isComplete: isLastComplete || row < texts.count - 1)
         }
         window = try makeWindow()
         super.init()
         view.contentInsetAdjustmentBehavior = .never
+        view.contentInset.bottom = bottomInset
         view.selfSizingInvalidation = measuresRowsAgain ? .enabled : .disabled
         view.register(Cell.self, forCellReuseIdentifier: "row")
         view.dataSource = self
@@ -1071,7 +1093,7 @@ private final class TableWithLines: NSObject, UITableViewDataSource {
 
     /// The largest content offset at which the table view rests.
     var end: CGFloat {
-        view.contentSize.height - view.bounds.height
+        view.contentSize.height + view.contentInset.bottom - view.bounds.height
     }
 
     /// Removes the last row and adds another one in a second update, before the table view lays out its
@@ -1085,10 +1107,27 @@ private final class TableWithLines: NSObject, UITableViewDataSource {
         await settle()
     }
 
+    /// Adds a row with a finished document at the end.
+    func addRow(_ text: String) async {
+        documents.append(MarkdownDocument(text))
+        view.insertRows(at: [lastRow], with: .none)
+        await settle()
+    }
+
     /// Adds text to the end of the document in the last row.
     func addToLastRow(_ text: String) async {
         documents.last?.text += text
         await settle()
+    }
+
+    /// Returns how far below the top of the table view a row begins, which is less than 0 if the row
+    /// begins above it.
+    func distanceFromTop(ofRow row: Int) -> CGFloat {
+        view.rectForRow(at: IndexPath(row: row, section: 0)).minY - view.contentOffset.y
+    }
+
+    var showsLastRow: Bool {
+        view.cellForRow(at: lastRow) != nil
     }
 
     private var lastRow: IndexPath {
