@@ -43,6 +43,15 @@ public interface ScrollingLayout {
     @get:JvmSynthetic
     public val isPlaced: Boolean
 
+    /**
+     * How far the layout has scrolled down since it gave the text its place.
+     *
+     * The text moves up by that distance in the next pass. What the texts asked for does not count,
+     * because their new heights come in the same pass.
+     */
+    @get:JvmSynthetic
+    public val pendingScroll: Int
+
     /** The height of what the layout shows. */
     @get:JvmSynthetic
     public val height: Int

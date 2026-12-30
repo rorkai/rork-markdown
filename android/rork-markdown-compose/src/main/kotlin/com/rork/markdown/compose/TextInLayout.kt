@@ -29,7 +29,8 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
         private set
 
     /** The layout that shows a part of its content, or `null` while the text is in none. */
-    private var viewport: LayoutCoordinates? = null
+    protected var viewport: LayoutCoordinates? = null
+        private set
         get() = field?.takeIf { it.isAttached }
 
     /** What this text and the others asked the layout to scroll. */
@@ -58,9 +59,15 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
      */
     fun onPlaced(coordinates: LayoutCoordinates) {
         this.coordinates = coordinates
-        viewport = Snapshot.withoutReadObservation {
-            if (isReversed()) null else parents().find(::shows)?.outer ?: viewport
+        moves.endPass()
+        Snapshot.withoutReadObservation {
+            if (isReversed()) viewport = null else parents().find(::shows)?.let(::notePlace)
         }
+    }
+
+    /** Notes the scrolling layout with the part of its content that holds the text. */
+    protected open fun notePlace(content: LayoutPair) {
+        viewport = content.outer
     }
 
     /** Returns whether the layout counts its offset from its end, which the view cannot follow. */
@@ -126,9 +133,31 @@ internal class OwnMoves private constructor() {
     var duringScroll = 0
         private set
 
+    /** The part that the layout has not moved its content by yet, and the place that it still has. */
+    private var unplaced = 0
+    private var place: Int? = null
+
     fun add(distance: Int, isDuringScroll: Boolean) {
         total += distance
         if (isDuringScroll) duringScroll += distance
+    }
+
+    /** Notes a distance that the layout has not moved its content by yet. */
+    fun addUnplaced(distance: Int, place: Int) {
+        unplaced = distance + unplacedAt(place)
+        this.place = place
+    }
+
+    /** Returns the distances that the layout has not moved its content by, which is at a place. */
+    fun unplacedAt(place: Int): Int {
+        if (place != this.place) endPass()
+        return unplaced
+    }
+
+    /** Forgets those distances once the layout has placed its content with them. */
+    fun endPass() {
+        unplaced = 0
+        place = null
     }
 
     fun endScroll() {
@@ -161,6 +190,10 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
         get() = state.layoutInfo.run {
             if (reverseLayout) afterContentPadding else beforeContentPadding
         }
+
+    /** The items tell where the list goes, and those above the reader do not move it. */
+    override val pendingScroll: Int
+        get() = 0
 
     /** The places of the items show the direction, and [itemOf] follows it. */
     override fun isReversed(): Boolean = false
@@ -236,8 +269,7 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
     }
 
     override fun scrollTo(height: Int, viewHeight: Int) {
-        val pair = parents().find(::shows) ?: return
-        val item = itemOf(pair) ?: return
+        val item = findItem() ?: return
         val text = coordinates ?: return
         val distance = text.topInWindow() + height - (readerTop() ?: return)
         val growth = viewHeight - text.size.height
@@ -258,7 +290,22 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
         state.requestScrollToItem(index, offset)
     }
 
-    private fun findItem(): LazyListItemInfo? = parents().find(::shows)?.let(::itemOf)
+    /** The key of the item that holds the text, or `null` before its first layout. */
+    private var itemKey: Any? = null
+
+    override fun notePlace(content: LayoutPair) {
+        super.notePlace(content)
+        itemKey = itemOf(content)?.key
+    }
+
+    /**
+     * Returns the item that holds the text, or `null` when the list no longer shows it.
+     *
+     * The place of the text does not tell it. The list knows its new items before the pass places
+     * them, and the text of an item that went away is still where another one goes.
+     */
+    private fun findItem(): LazyListItemInfo? =
+        state.layoutInfo.visibleItemsInfo.find { it.key == itemKey }
 }
 
 /** A text in a layout with the modifier `verticalScroll`. */
@@ -312,9 +359,20 @@ private class TextInColumn(private val state: ScrollState) : TextInLayout(state)
     override fun roomFor(distance: Int): Int =
         (state.value + distance).coerceIn(0, state.maxValue) - state.value
 
+    /** How far below the top of the layout its content starts in the latest pass. */
+    private fun contentTop(): Int? = parents().find { it.outer == viewport }?.top
+
+    override val pendingScroll: Int
+        get() {
+            val place = contentTop() ?: return 0
+            return state.value + place - moves.unplacedAt(place)
+        }
+
     override fun scrollBy(distance: Int) {
         moves.add(distance, state.isScrollInProgress)
+        val earlier = state.value
         moveNow { state.dispatchRawDelta(distance.toFloat()) }
+        contentTop()?.let { moves.addUnplaced(state.value - earlier, it) }
     }
 
     /**
