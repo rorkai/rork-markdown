@@ -94,6 +94,30 @@ internal class TextNodesTest {
     }
 
     /**
+     * Android looks for the node with the focus each time something in the window changed, such as the
+     * height of a view, and that can be before this view told of the new stop.
+     */
+    @Test
+    fun theFocusMovesOnWhenAndroidLooksForItRightAfterAnEdit() {
+        val view = viewInWindow("One\n\nTwo")
+        TestScreen(view).use { screen ->
+            val stop = screen.stops()[1]
+            assertTrue(stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+            val event =
+                eventAfter(AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED) {
+                    screen.onScreen {
+                        view.document!!.text = "One\n\nAnother\n\nThree"
+                        val change = AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                        change.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+                        view.sendAccessibilityEventUnchecked(change)
+                    }
+                }
+            assertEquals("Another", event.source?.words)
+            assertEquals("Another", screen.focusedText())
+        }
+    }
+
+    /**
      * Another view takes the focus right after an edit, before this one told of the new stop.
      *
      * The second stop of the first document that a view shows has the id 1.
