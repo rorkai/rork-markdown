@@ -162,6 +162,9 @@ extension PanicChecks {
             read("block_fragments", from: 9, to: 0) {
                 rmd_document_layout_block_fragments($0.layout, $0.block, nil, 0, $1)
             },
+            read("code", from: 9, to: 0) {
+                rmd_document_layout_code($0.layout, $0.block, nil, 0, $1)
+            },
             read("share_blocks", from: 9, to: 0) {
                 rmd_document_layout_share_blocks($0.layout, $0.recent, $1)
             },
@@ -269,6 +272,12 @@ extension PanicChecks {
                 free: "rmd_recent_layouts_free",
                 make: { rmd_recent_layouts_create(&$1) },
                 release: { rmd_recent_layouts_free(&$0) }
+            ),
+            ObjectCalls(
+                create: "rmd_copied_items_create",
+                free: "rmd_copied_items_free",
+                make: { rmd_copied_items_create(&$1) },
+                release: { rmd_copied_items_free(&$0) }
             ),
         ]
     }

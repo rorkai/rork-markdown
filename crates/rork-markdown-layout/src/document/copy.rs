@@ -38,22 +38,49 @@ impl CopiedText {
     /// Returns the selection as [plain text](excerpt::plain_text).
     #[must_use]
     pub fn plain_text(&self) -> String {
-        excerpt::plain_text(&self.selection(), self.goes_on)
+        self.plain_text_that_goes_on(self.goes_on)
+    }
+
+    pub(crate) fn plain_text_that_goes_on(&self, goes_on: bool) -> String {
+        excerpt::plain_text(&self.selection(), goes_on)
     }
 
     /// Returns the selection as [Markdown](excerpt::markdown), which is empty without text.
     #[must_use]
     pub fn markdown(&self) -> String {
+        self.markdown_that_goes_on(self.goes_on)
+    }
+
+    pub(crate) fn markdown_that_goes_on(&self, goes_on: bool) -> String {
         excerpt::source_range(&self.selection()).map_or_else(String::new, |range| {
-            excerpt::markdown(&self.selected_elements(), &range, self.goes_on)
+            excerpt::markdown(&self.selected_elements(), &range, goes_on)
         })
     }
 
     /// Returns the selection as [HTML](excerpt::html), or `None` when it has no formatting.
     #[must_use]
     pub fn html(&self) -> Option<String> {
+        self.html_that_goes_on(self.goes_on)
+    }
+
+    pub(crate) fn html_that_goes_on(&self, goes_on: bool) -> Option<String> {
         let range = excerpt::source_range(&self.selection())?;
-        excerpt::html(&self.selected_elements(), &range, self.goes_on)
+        excerpt::html(&self.selected_elements(), &range, goes_on)
+    }
+
+    /// Returns whether the selection holds any text.
+    pub(crate) fn has_text(&self) -> bool {
+        self.elements.iter().any(|copied| !copied.range.is_empty())
+    }
+
+    /// Returns the kinds of the first and of the last selected block of the document.
+    pub(crate) fn outer_blocks(&self) -> [Option<RecordKind>; 2] {
+        let elements = self.selected_elements();
+        [elements.first(), elements.last()].map(|element| {
+            let element = element?;
+            let mut records = element.card_containers.iter().chain(&element.records);
+            records.next().map(|record| record.kind)
+        })
     }
 
     fn selection(&self) -> Vec<SelectedText<'_>> {

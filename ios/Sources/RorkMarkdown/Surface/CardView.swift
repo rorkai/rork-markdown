@@ -1,3 +1,4 @@
+import CRorkMarkdown
 package import UIKit
 
 /// The card of a code block, of a table, or of a formula that is wider than its line, whose content
@@ -165,23 +166,28 @@ package final class CardView: UIView, UIScrollViewDelegate {
         guard let header = style.codeHeader else {
             return nil
         }
-        let padding = style.codeBlockPadding
-        let isRightToLeft = header.isRightToLeft
-        let trailing = isRightToLeft ? padding.left : padding.right
-        let touchWidth = max(smallestTouchWidth, trailing + 2 * header.symbolSize)
-        let touchStart = max(0, width - touchWidth)
-        func frame(from start: CGFloat, to end: CGFloat) -> CGRect {
+        let measures = header.measures
+        var place = RmdCodeHeaderPlace()
+        _ = rmd_code_header_place(
+            measures,
+            width,
+            RmdPadding(style.codeBlockPadding),
+            header.isRightToLeft,
+            smallestTouchWidth,
+            &place
+        )
+        func frame(_ extent: RmdExtent) -> CGRect {
             CGRect(
-                x: isRightToLeft ? width - end : start,
+                x: extent.left,
                 y: 0,
-                width: max(0, end - start),
-                height: header.height
+                width: extent.right - extent.left,
+                height: measures.height
             )
         }
         return (
-            label: frame(from: isRightToLeft ? padding.right : padding.left, to: touchStart),
-            button: frame(from: touchStart, to: width - trailing),
-            touchArea: frame(from: touchStart, to: width)
+            label: frame(place.name),
+            button: frame(place.button),
+            touchArea: frame(place.touch_area)
         )
     }
 

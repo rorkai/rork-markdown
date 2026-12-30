@@ -246,8 +246,9 @@ package final class DocumentLayout {
     /// From where to where the text reaches in ``width``, or `nil` if a part of the document takes all
     /// of it.
     ///
-    /// Code blocks, tables, thematic breaks and views of the app do. So does text without a layout
-    /// that is estimated at more than a line.
+    /// Code blocks, tables, thematic breaks, blocks with a background and views of the app do. So
+    /// does text that still has the layout of another width, and text without a layout that is
+    /// estimated at more than a line.
     var extent: ClosedRange<CGFloat>? {
         let empty = RmdDocumentExtent(left: 0, right: 0, fills_width: true)
         let extent = core.read(empty) { rmd_document_layout_extent($0, $1) }
@@ -736,6 +737,12 @@ package final class DocumentLayout {
     private var layoutConditions: RecentBlockLayouts.Conditions {
         RecentBlockLayouts.Conditions(width: width, style: style, imageRenderer: imageRenderer)
     }
+
+    /// Whether a block waits for the next layout job.
+    ///
+    /// The document reports another change once the block has its lines. A job that a new text, width or
+    /// style replaces reports nothing, and the block then waits for the job after it.
+    var awaitsJob: Bool { state.needs_job }
 
     /// Whether no layout job, highlighter call or build for a renderer runs or waits.
     var isIdle: Bool {
@@ -1362,12 +1369,9 @@ package final class DocumentLayout {
     ///
     /// - Parameter id: The id of the block.
     /// - Returns: Every line of the block that has arrived, or `nil` if the document has no code
-    ///   block with the id or the core no longer gives its lines.
+    ///   block with the id.
     package func code(ofBlock id: UInt64) -> String? {
-        guard let elements = codeElements(ofBlock: id), let counts = elements.codeLineCounts else {
-            return nil
-        }
-        return elements.codeLines(0..<counts.all).joined(separator: "\n")
+        core.code(ofBlock: id)
     }
 
     /// Returns the elements of a code block, or `nil` for another block and without one.

@@ -416,9 +416,10 @@ struct CollectionViewWidthTests {
         await mainRunLoopSleeps(times: 1)
         try #require(abs(list.view.contentOffset.y - list.end) < 1)
         try await list.turnWithAnimation(toWidth: width) {
-            await list.settle()
+            await showFrames(2)
             list.show(keyboard, part: 1.5)
         }
+        await list.settle()
         #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
     }
 
@@ -897,23 +898,27 @@ private final class ListOfDocuments {
         await mainRunLoopSleeps(times: 2)
     }
 
-    /// Gives the collection view another width with an animation, and returns once it has ended and
-    /// every view has taken note of that.
+    /// Gives the collection view another width with an animation that lasts until a change is done, and
+    /// returns once every view has taken note of its end.
+    ///
+    /// On a busy machine, the change can take longer than a turn of the phone. An animation with the
+    /// duration of a real turn could end before it.
     ///
     /// - Parameters:
     ///   - width: The new width.
-    ///   - change: Runs while the animation does.
+    ///   - change: Runs while the animation does. It must not call ``settle()`` at a larger width, because
+    ///     a long document lays out the text off the screen only after the animation.
     /// - Throws: The error of `change`.
     func turnWithAnimation(toWidth width: CGFloat, change: () async throws -> Void) async throws {
-        let animator = UIViewPropertyAnimator(duration: 0.5, curve: .easeInOut) {
+        UIView.animate(withDuration: 3_600) {
             self.view.frame.size.width = width
             self.window.layoutIfNeeded()
         }
-        animator.startAnimation()
-        try await change()
-        while animator.isRunning {
-            await mainRunLoopSleeps(times: 1)
+        do {
+            defer { removeAnimations() }
+            try await change()
         }
+        await showFrames(2)
         await mainRunLoopSleeps(times: 2)
     }
 
@@ -990,6 +995,7 @@ private final class ListOfDocuments {
     /// Ends the animations of the content offset, the cells, and everything in the cells.
     ///
     /// - Returns: Whether there were any.
+    @discardableResult
     private func removeAnimations() -> Bool {
         var layers = [view.layer]
         var hadAnimations = false
