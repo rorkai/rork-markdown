@@ -1209,15 +1209,15 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns whether the view scrolls in a turn of a collection view before its row has the document's
     /// height.
     ///
-    /// The text at the reader's place is in this document. If the row centers the view until it has the
-    /// height, the place moves with the text. UIKit does not always measure the row again in the frame of
-    /// the new width (iOS 26.5 and 27.2 simulators, 2026-12-30). A scroll in the next frame would be part of
-    /// UIKit's animation, and the text would slide in from far away.
+    /// The place moves with the text of this document, also if the row centers the view until it has the
+    /// height. UIKit does not always measure the row again in the frame of the new width (iOS 26.5 and 27.2
+    /// simulators, 2026-12-30). A scroll in the next frame would be part of UIKit's animation, and the text
+    /// would slide in from far away.
     private func scrollsBeforeRowHasHeight(by shift: CGFloat) -> Bool {
         guard let list = scrollView as? UICollectionView, let scrollAnchor else {
             return false
         }
-        return scrollAnchor.isInTurn && scrollAnchor.viewAtEarlierWidth === self
+        return scrollAnchor.isInTurn && scrollAnchor.movesWithText(of: self)
             && scrollAnchor.reachesPlace(in: list, shift: shift)
     }
 
@@ -6315,12 +6315,9 @@ private final class ScrollAnchor {
 
     /// Returns whether the content and the row with the text of the place are tall enough to show the place
     /// at the top after it moved by a distance.
-    ///
-    /// The place of a reader who follows the end depends on the final height of the content, so the method
-    /// returns `false` for that reader.
     func reachesPlace(in scrollView: UIScrollView, shift: CGFloat) -> Bool {
         let place = offset + shift
-        return !followsEnd && place <= Self.end(of: scrollView, growth: 0)
+        return place <= Self.end(of: scrollView, growth: 0)
             && offsetWithRowOnScreen(in: scrollView, closestTo: place) == place
     }
 

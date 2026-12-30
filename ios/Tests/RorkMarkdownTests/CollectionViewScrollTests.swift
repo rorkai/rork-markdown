@@ -68,6 +68,21 @@ func readerNearTheEndKeepsTheirParagraphOnceTheRowIsTallEnough(heightBelow: CGFl
     #expect(abs(list.view.contentOffset.y - place) < 1)
 }
 
+@MainActor
+@Test("A list stays at its row if text arrives at a new width before the row is tall enough")
+func listStaysAtItsRowIfTextArrivesBeforeTheRowIsTallEnough() async throws {
+    let list = try await ListWithDocument()
+    list.addSpaceBelowTheDocument(height: 2_000)
+    let paragraph = try await list.showLongParagraph(at: 34)
+    list.setWidthOnly(240)
+    await list.update { $0.update(text: longParagraphs(41), isComplete: false) }
+    #expect(abs(list.view.contentOffset.y - paragraph.top) < 1)
+
+    await list.giveRowItsHeight()
+    let place = try #require(list.top(of: paragraph))
+    #expect(abs(list.view.contentOffset.y - place) < 1)
+}
+
 /// The document starts below the top of the screen, so its growth moves no text at the place.
 @MainActor
 @Test("A reader at the end is there again once the row below the top has its height at a new width")
@@ -1428,6 +1443,13 @@ private final class ListWithDocument {
         let context = UICollectionViewFlowLayoutInvalidationContext()
         context.contentOffsetAdjustment.y = growth
         layout.invalidateLayout(with: context)
+        window.layoutIfNeeded()
+    }
+
+    /// Changes the document, but gives neither its view nor its row the new height.
+    func update(_ update: (DocumentStorage) -> Void) async {
+        update(document)
+        await document.layout.waitForLayout()
         window.layoutIfNeeded()
     }
 
