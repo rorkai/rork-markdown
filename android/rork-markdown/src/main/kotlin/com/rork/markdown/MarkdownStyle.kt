@@ -36,8 +36,9 @@ import com.rork.markdown.text.StyleValues
  * 1,000,000, also for an infinite one, and a weight lies between 1 and 1000.
  *
  * The library keeps the fonts of every text size until the process ends, or until it has about a
- * thousand of them. Each style with other sizes adds at most about 50 KB. It also lays out the text
- * again, so a style is not made to change the size in every frame, as while two fingers zoom.
+ * thousand of them. Another size of a text with headings, code, formulas and five scripts added
+ * about 50 KB on emulators with Android 14 and 16 (2026-12-29). It also lays out the text again, so
+ * a style is not made to change the size in every frame, as while two fingers zoom.
  *
  * In Kotlin, the function [MarkdownStyle] makes a style. In Java, [Builder] does.
  */
