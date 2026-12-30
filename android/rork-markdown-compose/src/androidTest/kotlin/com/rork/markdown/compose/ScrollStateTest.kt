@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.MarkdownDocument
@@ -40,6 +42,7 @@ import com.rork.markdown.MarkdownImageTarget
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -90,8 +93,7 @@ internal class ScrollStateTest {
         val reader = Reader(layout, LATE_IMAGE + textOf(6) + LOWER_IMAGE + textOf(60))
         reader.show { screen ->
             reader.rest()
-            screen.onScreen { reader.state.dispatchRawDelta(880f) }
-            reader.rest()
+            reader.scrollFromTop(880)
             val height = screen.views.single().height
             reader.assertStill(reader.marks()) {
                 reader.loadImage(90)
@@ -105,7 +107,7 @@ internal class ScrollStateTest {
     fun anImageThatLoadsInTheItemAboveMovesNothing() = forEachLayout { layout ->
         val reader = Reader(layout, textOf(1) + LATE_IMAGE, textOf(60, 1))
         reader.show { screen ->
-            reader.rest()
+            reader.scrollFromTop(0)
             reader.moveToTop(1)
             assertEquals(2, screen.views.size, "$layout")
             reader.assertStill(reader.marks(), reader::loadImage)
@@ -113,49 +115,63 @@ internal class ScrollStateTest {
     }
 
     @Test
-    fun anImageThatLoadsAboveMovesNothingAtTheEndOfTheContent() = forEachLayout { layout ->
+    fun anImageThatLoadsAboveMovesNothingAtTheEndOfTheContent() = forEachLayoutFromTheTop { layout ->
         val reader = Reader(layout, textOf(20) + LATE_IMAGE + textOf(6))
         reader.show { screen ->
-            repeat(2) {
-                screen.onScreen { reader.jump(0, 100_000) }
-                reader.rest()
-            }
+            reader.scrollToEnd()
             val before = reader.marks()
             reader.assertStill(before, reader::loadImage)
-            screen.onScreen { reader.state.dispatchRawDelta(-50f) }
+            screen.onScreen { reader.scrollBy(-50) }
             reader.rest()
             assertEquals(setOf(50), reader.moves(before), "$layout")
         }
     }
 
     @Test
-    fun theTextStaysUnderAFingerWhileAnImageLoadsAbove() = forEachLayout { layout ->
+    fun theTextStaysUnderAFingerWhileAnImageLoadsAbove() = forEachLayoutFromTheTop { layout ->
         val reader = Reader(layout, textOf(3) + LATE_IMAGE + textOf(60))
-        reader.show { screen ->
+        reader.show {
             reader.rest()
             reader.passLateImage()
-            var y = 1_500f
-            screen.touch(MotionEvent.ACTION_DOWN, 500f, y)
-            repeat(3) {
-                y -= 40
-                screen.touch(MotionEvent.ACTION_MOVE, 500f, y)
-                reader.frames(2)
-            }
-            for (step in 1..6) {
-                val before = reader.marks()
-                if (step == 3) screen.onScreen(reader::loadImage)
-                y -= 60
-                screen.touch(MotionEvent.ACTION_MOVE, 500f, y)
-                reader.frames(3)
-                assertEquals(setOf(-60), reader.moves(before), "$layout, step $step")
-            }
-            screen.touch(MotionEvent.ACTION_CANCEL, 500f, y)
+            dragWhileTheImageLoads(reader, by = -20)
         }
+    }
+
+    /** The lower text is the first item of the list, and the line is in the other one. */
+    @Test
+    fun theLineOfAReversedListStaysUnderAFingerWhileAnImageLoadsBelowIt() {
+        val reader = Reader(Layout.REVERSED_LIST, textOf(2) + LATE_IMAGE, textOf(60, 2))
+        reader.show {
+            reader.scrollFromTop(500)
+            dragWhileTheImageLoads(reader, by = 20, marks = 0..1)
+        }
+    }
+
+    /** Drags with a finger that moves by a distance between two frames, and compares some marks. */
+    private fun dragWhileTheImageLoads(reader: Reader, by: Int, marks: IntRange = 0..MARK_COUNT) {
+        var y = 1_500f
+        screen.touch(MotionEvent.ACTION_DOWN, 500f, y)
+        repeat(3) {
+            y += by * 2
+            screen.touch(MotionEvent.ACTION_MOVE, 500f, y)
+            reader.frames(2)
+        }
+        for (step in 1..6) {
+            val before = reader.marks().filterKeys { it in marks }
+            y += by * 3
+            screen.onScreen {
+                if (step == 3) reader.loadImage()
+                screen.touch(MotionEvent.ACTION_MOVE, 500f, y)
+            }
+            reader.frames(3)
+            assertEquals(setOf(by * 3), reader.moves(before), "${reader.layout}, step $step")
+        }
+        screen.touch(MotionEvent.ACTION_CANCEL, 500f, y)
     }
 
     /** A fling stops in the same way as this scroll, but it depends on settings of the device. */
     @Test
-    fun aScrollGoesOnWhileAnImageLoadsAbove() = forEachLayout { layout ->
+    fun aScrollGoesOnWhileAnImageLoadsAbove() = forEachLayoutFromTheTop { layout ->
         val reader = Reader(layout, textOf(3) + LATE_IMAGE + textOf(60))
         reader.show {
             reader.rest()
@@ -166,14 +182,11 @@ internal class ScrollStateTest {
 
     /** The image grows by more than what is left below the reader then. */
     @Test
-    fun aScrollThatComesNearTheEndGoesOnWhileAnImageLoadsAbove() = forEachLayout { layout ->
+    fun aScrollThatComesNearTheEndGoesOnWhileAnImageLoadsAbove() = forEachLayoutFromTheTop { layout ->
         val reader = Reader(layout, textOf(20) + LATE_IMAGE + textOf(6))
         reader.show { screen ->
-            repeat(2) {
-                screen.onScreen { reader.jump(0, 100_000) }
-                reader.rest()
-            }
-            screen.onScreen { reader.state.dispatchRawDelta(-450f) }
+            reader.scrollToEnd()
+            screen.onScreen { reader.scrollBy(-450) }
             reader.rest()
             scrollWhileTheImageLoads(reader)
         }
@@ -187,7 +200,7 @@ internal class ScrollStateTest {
                 reader.state.scroll {
                     repeat(20) {
                         withFrameNanos { frames++ }
-                        scrollBy(20f)
+                        scrollBy(reader.toState(20))
                     }
                 }
             }
@@ -219,7 +232,7 @@ internal class ScrollStateTest {
             reader.rest()
             for (distance in List(9) { -900 } + List(5) { 900 }) {
                 val before = reader.marks()
-                screen.onScreen { reader.state.dispatchRawDelta(distance.toFloat()) }
+                screen.onScreen { reader.scrollBy(distance) }
                 reader.frames(3)
                 assertEquals(setOf(-distance), reader.moves(before), "$layout")
             }
@@ -227,27 +240,114 @@ internal class ScrollStateTest {
     }
 
     @Test
+    fun textThatArrivesBelowMovesNothingInAReversedList() {
+        val reader = Reader(Layout.REVERSED_LIST, textOf(20), textOf(20, 20))
+        reader.show { screen ->
+            reader.scrollToEnd()
+            screen.onScreen { reader.scrollBy(-1_500) }
+            reader.rest()
+            reader.assertStill(reader.marks()) { reader.append(textOf(9, 40)) }
+        }
+    }
+
+    /** The last text reaches the limit in the middle of the first step. */
+    @Test
+    fun aTextWithALimitedHeightMovesNothingInAReversedList() {
+        val texts = Array(5) { textOf(if (it < 4) 4 else 1, it * 4) }
+        val reader = Reader(Layout.REVERSED_LIST, *texts, limit = 300.dp)
+        reader.show { screen ->
+            reader.scrollToEnd()
+            screen.onScreen { reader.scrollBy(-400) }
+            reader.rest()
+            for (first in listOf(17, 19)) {
+                reader.assertStill(reader.marks()) { reader.append(textOf(2, first)) }
+            }
+        }
+    }
+
+    @Test
+    fun aNewWidthKeepsTheLineOfATextWithALimitedHeight() = forEachLayout { layout ->
+        val reader = Reader(layout, *Array(12) { textOf(4, it * 4) }, limit = 300.dp)
+        reader.show {
+            reader.scrollFromTop(4_000)
+            val mark = reader.marks().filter { it.key % 4 == 0 && it.value >= reader.top }.keys.min()
+            reader.moveToTop(mark)
+            for (width in listOf(NARROW, WIDE)) {
+                for (marks in reader.framesOf { reader.width = width }) {
+                    assertEquals(reader.top, marks[mark], "$layout, at $width px")
+                }
+            }
+        }
+    }
+
+    /** The image is on the screen, where it moves what is below it. */
+    @Test
+    fun anImageThatLoadsBelowTheLineOfAReversedListLeavesIt() {
+        val text = textOf(2) + LATE_IMAGE + textOf(20, 2)
+        val reader = Reader(Layout.REVERSED_LIST, text, textOf(20, 22))
+        reader.show {
+            reader.scrollFromTop(0)
+            reader.moveToTop(1)
+            reader.assertStill(mapOf(1 to reader.top), reader::loadImage)
+        }
+    }
+
+    @Test
+    fun aReaderAtTheStartOfAReversedListFollowsNewText() {
+        val reader = Reader(Layout.REVERSED_LIST, textOf(9), textOf(9, 9))
+        reader.show { screen ->
+            reader.rest()
+            for (first in listOf(18, 21)) {
+                reader.append(textOf(3, first))
+                reader.rest()
+                assertTrue(first + 2 in reader.marks())
+                assertFalse(screen.onScreen { reader.state.canScrollBackward })
+            }
+        }
+    }
+
+    @Test
     fun aTurnKeepsTheLine() =
-        forEachLayout { keepLine(it) { screen, change -> screen.turn(change) } }
+        forEachLayout { layout ->
+            keepLine(layout) { reader, width ->
+                screen.turn { reader.width = width }
+                listOf(reader.untilMarksShow())
+            }
+        }
 
     @Test
     fun aNewWidthKeepsTheLine() =
-        forEachLayout { keepLine(it) { screen, change -> screen.onScreen(change) } }
+        forEachLayout { layout ->
+            keepLine(layout) { reader, width -> reader.framesOf { reader.width = width } }
+        }
 
     @Test
     fun aListGoesWhereTheAppSendsItWhileAnImageLoads() {
         assertGoesTo(Layout.LIST, 0, 30) { (it as LazyListState).requestScrollToItem(0, 30) }
         assertGoesTo(Layout.LIST, 2) { (it as LazyListState).requestScrollToItem(2) }
         assertGoesTo(Layout.LIST, 0) { (it as LazyListState).scrollToItem(0) }
+        assertGoesTo(Layout.REVERSED_LIST, 1) { (it as LazyListState).scrollToItem(1) }
     }
 
-    /** An animation takes no time on a device that has them turned off. */
+    /**
+     * An animation takes no time on a device that has them turned off, and the image loads in the
+     * same frame. Otherwise it loads during the animation.
+     */
     @Test
     fun aListGoesWhereAnAnimationOfTheAppEndsWhileAnImageLoads() {
-        for (speed in listOf(AnimationScale(0f), AnimationScale(1f))) {
+        for (frame in 0..1) {
             for ((item, offset) in listOf(0 to 30, 1 to 0)) {
-                assertGoesTo(Layout.LIST, item, offset) {
-                    withContext(speed) { (it as LazyListState).animateScrollToItem(item, offset) }
+                assertGoesTo(Layout.LIST, item, offset, frame..frame) {
+                    withContext(AnimationScale(frame.toFloat())) {
+                        (it as LazyListState).animateScrollToItem(item, offset)
+                    }
+                }
+            }
+            for (item in 0..1) {
+                assertGoesTo(Layout.REVERSED_LIST, item, frames = frame..frame) {
+                    withContext(AnimationScale(frame.toFloat())) {
+                        (it as LazyListState).animateScrollToItem(item)
+                    }
                 }
             }
         }
@@ -256,9 +356,11 @@ internal class ScrollStateTest {
     @Test
     fun aColumnGoesToItsStartWhileAnImageLoads() {
         assertGoesTo(Layout.COLUMN) { (it as ScrollState).scrollTo(0) }
-        for (speed in listOf(AnimationScale(0f), AnimationScale(1f))) {
-            assertGoesTo(Layout.COLUMN) {
-                withContext(speed) { (it as ScrollState).animateScrollTo(0) }
+        for (frame in 0..1) {
+            assertGoesTo(Layout.COLUMN, frames = frame..frame) {
+                withContext(AnimationScale(frame.toFloat())) {
+                    (it as ScrollState).animateScrollTo(0)
+                }
             }
         }
     }
@@ -271,14 +373,15 @@ internal class ScrollStateTest {
         layout: Layout,
         item: Int = 0,
         offset: Int = 0,
+        frames: IntRange = 0..1,
         move: suspend (ScrollableState) -> Unit,
     ) {
-        for (frame in 0..1) {
+        for (frame in frames) {
             val middle = textOf(2, 1) + LATE_IMAGE + textOf(9, 3)
             val reader = Reader(layout, textOf(1), middle, textOf(60, 12))
             reader.show { screen ->
                 reader.rest()
-                reader.passLateImage()
+                if (layout == Layout.REVERSED_LIST) reader.scrollFromTop(600) else reader.passLateImage()
                 screen.onScreen {
                     reader.scope.launch(start = CoroutineStart.UNDISPATCHED) { move(reader.state) }
                     if (frame == 0) reader.loadImage()
@@ -322,17 +425,23 @@ internal class ScrollStateTest {
      *
      * A list then drops the text if enough follows it, and a column cuts the offset off.
      */
-    private fun keepLine(layout: Layout, change: (TestScreen, () -> Unit) -> Unit) {
-        val end = if (layout == Layout.LIST) textOf(20) else "The end."
-        val reader = Reader(layout, textOf(2), textOf(90), end)
+    private fun keepLine(layout: Layout, setWidth: (Reader, Int) -> List<Map<Int, Int>>) {
+        val texts = listOf(textOf(2), textOf(90), if (layout == Layout.COLUMN) "The end." else textOf(20))
+        val reader =
+            if (layout == Layout.REVERSED_LIST) {
+                Reader(layout, *texts.reversed().toTypedArray())
+            } else {
+                Reader(layout, *texts.toTypedArray())
+            }
         reader.show { screen ->
             screen.onScreen { reader.jump(1, 30_000) }
             reader.rest()
             val mark = reader.marks().filterValues { it >= reader.top }.minBy { it.value }.key
             reader.moveToTop(mark)
             for (width in listOf(NARROW, WIDE)) {
-                change(screen) { reader.width = width }
-                assertEquals(reader.top, reader.untilMarksShow()[mark], "$layout, at $width px")
+                for (marks in setWidth(reader, width)) {
+                    assertEquals(reader.top, marks[mark], "$layout, at $width px")
+                }
                 reader.rest()
                 assertEquals(reader.top, reader.marks()[mark], "$layout, at $width px and at rest")
             }
@@ -340,15 +449,20 @@ internal class ScrollStateTest {
     }
 
     /** The list lies under a bar, has padding, and shows something above the text in each item. */
-    private enum class Layout { LIST, COLUMN }
+    private enum class Layout { LIST, REVERSED_LIST, COLUMN }
 
     private fun forEachLayout(test: (Layout) -> Unit) = Layout.entries.forEach(test)
 
+    /** A reversed list keeps what is below a new height by itself. */
+    private fun forEachLayoutFromTheTop(test: (Layout) -> Unit) =
+        listOf(Layout.LIST, Layout.COLUMN).forEach(test)
+
     /** Texts in a scrolling layout, and what the reader sees of them. */
     private inner class Reader(
-        private val layout: Layout,
+        val layout: Layout,
         vararg texts: String,
         private val isReversed: Boolean = false,
+        private val limit: Dp = Dp.Unspecified,
     ) : MarkdownImageLoader {
         private val instrumentation = InstrumentationRegistry.getInstrumentation()
         private val documents = mutableListOf<MarkdownDocument>()
@@ -363,6 +477,9 @@ internal class ScrollStateTest {
             private set
         private var isShown = false
         var width by mutableStateOf(WIDE)
+
+        /** Whether the layout starts at the end of the last text. */
+        private val isFromEnd = layout == Layout.REVERSED_LIST
 
         /** What the app does with the state when it shows the layout again. */
         var onStart: suspend (ScrollableState) -> Unit = {}
@@ -386,7 +503,7 @@ internal class ScrollStateTest {
             scope = rememberCoroutineScope()
             LaunchedEffect(Unit) { onStart(state) }
             val pixels = instrumentation.targetContext.resources.displayMetrics.density
-            val padding = if (layout == Layout.LIST) 120 else 0
+            val padding = if (layout == Layout.COLUMN) 0 else 120
             val modifier =
                 Modifier.width((width / pixels).dp).fillMaxHeight().onPlaced {
                     top = (it.positionInWindow().y + padding * pixels).roundToInt()
@@ -397,11 +514,12 @@ internal class ScrollStateTest {
                     Column(modifier.verticalScroll(column, reverseScrolling = isReversed)) {
                         for (it in documents) Text(it)
                     }
-                Layout.LIST ->
+                Layout.LIST,
+                Layout.REVERSED_LIST ->
                     Column {
                         Spacer(Modifier.height(56.dp))
-                        LazyColumn(modifier, list, PaddingValues(top = padding.dp)) {
-                            items(documents) {
+                        LazyColumn(modifier, list, PaddingValues(top = padding.dp), isFromEnd) {
+                            items(if (isFromEnd) documents.asReversed() else documents) {
                                 Spacer(Modifier.height(24.dp))
                                 Text(it)
                             }
@@ -412,7 +530,7 @@ internal class ScrollStateTest {
 
         @Composable
         private fun Text(document: MarkdownDocument) =
-            Markdown(document, scrollState = state, imageLoader = this)
+            Markdown(document, Modifier.heightIn(max = limit), scrollState = state, imageLoader = this)
 
         override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size? =
             if (image.isLate) null else Size(MARK, MARK)
@@ -450,7 +568,8 @@ internal class ScrollStateTest {
 
         fun jump(row: Int, offset: Int) {
             when (val state = state) {
-                is LazyListState -> state.requestScrollToItem(row, offset)
+                is LazyListState ->
+                    state.requestScrollToItem(if (isFromEnd) documents.lastIndex - row else row, offset)
                 is ScrollState -> {
                     val rows = screen.views.take(row).sumOf { it.height }
                     state.dispatchRawDelta((rows + offset - state.value).toFloat())
@@ -458,18 +577,36 @@ internal class ScrollStateTest {
             }
         }
 
+        /** Returns what a distance down the text is for the state, which counts from its start. */
+        fun toState(distance: Int): Float = (if (isFromEnd) -distance else distance).toFloat()
+
+        /** Scrolls down the text by a distance. */
+        fun scrollBy(distance: Int) = state.dispatchRawDelta(toState(distance))
+
+        /** Scrolls until a height of the first text is at the top of the layout. */
+        fun scrollFromTop(height: Int) {
+            for (distance in listOf(-100_000, height)) {
+                screen.onScreen { scrollBy(distance) }
+                rest()
+            }
+        }
+
+        fun scrollToEnd() = repeat(2) {
+            screen.onScreen { scrollBy(100_000) }
+            rest()
+        }
+
         fun append(text: String) = screen.onScreen { documents.last().append(text) }
 
         /** Scrolls until the box of a late image is right above what the reader sees. */
         fun passLateImage() {
-            screen.onScreen { state.dispatchRawDelta(LATE_IMAGE_PASSED) }
-            rest()
+            scrollFromTop(LATE_IMAGE_PASSED)
         }
 
         /** Scrolls until a mark is where the reader reads from. */
         fun moveToTop(mark: Int) {
             val distance = marks().getValue(mark) - top
-            screen.onScreen { state.dispatchRawDelta(distance.toFloat()) }
+            screen.onScreen { scrollBy(distance) }
             rest()
             assertEquals(top, marks()[mark], "$layout")
         }
@@ -566,7 +703,7 @@ internal class ScrollStateTest {
         /** The frames without a change after which a window rests. */
         const val RESTING_FRAMES = 8
         const val MOST_PICTURES = 600
-        const val LATE_IMAGE_PASSED = 1_900f
+        const val LATE_IMAGE_PASSED = 1_900
 
         /** Returns paragraphs of different lengths, each after a mark with a number of its own. */
         fun textOf(paragraphs: Int, first: Int = 0): String =

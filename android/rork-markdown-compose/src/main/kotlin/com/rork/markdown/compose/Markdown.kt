@@ -56,9 +56,13 @@ import com.rork.markdown.MarkdownView
  * moves along when the text above the reader grows, so `animateScrollTo` can end at a larger one. So
  * does an offset inside the item that the reader is already in.
  *
- * A list with `reverseLayout` and a `verticalScroll` with `reverseScrolling` do not use the state
- * yet. There, new text and new heights still move the text on the screen, and after a turn the reader
- * sees another line. A `RecyclerView` with a [MarkdownView] in each row does not have this limit.
+ * New text at the end moves nothing, so a reader at the end does not see it before they scroll. A
+ * `LazyColumn` can start at its end instead, with `reverseLayout`. A reader at its end then sees new
+ * text arrive, and every other reader keeps their line. On Android 14, they are now and then about
+ * two lines off after the screen turned.
+ *
+ * A `verticalScroll` with `reverseScrolling` does not use the state yet. There, new heights still
+ * move the text on the screen, and after a turn the reader sees another line.
  *
  * On Android 10 and 11 the composable takes the room that the text needs and stays empty for now,
  * as a [MarkdownView] does.
