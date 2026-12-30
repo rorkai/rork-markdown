@@ -30,14 +30,18 @@ pub fn draw_card(
         drawing.fill(Color::TableBackground.number(), radius, outside);
         drawing.outline(Color::TableBorder.number(), radius, border, outside);
     });
+    let radius = (radius - border).max(0.0);
     Card {
         id: CardId {
             block,
             formula: None,
         },
+        outside,
         frame: outside.inset(border),
-        radius: (radius - border).max(0.0),
+        radius,
+        top_radius: radius,
         offsets: (columns.left - outside.left).min(0.0)..(columns.right - outside.right).max(0.0),
+        lacks_lines: false,
     }
 }
 

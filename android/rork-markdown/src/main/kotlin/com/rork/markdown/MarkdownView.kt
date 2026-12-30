@@ -58,11 +58,12 @@ import kotlin.math.min
  * scroll, so an app puts a long text into a scrolling view. It follows the text while pieces
  * arrive.
  *
- * A table or a formula that is wider than the view scrolls sideways under a finger or a wheel. It
- * keeps its place while the text grows and when another view shows the document. It shows a scroll
- * bar while it moves, and it stretches at its ends. Like the scrolling views of Android, it does not
- * stretch when [getOverScrollMode] is [OVER_SCROLL_NEVER], when the device has its animations turned
- * off, or when the view draws without hardware acceleration.
+ * A table, code or a formula that is wider than the view scrolls sideways under a finger or a wheel.
+ * The row above some code stays in its place then. What scrolled keeps its place while the text grows
+ * and when another view shows the document. It shows a scroll bar while it moves, and it stretches at
+ * its ends. Like the scrolling views of Android, it does not stretch when [getOverScrollMode] is
+ * [OVER_SCROLL_NEVER], when the device has its animations turned off, or when the view draws without
+ * hardware acceleration.
  *
  * The view lays out the text on the screen before it draws, and other threads lay out the rest. A
  * paragraph that is too long for one frame shows once they are done with it. Until then, the height
@@ -768,7 +769,7 @@ public class MarkdownView @JvmOverloads constructor(
     internal val drawsText: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && contentWidth(width) > 0
 
-    /** The cards of the tables and the wide formulas on the screen. */
+    /** The cards of the tables, the code and the wide formulas on the screen. */
     internal val cards: List<DocumentPlaces.Card>
         get() {
             val core = document?.core?.takeIf { drawsText } ?: return emptyList()
@@ -808,6 +809,10 @@ public class MarkdownView @JvmOverloads constructor(
 
     /** Returns how far the content of a card moved to the left. */
     internal fun offset(card: DocumentPlaces.Card): Int = document?.cardOffsets?.get(card) ?: 0
+
+    /** Returns how far the content of a card can move to the left, or to the right below zero. */
+    internal fun offsets(card: DocumentPlaces.Card): IntRange =
+        document?.cardOffsets?.range(card) ?: card.offsets
 
     /**
      * Stops the cards, forgets what a finger pressed and lets the pictures tell their sizes again,

@@ -41,7 +41,7 @@ internal enum class Sample(val text: String) {
         ```kotlin
         val stops = listOf("Kyoto", "Nara", "Osaka")
         for (stop in stops) {
-            println("Next stop: ${'$'}stop, and this line is so long that it wraps")
+            println("Next stop: ${'$'}stop, and this line is so long that it scrolls")
         }
         ```
 
