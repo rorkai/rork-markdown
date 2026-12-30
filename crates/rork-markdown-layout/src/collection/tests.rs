@@ -167,6 +167,11 @@ fn a_bounce_past_the_end_does_not_move_the_text() {
         .layout
         .set_size(1, size(200.0, ContentChange::Moved(0.0)));
     assert_near(change.offset_shift, 0.0);
+
+    let mut short = Screen::new([1], 0.0);
+    short.layout.scroll(-20.0);
+    short.set_height(1, 500.0, ContentChange::Moved(0.0));
+    assert_near(short.rest_below(), 0.0);
 }
 
 #[test]
