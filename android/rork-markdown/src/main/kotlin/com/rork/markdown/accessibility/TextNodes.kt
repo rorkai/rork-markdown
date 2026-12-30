@@ -415,10 +415,11 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      */
     private fun AccessibilityNodeInfo.setPlace(frame: Rect) {
         val visible = Rect()
-        val isShown = view.isShown && view.windowVisibility == View.VISIBLE
-        isVisibleToUser =
-            isShown && view.getLocalVisibleRect(visible) &&
-                frame.top < visible.bottom && visible.top < frame.bottom
+        val isShown =
+            view.isShown && view.windowVisibility == View.VISIBLE &&
+                view.getLocalVisibleRect(visible)
+        visible.offset(-view.scrollX, -view.scrollY)
+        isVisibleToUser = isShown && frame.top < visible.bottom && visible.top < frame.bottom
         val shown = Rect(visible)
         if (!isVisibleToUser || !shown.intersect(frame)) shown.set(frame)
         setBoundsInScreen(view.frameOnScreen(shown))
@@ -515,6 +516,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private fun show(number: Int): Boolean {
         scrollTable(number)
         val frame = place(number)?.frame ?: return false
+        frame.offset(view.scrollX, view.scrollY)
         view.requestRectangleOnScreen(frame, true)
         return true
     }

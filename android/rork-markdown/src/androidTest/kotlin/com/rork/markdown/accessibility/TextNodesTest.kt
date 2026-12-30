@@ -315,6 +315,27 @@ internal class TextNodesTest {
         }
     }
 
+    /** An app can scroll the view itself, which moves the text inside it. */
+    @Test
+    fun aReaderSeesWhatShowsOfATextThatTheAppScrolled() {
+        val view = viewInWindow(List(100) { "Paragraph $it" }.joinToString("\n\n"))
+        TestScreen(view).use { screen ->
+            screen.frame { view.scrollTo(0, view.height / 2) }
+            val window = Rect().also(screen.scrollNode()::getBoundsInScreen)
+            val stops = screen.stops()
+            for (stop in stops) {
+                val place = Rect().also(stop::getBoundsInScreen)
+                assertEquals(Rect.intersects(window, place), stop.isVisibleToUser, stop.words)
+            }
+            val last = stops.last()
+            assertFalse(last.isVisibleToUser)
+            val action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id
+            assertTrue(last.performAction(action))
+            screen.rest()
+            assertTrue(last.refresh() && last.isVisibleToUser)
+        }
+    }
+
     /** A mouse sends the same events, which find no stop while nobody explores by touch. */
     @Test
     fun aFingerThatExploresFindsTheStopUnderIt() {
