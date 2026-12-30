@@ -498,7 +498,7 @@ func documentMovesToAnotherList() async throws {
 @MainActor
 @Test("A document that another view showed at its width comes back to the list as it was")
 func documentComesBackFromAnotherView() async throws {
-    let screen = try Screen(Array(1...6))
+    let screen = try ListScreen(Array(1...6))
     await screen.settle()
     let heights = screen.list.heights
     let document = try #require(screen.documents[1])

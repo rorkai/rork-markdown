@@ -206,6 +206,11 @@ package final class MarkdownScrollView: UIScrollView {
             view.updateDocuments()
             view.setNeedsLayout()
         }
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) {
+            (view: Self, _: UITraitCollection) in
+            view.shownSelection = nil
+            view.setNeedsSelectionLayout()
+        }
     }
 
     @available(*, unavailable)
