@@ -53,7 +53,8 @@ import com.rork.markdown.MarkdownView
  *
  * If the app scrolls at the same time, the list goes to the item that the app names, for example with
  * `animateScrollToItem`, and a layout with `verticalScroll` goes to its start. Any other offset there
- * moves along when the text above the reader grows, so `animateScrollTo` can end at a larger one.
+ * moves along when the text above the reader grows, so `animateScrollTo` can end at a larger one. So
+ * does an offset inside the item that the reader is already in.
  *
  * A list with `reverseLayout` and a `verticalScroll` with `reverseScrolling` do not use the state
  * yet. There, new text and new heights still move the text on the screen, and after a turn the reader
