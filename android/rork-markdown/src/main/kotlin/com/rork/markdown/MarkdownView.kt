@@ -812,6 +812,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
         placeBeforeLayout = null
         scrollAnchor.reset()
+        scrollAnchor.forgetReader()
         documentImages.clear()
         renderer = null
         isMeasured = false
@@ -1056,11 +1057,48 @@ public class MarkdownView @JvmOverloads constructor(
             followHeight(core)
             return true
         }
+        val comesFromAbove = comesFromAbove(core)
+        var meetsStart = meetStart()
         noteReader(core)
+        if (comesFromAbove) {
+            layoutNewEnd(core)
+            meetsStart = meetStart()
+            noteReader(core)
+        } else {
+            FirstLayoutTime.use(core::layoutVisible)
+            followHeight(core)
+        }
+        if (meetsStart) requestLayout()
+        val nextHeight = core.height - scrollAnchor.shift + paddingTop + paddingBottom
+        return !meetsStart && (visible.bottom < min(height, nextHeight) || !isLayoutRequested)
+    }
+
+    /**
+     * Returns whether the view just came onto the screen with the end of its text, above what the
+     * reader already saw.
+     *
+     * A text that shows as a whole can also come from below. Then no other text below it was on the
+     * screen before. A view whose height the app limits keeps that height when the text gets
+     * another one, so nothing below it can move.
+     */
+    private fun comesFromAbove(core: CoreDocument): Boolean {
+        val followsText = height == textHeight + paddingTop + paddingBottom
+        if (scrollAnchor.wasShown || !followsText) return false
+        if (visible.bottom < textTop + core.height) return false
+        if (visible.top > textTop) return true
+        val views = scrollAnchor.scrollingParent()?.let(::markdownViews).orEmpty()
+        return views.any { it.scrollAnchor.wasShown && scrollAnchor.isAbove(it.scrollAnchor) }
+    }
+
+    /**
+     * Lays out the end of a text that comes into view from above, and keeps that end in its place.
+     *
+     * The reader has seen nothing of this text yet, but they read what is below it.
+     */
+    private fun layoutNewEnd(core: CoreDocument) {
+        core.setVisibleArea(visible.top - textTop, visible.height(), core.height)
         FirstLayoutTime.use(core::layoutVisible)
         followHeight(core)
-        val nextHeight = core.height - scrollAnchor.shift + paddingTop + paddingBottom
-        return visible.bottom < min(height, nextHeight) || !isLayoutRequested
     }
 
     /**
@@ -1102,6 +1140,10 @@ public class MarkdownView @JvmOverloads constructor(
         scrollAnchor.noteReader(readerTop - paddingTop)
         core.setVisibleArea(visible.top - textTop, visible.height(), readerTop - textTop)
     }
+
+    /** Returns whether the view needs another layout, because its [visible] part shows its start. */
+    private fun meetStart(): Boolean =
+        scrollAnchor.meetStart(scrollAnchor.readerTop(visible.top))
 
     /** Keeps the text of the reader in its place, unless the view still has to scroll to it. */
     private fun followReader(core: CoreDocument) {
