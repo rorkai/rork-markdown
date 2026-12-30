@@ -60,22 +60,22 @@ internal class TestScreen(content: @Composable () -> Unit) : AutoCloseable {
         throw AssertionError(failure)
     }
 
-    /** Taps the start of the text in a view with a finger. */
-    fun tapStartOf(view: MarkdownView) {
-        val (left, top) = onScreen { view.place() }
+    /** Taps the start of the text in a view, with touches that the window passes on. */
+    fun tapStartOf(view: MarkdownView) = onScreen {
+        val (left, top) = view.place()
         val start = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
             val event =
                 MotionEvent.obtain(start, start, action, left + INSET, top + INSET, 0)
             event.source = InputDevice.SOURCE_TOUCHSCREEN
-            instrumentation.sendPointerSync(event)
+            root.dispatchTouchEvent(event)
             event.recycle()
         }
     }
 
     override fun close() = onScreen(activity::finish)
 
-    private fun View.place(): IntArray = IntArray(2).also(::getLocationOnScreen)
+    private fun View.place(): IntArray = IntArray(2).also(::getLocationInWindow)
 
     private fun markdownViews(view: View): List<MarkdownView> =
         when (view) {

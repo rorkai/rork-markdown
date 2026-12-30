@@ -3,7 +3,6 @@ package com.rork.markdown.compose
 import android.net.Uri
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -16,7 +15,6 @@ import androidx.compose.ui.platform.AndroidUriHandler
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownDocument
@@ -141,7 +139,7 @@ internal class MarkdownTest {
         val onClick = { uri: Uri -> taps.add("taps $uri") && uri.path == "/own" }
         TestScreen {
             CompositionLocalProvider(LocalUriHandler provides handler) {
-                Column(Modifier.padding(top = 100.dp)) {
+                Column {
                     for (document in documents) Markdown(document, onLinkClick = onClick)
                 }
             }
