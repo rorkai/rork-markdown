@@ -90,7 +90,12 @@ public class MarkdownDocument @JvmOverloads constructor(
 
     init {
         checkMainThread()
-        core = CoreDocument(mathDelimiters) { view.get()?.onLayoutChanged() }
+        core =
+            CoreDocument(
+                mathDelimiters,
+                beforeLayoutChange = { view.get()?.beforeLayoutChange() },
+                onLayoutChanged = { view.get()?.onLayoutChanged() },
+            )
         append(text)
     }
 

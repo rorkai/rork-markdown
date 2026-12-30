@@ -36,10 +36,13 @@ import java.nio.ByteBuffer
  * from the top of the text.
  *
  * @param mathDelimiters The delimiters that the core reads as math.
+ * @param beforeLayoutChange Runs before the text gets the heights that the workers found, which move
+ *   the text of the reader.
  * @param onLayoutChanged Runs after the workers laid out more of the text.
  */
 internal class CoreDocument(
     mathDelimiters: Set<MarkdownMathDelimiter>,
+    private val beforeLayoutChange: () -> Unit,
     private val onLayoutChanged: () -> Unit,
 ) : AutoCloseable {
     private val document =
@@ -456,6 +459,7 @@ internal class CoreDocument(
 
     private fun install(job: LayoutJob) {
         if (!document.isOpen) return
+        beforeLayoutChange()
         call { document -> job.use { CoreLibrary.documentInstall(document, it) } }
         onLayoutChanged()
     }
