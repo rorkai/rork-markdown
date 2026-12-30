@@ -100,6 +100,8 @@ internal class TableCardsTest {
     fun aTableThatGrowsKeepsWhatTheReaderSees() {
         for ((table, direction) in listOf(TABLE to 1, ARABIC_TABLE to -1)) {
             val view = viewOf(table)
+            val workers = TestWorkers()
+            onMainThread { view.document!!.withWorkers(workers) }
             TestScreen(view).use { screen ->
                 screen.drag(-200f * direction, 0f)
                 screen.rest()
@@ -109,7 +111,7 @@ internal class TableCardsTest {
                 val seen = screen.onScreen { view.picture().rowsOf(view.card()) }
 
                 screen.frame { view.document!!.append("| | | | | | ${"A long last cell ".repeat(3)}") }
-                screen.rest()
+                screen.frames { workers.runJob() }
                 screen.onScreen {
                     assertNotEquals(range, view.card().offsets)
                     assertEquals(offset, view.offset())

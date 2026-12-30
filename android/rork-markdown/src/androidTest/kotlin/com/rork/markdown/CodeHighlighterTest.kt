@@ -13,6 +13,7 @@ import org.junit.Before
 /** Colors code with a highlighter, whose calls run when a test says so. */
 internal class CodeHighlighterTest {
     private val thread = TestHighlightThread()
+    private val workers = TestWorkers()
 
     @Before
     fun skipVersionsWithoutText() {
@@ -107,7 +108,7 @@ internal class CodeHighlighterTest {
         val first = Words("let" to PINK)
         withView("```\nlet one\n```", first) { screen, view ->
             screen.frames { thread.runAll() }
-            screen.rest()
+            screen.frames { workers.runJob() }
             document = screen.onScreen { view.document!! }
         }
         withView(document, Words("let" to PINK)) { screen, view ->
@@ -145,20 +146,20 @@ internal class CodeHighlighterTest {
     ) {
         lateinit var view: MarkdownView
         onMainThread {
-            document.core.highlighting.thread = thread
+            document.withWorkers(workers).core.highlighting.thread = thread
             view = brightView()
             view.codeHighlighter = highlighter
             view.document = document
         }
         TestScreen(view).use { screen ->
-            screen.rest()
+            screen.frames { workers.runJob() }
             test(screen, view)
         }
     }
 
     /** Returns the colors of the words once the workers laid out what changed. */
     private fun MarkdownView.wordColors(screen: TestScreen<*>): Set<Int> {
-        screen.rest()
+        screen.frames { workers.runJob() }
         return screen.pictureOf(this).colors() intersect setOf(PINK, Color.GREEN)
     }
 

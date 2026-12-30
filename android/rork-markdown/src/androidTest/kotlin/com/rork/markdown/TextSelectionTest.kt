@@ -697,7 +697,11 @@ internal class TextSelectionTest {
     fun theToolbarOffersToSelectTheTextThatArrives() {
         val view = viewInWindow("One two")
         val callback = Commands()
-        view.onMain { setCustomSelectionActionModeCallback(callback) }
+        val workers = TestWorkers()
+        view.onMain {
+            document!!.withWorkers(workers)
+            setCustomSelectionActionModeCallback(callback)
+        }
         TestScreen(view).use { screen ->
             val line = screen.onScreen { view.line(0) }
             screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
@@ -709,7 +713,7 @@ internal class TextSelectionTest {
                 )
             val offers = changes.map { change ->
                 screen.frame { change() }
-                screen.rest()
+                screen.frames { workers.runJob() }
                 screen.onScreen { callback.mode!!.menu.findItem(android.R.id.selectAll).isVisible }
             }
             assertEquals(listOf(false, true), offers)
