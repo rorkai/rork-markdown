@@ -1,12 +1,12 @@
 package com.rork.markdown.accessibility
 
-import android.annotation.TargetApi
 import android.content.Context
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.ClickableSpan
 import android.view.MotionEvent
 import android.view.View
@@ -14,7 +14,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
-import android.view.accessibility.AccessibilityNodeInfo.CollectionInfo
 import android.view.accessibility.AccessibilityNodeInfo.CollectionItemInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.CheckBox
@@ -38,7 +37,6 @@ import kotlin.math.max
  * The core cuts the text into stops and numbers them, so the focus stays on its text while more
  * arrives. Without a screen reader nobody asks for a node, and nothing runs.
  */
-@TargetApi(Build.VERSION_CODES.S)
 internal class TextNodes(private val view: MarkdownView, private val taps: TextTaps) :
     AccessibilityNodeProvider() {
     private val manager = view.context.getSystemService(AccessibilityManager::class.java)
@@ -180,7 +178,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     override fun createAccessibilityNodeInfo(id: Int): AccessibilityNodeInfo? {
         val stops = stops()
         if (id == HOST_VIEW_ID) {
-            val node = AccessibilityNodeInfo(view)
+            val node = newNode(view)
             view.onInitializeAccessibilityNodeInfo(node)
             for (number in stops?.roots.orEmpty()) node.addChild(view, idOf(number))
             return node
@@ -188,7 +186,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         val number = numberOf(id)?.let(::described) ?: return null
         val group = stops?.group(number)
         if (stops == null || group == null && stops.index(number) == null) return null
-        val node = AccessibilityNodeInfo(view, id)
+        val node = newNode(view, id)
         node.packageName = view.context.packageName
         node.isEnabled = view.isEnabled
         node.isImportantForAccessibility = true
@@ -264,6 +262,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private val TextStop.mark: Boolean?
         get() = isChecked ?: button?.let(taps.codeButtons::isCopied)
 
+    /** Whether the button of some code shows a check mark, because it has just copied the code. */
+    private val TextStop.isCopied: Boolean
+        get() = button?.let(taps.codeButtons::isCopied) == true
+
     private fun stopPlace(number: Int): StopPlace? =
         stops()?.index(number)?.let { core?.stopPlace(it) }
 
@@ -276,7 +278,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (!manager.isEnabled) return
         if (focused != null) stops()
         val focused = focused
-        val mark = focused?.let(::stop)?.mark
+        val stop = focused?.let(::stop)
+        val mark = stop?.mark
         if (focused != reportedFocus || textWidth != seenWidth) isScrollWaiting = true
         if (focused != null && isScrollWaiting) isScrollWaiting = !scrollTable(focused)
         seenWidth = textWidth
@@ -287,10 +290,14 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             send(focused, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
         } else if (focused != null && mark != earlierMark) {
             send(focused, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-                it.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+                it.contentChangeTypes = STATE_CHANGE
+                val hasState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                if (!hasState && stop?.isCopied == true) {
+                    it.contentDescription = view.context.getString(R.string.markdown_copied)
+                }
             }
         }
-        val event = AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        val event = newEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
         view.sendAccessibilityEventUnchecked(event)
     }
@@ -316,11 +323,12 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         when (group) {
             is DocumentStops.TextList -> {
                 className = LIST
-                collectionInfo = CollectionInfo(group.itemCount, 1, true)
+                collectionInfo = newCollection(group.itemCount, 1, isHierarchical = true)
             }
             is DocumentStops.Table -> {
                 className = TABLE
-                collectionInfo = CollectionInfo(group.rowCount, group.columnCount, false)
+                collectionInfo =
+                    newCollection(group.rowCount, group.columnCount, isHierarchical = false)
             }
             is DocumentStops.Section -> className = SECTION
         }
@@ -348,7 +356,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         when (val group = stops.groupAround(number)) {
             is DocumentStops.TextList ->
                 if (stop.index != null) {
-                    collectionItemInfo = CollectionItemInfo(stop.index, 1, 0, 1, false)
+                    collectionItemInfo = newItem(stop.index, 0, isHeading = false)
                 }
             is DocumentStops.Table ->
                 if (stop.index != null && stop.column != null) {
@@ -356,7 +364,6 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
                 }
             is DocumentStops.Section, null -> {}
         }
-        stateDescription = state(stop)
         if (stop.button != null) {
             className = BUTTON
             text = null
@@ -377,6 +384,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             text = words.asLink(number, stop.destination)
             extras.putCharSequence(ROLE, view.context.getString(R.string.markdown_link))
         }
+        state(stop)?.let { describeState(it) }
         if (clickOn(stop, place) != null) {
             isClickable = true
             addAction(AccessibilityAction.ACTION_CLICK)
@@ -405,6 +413,17 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         return true
     }
 
+    /** Tells the state of a stop, which goes after its words on Android 10. */
+    private fun AccessibilityNodeInfo.describeState(state: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            stateDescription = state
+        } else if (text == null) {
+            contentDescription = "$contentDescription, $state"
+        } else {
+            text = TextUtils.concat(text, ", ", state)
+        }
+    }
+
     /** Returns the place of a cell in its table, with the text of its header from Android 13 on. */
     private fun cellInfo(
         number: Int,
@@ -414,7 +433,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     ): CollectionItemInfo {
         val isHeading = row == 0
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return CollectionItemInfo(row, 1, column, 1, isHeading)
+            return newItem(row, column, isHeading)
         }
         val header = if (isHeading) null else header(number, column, stops)
         return CollectionItemInfo.Builder()
@@ -432,19 +451,19 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      * for any other stop.
      *
      * TalkBack leaves out its own words for a box when a node describes its state, so in a quote they
-     * come from a check box of Android here.
+     * come from a check box of Android here. On Android 10 a node has no state, and TalkBack always
+     * says its own words.
      */
     private fun state(stop: TextStop): String? {
         val context = view.context
         val states = ArrayList<CharSequence?>()
-        if (stop.startsQuote && stop.isChecked != null) {
+        val hasState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        if (hasState && stop.startsQuote && stop.isChecked != null) {
             val box = CheckBox(context)
             box.isChecked = stop.isChecked
             states += box.stateDescription
         }
-        if (stop.button != null && stop.mark == true) {
-            states += context.getString(R.string.markdown_copied)
-        }
+        if (stop.isCopied) states += context.getString(R.string.markdown_copied)
         if (stop.startsQuote) states += context.getString(R.string.markdown_blockquote)
         return states.filterNotNull().joinToString().ifEmpty { null }
     }
@@ -661,7 +680,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
 
     private fun send(number: Int, type: Int, describe: (AccessibilityEvent) -> Unit = {}) {
         if (!manager.isEnabled) return
-        val event = AccessibilityEvent(type)
+        val event = newEvent(type)
         view.onInitializeAccessibilityEvent(event)
         event.setSource(view, idOf(number))
         event.className = TEXT
@@ -695,6 +714,19 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
 
         /** The key for the word that a screen reader says for what a node is, as AndroidX has it. */
         const val ROLE = "AccessibilityNodeInfo.roleDescription"
+
+        /**
+         * How an event names another state, which is a part of the description on Android 10.
+         *
+         * TalkBack then reads what changed from the description of the event, not from the node
+         * (TalkBack 14.2 on Android 10, 2026-12-30).
+         */
+        val STATE_CHANGE =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+            } else {
+                AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION
+            }
 
         /** How long in milliseconds the changes of the text wait for each other. */
         const val REPORT_DELAY = 100L
