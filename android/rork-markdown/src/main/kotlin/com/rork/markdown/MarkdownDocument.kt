@@ -180,6 +180,9 @@ public class MarkdownDocument @JvmOverloads constructor(text: String = "") : Aut
      * The next view in a window lays out what the screen shows before it draws, and other threads
      * lay out the rest.
      *
+     * If another thread still lays out a part of the text at the time of the call, that part gets its
+     * exact height once the thread is done, but its lines go at once.
+     *
      * A paragraph or a table too large to lay out in one frame keeps its lines. A document that no
      * view showed yet or that is closed stays as it is.
      */

@@ -3,6 +3,8 @@ package com.rork.markdown
 import android.os.Build
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 
@@ -38,16 +40,19 @@ internal class DiscardContentTest {
         }
     }
 
-    /** The job started while a view showed the document, and brings its lines too late. */
+    /** The job started while a view showed the document, and brings its results too late. */
     @Test
-    fun aJobThatEndsLaterLeavesNoLines() {
+    fun aJobThatEndsLaterBringsHeightsButNoLines() {
         val (document, view) = shown()
         TestScreen(view).use { screen ->
             screen.show { it.scrollViewOf() }
             screen.onScreen {
                 document.discardContentIfPossible()
+                val estimate = document.core.height
                 assertTrue(workers.runJob())
                 assertEquals(emptyList(), document.core.allPlaces())
+                assertNotEquals(estimate, document.core.height)
+                assertFalse(workers.runJob())
             }
         }
     }
