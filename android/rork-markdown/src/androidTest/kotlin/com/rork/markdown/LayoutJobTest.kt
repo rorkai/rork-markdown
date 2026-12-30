@@ -128,6 +128,90 @@ internal class LayoutJobTest {
         }
     }
 
+    @Test
+    fun anAppThatScrollsAndChangesATextGetsToItsPlace() {
+        val upper = 500
+        val changes =
+            listOf<(MarkdownDocument) -> Unit>(
+                { it.append("\n\n$TEXT") },
+                { it.text = "$TEXT\n\n$TEXT" },
+                { it.text = "Other text\n\n$TEXT\n\n$TEXT" },
+                { it.text = "Other text\n\n" + TEXT.take(TEXT.length / 2) },
+            )
+        for ((index, change) in changes.withIndex()) for (goesDown in listOf(true, false)) {
+            val view = viewOf(TEXT)
+            val next = viewOf(TEXT)
+            TestScreen(view, next).use { screen ->
+                screen.runJobs()
+                val lower = screen.onScreen { next.top + 100 }
+                screen.frame { screen.scrollView.scrollTo(0, if (goesDown) upper else lower) }
+                screen.rest()
+                screen.onScreen {
+                    screen.scrollView.scrollTo(0, if (goesDown) lower else upper)
+                    change(view.document!!)
+                }
+                screen.runJobs()
+                screen.onScreen {
+                    val place = if (goesDown) next.top + 100 else upper
+                    assertEquals(place, screen.scrollView.scrollY, "Change $index, down $goesDown")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun anAppThatShowsAnotherTextAndScrollsToItGetsThere() {
+        for (place in listOf(0, 500)) {
+            val view = viewOf(TEXT)
+            val next = viewOf(TEXT)
+            TestScreen(view, next).use { screen ->
+                screen.runJobs()
+                screen.frame { screen.scrollView.scrollTo(0, next.top + 100) }
+                screen.rest()
+                screen.onScreen {
+                    view.document!!.text = "Other text\n\n$TEXT\n\n$TEXT"
+                    screen.scrollView.scrollTo(0, place)
+                }
+                screen.runJobs()
+                screen.onScreen { assertEquals(place, screen.scrollView.scrollY) }
+            }
+        }
+    }
+
+    /** The reader is far below the end of the first piece of the new text. */
+    @Test
+    fun aTextThatStartsOverInPiecesLeavesTheReaderInTheirPlace() {
+        val view = viewOf(TEXT)
+        TestScreen(view).use { screen ->
+            screen.runJobs()
+            screen.frame { screen.scrollView.scrollTo(0, 5_000) }
+            screen.rest()
+            screen.onScreen {
+                view.document!!.text = "Other text"
+                view.document!!.append("\n\n$TEXT")
+                view.document!!.append("\n\n$TEXT")
+            }
+            screen.runJobs()
+            screen.onScreen { assertEquals(5_000f, screen.scrollView.scrollY.toFloat(), 500f) }
+        }
+    }
+
+    @Test
+    fun anAppThatScrollsToTheEndAndAddsTextGetsToItsPlace() {
+        val view = viewOf(TEXT)
+        TestScreen(view).use { screen ->
+            screen.runJobs()
+            val end = screen.onScreen { view.height - screen.scrollView.height }
+            screen.onScreen {
+                screen.scrollView.scrollTo(0, end)
+                view.document!!.append("\n\nOne more paragraph.\n\nAnd another one.")
+                while (workers.runJob()) Unit
+            }
+            screen.runJobs()
+            screen.onScreen { assertEquals(end, screen.scrollView.scrollY) }
+        }
+    }
+
     /**
      * The first rows of the table give its first column room for a narrow letter only. A frame leaves
      * the rows from the wide one on to the job, but a picture shows every row. The view cuts off what
@@ -168,6 +252,11 @@ internal class LayoutJobTest {
                 test(view, screen)
             }
         }
+    }
+
+    private fun TestScreen<*>.runJobs() {
+        onScreen { while (workers.runJob()) Unit }
+        rest()
     }
 
     private fun viewOf(text: String): MarkdownView {

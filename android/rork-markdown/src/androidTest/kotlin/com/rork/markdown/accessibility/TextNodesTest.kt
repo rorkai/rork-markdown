@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
@@ -281,8 +282,13 @@ internal class TextNodesTest {
                     cell.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
                     assertShows(cell)
                 }
-                screen.onScreen { view.document!!.text = "New\n\n${view.document!!.text}" }
-                assertEquals(0, screen.onScreen { view.offset(view.cards.single()) })
+                val offset =
+                    screen.onScreen {
+                        assertNotEquals(0, view.offset(card))
+                        view.document!!.text = "New\n\n${view.document!!.text}"
+                        view.offset(card)
+                    }
+                assertEquals(0, offset)
                 screen.waitUntil { screen.onScreen { view.offset(view.cards.single()) } != 0 }
                 assertShows(cells.last())
                 val much = "New\n\n".repeat(20_000)
