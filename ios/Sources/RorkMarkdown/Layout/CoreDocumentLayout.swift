@@ -459,6 +459,16 @@ final class CoreDocumentLayout {
         TextElements(count: block.element_count) { self.element($0, ofBlock: block.id) }
     }
 
+    /// Returns the code of a block with its lines joined by line feeds, or `nil` when the document
+    /// has no code block with the id.
+    func code(ofBlock id: UInt64) -> String? {
+        guard block(id)?.recordKind == .code else {
+            return nil
+        }
+        let code: [UInt16] = list { rmd_document_layout_code($0, id, $1, $2, $3) }
+        return String(decoding: code, as: UTF16.self)
+    }
+
     /// Returns where a block with a card, or with a view of the app, lies between the edges of the
     /// document, and the rules of the quotes around it.
     func cardPlace(ofBlock id: UInt64) -> (place: RmdCardPlace, quoteRules: [RmdQuoteRule]) {
