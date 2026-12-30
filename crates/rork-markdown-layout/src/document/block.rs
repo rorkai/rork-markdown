@@ -3,12 +3,13 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use rork_markdown_core::RecordKind;
+use rork_markdown_core::{Record, RecordKind};
 
 use super::elements::Elements;
 use super::estimate::EstimatedHeights;
 use super::view::CodeView;
 use super::{DocumentStyle, INK_TOLERANCE, TextElement};
+use crate::collection::Extent;
 use crate::content::PLAIN_TEXT_PART;
 use crate::script_sample::SampledScript;
 use crate::table::{TableColumns, TableMeasures};
@@ -35,6 +36,9 @@ pub struct FragmentMetrics {
     pub can_overflow: bool,
     /// The baseline of the first line, or `None` without lines.
     pub first_baseline: Option<f64>,
+    /// From where to where the lines reach, or `None` for an element that draws across the width of
+    /// the document, such as a code block, and for one without lines.
+    pub extent: Option<Extent>,
     /// Whether the content is wider than the document, so that a display formula scrolls on a card.
     pub is_wide: bool,
     /// The formulas that show their source although they have not closed, by the
@@ -253,6 +257,14 @@ impl<T> Block<T> {
     /// Returns whether the block holds text that the parser did not read.
     pub(super) fn is_plain_text(&self) -> bool {
         self.id & PLAIN_TEXT_PART != 0
+    }
+
+    /// Returns whether the block has a thematic break without a layout, which would tell how wide the
+    /// block is.
+    pub(super) fn waits_for_thematic_break(&self) -> bool {
+        let is_break = |record: &Record| record.kind == RecordKind::ThematicBreak;
+        let elements = self.elements.items().iter().skip(self.fragments_end());
+        !self.is_plain_text() && elements.flat_map(|element| &element.records).any(is_break)
     }
 
     /// Returns whether a view of the app shows the block in place of its fragments, which it then

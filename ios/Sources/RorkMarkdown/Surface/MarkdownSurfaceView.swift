@@ -126,6 +126,12 @@ package final class MarkdownSurfaceView: UIView {
     /// it in turn.
     package var setsDocumentWidth = true
 
+    /// Whether the view watches the enclosing scroll view for scrolls and for moves.
+    ///
+    /// A scroll view that places the view itself turns this off before it adds the view, and calls
+    /// ``updateAfterMove()`` in each of its layout passes instead.
+    var watchesScrollView = true
+
     /// Whether the view scrolls the enclosing scroll view after a change to the document, so that
     /// the reader keeps their place or keeps following the end.
     ///
@@ -620,10 +626,35 @@ package final class MarkdownSurfaceView: UIView {
             )
         }
 
-        /// Returns the parts of a fragment's lines without its wide formulas.
-        static func lines(of fragment: PlacedFragment) -> [Self] {
+        /// Returns the parts of a fragment's lines that draw into a band of heights, without its
+        /// wide formulas.
+        ///
+        /// A long paragraph has thousands of lines, so a pass must not go through all of them. A
+        /// fragment with a single run, as a table row is, gives it without a search.
+        ///
+        /// - Parameters:
+        ///   - fragment: The fragment that holds the lines.
+        ///   - heights: Distances in points in the coordinates that `top` is in.
+        ///   - top: The height of the fragment's top.
+        /// - Returns: The parts in the order of the lines.
+        static func lines(
+            of fragment: PlacedFragment,
+            drawingIn heights: Range<CGFloat>,
+            placedAt top: CGFloat
+        ) -> [Self] {
+            let runs = fragment.lineRuns
+            var near = runs.indices
+            if runs.count > 1 {
+                let lines = fragment.layout.lineIndices(drawingIn: heights, placedAt: top).ranges
+                guard let first = lines.first?.lowerBound, let end = lines.last?.upperBound else {
+                    return []
+                }
+                let start = runs.partitioningIndex { $0.upperBound > first }
+                near = start..<runs.partitioningIndex { $0.lowerBound >= end }
+            }
             let drawing = fragment.layout.drawingBounds
-            return fragment.lineRuns.enumerated().map { index, run in
+            return near.map { index in
+                let run = runs[index]
                 let top = fragment.layout.top(ofLines: run)
                 return Self(
                     content: .lines(run),
@@ -717,7 +748,7 @@ package final class MarkdownSurfaceView: UIView {
         removeFades()
         latestPassArea = nil
         areaBeforeResize = nil
-        if window == nil || scrollView == nil {
+        if window == nil || scrollView == nil || !watchesScrollView {
             ViewMoveObserver.main.remove(self)
         } else {
             ViewMoveObserver.main.add(self)
@@ -1080,6 +1111,15 @@ package final class MarkdownSurfaceView: UIView {
             layoutIfNeeded()
         }
         replaceAnimationsOfRows()
+    }
+
+    /// Updates the document's anchor and asks for a layout pass if the view moved after its latest
+    /// one.
+    func updateAfterMove() {
+        if needsLayoutAfterMove() {
+            updateAnchor()
+            setNeedsLayout()
+        }
     }
 
     /// Returns whether the view needs a layout pass because it moved after its latest one.
@@ -1554,8 +1594,11 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The distance is more than 0 only while the end of shorter content keeps the offset above
     /// the place. The anchor then stays on the text at the place, so that changes move the place
-    /// with that text.
+    /// with that text. A scroll view that places the view itself has the place below its top inset.
     private func scrollAnchorBelowTop(of layout: DocumentLayout) -> CGFloat {
+        guard watchesScrollView else {
+            return scrollView?.adjustedContentInset.top ?? 0
+        }
         guard movesOffset, let scrollView, let scrollAnchor else {
             return 0
         }
@@ -1734,7 +1777,12 @@ package final class MarkdownSurfaceView: UIView {
         return layout.fragments(drawingIn: rect).allSatisfy { fragment in
             let fragmentTop = Self.pixelAligned(fragment.top, in: layout, scale: scale)
             let formulas = fragment.layout.formulaCards.map { TilePart.formula($0, of: fragment) }
-            return (TilePart.lines(of: fragment) + formulas).filter { $0.card == id }.allSatisfy {
+            let lines = TilePart.lines(
+                of: fragment,
+                drawingIn: rect.minY - 1..<rect.maxY + 1,
+                placedAt: fragmentTop
+            )
+            return (lines + formulas).filter { $0.card == id }.allSatisfy {
                 let partTop = Self.round(fragmentTop + $0.drawing.minY, scale: scale)
                 let partBottom = Self.round(fragmentTop + $0.drawing.maxY, scale: scale)
                 let shown = CGRect(
@@ -1791,6 +1839,9 @@ package final class MarkdownSurfaceView: UIView {
         }
         scrollView = enclosing
         updateScrollAnchor()
+        guard watchesScrollView else {
+            return
+        }
         contentSizeObservation = enclosing?.observe(\.contentSize, options: [.prior]) {
             [weak self] scrollView, change in
             let isPrior = change.isPrior
@@ -2061,10 +2112,14 @@ package final class MarkdownSurfaceView: UIView {
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         for fragment in layout.fragments(drawingIn: area) {
-            var parts = fragment.layout.formulaCards.map { TilePart.formula($0, of: fragment) }
-            parts += TilePart.lines(of: fragment)
-            var fadingAreas: [FadeArea]?
             let fragmentTop = Self.pixelAligned(fragment.top, in: layout, scale: scale)
+            var parts = fragment.layout.formulaCards.map { TilePart.formula($0, of: fragment) }
+            parts += TilePart.lines(
+                of: fragment,
+                drawingIn: area.minY - 1..<area.maxY + 1,
+                placedAt: fragmentTop
+            )
+            var fadingAreas: [FadeArea]?
             for part in parts {
                 let host = tileHost(for: part)
                 let drawing = Self.integral(part.drawing, scale: scale)

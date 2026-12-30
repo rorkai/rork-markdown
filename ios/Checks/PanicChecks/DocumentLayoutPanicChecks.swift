@@ -133,6 +133,11 @@ extension PanicChecks {
             read("awaits_heights_for_width", from: true, to: false) {
                 rmd_document_layout_awaits_heights_for_width($0.layout, $1)
             },
+            DocumentCall(name: "rmd_document_layout_extent") { document in
+                var extent = RmdDocumentExtent(left: 1, right: 1, fills_width: true)
+                let status = rmd_document_layout_extent(document.layout, &extent)
+                return (status, extent.left + extent.right == 0 && !extent.fills_width)
+            },
             read("needs_layout", from: true, to: false) {
                 rmd_document_layout_needs_layout($0.layout, 0, 700, $1)
             },

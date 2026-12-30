@@ -117,6 +117,25 @@ pub struct RmdDocumentLayoutChange {
     pub earlier_height: f64,
 }
 
+/// From where to where the text of a document reaches, in points from its left edge.
+///
+/// The extent starts at the leading edge of each paragraph, so a narrower background around the text
+/// leaves the indents of lists and quotes as they are. A scroll view gives it to
+/// `rmd_collection_layout_set_sizes`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdDocumentExtent {
+    /// The left edge.
+    pub left: f64,
+    /// The right edge.
+    pub right: f64,
+    /// Whether a part of the document takes its whole width.
+    ///
+    /// Code blocks, tables, thematic breaks and views of the app do. So does text without a layout
+    /// that is estimated at more than a line.
+    pub fills_width: bool,
+}
+
 /// What a document is like between two calls.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
@@ -722,6 +741,40 @@ pub unsafe extern "C" fn rmd_document_layout_state(
         out_state,
         RmdDocumentLayoutState::default(),
         State::state,
+    )
+}
+
+/// Returns from where to where the text reaches in the width of the document.
+///
+/// The call returns the same statuses as `rmd_document_layout_state`. Every other status than
+/// `RMD_OK` leaves zeros and false in `*out_extent`.
+///
+/// # Safety
+///
+/// `layout` is null or a document from `rmd_document_layout_create` that no other thread uses.
+/// `out_extent` is null or points to aligned storage for an extent, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_extent(
+    layout: Option<&RmdDocumentLayout>,
+    out_extent: Option<&mut MaybeUninit<RmdDocumentExtent>>,
+) -> RmdStatus {
+    read(
+        Function::DocumentLayoutExtent,
+        layout,
+        out_extent,
+        RmdDocumentExtent::default(),
+        |state| match state.layout.extent() {
+            Some(extent) => RmdDocumentExtent {
+                left: extent.left,
+                right: extent.right,
+                fills_width: false,
+            },
+            None => RmdDocumentExtent {
+                left: 0.0,
+                right: state.layout.width(),
+                fills_width: true,
+            },
+        },
     )
 }
 

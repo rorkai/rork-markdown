@@ -184,6 +184,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.RorkMarkdownDemo;
+				SWIFT_PACKAGE_NAME = "$(SRCROOT:dir:standardizepath:dir:standardizepath:file:lower:c99extidentifier)";
 				PRODUCT_NAME = RorkMarkdownDemo;
 			};
 			name = Debug;
@@ -201,6 +202,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.RorkMarkdownDemo;
+				SWIFT_PACKAGE_NAME = "$(SRCROOT:dir:standardizepath:dir:standardizepath:file:lower:c99extidentifier)";
 				PRODUCT_NAME = RorkMarkdownDemo;
 			};
 			name = Release;

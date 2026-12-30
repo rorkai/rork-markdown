@@ -2626,10 +2626,11 @@ typedef struct {
    */
   double extent_right;
   /**
-   * Whether nothing tells where the content went, as in a view of the app.
+   * Whether nothing tells where the content went, as in a view of the app or after another
+   * document took the place of the earlier one.
    *
-   * The same part of the height then stays above the reader's place, and `content_shift` does
-   * not count.
+   * The same part of the height then stays above the reader's place, a box that hugs its content
+   * keeps no earlier width, and `content_shift` does not count.
    */
   bool is_scaled;
   /**
@@ -3299,6 +3300,31 @@ typedef struct {
    */
   bool has_dropped;
 } RmdDocumentLayoutState;
+
+/**
+ * From where to where the text of a document reaches, in points from its left edge.
+ *
+ * The extent starts at the leading edge of each paragraph, so a narrower background around the text
+ * leaves the indents of lists and quotes as they are. A scroll view gives it to
+ * `rmd_collection_layout_set_sizes`.
+ */
+typedef struct {
+  /**
+   * The left edge.
+   */
+  double left;
+  /**
+   * The right edge.
+   */
+  double right;
+  /**
+   * Whether a part of the document takes its whole width.
+   *
+   * Code blocks, tables, thematic breaks and views of the app do. So does text without a layout
+   * that is estimated at more than a line.
+   */
+  bool fills_width;
+} RmdDocumentExtent;
 
 /**
  * What lies on the card of a block.
@@ -6543,6 +6569,20 @@ RmdStatus rmd_document_layout_did_draw(const RmdDocumentLayout *layout);
  */
 RmdStatus rmd_document_layout_state(const RmdDocumentLayout *layout,
                                     RmdDocumentLayoutState *out_state);
+
+/**
+ * Returns from where to where the text reaches in the width of the document.
+ *
+ * The call returns the same statuses as `rmd_document_layout_state`. Every other status than
+ * `RMD_OK` leaves zeros and false in `*out_extent`.
+ *
+ * # Safety
+ *
+ * `layout` is null or a document from `rmd_document_layout_create` that no other thread uses.
+ * `out_extent` is null or points to aligned storage for an extent, which may be uninitialized.
+ */
+RmdStatus rmd_document_layout_extent(const RmdDocumentLayout *layout,
+                                     RmdDocumentExtent *out_extent);
 
 /**
  * Returns whether the height of the document can still change without a new change of the text.
