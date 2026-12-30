@@ -1,11 +1,15 @@
 package com.rork.markdown.compose
 
 import android.net.Uri
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.AndroidUriHandler
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalUriHandler
@@ -30,9 +34,11 @@ import com.rork.markdown.MarkdownView
  * val color = MaterialTheme.colorScheme.onSurface.toArgb()
  * val style = remember(color) { MarkdownStyle { text.color = color } }
  *
- * LazyColumn {
+ * val state = rememberLazyListState()
+ *
+ * LazyColumn(state = state) {
  *     items(notes, key = { it.id }) { note ->
- *         Markdown(note.document, Modifier.padding(horizontal = 16.dp), style)
+ *         Markdown(note.document, Modifier.padding(horizontal = 16.dp), style, state)
  *     }
  * }
  * ```
@@ -41,10 +47,17 @@ import com.rork.markdown.MarkdownView
  * the Android theme of the activity, as [MarkdownView] describes, and that theme can be light while
  * the app is dark.
  *
- * In a scrolling layout of Compose, the text on the screen can still jump when text above it gets
- * its exact height. In a list with `reverseLayout`, new text also moves it, and after a turn of the
- * screen the reader sees another line. A `RecyclerView` with a [MarkdownView] in each row does not
- * have these limits.
+ * In a scrolling layout of Compose, the composable needs the state of that layout as [scrollState].
+ * The line at the top of the screen then stays in its place when the text above it gets another
+ * height, such as when an image loads, and also when the screen turns.
+ *
+ * If the app scrolls at the same time, the list goes to the item that the app names, for example with
+ * `animateScrollToItem`, and a layout with `verticalScroll` goes to its start. Any other offset there
+ * moves along when the text above the reader grows, so `animateScrollTo` can end at a larger one.
+ *
+ * A list with `reverseLayout` and a `verticalScroll` with `reverseScrolling` do not use the state
+ * yet. There, new text and new heights still move the text on the screen, and after a turn the reader
+ * sees another line. A `RecyclerView` with a [MarkdownView] in each row does not have this limit.
  *
  * On Android 10 and 11 the composable takes the room that the text needs and stays empty for now,
  * as a [MarkdownView] does.
@@ -56,6 +69,8 @@ import com.rork.markdown.MarkdownView
  * @param document The text, which another composable can show later. It must not be closed.
  * @param style The typefaces, sizes, colors and spacing of the text. An app keeps the same style
  *   with `remember`, because each new one that differs causes another layout.
+ * @param scrollState The state of the `LazyColumn` or of the `verticalScroll` that scrolls the text,
+ *   or `null` without one. A state of another kind does nothing.
  * @param isTextSelectable Whether the reader can select and copy the text.
  * @param imageLoader Loads the images, or `null` to show their alternative texts.
  * @param onLinkClick Runs first when the reader taps a link, and returns whether the app handled
@@ -72,6 +87,7 @@ public fun Markdown(
     document: MarkdownDocument,
     modifier: Modifier = Modifier,
     style: MarkdownStyle = MarkdownStyle.DEFAULT,
+    scrollState: ScrollableState? = null,
     isTextSelectable: Boolean = true,
     imageLoader: MarkdownImageLoader? = null,
     onLinkClick: ((Uri) -> Boolean)? = null,
@@ -79,9 +95,11 @@ public fun Markdown(
     onImageClick: ((MarkdownImage) -> Unit)? = null,
 ) {
     val linkOpener = LocalUriHandler.current.linkOpener()
+    val layout = remember(scrollState) { TextInLayout.of(scrollState) }
+    if (scrollState is ScrollState) LaunchedEffect(layout) { layout?.followScrolls() }
     AndroidView(
         factory = { context -> MarkdownView(context) },
-        modifier = modifier,
+        modifier = modifier.onPlaced { layout?.onPlaced(it) },
         onReset = MarkdownView::letGoOfDocument,
         onRelease = MarkdownView::letGoOfDocument,
         update = { view ->
@@ -90,6 +108,7 @@ public fun Markdown(
             view.isTextSelectable = isTextSelectable
             view.imageLoader = imageLoader
             view.openLinksWith(linkOpener)
+            view.follow(layout)
             view.setOnLinkClickListener(onLinkClick?.let { { _, uri -> it(uri) } })
             view.setOnTaskClickListener(onTaskClick?.let { { _, task -> it(task) } })
             view.setOnImageClickListener(onImageClick?.let { { _, image -> it(image) } })
@@ -103,7 +122,7 @@ public fun Markdown(
  *
  * This suits a screen with one text. The composable reads the text again whenever it comes back
  * into the composition, so a long list uses the variant with a [MarkdownDocument] instead. That one
- * also keeps the text while the screen turns.
+ * also keeps the text and the line of the reader while the screen turns.
  *
  * ```kotlin
  * Markdown(note.text, isComplete = note.isComplete)
@@ -118,6 +137,8 @@ public fun Markdown(
  *   because the next characters can change what it means.
  * @param style The typefaces, sizes, colors and spacing of the text. An app keeps the same style
  *   with `remember`, because each new one that differs causes another layout.
+ * @param scrollState The state of the `LazyColumn` or of the `verticalScroll` that scrolls the text,
+ *   or `null` without one. The other variant describes what it does.
  * @param isTextSelectable Whether the reader can select and copy the text.
  * @param imageLoader Loads the images, or `null` to show their alternative texts.
  * @param onLinkClick Runs when the reader taps a link, and returns whether the app handled it. The
@@ -132,6 +153,7 @@ public fun Markdown(
     modifier: Modifier = Modifier,
     isComplete: Boolean = true,
     style: MarkdownStyle = MarkdownStyle.DEFAULT,
+    scrollState: ScrollableState? = null,
     isTextSelectable: Boolean = true,
     imageLoader: MarkdownImageLoader? = null,
     onLinkClick: ((Uri) -> Boolean)? = null,
@@ -148,6 +170,7 @@ public fun Markdown(
         document = content.document,
         modifier = modifier,
         style = style,
+        scrollState = scrollState,
         isTextSelectable = isTextSelectable,
         imageLoader = imageLoader,
         onLinkClick = onLinkClick,
@@ -185,4 +208,9 @@ private fun UriHandler.openIfPossible(uri: Uri) {
 @OptIn(InternalMarkdownApi::class)
 private fun MarkdownView.openLinksWith(opener: ((Uri) -> Unit)?) {
     linkOpener = opener
+}
+
+@OptIn(InternalMarkdownApi::class)
+private fun MarkdownView.follow(layout: TextInLayout?) {
+    scrollingLayout = layout
 }

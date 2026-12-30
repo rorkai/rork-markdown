@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -58,8 +59,10 @@ private fun DocumentList(documents: List<MarkdownDocument>) {
         }
     }
     val images = remember(context) { DemoImages(context.resources) }
+    val state = rememberLazyListState()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = state,
         contentPadding = WindowInsets.safeDrawing.asPaddingValues(),
         verticalArrangement = Arrangement.spacedBy(48.dp),
     ) {
@@ -77,6 +80,7 @@ private fun DocumentList(documents: List<MarkdownDocument>) {
                 document = document,
                 modifier = Modifier.padding(horizontal = 16.dp),
                 style = style,
+                scrollState = state,
                 imageLoader = images,
                 onTaskClick = { task ->
                     document.text = task.toggleIn(document.text)
