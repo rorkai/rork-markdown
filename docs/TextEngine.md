@@ -374,7 +374,7 @@ Drawing the text with Metal, from an atlas of glyph images and off the main thre
 
 ### Tiles
 
-A tile draws a run of lines of one [fragment](#text-elements-and-layout-fragments) and is at most 512 points tall. If the ink of one line or a wide formula is taller, the tiles split it into parts of 512 points. The view keeps tiles for the visible area and for half its height above and below it. It draws the tiles on screen in the same frame as the change that needs them, and the others in the main thread's spare time, the nearest first.
+A tile draws a run of lines of one [fragment](#text-elements-and-layout-fragments) and is at most 192 points tall. If the ink of one line or a wide formula is taller, the tiles split it into parts of 192 points. The view keeps tiles for the visible area and for half its height above and below it. It draws the tiles on screen in the same frame as the change that needs them, and the others in the main thread's spare time, the nearest first.
 
 A tile that draws lines of text keeps its picture when their block lays out again and the lines, their places and their colors come out the same. The tiles of a table draw again instead, and so do those of a formula that scrolls on a card of its own. In a long paragraph that streams, only the tiles that hold changed lines draw again, unless the new text changes how wide the paragraph draws. All tiles draw again when a trait changes that a color can depend on, such as the appearance, the contrast or the size class.
 
