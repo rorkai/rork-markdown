@@ -5949,7 +5949,7 @@ RmdStatus rmd_collection_layout_free(RmdCollectionLayout **layout);
  * the collection had before keep their sizes, also in another section. A section without items takes
  * no space. A section whose id comes again is left out with its items, and so is an item whose id
  * comes again. If the item at the reader's place is gone, the reader goes on with the next one that
- * is still there, or with the last one.
+ * is still there, or at the end of the content without one.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is null, when `sections` or
  * `items` is null with a nonzero count, when the sections together have another number of items than
@@ -6104,7 +6104,7 @@ RmdStatus rmd_collection_layout_place(const RmdCollectionLayout *layout,
  * Items on the screen come first, from top to bottom. The others follow by their distance up to
  * `reach` points, and one that the reader scrolls away from counts as twice as far.
  * `*out_has_item` is false when none of them waits for a layout. The call returns the same statuses
- * as `rmd_collection_layout_place`.
+ * as `rmd_collection_layout_place`, and `RMD_INVALID_ARGUMENT` also when `reach` is not a number.
  *
  * # Safety
  *

@@ -339,7 +339,7 @@ impl CollectionLayout {
     /// without items takes no space. A section whose id comes again is left out with its items, and
     /// so is an item whose id comes again. An estimated height that is not a finite number from 0 on
     /// counts as 0. If the item at the reader's place is gone, the reader goes on with the next one
-    /// that is still there, or with the last one.
+    /// that is still there, or at the end of the content without one.
     pub fn set_sections<'a>(
         &mut self,
         sections: impl IntoIterator<Item = Section<'a>>,
@@ -379,17 +379,13 @@ impl CollectionLayout {
             let next = earlier_items[index..]
                 .iter()
                 .find(|item| self.indexes.contains_key(&item.id));
-            self.place = next
-                .map(|item| Place::Item {
+            self.place = match next {
+                Some(item) => Some(Place::Item {
                     id: item.id,
                     distance: 0.0,
-                })
-                .or_else(|| {
-                    self.items.last().map(|item| Place::Item {
-                        id: item.id,
-                        distance: item.height,
-                    })
-                });
+                }),
+                None => self.place_of(self.largest_offset()),
+            };
         }
         if self.place.is_none() && !self.items.is_empty() {
             self.place = self.place_of(self.smallest_offset());
@@ -492,7 +488,9 @@ impl CollectionLayout {
         }
         let offset = self.offset();
         self.follows_end = follows_end;
-        self.place = self.place_of(offset);
+        if follows_end || matches!(self.place, Some(Place::End)) {
+            self.place = self.place_of(offset);
+        }
     }
 
     /// Returns what the reader sees at an offset, or `None` without items.
