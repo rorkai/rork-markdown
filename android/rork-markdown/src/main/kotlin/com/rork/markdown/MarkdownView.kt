@@ -95,7 +95,7 @@ import kotlin.math.min
  * the text, `textColorSecondary` quotes and the markers of lists, and `textColorLink` links. Links
  * are also underlined, as in a `TextView`, because many themes give them a color close to that of
  * the text. The body text has 16 sp and follows the text size and the bold text that the reader
- * chose in the settings.
+ * chose in the settings. An app sets colors, sizes and spacing of its own with a [style].
  *
  * A tap on a link opens its address, and [setOnLinkClickListener] lets an app do something else. The
  * boxes of tasks such as `- [ ] Buy milk` react to a tap once the app sets a listener with
@@ -124,9 +124,9 @@ public class MarkdownView @JvmOverloads constructor(
     defStyleAttr: Int = 0,
     defStyleRes: Int = 0,
 ) : View(context, attrs, defStyleAttr, defStyleRes) {
-    /** The settings of the reader that the style, the fonts and the colors come from. */
+    /** The settings of the reader that the sizes, the fonts and the colors depend on. */
     private var settings = Configuration(resources.configuration)
-    private var style = DocumentStyle(resources)
+    private var sizes = DocumentStyle(resources, MarkdownStyle.DEFAULT)
     internal var renderer: DocumentRenderer? = null
         private set
 
@@ -134,7 +134,7 @@ public class MarkdownView @JvmOverloads constructor(
      * The fonts that the text is laid out in, which the renderer needs to find its glyphs.
      *
      * The view keeps them, because [FontState.shared] forgets them once another view asks for the
-     * fonts of other languages.
+     * fonts of other languages, or once there are too many.
      */
     private var fonts: FontState? = null
 
@@ -228,6 +228,29 @@ public class MarkdownView @JvmOverloads constructor(
             value?.moveTo(this)
             findStart()
             measureAgain()
+        }
+
+    /**
+     * The sizes, the weights, the colors and the spacing of the text.
+     *
+     * At first it sets nothing, and the view has the look that this class describes. A style that
+     * equals the one before changes nothing. Another one keeps the line at the top of the screen in
+     * its place. When both styles set the same colors and only their values differ, the view draws
+     * the text on the screen again. Otherwise it lays the text out again, first what the screen
+     * shows.
+     *
+     * @throws IllegalStateException The call runs on another thread than the main one.
+     */
+    public var style: MarkdownStyle = MarkdownStyle.DEFAULT
+        get() {
+            checkMainThread()
+            return field
+        }
+        set(value) {
+            checkMainThread()
+            if (value == field) return
+            field = value
+            followStyle()
         }
 
     /**
@@ -565,18 +588,18 @@ public class MarkdownView @JvmOverloads constructor(
         val save = canvas.save()
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
         val stretch = if (picture == null && cardScroll.hasMoved) cardScroll.stretch else null
-        val isStretched = stretch?.isFinished == false && textSelection.hasText
-        val card = if (isStretched) cards.find(stretch::holds) else null
-        textSelection.draw(canvas, card?.frame)
-        textTaps.draw(canvas)
+        val drawHighlight = { target: Canvas ->
+            textSelection.draw(target)
+            textTaps.draw(target)
+        }
         if (picture != null) {
-            renderer.drawGlyphs(core, document.cardOffsets, picture, canvas)
+            renderer.drawGlyphs(core, document.cardOffsets, picture, canvas, drawHighlight)
             cardScroll.endStretch()
         } else {
             renderer.follow(windowHeights(), core.height)
             val offsets = document.cardOffsets
             val isUnfinished =
-                renderer.draw(core, offsets, stretch, width, canvas) { textSelection.draw(it) }
+                renderer.draw(core, offsets, stretch, width, canvas, drawHighlight)
             if (isUnfinished) postInvalidateOnAnimation()
             cardScroll.drawBar(offsets, core.height, canvas)
         }
@@ -846,8 +869,20 @@ public class MarkdownView @JvmOverloads constructor(
     private fun readSettings() {
         if (resources.configuration.locales != settings.locales) fonts = null
         settings = Configuration(resources.configuration)
-        style = DocumentStyle(resources)
-        measureAgain()
+        followStyle()
+    }
+
+    /** Shows the document in the colors of now, and lays it out again when its sizes changed. */
+    private fun followStyle() {
+        val shown = sizes
+        sizes = DocumentStyle(resources, style)
+        if (fonts != null && sizes.numbers.contentEquals(shown.numbers)) {
+            renderer = null
+            invalidate()
+        } else {
+            if (fonts?.isFull == true) fonts = null
+            measureAgain()
+        }
     }
 
     /**
@@ -894,9 +929,9 @@ public class MarkdownView @JvmOverloads constructor(
         if (width <= 0) return 0
         val height =
             if (isAttachedToWindow) {
-                FirstLayoutTime.use { core.measure(fonts(), style, width, it) }
+                FirstLayoutTime.use { core.measure(fonts(), sizes, width, it) }
             } else {
-                core.layout(fonts(), style, width)
+                core.layout(fonts(), sizes, width)
             }
         isMeasured = true
         followReader(core)
@@ -1073,7 +1108,7 @@ public class MarkdownView @JvmOverloads constructor(
             followHeight(core)
         } while (!isWhole() && core.revision != revision)
         if (isHardwareAccelerated && !isWhole()) {
-            core.layout(fonts(), style, contentWidth(width))
+            core.layout(fonts(), sizes, contentWidth(width))
             followHeight(core)
         }
         return Heights(visible.top - textTop, visible.bottom - textTop)
@@ -1151,7 +1186,7 @@ public class MarkdownView @JvmOverloads constructor(
     @TargetApi(Build.VERSION_CODES.S)
     private fun renderer(): DocumentRenderer =
         renderer
-            ?: DocumentRenderer(fonts(), DocumentColors(context)).also {
+            ?: DocumentRenderer(fonts(), DocumentColors(context, style)).also {
                 if (isAttachedToWindow) renderer = it
             }
 

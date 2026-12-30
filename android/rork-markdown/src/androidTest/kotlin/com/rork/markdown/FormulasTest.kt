@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
 import com.rork.markdown.drawing.DocumentPlaces.Card
+import com.rork.markdown.drawing.Drawing.Layer
 import com.rork.markdown.text.MathFont
 import java.nio.ByteBuffer
 import kotlin.math.abs
@@ -47,7 +48,7 @@ internal class FormulasTest {
                 view.document = MarkdownDocument("$mark\$$root\$").apply { finish() }
                 val picture = view.layoutAt().picture()
                 val core = view.document!!.core
-                val bar = barIn(core.drawing(core.places(0, view.height).fragments.single()))
+                val bar = barIn(core.drawing(core.places(0, view.height).fragments.single())[Layer.CONTENT])
                 val heights = max(bar.top.toInt() - 3, 0)..bar.bottom.toInt() + 3
                 val (signHeight, barHeight) =
                     listOf(-1, 4).map { picture.middleOfInk(bar.left.toInt() + it, heights) }

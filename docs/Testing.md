@@ -79,7 +79,7 @@ The sample documents are invented, and their links point only to example.com.
 
 `StreamingDocument.swift` is the example that the overview of the DocC documentation quotes and the README links to. It is a file of the app so that it always compiles. A change to it goes into the overview as well.
 
-The demo app for Android in `android/demo` shows a `MarkdownView` in a `ScrollView`, with an English and an Arabic text that show whole or in pieces. `make demo-android` builds it in Release, where R8 shrinks it as in an app from a store, and installs it on every device and emulator that adb finds. On Android 10 and 11, where the view draws no text yet, the app says so above it.
+The demo app for Android in `android/demo` shows a `MarkdownView` in a `ScrollView`, with texts that show whole or in pieces, in the look of the theme or in a style with sizes and colors of its own. `make demo-android` builds it in Release, where R8 shrinks it as in an app from a store, and installs it on every device and emulator that adb finds. On Android 10 and 11, where the view draws no text yet, the app says so above it.
 
 ## Benchmarks
 

@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
+import com.rork.markdown.drawing.Drawing.Layer
 import com.rork.markdown.frames.SkippedFrames
 import java.nio.ByteBuffer
 import kotlin.math.abs
@@ -267,6 +268,28 @@ internal class ScrollingTest {
                 screen.runJobs()
                 screen.onScreen {
                     assertEquals(wholeHeight(numberedText(), width), view.height)
+                }
+            }
+        }
+    }
+
+    /** The baseline of the line moves with the size of its letters, so only its top stays. */
+    @Test
+    fun aNewStyleKeepsTheLineAtTheTopOfTheScreen() {
+        val spaced = MarkdownStyle { blockSpacing = 40f }
+        val sizes = listOf(30f, 12f).map { MarkdownStyle { text.size = it } }
+        TestScreen<ViewGroup> { it.scrollViewOf() }.use { screen ->
+            for (isInList in listOf(false, true)) {
+                val view = viewOf(numberedText())
+                screen.show { if (isInList) it.listOf(view) else it.scrollViewOf(view) }
+                val word = screen.scrollToWord(view)
+                val distance = screen.onScreen { view.distanceToTop(word) }
+                for (style in listOf(spaced) + sizes + spaced) {
+                    screen.frame { view.style = style }
+                    val shown = screen.onScreen { view.distanceToTop(word) }
+                    if (style == spaced) assertEquals(distance, shown)
+                    screen.runJobs()
+                    assertEquals(shown, screen.onScreen { view.distanceToTop(word) }, "$style")
                 }
             }
         }
@@ -1473,7 +1496,12 @@ internal class ScrollingTest {
         val top = view.textTop + baseline - lineHeight * 5 / 4
         frame {
             if (parent is ListView) {
-                parent.scrollListBy(view.top + top - parent.paddingTop)
+                var distance = view.top + top - parent.paddingTop
+                while (distance != 0) {
+                    val step = distance.coerceIn(-parent.height / 2, parent.height / 2)
+                    parent.scrollListBy(step)
+                    distance -= step
+                }
             } else {
                 parent.scrollTo(0, view.top + top)
             }
@@ -1503,7 +1531,7 @@ internal class ScrollingTest {
         val core = document!!.core
         val words = mutableListOf<Pair<List<Int>, Int>>()
         for (fragment in core.allPlaces()) {
-            for ((baseline, glyphs) in core.drawing(fragment).lines()) {
+            for ((baseline, glyphs) in core.drawing(fragment)[Layer.CONTENT].lines()) {
                 words += glyphs.chunked(6).map { it.take(5) to fragment.top + baseline }
             }
         }

@@ -2,6 +2,7 @@
 //!
 //! The style names a color by what it is for, so a document that turns dark needs no new layout.
 
+use std::slice;
 use std::sync::Arc;
 
 use rork_markdown_core::TextMetrics;
@@ -17,13 +18,18 @@ use rork_markdown_layout::style::{
 pub const DRAWING_SHIFT: f64 = 1.0;
 
 /// What a color is for, by the number that the Kotlin class `ColorRole` gives it.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Color {
     Text,
-    QuotedText,
+    /// Headings of level 1. The numbers after it are for the other levels.
+    Heading,
+    QuotedText = 7,
     Code,
-    Link,
+    CodeBackground,
+    CodeBorder,
+    CodeSpan,
     CodeSpanBackground,
+    Link,
     /// The numbers and the bullets of lists, and the outline of an open task.
     Marker,
     /// The box of a done task.
@@ -32,10 +38,19 @@ pub enum Color {
     QuoteRule,
     /// Thematic breaks.
     Rule,
-    /// The background of code blocks and of the header rows of tables.
-    Card,
-    /// The border of code blocks and tables, and the lines in a table.
-    CardBorder,
+    Table,
+    TableHeader,
+    /// The text of tables in quotes.
+    QuotedTable,
+    QuotedTableHeader,
+    TableBackground,
+    TableHeaderBackground,
+    /// The border of tables and the lines in them.
+    TableBorder,
+    /// Formulas that stand alone.
+    Formula,
+    /// Formulas between words.
+    InlineFormula,
     /// Characters that draw nothing, because a shape stands in their place.
     Hidden,
 }
@@ -53,6 +68,12 @@ const FIRST_HEADING: u32 = 1;
 pub const CODE: u32 = 7;
 const CODE_SPAN: u32 = 8;
 const THEMATIC_BREAK: u32 = 9;
+const QUOTE: u32 = 10;
+const TABLE: u32 = 11;
+const TABLE_HEADER: u32 = 12;
+const QUOTED_TABLE: u32 = 13;
+const QUOTED_TABLE_HEADER: u32 = 14;
+const FORMULA: u32 = 15;
 
 /// The size, the weight and the line height of some text.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -65,104 +86,183 @@ pub struct TextSizes {
     line_height: f32,
 }
 
+/// The space around the text of the blocks of one kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BlockSizes {
+    /// The space between the edges of the block and its text, or of each cell in a table.
+    pub padding: Padding,
+    /// The space between the block and the next one.
+    spacing: f64,
+}
+
 /// The sizes of a document in pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sizes {
-    pub body: TextSizes,
-    pub headings: [TextSizes; 6],
-    pub code: TextSizes,
-    pub code_span: TextSizes,
-    /// The weight of strong text, unless the text around it is bolder.
-    pub bold_weight: f32,
-    /// The space between two blocks.
-    block_spacing: f64,
-    /// The space between two items of a loose list and between two blocks in an item or a quote.
-    paragraph_spacing: f64,
+    body: TextSizes,
+    headings: [TextSizes; 6],
+    heading_blocks: [BlockSizes; 6],
+    code: TextSizes,
+    code_block: BlockSizes,
+    /// The radius of the corners of a code block.
+    pub code_radius: f64,
+    /// The width of the border of a code block.
+    pub code_border: f64,
+    code_span: TextSizes,
+    /// The color of code spans, or `None` for that of the text around them.
+    code_span_color: Option<Color>,
+    is_link_underlined: bool,
+    quote: TextSizes,
+    quote_indent: f64,
+    /// The width of the rule beside a quote.
+    pub quote_rule: f64,
+    /// The space between two blocks in a quote.
+    quote_paragraph_spacing: f64,
+    /// The least distance from the text around a list to that of its items, or `None` for the room
+    /// of any number with two digits.
+    list_indent: Option<f64>,
     tab_interval: f64,
     /// The space between the marker of a list item and its text.
     marker_spacing: f64,
+    /// The width of a disc, or `None` for that of the font's own bullet.
+    bullet_size: Option<f64>,
     task_box: f64,
     pub task_box_radius: f64,
     /// The width of the outline of an open task.
     pub task_line: f64,
-    quote_indent: f64,
-    pub quote_rule: f64,
+    /// The space between two items of a loose list and between two blocks in an item.
+    list_paragraph_spacing: f64,
+    table: TextSizes,
+    table_header: TextSizes,
+    /// The text of tables in quotes.
+    quoted_table: TextSizes,
+    quoted_table_header: TextSizes,
+    /// Whether header rows take the bold face of their font.
+    is_table_header_bold: bool,
+    pub table_block: BlockSizes,
+    pub table_radius: f64,
+    /// The width of the border of a table and of the lines in it.
+    pub table_border: f64,
+    /// The size of the text that display formulas are as large as, or `None` for that of the text
+    /// around them.
+    formula_size: Option<f32>,
+    formula_block: BlockSizes,
+    /// The color of display formulas, or `None` for that of the text around them.
+    formula_color: Option<Color>,
+    /// The color of the formulas between words, or `None` for that of these words.
+    inline_formula_color: Option<Color>,
     /// The height of thematic breaks.
     pub rule: f64,
-    thematic_break_padding: f64,
-    code_padding: Padding,
-    /// The space above and below a display formula.
-    formula_padding: f64,
-    /// The radius of the corners of a code block.
-    pub card_radius: f64,
-    pub table_radius: f64,
-    /// The width of the border of a code block or a table, and of the lines in a table.
-    pub card_border: f64,
-    pub cell_padding: Padding,
+    rule_block: BlockSizes,
+    /// The weight of strong text, unless the text around it is bolder.
+    pub bold_weight: f32,
+    /// The space between two blocks that do not have their own.
+    block_spacing: f64,
     /// The number of pixels in a density-independent pixel (dp).
     pub density: f64,
 }
 
+/// The numbers that `DocumentStyle` writes, which are read one after another.
+///
+/// Every function returns `None` when a number is missing, and all but one also when it is negative.
+struct Numbers<'a>(slice::Iter<'a, f32>);
+
+impl Numbers<'_> {
+    fn number(&mut self) -> Option<f32> {
+        self.any().filter(|number| *number >= 0.0)
+    }
+
+    /// Reads a number that is negative when it stands for no value.
+    fn any(&mut self) -> Option<f32> {
+        self.0.next().copied()
+    }
+
+    fn length(&mut self) -> Option<f64> {
+        self.number().map(f64::from)
+    }
+
+    fn flag(&mut self) -> Option<bool> {
+        self.number().map(|number| number > 0.0)
+    }
+
+    fn text(&mut self) -> Option<TextSizes> {
+        Some(TextSizes {
+            size: self.number()?,
+            weight: self.number()?,
+            line_height: self.number()?,
+        })
+    }
+
+    fn block(&mut self) -> Option<BlockSizes> {
+        let (top, side, bottom) = (self.length()?, self.length()?, self.length()?);
+        Some(BlockSizes {
+            padding: Padding {
+                top,
+                left: side,
+                bottom,
+                right: side,
+            },
+            spacing: self.length()?,
+        })
+    }
+}
+
 impl Sizes {
     /// Reads the numbers in the order in which `DocumentStyle` writes them, or returns `None` when
-    /// some are missing, left over, negative or not finite, or when the density is 0.
+    /// some are missing, left over or not finite, when one is negative that has to be there, or when
+    /// the density is 0.
     pub fn read(numbers: &[f32]) -> Option<Self> {
-        let mut numbers = numbers.iter().copied();
-        let mut next = || {
-            let number = numbers.next()?;
-            (number.is_finite() && number >= 0.0).then_some(number)
-        };
-        let mut text = || {
-            Some(TextSizes {
-                size: next()?,
-                weight: next()?,
-                line_height: next()?,
-            })
-        };
-        let body = text()?;
-        let mut headings = [body; 6];
-        for heading in &mut headings {
-            *heading = text()?;
+        if !numbers.iter().all(|number| number.is_finite()) {
+            return None;
         }
-        let (code, code_span) = (text()?, text()?);
-        let bold_weight = next()?;
-        let mut length = || next().map(f64::from);
-        let mut sizes = Self {
+        let value = |number: f32| Some(number).filter(|number| *number >= 0.0);
+        let mut numbers = Numbers(numbers.iter());
+        let body = numbers.text()?;
+        let (mut headings, mut heading_blocks) = ([body; 6], [BlockSizes::default(); 6]);
+        for (text, block) in headings.iter_mut().zip(&mut heading_blocks) {
+            (*text, *block) = (numbers.text()?, numbers.block()?);
+        }
+        let sizes = Self {
             body,
             headings,
-            code,
-            code_span,
-            bold_weight,
-            block_spacing: length()?,
-            paragraph_spacing: length()?,
-            tab_interval: length()?,
-            marker_spacing: length()?,
-            task_box: length()?,
-            task_box_radius: length()?,
-            task_line: length()?,
-            quote_indent: length()?,
-            quote_rule: length()?,
-            rule: length()?,
-            thematic_break_padding: length()?,
-            code_padding: Padding::default(),
-            formula_padding: length()?,
-            card_radius: length()?,
-            table_radius: length()?,
-            card_border: length()?,
-            cell_padding: Padding::default(),
-            density: 1.0,
+            heading_blocks,
+            code: numbers.text()?,
+            code_block: numbers.block()?,
+            code_radius: numbers.length()?,
+            code_border: numbers.length()?,
+            code_span: numbers.text()?,
+            code_span_color: numbers.flag()?.then_some(Color::CodeSpan),
+            is_link_underlined: numbers.flag()?,
+            quote: numbers.text()?,
+            quote_indent: numbers.length()?,
+            quote_rule: numbers.length()?,
+            quote_paragraph_spacing: numbers.length()?,
+            list_indent: value(numbers.any()?).map(f64::from),
+            tab_interval: numbers.length()?,
+            marker_spacing: numbers.length()?,
+            bullet_size: value(numbers.any()?).map(f64::from),
+            task_box: numbers.length()?,
+            task_box_radius: numbers.length()?,
+            task_line: numbers.length()?,
+            list_paragraph_spacing: numbers.length()?,
+            table: numbers.text()?,
+            table_header: numbers.text()?,
+            quoted_table: numbers.text()?,
+            quoted_table_header: numbers.text()?,
+            is_table_header_bold: numbers.flag()?,
+            table_block: numbers.block()?,
+            table_radius: numbers.length()?,
+            table_border: numbers.length()?,
+            formula_size: value(numbers.any()?),
+            formula_block: numbers.block()?,
+            formula_color: numbers.flag()?.then_some(Color::Formula),
+            inline_formula_color: numbers.flag()?.then_some(Color::InlineFormula),
+            rule: numbers.length()?,
+            rule_block: numbers.block()?,
+            bold_weight: numbers.number()?,
+            block_spacing: numbers.length()?,
+            density: numbers.length().filter(|density| *density > 0.0)?,
         };
-        for padding in [&mut sizes.code_padding, &mut sizes.cell_padding] {
-            let (vertical, horizontal) = (length()?, length()?);
-            *padding = Padding {
-                top: vertical,
-                left: horizontal,
-                bottom: vertical,
-                right: horizontal,
-            };
-        }
-        sizes.density = length().filter(|density| *density > 0.0)?;
-        numbers.next().is_none().then_some(sizes)
+        numbers.0.next().is_none().then_some(sizes)
     }
 
     /// Returns the family, the weight and the size of a font of the style, by its number.
@@ -174,6 +274,12 @@ impl Sizes {
             CODE => (MONOSPACE, self.code),
             CODE_SPAN => (MONOSPACE, self.code_span),
             THEMATIC_BREAK => (SANS, self.thematic_break()),
+            QUOTE => (SANS, self.quote),
+            TABLE => (SANS, self.table),
+            TABLE_HEADER => (SANS, self.table_header),
+            QUOTED_TABLE => (SANS, self.quoted_table),
+            QUOTED_TABLE_HEADER => (SANS, self.quoted_table_header),
+            FORMULA => (SANS, self.formula()),
             _ => (SANS, self.body),
         };
         (family, text.weight, text.size)
@@ -195,77 +301,97 @@ impl Sizes {
         }
     }
 
-    /// Makes the style of the text in the elements of a document.
+    /// Returns the text that a display formula with a size of its own is as large as.
+    fn formula(&self) -> TextSizes {
+        TextSizes {
+            size: self.formula_size.unwrap_or_default(),
+            ..self.body
+        }
+    }
+
+    /// Makes the styles of the text in the elements of a document, first for all but the tables in
+    /// quotes and then for those.
     ///
     /// `x_height` returns the height of a lowercase x in a font of the style.
-    pub fn layout_style(
+    pub fn layout_styles(
         &self,
         code_tab_interval: f64,
         mut x_height: impl FnMut(u32) -> f64,
-    ) -> LayoutStyle {
-        let mut text = |font: u32, sizes: TextSizes, color: Color| TextStyle {
+    ) -> [LayoutStyle; 2] {
+        let mut text = |font: u32, sizes: TextSizes, color: u32| TextStyle {
             font,
             point_size: f64::from(sizes.size),
             x_height: x_height(font),
-            color: color.number(),
+            color,
             line_height: LineHeight::Exact(f64::from(sizes.line_height)),
         };
-        let body = text(BODY, self.body, Color::Text);
+        let body = text(BODY, self.body, Color::Text.number());
         let mut headings = [body; 6];
-        for ((heading, sizes), font) in headings.iter_mut().zip(self.headings).zip(FIRST_HEADING..)
-        {
-            *heading = text(font, sizes, Color::Text);
+        for ((heading, sizes), level) in headings.iter_mut().zip(self.headings).zip(0..) {
+            *heading = text(
+                FIRST_HEADING + level,
+                sizes,
+                Color::Heading.number() + level,
+            );
         }
         let list = ListStyle {
-            indent: None,
+            indent: self.list_indent,
             marker_spacing: self.marker_spacing,
-            paragraph_spacing: self.paragraph_spacing,
+            paragraph_spacing: self.list_paragraph_spacing,
             number_color: Color::Marker.number(),
-            bullet_size: None,
+            bullet_size: self.bullet_size,
             task_box_size: self.task_box,
         };
-        LayoutStyle {
+        let style = LayoutStyle {
             body,
             headings,
-            code: text(CODE, self.code, Color::Code),
-            thematic_break: text(THEMATIC_BREAK, self.thematic_break(), Color::Hidden),
-            table: body,
-            table_header: body,
-            is_table_header_bold: true,
+            code: text(CODE, self.code, Color::Code.number()),
+            thematic_break: text(
+                THEMATIC_BREAK,
+                self.thematic_break(),
+                Color::Hidden.number(),
+            ),
+            table: text(TABLE, self.table, Color::Table.number()),
+            table_header: text(TABLE_HEADER, self.table_header, Color::TableHeader.number()),
+            is_table_header_bold: self.is_table_header_bold,
             code_span: CodeSpanStyle {
                 font: Some(CODE_SPAN),
-                color: None,
+                color: self.code_span_color.map(Color::number),
                 background: Some(Color::CodeSpanBackground.number()),
             },
             link: LinkStyle {
                 color: Some(Color::Link.number()),
-                is_underlined: true,
+                is_underlined: self.is_link_underlined,
             },
             quote: QuoteStyle {
-                text: TextStyle {
-                    color: Color::QuotedText.number(),
-                    ..body
-                },
+                text: text(QUOTE, self.quote, Color::QuotedText.number()),
                 indent: self.quote_indent,
-                paragraph_spacing: self.paragraph_spacing,
+                paragraph_spacing: self.quote_paragraph_spacing,
                 rule_width: self.quote_rule,
             },
             bulleted_lists: [list; _],
             ordered_lists: [list; _],
             hidden_color: Color::Hidden.number(),
-            inline_formula_color: None,
-            formula_font: None,
-            formula_color: None,
-            heading_padding: [Padding::default(); 6],
-            code_padding: self.code_padding,
+            inline_formula_color: self.inline_formula_color.map(Color::number),
+            formula_font: self.formula_size.map(|_| FORMULA),
+            formula_color: self.formula_color.map(Color::number),
+            heading_padding: self.heading_blocks.map(|block| block.padding),
+            code_padding: self.code_block.padding,
             code_line_width: None,
-            formula_padding: self.formula_padding(),
-            thematic_break_padding: self.thematic_break_padding(),
+            formula_padding: self.formula_block.padding,
+            thematic_break_padding: self.rule_block.padding,
             code_tab_interval,
             tab_interval: self.tab_interval,
             thematic_break_height: self.rule,
             point_length: self.density,
-        }
+        };
+        let header = Color::QuotedTableHeader.number();
+        let quoted = LayoutStyle {
+            table: text(QUOTED_TABLE, self.quoted_table, Color::QuotedTable.number()),
+            table_header: text(QUOTED_TABLE_HEADER, self.quoted_table_header, header),
+            ..style
+        };
+        [style, quoted]
     }
 
     /// Makes the distances that place the blocks of a document and estimate their heights.
@@ -276,29 +402,31 @@ impl Sizes {
             paragraph_spacing,
             block_spacing: self.block_spacing,
         };
-        let table = text(self.body, self.cell_padding.top + self.cell_padding.bottom);
+        let cell_padding = self.table_block.padding;
+        let cell_spacing = cell_padding.top + cell_padding.bottom;
         Arc::new(DocumentStyle {
-            body: text(self.body, self.paragraph_spacing),
-            table,
-            quoted_table: table,
-            cell_left_padding: self.cell_padding.left,
-            cell_right_padding: self.cell_padding.right,
+            body: text(self.body, self.list_paragraph_spacing),
+            table: text(self.table, cell_spacing),
+            quoted_table: text(self.quoted_table, cell_spacing),
+            cell_left_padding: cell_padding.left,
+            cell_right_padding: cell_padding.right,
             code: text(self.code, 0.0),
             letter_height: f64::from(self.body.line_height),
             thematic_break_height: self.rule,
             text_size: 0,
             spacing: BlockValues {
-                headings: [self.block_spacing; 6],
-                code: self.block_spacing,
-                math: self.block_spacing,
-                table: self.block_spacing,
-                thematic_break: self.block_spacing,
+                headings: self.heading_blocks.map(|block| block.spacing),
+                code: self.code_block.spacing,
+                math: self.formula_block.spacing,
+                table: self.table_block.spacing,
+                thematic_break: self.rule_block.spacing,
                 other: self.block_spacing,
             },
             padding: BlockValues {
-                code: self.code_padding,
-                math: self.formula_padding(),
-                thematic_break: self.thematic_break_padding(),
+                headings: self.heading_blocks.map(|block| block.padding),
+                code: self.code_block.padding,
+                math: self.formula_block.padding,
+                thematic_break: self.rule_block.padding,
                 ..BlockValues::default()
             },
             has_background: BlockValues {
@@ -309,21 +437,5 @@ impl Sizes {
             drawing_shift: DRAWING_SHIFT,
             point_length: self.density,
         })
-    }
-
-    fn formula_padding(&self) -> Padding {
-        Padding {
-            top: self.formula_padding,
-            bottom: self.formula_padding,
-            ..Padding::default()
-        }
-    }
-
-    fn thematic_break_padding(&self) -> Padding {
-        Padding {
-            top: self.thematic_break_padding,
-            bottom: self.thematic_break_padding,
-            ..Padding::default()
-        }
     }
 }

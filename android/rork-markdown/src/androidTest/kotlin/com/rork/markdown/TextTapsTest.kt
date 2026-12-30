@@ -59,6 +59,16 @@ internal class TextTapsTest {
         }
     }
 
+    /** An app can change the text between two frames, and a finger can come before the next one. */
+    @Test
+    fun aTapBeforeTheLayoutOfANewTextOpensNothing() = onMainThread {
+        val view = viewOf("[Address](/first)")
+        val link = view.areaOf(Color.GREEN)
+        view.document = MarkdownDocument("[Address](/second)")
+        view.tap(link.centerX(), link.centerY())
+        assertEquals(emptyList(), uris)
+    }
+
     /** The first line moves the link down, and the highlight goes once it no longer fits. */
     @Test
     fun theLinkThatWasPressedOpensAlsoWhenTextMovesIt() = onMainThread {
