@@ -78,9 +78,9 @@ pub fn whole(distance: f64) -> i32 {
 /// What a part of a document draws, from the bottom to the top.
 ///
 /// [`to_bytes`](Self::to_bytes) writes the length of the background in bytes, then the background
-/// and then the rest. Every number has 32 bits and starts with its highest byte. Each thing starts with a number for
-/// its kind, which these numbers follow. Those marked with a star are floating-point numbers, and
-/// distances are in pixels from the top left corner of the part.
+/// and then the rest. Every number has 32 bits and starts with its highest byte. Each thing starts
+/// with a number for its kind, which these numbers follow. Those marked with a star are
+/// floating-point numbers, and distances are in pixels from the top left corner of the part.
 ///
 /// - For the glyphs of one font and one color, the kind is 0. The color, the index of the font in
 ///   the font state and the number of glyphs come first, then the ids of the glyphs, and then the

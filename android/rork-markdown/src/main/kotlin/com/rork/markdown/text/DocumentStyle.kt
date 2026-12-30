@@ -16,13 +16,16 @@ import kotlin.math.roundToInt
  * grows, or stays, like the one that it replaces.
  */
 internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
-    /** The size of a text, its weight and its line height as a multiple of the size. */
-    private class Text(val size: Float, val weight: Int, val lineHeight: Float)
+    /**
+     * The look of a text, with the number of its typeface in [Typefaces] and the line height as a
+     * multiple of the size.
+     */
+    private class Text(val typeface: Int, val size: Float, val weight: Int, val lineHeight: Float)
 
     private val parts = style.parts
     private val settings = TextSettings(resources)
     private val density = resources.displayMetrics.density
-    private val body = text(parts.text, Text(16f, REGULAR, 1.5f))
+    private val body = text(parts.text, Text(Typefaces.SANS_SERIF, 16f, REGULAR, 1.5f))
     private val scale = settings.pixels(body.size) / body.size
     private val blockSpacing = grown(parts.blockSpacing ?: 12f)
 
@@ -49,12 +52,12 @@ internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
     private fun headings(): FloatArray {
         val defaults =
             listOf(
-                Text(24f, BOLD, 1.33f),
-                Text(20f, BOLD, 1.4f),
-                Text(18f, SEMIBOLD, 1.4f),
-                Text(16f, SEMIBOLD, 1.5f),
-                Text(14f, SEMIBOLD, 1.43f),
-                Text(14f, SEMIBOLD, 1.43f),
+                Text(body.typeface, 24f, BOLD, 1.33f),
+                Text(body.typeface, 20f, BOLD, 1.4f),
+                Text(body.typeface, 18f, SEMIBOLD, 1.4f),
+                Text(body.typeface, 16f, SEMIBOLD, 1.5f),
+                Text(body.typeface, 14f, SEMIBOLD, 1.43f),
+                Text(body.typeface, 14f, SEMIBOLD, 1.43f),
             )
         return defaults.foldIndexed(floatArrayOf()) { index, numbers, default ->
             val heading = parts.heading(index + 1)
@@ -67,7 +70,7 @@ internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
         val code = parts.codeBlock
         val vertical = line(code.verticalPadding ?: 12f)
         val horizontal = line(code.horizontalPadding ?: 16f)
-        return numbers(text(code, Text(14f, REGULAR, 1.43f))) +
+        return numbers(text(code, Text(Typefaces.MONOSPACE, 14f, REGULAR, 1.43f))) +
             block(code.blockSpacing, vertical, horizontal, vertical) +
             line(code.cornerRadius ?: 16f) +
             line(code.borderWidth ?: 1f)
@@ -75,7 +78,8 @@ internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
 
     private fun codeSpan(): FloatArray {
         val code = parts.codeSpan
-        val text = Text(code.size ?: 14.5f, code.weight ?: REGULAR, 1.43f)
+        val typeface = code.typeface?.let(Typefaces::numberOf) ?: Typefaces.MONOSPACE
+        val text = Text(typeface, code.size ?: 14.5f, code.weight ?: REGULAR, 1.43f)
         return numbers(text) + flag(code.color != null)
     }
 
@@ -105,8 +109,11 @@ internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
         val table = parts.table
         val rows = text(table, body)
         val quotedRows = text(table, text(parts.quote, body))
-        fun header(rows: Text) =
-            numbers(Text(rows.size, table.headerWeight ?: rows.weight, rows.lineHeight))
+        fun header(rows: Text): FloatArray {
+            val typeface = table.headerTypeface?.let(Typefaces::numberOf) ?: rows.typeface
+            val weight = table.headerWeight ?: rows.weight
+            return numbers(Text(typeface, rows.size, weight, rows.lineHeight))
+        }
         val border = line(table.borderWidth ?: 1f)
         val vertical = max(grown(table.verticalPadding ?: 8f), border)
         val horizontal = max(line(table.horizontalPadding ?: 12f), border)
@@ -138,14 +145,20 @@ internal class DocumentStyle(resources: Resources, style: MarkdownStyle) {
     private fun text(part: MarkdownStyle.TextStyle, otherwise: Text): Text {
         val size = part.size ?: otherwise.size
         val lineHeight = part.lineHeight?.let { min(it / size, Float.MAX_VALUE) }
-        return Text(size, part.weight ?: otherwise.weight, lineHeight ?: otherwise.lineHeight)
+        return Text(
+            part.typeface?.let(Typefaces::numberOf) ?: otherwise.typeface,
+            size,
+            part.weight ?: otherwise.weight,
+            lineHeight ?: otherwise.lineHeight,
+        )
     }
 
-    /** Returns the size of a text, its weight and the distance between its baselines. */
+    /** Returns the typeface of a text, its size, its weight and the distance between baselines. */
     private fun numbers(text: Text): FloatArray {
         val pixels = settings.pixels(text.size)
         val weight = settings.weight(text.weight).toFloat()
-        return floatArrayOf(pixels, weight, whole(pixels * text.lineHeight))
+        val lineHeight = whole(pixels * text.lineHeight)
+        return floatArrayOf(text.typeface.toFloat(), pixels, weight, lineHeight)
     }
 
     /** Returns the space around the text of a block, and the space below the block. */
