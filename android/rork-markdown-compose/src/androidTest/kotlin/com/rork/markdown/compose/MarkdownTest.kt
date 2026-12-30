@@ -18,12 +18,12 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownDocument
+import com.rork.markdown.MarkdownView
 import com.rork.markdown.MarkdownStyle
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -109,14 +109,19 @@ internal class MarkdownTest {
                 items(documents) { Markdown(it) }
             }
         }.use { screen ->
-            val first = screen.views.first()
+            val shownBy = mutableMapOf<MarkdownView, MutableSet<MarkdownDocument>>()
             for (row in 0..30) {
                 screen.onScreen { state.requestScrollToItem(row) }
                 screen.waitUntil("Row $row does not come.") {
                     screen.shows(documents[row])
                 }
+                screen.onScreen {
+                    for (view in screen.views) {
+                        shownBy.getOrPut(view, ::mutableSetOf) += view.document ?: continue
+                    }
+                }
             }
-            screen.onScreen { assertNotSame(documents[0], first.document) }
+            assertTrue(shownBy.values.any { it.size > 1 }, "Each row has a view of its own.")
             val shown = screen.views.map { screen.onScreen { it.document } }
             assertEquals(shown.size, shown.filterNotNull().toSet().size)
             screen.onScreen { state.requestScrollToItem(0) }
