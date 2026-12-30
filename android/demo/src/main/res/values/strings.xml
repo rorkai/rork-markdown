@@ -8,5 +8,4 @@
     <string name="images">Images</string>
     <string name="stream">Stream</string>
     <string name="style">Style</string>
-    <string name="no_text_yet">The text below stays empty on this version of Android. The library draws text on Android 12 and later so far.</string>
 </resources>

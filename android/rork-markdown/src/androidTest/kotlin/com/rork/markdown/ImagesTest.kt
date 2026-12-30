@@ -10,7 +10,6 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
 import android.util.Size
 import android.view.MotionEvent
@@ -28,17 +27,10 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 
 /** Shows images whose pictures the tests hand over themselves. */
 internal class ImagesTest {
     private val loader = TestLoader()
-
-    @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    }
 
     /** At this density, 320 dp are 320 pixels. */
     @Test

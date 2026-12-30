@@ -3,7 +3,6 @@ package com.rork.markdown
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.os.Build
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -16,8 +15,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 
 /** Counts the render nodes of long texts in a window, which hold the drawing of their fragments. */
 internal class RenderNodesTest {
@@ -25,11 +22,6 @@ internal class RenderNodesTest {
 
     /** How often a view asked to be drawn. */
     private var invalidations = 0
-
-    @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    }
 
     @Test
     fun aFrameThatShowsNewTextRecordsOnlyTheScreenAndTheNextOneItsNeighbors() {

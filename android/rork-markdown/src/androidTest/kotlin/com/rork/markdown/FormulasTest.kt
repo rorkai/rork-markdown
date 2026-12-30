@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
-import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
 import com.rork.markdown.drawing.DocumentPlaces.Card
@@ -19,17 +18,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 
 /** Draws formulas and scrolls the ones that are wider than the text around them. */
 internal class FormulasTest {
     private var time = SystemClock.uptimeMillis()
-
-    @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    }
 
     @Test
     fun aFormulaIsAsLargeAsTheTextAroundIt() = onMainThread {

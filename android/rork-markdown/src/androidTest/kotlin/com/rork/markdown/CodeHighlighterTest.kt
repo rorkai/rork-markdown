@@ -1,24 +1,16 @@
 package com.rork.markdown
 
 import android.graphics.Color
-import android.os.Build
 import com.rork.markdown.highlight.HighlightThread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 
 /** Colors code with a highlighter, whose calls run when a test says so. */
 internal class CodeHighlighterTest {
     private val thread = TestHighlightThread()
     private val workers = TestWorkers()
-
-    @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    }
 
     @Test
     fun codeGetsTheColorsOfTheHighlighter() {

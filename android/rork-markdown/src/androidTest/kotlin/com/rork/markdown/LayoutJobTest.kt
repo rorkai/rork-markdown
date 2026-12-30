@@ -3,13 +3,11 @@ package com.rork.markdown
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.os.Build
 import android.widget.ScrollView
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
 
 /** Lets jobs end at the wrong time for their document. */
 internal class LayoutJobTest {
@@ -85,7 +83,6 @@ internal class LayoutJobTest {
     /** The image that gets larger lies between the line that the app leaves and the one it goes to. */
     @Test
     fun anAppThatScrollsBeforeAJobEndsGetsToItsPlace() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val loader = TestLoader()
         val view = viewOf("$TEXT\n\n![](image)\n\n$TEXT")
         onMainThread { view.imageLoader = loader }
@@ -219,7 +216,6 @@ internal class LayoutJobTest {
      */
     @Test
     fun aPictureShowsTheRowsThatWaitForAJob() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val rows = (1..150).joinToString("\n") { "| ${if (it == 100) 'W' else 'i'} | Acme |" }
         val table = "| i | Name |\n| - | - |\n$rows"
         withJob(table) { view, _ ->

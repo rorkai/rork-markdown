@@ -8,7 +8,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -20,19 +19,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 
 /** Taps on the links and the boxes of tasks, which the tests find by their colors. */
 internal class TextTapsTest {
     private val uris = mutableListOf<String>()
     private val tasks = mutableListOf<MarkdownTask>()
     private var clicks = 0
-
-    @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    }
 
     @Test
     fun aTapOnALinkGoesToItsListenerAndOneElsewhereToTheView() {

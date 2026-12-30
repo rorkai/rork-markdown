@@ -2,7 +2,6 @@ package com.rork.markdown
 
 import android.graphics.Bitmap
 import android.graphics.RectF
-import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
 import com.rork.markdown.drawing.DocumentPlaces.Card
@@ -12,16 +11,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
-import org.junit.Before
 
 /** Scrolls lines of code that are wider than the text around them. */
 internal class CodeCardsTest {
-    @Before
-    fun skipVersionsWithoutText() {
-        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    }
-
     @Test
     fun aLongLineScrollsWhileTheRowAboveItStays() {
         val view = viewOf("```js\n$LONG_LINE\n\nshort\n```\n\n" + "Text\n\n".repeat(60))

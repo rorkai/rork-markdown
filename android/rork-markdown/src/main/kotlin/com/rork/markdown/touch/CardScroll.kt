@@ -2,6 +2,7 @@ package com.rork.markdown.touch
 
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.os.Build
 import android.view.GestureDetector
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -268,7 +269,10 @@ internal class CardScroll(private val view: MarkdownView) :
         view.postInvalidateOnAnimation()
     }
 
-    private fun canStretch(): Boolean = view.overScrollMode != View.OVER_SCROLL_NEVER
+    /** Whether a card stretches past its end, as the scrolling views do from Android 12 on. */
+    private fun canStretch(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            view.overScrollMode != View.OVER_SCROLL_NEVER
 
     private companion object {
         val LAST_ACTIONS = setOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)

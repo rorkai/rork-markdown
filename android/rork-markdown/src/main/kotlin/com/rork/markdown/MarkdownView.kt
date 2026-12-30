@@ -1,6 +1,5 @@
 package com.rork.markdown
 
-import android.annotation.TargetApi
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -8,7 +7,6 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.Size
@@ -63,10 +61,10 @@ import kotlin.math.min
  *
  * A table, code or a formula that is wider than the view scrolls sideways under a finger or a wheel.
  * The row above some code stays in its place then. What scrolled keeps its place while the text grows
- * and when another view shows the document. It shows a scroll bar while it moves, and it stretches at
- * its ends. Like the scrolling views of Android, it does not stretch when [getOverScrollMode] is
- * [OVER_SCROLL_NEVER], when the device has its animations turned off, or when the view draws without
- * hardware acceleration.
+ * and when another view shows the document. It shows a scroll bar while it moves. From Android 12 on
+ * it stretches at its ends. Like the scrolling views of Android, it does not stretch when
+ * [getOverScrollMode] is [OVER_SCROLL_NEVER], when the device has its animations turned off, or when
+ * the view draws without hardware acceleration.
  *
  * The view lays out the text on the screen before it draws, and other threads lay out the rest. A
  * paragraph that is too long for one frame shows once they are done with it. Until then, the height
@@ -136,9 +134,6 @@ import kotlin.math.min
  * reader can select text. The words "Link", "Blockquote" and "Copied" come from the string resources
  * `markdown_link`, `markdown_blockquote` and `markdown_copied`, which an app can replace. A formula
  * reads in Russian beside Russian text and in English beside any other.
- *
- * On Android 10 and 11 the view does not draw its text yet. It takes the room that the text needs
- * and stays empty there. The view draws single glyphs, which Android allows from version 12 on.
  */
 public class MarkdownView @JvmOverloads constructor(
     context: Context,
@@ -171,9 +166,8 @@ public class MarkdownView @JvmOverloads constructor(
     internal val contentFades = ContentFades(this)
     internal val textSelection = TextSelection(this)
 
-    /** What a screen reader reads, or `null` on Android 10 and 11, where the view draws no text. */
-    private val textNodes =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) TextNodes(this, textTaps) else null
+    /** What a screen reader reads. */
+    private val textNodes = TextNodes(this, textTaps)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
 
@@ -258,7 +252,7 @@ public class MarkdownView @JvmOverloads constructor(
             textSelection.clear()
             field?.leave(this)
             field = value
-            textNodes?.leave()
+            textNodes.leave()
             value?.moveTo(this)
             findStart()
             measureAgain()
@@ -427,7 +421,7 @@ public class MarkdownView @JvmOverloads constructor(
     public fun setOnTaskClickListener(listener: OnTaskClickListener?) {
         checkMainThread()
         textTaps.taskListener = listener
-        textNodes?.onChanged()
+        textNodes.onChanged()
     }
 
     /**
@@ -441,7 +435,7 @@ public class MarkdownView @JvmOverloads constructor(
     public fun setOnImageClickListener(listener: OnImageClickListener?) {
         checkMainThread()
         textTaps.imageListener = listener
-        textNodes?.onChanged()
+        textNodes.onChanged()
     }
 
     /**
@@ -457,7 +451,7 @@ public class MarkdownView @JvmOverloads constructor(
         set(value) {
             checkMainThread()
             textSelection.isEnabled = value
-            textNodes?.onChanged()
+            textNodes.onChanged()
         }
 
     /** The selected text as Markdown, or `null` without a selection. */
@@ -515,7 +509,7 @@ public class MarkdownView @JvmOverloads constructor(
         set(value) {
             checkMainThread()
             textSelection.actions = value
-            textNodes?.onActionsChanged()
+            textNodes.onActionsChanged()
         }
 
     /**
@@ -778,25 +772,16 @@ public class MarkdownView @JvmOverloads constructor(
     }
 
     /**
-     * Draws the text on Android 12 and later.
+     * Draws the text.
      *
      * If the app limits the height, the text ends at the lower edge of the view. A layout of Compose
      * does not cut off what a view draws below that, so the view does it itself.
-     *
-     * On Android 10 and 11 the view stays empty, but it asks the core for places all the same, so
-     * that the document counts as drawn. Until then the document takes the width of every
-     * measurement, and a parent that measures the view at two widths would cause layouts without
-     * end.
      */
     override fun onDraw(canvas: Canvas) {
         val document = document ?: return
         val core = document.core
         val width = contentWidth(width)
         if (width <= 0) return
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            core.places(0, 0)
-            return
-        }
         val picture = if (canvas.isHardwareAccelerated) null else layoutPicture(core, canvas)
         if (!isMeasured) layoutVisibleText(core)
         val renderer = renderer()
@@ -822,6 +807,7 @@ public class MarkdownView @JvmOverloads constructor(
             val isUnfinished =
                 renderer.draw(core, offsets, stretch, fades, width, canvas, drawHighlight)
             if (isUnfinished) postInvalidateOnAnimation()
+            if (renderer.lacksFormulas) MathFont.openGlyphs(::invalidate)
             cardScroll.drawBar(offsets, core.height, canvas)
         }
         textTaps.codeButtons.draw(picture ?: renderer.recorded, renderer.player, fades, canvas)
@@ -949,7 +935,7 @@ public class MarkdownView @JvmOverloads constructor(
 
     /** Tells a screen reader which text a finger is on that explores the screen. */
     override fun onHoverEvent(event: MotionEvent): Boolean =
-        textNodes?.onHoverEvent(event) == true || super.onHoverEvent(event)
+        textNodes.onHoverEvent(event) || super.onHoverEvent(event)
 
     /** Returns what tells a screen reader about the text, unless the app has a delegate for that. */
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? =
@@ -967,9 +953,9 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isVisible) contentFades.forget()
     }
 
-    /** Whether the view shows its text, which takes Android 12 and room beside the padding. */
+    /** Whether the view shows its text, which takes room beside the padding. */
     internal val drawsText: Boolean
-        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && contentWidth(width) > 0
+        get() = contentWidth(width) > 0
 
     /** The cards of the tables, the code and the wide formulas on the screen. */
     internal val cards: List<DocumentPlaces.Card>
@@ -1024,14 +1010,14 @@ public class MarkdownView @JvmOverloads constructor(
         cardScroll.reset()
         textTaps.startOver()
         textSelection.leave()
-        textNodes?.startOver()
+        textNodes.startOver()
         documentImages.startOver()
     }
 
     /** Moves the content of a card in the next frame. */
     internal fun scroll(card: DocumentPlaces.Card, offset: Int) {
         document?.cardOffsets?.set(card, offset)
-        textNodes?.onChanged()
+        textNodes.onChanged()
         invalidate()
     }
 
@@ -1076,7 +1062,7 @@ public class MarkdownView @JvmOverloads constructor(
         scrollAnchor.forgetReader()
         documentImages.clear()
         contentFades.forget()
-        textNodes?.onDetachedFromWindow()
+        textNodes.onDetachedFromWindow()
         renderer = null
         isMeasured = false
         forceLayout()
@@ -1605,19 +1591,19 @@ public class MarkdownView @JvmOverloads constructor(
         if (core.revision == shownRevision && textTop == shownTop) return
         shownRevision = core.revision
         shownTop = textTop
-        textNodes?.onChanged()
+        textNodes.onChanged()
         invalidate()
     }
 
     /** Draws the next part of the text if the window comes close to the end of the part before. */
     private fun followWindow(core: CoreDocument) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !isHardwareAccelerated) return
+        if (!isHardwareAccelerated) return
         if (renderer().follow(windowHeights(), core.height)) invalidate()
     }
 
     /** Returns the heights of the text that the view draws, which reach past the window. */
     private fun drawnHeights(): Heights =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isHardwareAccelerated) {
+        if (isHardwareAccelerated) {
             renderer().recorded
         } else {
             windowHeights()
@@ -1644,7 +1630,6 @@ public class MarkdownView @JvmOverloads constructor(
     }
 
     /** Returns what draws the text, which only a view in a window keeps for its next frames. */
-    @TargetApi(Build.VERSION_CODES.S)
     private fun renderer(): DocumentRenderer =
         renderer
             ?: DocumentRenderer(fonts(), DocumentColors(context, style)).also {

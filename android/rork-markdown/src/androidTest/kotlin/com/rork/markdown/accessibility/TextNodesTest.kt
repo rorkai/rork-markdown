@@ -95,6 +95,20 @@ internal class TextNodesTest {
         }
     }
 
+    /** Android draws its frame around the stop with the focus only when the window draws again. */
+    @Test
+    fun theWindowDrawsAgainWhenTheFocusMoves() {
+        TestScreen(viewInWindow("One\n\nTwo")).use { screen ->
+            for (stop in screen.stops()) {
+                screen.rest()
+                val before = screen.onScreen { screen.drawnFrames }
+                stop.takeFocus()
+                screen.rest()
+                assertTrue(screen.onScreen { screen.drawnFrames } > before)
+            }
+        }
+    }
+
     /**
      * Android looks for the node with the focus each time something in the window changed, such as the
      * height of a view, and that can be before this view told of the new stop.
