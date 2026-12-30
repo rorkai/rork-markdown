@@ -405,6 +405,7 @@ struct CollectionViewWidthTests {
         }
         try await list.turnWithAnimation(toWidth: 320) {
             await list.settle()
+            list.show(.height)
         }
         #expect(abs(list.view.contentOffset.y - list.end) < 1)
     }
