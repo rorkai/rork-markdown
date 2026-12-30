@@ -13,6 +13,7 @@ import android.view.View.MeasureSpec.UNSPECIFIED
 import android.view.View.MeasureSpec.makeMeasureSpec
 import android.widget.ScrollView
 import android.widget.TextView
+import com.rork.markdown.MarkdownContentTransition
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownView
 import java.util.Timer
@@ -242,7 +243,9 @@ internal class Benchmark(private val activity: BenchmarkActivity, private val op
         lateinit var scrollView: ScrollView
         val window =
             TextActivity.open(activity) { context ->
-                (document?.let(context::markdown) ?: context.plain(start)).also { scrollView = it }
+                val fades = options.fadesNewText && scenario == "stream"
+                (document?.let { context.markdown(it, fades) } ?: context.plain(start))
+                    .also { scrollView = it }
             }
         window.meter.first()
         val motion =
@@ -348,8 +351,12 @@ internal class Benchmark(private val activity: BenchmarkActivity, private val op
     }
 }
 
-private fun Context.markdown(document: MarkdownDocument): ScrollView =
-    scrollViewOf(MarkdownView(this).apply { this.document = document })
+private fun Context.markdown(document: MarkdownDocument, fades: Boolean = false): ScrollView {
+    val view = MarkdownView(this)
+    if (fades) view.contentTransition = MarkdownContentTransition.FADE_IN
+    view.document = document
+    return scrollViewOf(view)
+}
 
 private fun Context.plain(text: String): ScrollView =
     scrollViewOf(TextView(this).apply { this.text = text })
