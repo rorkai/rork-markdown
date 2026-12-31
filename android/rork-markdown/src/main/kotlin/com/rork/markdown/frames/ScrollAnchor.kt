@@ -735,10 +735,13 @@ internal class ScrollAnchor(private val view: View) {
         /**
          * Moves a scrolling view by a distance, of which a list takes less than its height at once.
          *
+         * This counts as a scroll of the reader, such as one with a key, and a move up ends the
+         * following of the end. A text that keeps the reader in place uses [scroll].
+         *
          * A move alone asks for a drawing only in the next frame, so the scrolling view is also told
          * to draw in this one.
          */
-        private fun move(parent: ViewGroup, distance: Int) {
+        fun move(parent: ViewGroup, distance: Int) {
             if (parent is AbsListView) {
                 val most = max(parent.height - parent.paddingTop - parent.paddingBottom - 1, 1)
                 var rest = distance
