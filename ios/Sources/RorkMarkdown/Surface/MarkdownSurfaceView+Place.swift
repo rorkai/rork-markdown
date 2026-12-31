@@ -110,7 +110,7 @@ extension MarkdownSurfaceView {
     /// A cell can take the height later than its view, and the content later than the cell. If the
     /// reader follows the end, the views then scroll again once the content has grown. They must not
     /// scroll again before, because a table view that inserts rows ignores the scroll and still asks
-    /// for another layout pass.
+    /// for another layout pass. A hidden cell does not count, because the content may never grow for it.
     func performPendingScroll() {
         let hasHeight = hasDocumentHeight && scrollAnchor?.awaitsContentSize != true
         guard let shift = pendingShift, hasHeight || scrollsBeforeRowHasHeight(by: shift) else {
@@ -125,7 +125,9 @@ extension MarkdownSurfaceView {
                 hasSelection: hasSelection(in: scrollView)
             )
             anchorBeforeGrowth?.scrolledDistance += distance
-            if scrollAnchor.followsEnd, hasGrowthBeforeContent, !isInCellWithoutRow {
+            if scrollAnchor.followsEnd, hasGrowthBeforeContent, enclosingCell?.isHidden != true,
+                !isInCellWithoutRow
+            {
                 scrollAnchor.scrollsAfterContentGrows = true
             }
         }

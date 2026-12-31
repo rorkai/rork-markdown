@@ -143,6 +143,8 @@ final class ScrollAnchor {
         let rowCount: Int
         var followedRow: IndexPath?
         let placeInRow: PlaceInRow?
+        let rowsAtEnd: RowsAtEnd?
+        let isAboveNewRows: Bool
 
         /// Whether the latest move went past the end, and not by the growth of rows above the reader.
         var wentPastEnd: Bool
@@ -162,7 +164,8 @@ final class ScrollAnchor {
 
     /// Whether the views scroll to the end again when the height of the content changes.
     ///
-    /// A table view also reports a size that is the same as before, which does not count.
+    /// A table view also reports a size that is the same as before, which does not count. New rows below the
+    /// reader end the wait, because the views then no longer scroll to the end.
     var scrollsAfterContentGrows = false
 
     /// Whether a list or a table view has taken a new width and the main actor has not finished
@@ -184,7 +187,7 @@ final class ScrollAnchor {
     private var followsOtherContent = false
 
     /// The rows of a collection view or a table view whose reader came to its end, with the first text on
-    /// screen.
+    /// screen if a view showed one by then.
     private struct RowsAtEnd {
         let count: Int
         weak var view: MarkdownSurfaceView?
@@ -1799,6 +1802,8 @@ final class ScrollAnchor {
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount,
             followedRow: viewWithText == nil ? nil : followedRow,
             placeInRow: placeInRow,
+            rowsAtEnd: rowsAtEnd,
+            isAboveNewRows: isAboveNewRows,
             wentPastEnd: wentPastEnd
         )
     }
@@ -1888,6 +1893,10 @@ final class ScrollAnchor {
             if leavesEndToHost, followsEnd {
                 noteEnd(of: scrollView)
             }
+            noteRowsAtEndAgain(of: scrollView)
+            if staysAboveNewRows(in: scrollView) {
+                scrollsAfterContentGrows = false
+            }
             if let table = scrollView as? UITableView {
                 noteAnimation(of: table)
                 returnToEndAfterLayout(of: table)
@@ -1948,6 +1957,10 @@ final class ScrollAnchor {
             {
                 offset = earlier.offset + earlier.distance
                 followsEnd = earlier.followsEnd
+                if isMoveForRows {
+                    rowsAtEnd = earlier.rowsAtEnd
+                    isAboveNewRows = earlier.isAboveNewRows && !followsOtherContent
+                }
                 takesNextChange = earlier.takesNextChange
                 viewWithText = earlier.viewWithText
                 isTextBelowBar = earlier.isTextBelowBar
@@ -2553,7 +2566,8 @@ final class ScrollAnchor {
     /// A cell that has not taken its new height yet centers the taller view, so the text can be
     /// outside the row. If the views scrolled there, the collection view would hide the cell. The cell
     /// would then never take its height, and the views would scroll after it again and again. The rows
-    /// below it would move up by the growth.
+    /// below it would move up by the growth. Rows above a cell can also push its row below the screen as they
+    /// grow. Such a row does not count, because the collection view would otherwise scroll down to it.
     private func offsetWithRowOnScreen(
         in scrollView: UIScrollView,
         closestTo offset: CGFloat
@@ -2562,15 +2576,14 @@ final class ScrollAnchor {
             return offset
         }
         let movedViews =
-            viewWithText.map { [$0] }
-            ?? views.allObjects.filter {
-                $0.growthBeforeCell != 0 && $0.enclosingCell?.frame.intersects(list.bounds) == true
-            }
+            viewWithText.map { [$0] } ?? views.allObjects.filter { $0.growthBeforeCell != 0 }
         var closest = offset
         for view in movedViews {
             guard let cell = view.enclosingCell as? UICollectionViewCell,
                 let indexPath = list.indexPath(for: cell),
-                let row = list.collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame
+                let row = list.collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame,
+                view === viewWithText
+                    || cell.frame.intersects(list.bounds) && row.intersects(list.bounds)
             else {
                 continue
             }
@@ -2603,8 +2616,8 @@ final class ScrollAnchor {
         isAboveNewRows || followsEnd && hasNewRowsBelowText(in: scrollView)
     }
 
-    /// Returns whether the app has added rows below the text that the reader saw at the end, while that
-    /// text stayed where it was on screen and no document has grown.
+    /// Returns whether the app has added rows below the text that the reader saw at the end, while the row of
+    /// that text stayed where it was on screen and no document has grown.
     private func hasNewRowsBelowText(in scrollView: UIScrollView) -> Bool {
         guard !followsOtherContent, !leavesEndToHost, let rowsAtEnd, let view = rowsAtEnd.view,
             view.layout === rowsAtEnd.document,
@@ -2612,7 +2625,9 @@ final class ScrollAnchor {
         else {
             return false
         }
-        return abs(Self.distanceFromTop(of: view, in: scrollView) - rowsAtEnd.distanceFromTop) < 1
+        return abs(
+            Self.distanceFromTop(ofRowWith: view, in: scrollView) - rowsAtEnd.distanceFromTop
+        ) < 1
     }
 
     /// Returns whether a table view has moved its offset for rows that the app added below the reader, and
@@ -2641,12 +2656,15 @@ final class ScrollAnchor {
         isAboveNewRows = false
     }
 
-    /// Returns the distance from the content offset down to the top of a Markdown view.
+    /// Returns the distance from the content offset down to the top of the row with a Markdown view.
+    ///
+    /// The view itself can move inside its row, because a cell centers it until the row has its height.
     private static func distanceFromTop(
-        of view: MarkdownSurfaceView,
+        ofRowWith view: MarkdownSurfaceView,
         in scrollView: UIScrollView
     ) -> CGFloat {
-        view.convert(CGPoint.zero, to: scrollView).y - scrollView.contentOffset.y
+        (view.enclosingCell ?? view).convert(CGPoint.zero, to: scrollView).y
+            - scrollView.contentOffset.y
     }
 
     /// Returns the number of rows in a collection view or a table view, which is 0 for any other scroll
@@ -2810,17 +2828,36 @@ final class ScrollAnchor {
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - count: The number of rows that the list had when the reader or the app chose that end.
-    /// - Returns: The rows, or `nil` if no text of a document is on screen.
+    /// - Returns: The rows, without a view if no text of a document is on screen, or `nil` for any other scroll
+    ///   view.
     private func noteRowsAtEnd(of scrollView: UIScrollView, count: Int) -> RowsAtEnd? {
-        guard scrollView.isListOrTable, let view = firstViewWithVisibleText(in: scrollView) else {
+        guard scrollView.isListOrTable else {
             return nil
         }
+        let view = firstViewWithVisibleText(in: scrollView)
         return RowsAtEnd(
             count: count,
             view: view,
-            document: view.layout,
-            distanceFromTop: Self.distanceFromTop(of: view, in: scrollView)
+            document: view?.layout,
+            distanceFromTop: view.map { Self.distanceFromTop(ofRowWith: $0, in: scrollView) } ?? 0
         )
+    }
+
+    /// Notes the rows at the end again if no view had text there or if the view with the first text shows it
+    /// no longer.
+    ///
+    /// After a scroll to the end, the rows there can have no cells until the next layout pass, and SwiftUI can
+    /// give a cell another view for the same document. The place could not tell then that rows which the app
+    /// adds are below the reader.
+    private func noteRowsAtEndAgain(of scrollView: UIScrollView) {
+        guard followsEnd, let rowsAtEnd,
+            rowsAtEnd.view.map({ $0.layout !== rowsAtEnd.document }) ?? true,
+            Self.numberOfRows(in: scrollView) == rowsAtEnd.count,
+            abs(scrollView.contentOffset.y - Self.end(of: scrollView, growth: 0)) < 1
+        else {
+            return
+        }
+        self.rowsAtEnd = noteRowsAtEnd(of: scrollView, count: rowsAtEnd.count)
     }
 
     /// Notes that UIKit can still finish a scroll by the app, which it does in the next layout pass.

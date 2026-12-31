@@ -1,7 +1,8 @@
+import SwiftUI
 import Testing
 import UIKit
 
-@testable import RorkMarkdown
+@testable @_spi(TextEngine) import RorkMarkdown
 
 @MainActor
 @Test(
@@ -10,6 +11,42 @@ import UIKit
 )
 func pageOfFinishedDocumentsLeavesTheReaderInPlace(kind: ListKind) async throws {
     let list = try await ListOfDocuments(kind: kind)
+    let distance = list.distanceFromTop(ofRow: 7)
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
+
+    #expect(abs(list.distanceFromTop(ofRow: 7) - distance) < 1)
+}
+
+/// The first step passes rows whose documents have no heights yet, and some rows still wait for theirs after
+/// the third one.
+@MainActor
+@Test(
+    "A page of finished documents leaves a reader in place whom the app has just taken to the end",
+    arguments: ListKind.allCases,
+    [3, 8]
+)
+func pageLeavesTheReaderInPlaceAfterAJump(kind: ListKind, steps: Int) async throws {
+    let list = try await ListOfDocuments(kind: kind, barHeight: 120, isHosted: true, steps: steps)
+    let distance = list.distanceFromTop(ofRow: 15)
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
+
+    #expect(abs(list.distanceFromTop(ofRow: 15) - distance) < 1)
+}
+
+/// The rows at the end have their heights by then, but no cells until the next layout pass.
+@MainActor
+@Test(
+    "A page leaves a reader in place whom the app has taken from the top back to the end",
+    arguments: ListKind.allCases,
+    [0, 40]
+)
+func pageLeavesTheReaderInPlaceAfterAJumpBack(kind: ListKind, barHeight: CGFloat) async throws {
+    let list = try await ListOfDocuments(kind: kind, barHeight: barHeight)
+    list.view.contentOffset.y = 0
+    await list.settle()
+    list.view.contentOffset.y = list.end
+    await list.settle()
+    try #require(abs(list.view.contentOffset.y - list.end) < 1)
     let distance = list.distanceFromTop(ofRow: 7)
     await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
 
@@ -223,20 +260,36 @@ private struct AnimatedScroll {
     }
 }
 
-/// A list with a ``MarkdownView`` in each row, whose reader is at its end.
+/// A list with a ``MarkdownView`` or a ``Markdown`` view in each row, whose reader is at its end.
 ///
 /// No document has grown since. A bar can cover the bottom of the list. A new row then begins behind it and
 /// has a cell at once.
 @MainActor
 private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollectionViewDataSource {
     let view: UIScrollView
-    private var documents = (0..<8).map { MarkdownDocument("Row \($0)\n\n" + paragraphs(3)) }
+    private var documents: [MarkdownDocument]
 
     /// The documents whose rows take the exact heights a moment after they come on screen.
     private var laterDocuments: [MarkdownDocument] = []
     private let window: UIWindow
+    private let isHosted: Bool
 
-    init(kind: ListKind, barHeight: CGFloat = 40) async throws {
+    /// Shows the documents and scrolls to the end in several steps.
+    ///
+    /// The rows take their heights on the way. If `isHosted` is `true`, the list shows 16 documents of several
+    /// lengths in SwiftUI cells instead of 8 in Markdown views. They have no layout before the first step, which
+    /// passes most of them. In the test runner, the last row can be too short even after 8 steps, and then takes
+    /// its height with the next new row (iOS 27.2 simulator, 2026-12-31).
+    init(
+        kind: ListKind,
+        barHeight: CGFloat = 40,
+        isHosted: Bool = false,
+        steps: Int = 8
+    ) async throws {
+        self.isHosted = isHosted
+        documents = (0..<(isHosted ? 16 : 8)).map {
+            MarkdownDocument("Row \($0)\n\n" + paragraphs(isHosted ? 1 + $0 % 4 : 3))
+        }
         window = try makeWindow()
         let frame = CGRect(x: 0, y: 0, width: 320, height: 480)
         switch kind {
@@ -256,17 +309,19 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         if let table = view as? UITableView {
             table.separatorStyle = .none
             table.register(TableCell.self, forCellReuseIdentifier: "row")
+            table.register(UITableViewCell.self, forCellReuseIdentifier: "hosted")
             table.dataSource = self
         } else if let list = view as? UICollectionView {
             list.register(ListCell.self, forCellWithReuseIdentifier: "row")
+            list.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "hosted")
             list.dataSource = self
         }
-        for document in documents {
+        for document in documents where !isHosted {
             await prepare(document)
         }
         window.addSubview(view)
         window.isHidden = false
-        for _ in documents {
+        for _ in 0..<steps {
             await settle()
             view.contentOffset.y = max(0, end)
         }
@@ -369,9 +424,15 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        let cell = tableView.dequeueReusableCell(
+            withIdentifier: isHosted ? "hosted" : "row",
+            for: indexPath
+        )
         if let cell = cell as? TableCell {
             show(documents[indexPath.row], in: cell.markdownView)
+        } else {
+            let document = documents[indexPath.row]
+            cell.contentConfiguration = UIHostingConfiguration { Markdown(document) }
         }
         return cell
     }
@@ -385,9 +446,15 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath)
         -> UICollectionViewCell
     {
-        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath)
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: isHosted ? "hosted" : "row",
+            for: indexPath
+        )
         if let cell = cell as? ListCell {
             show(documents[indexPath.item], in: cell.markdownView)
+        } else if let cell = cell as? UICollectionViewListCell {
+            let document = documents[indexPath.item]
+            cell.contentConfiguration = UIHostingConfiguration { Markdown(document) }
         }
         return cell
     }
