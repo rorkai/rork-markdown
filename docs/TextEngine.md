@@ -862,7 +862,7 @@ Android 10 to 14 have no such request. A glide or a fade moves there in every fr
 
 The internal scroll view on iOS can show a row that opens under a tap, such as a step of some work with a title and a log. The row is a section. Its first item is the title, and the body comes in as the second one when the app applies the section again. No type stands for such a row. The body can be a document with selectable text or any view of the app, and both can change while the row is open.
 
-An update with an animation opens each new item of a section that keeps another item, and closes each item that is gone from it. All other items come and go at once. The app can also name the item that stays in place, such as the title that a person tapped. The view cannot know it. A button of SwiftUI can change its state one turn of the run loop after the touch, and VoiceOver, a keyboard and Switch Control open a row without a touch.
+An update with an animation opens each new item of a section that keeps another item, and closes each item that is gone from it. All other items come and go at once, and so does everything off the screen. New items have no height yet, so thousands of them would otherwise be on the screen together. The app can also name the item that stays in place, such as the title that a person tapped. The view cannot know it. A button of SwiftUI can change its state one turn of the run loop after the touch, and VoiceOver, a keyboard and Switch Control open a row without a touch.
 
 | What happens | What stays where it is |
 | --- | --- |

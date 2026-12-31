@@ -218,7 +218,7 @@ pub struct RmdSectionsUpdate {
     ///
     /// A new item opens if its section was there before with one of the items that it has now. An item
     /// that is gone closes if its section is still there with another one. All others come and go at
-    /// once. Items that open or close already go on in any case.
+    /// once, and so does what is outside the view. Items that open or close already go on in any case.
     pub is_animated: bool,
 }
 

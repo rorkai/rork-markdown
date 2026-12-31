@@ -333,10 +333,13 @@ package final class MarkdownScrollView: UIScrollView {
     /// animates the differences, the body opens below the title and moves what is below it, and it closes
     /// again once the section comes without it.
     ///
+    /// Call this only when the sections change, and not for new text in a document. Each call measures
+    /// the views of the app near the screen again, because nobody can compare two configurations.
+    ///
     /// - Parameters:
     ///   - sections: The sections with their items.
     ///   - animatingDifferences: Whether items open below the others of their section and close again
-    ///     in an animation. All other items come and go at once.
+    ///     in an animation. All other items come and go at once, and so does what is off the screen.
     ///   - anchor: The id of the item that stays where it is on the screen, such as the title of a row
     ///     that the reader opens. If that takes the end off the screen, the reader stays with the row.
     ///     Without an anchor on the screen, a reader at the end stays there, and any other one keeps
