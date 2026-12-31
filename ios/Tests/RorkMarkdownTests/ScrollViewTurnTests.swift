@@ -110,6 +110,26 @@ struct ScrollViewTurnTests {
         #expect(abs(screen.distanceFromEnd) < 1)
     }
 
+    @Test(
+        "A scroll of the app to another text at a new width shows that text",
+        arguments: [1, 3],
+        [700, 1_900]
+    )
+    func appScrollsToAnotherTextAtANewWidth(item: Int, place: CGFloat) async throws {
+        let screen = try await TurningList()
+        try await screen.scroll(toItem: item, below: place)
+        let line = try screen.firstLine()
+        let distance = try screen.distance(of: line).end
+        let offset = screen.list.contentOffset.y
+        try await screen.scroll(toItem: 1, below: 1_300)
+        screen.list.frame.size.width = 500
+        screen.list.contentOffset.y = offset
+        screen.window.layoutIfNeeded()
+        #expect(abs(try screen.distance(of: line).end - distance) < 1)
+        await screen.settle()
+        #expect(abs(try screen.distance(of: line).end - distance) < 1)
+    }
+
     @Test("Text that fits on both screens stays at the top in a turn")
     func turnKeepsAShortText() async throws {
         let screen = try await TurningList(rows: 1)

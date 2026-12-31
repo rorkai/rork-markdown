@@ -430,6 +430,7 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         let traits = lookTraits
+        let readerPlace = layout.placeInView.text.map { layout.offset + $0 }
         var changes: [UInt64: CoreCollectionLayout.ContentChange] = [:]
         var sizes: [(id: UInt64, size: CoreCollectionLayout.Size)] = []
         for number in numbers {
@@ -455,6 +456,10 @@ package final class MarkdownScrollView: UIScrollView {
             if let layout = document.storage?.layout {
                 layout.estimatesNewWidths = true
                 layout.selectedFragments = fragmentsWithEndsOfSelection(in: number)
+                if let readerPlace, place.frame.minY <= readerPlace, readerPlace < place.frame.maxY
+                {
+                    layout.anchor = readerPlace - place.frame.minY
+                }
             }
             document.width = place.contentFrame.width
             updateLook(of: document, number, to: configuration ?? self.configuration, in: traits)
@@ -758,7 +763,7 @@ package final class MarkdownScrollView: UIScrollView {
         moveContentAsOnePiece { [self] in
             updateViewport()
             noteScroll()
-            let earlierViews = Set(contentViews.values)
+            let earlierViews = contentViews
             showItems()
             if isAnimated {
                 layoutViews(except: earlierViews)
@@ -766,15 +771,16 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Lays out the documents and the views of the app on the screen, except some.
+    /// Lays out the documents on the screen, and the views of the app that some items did not have
+    /// before.
     ///
     /// UIKit would do so after this layout pass and animate what changes in the views, also the text of
     /// a view that has just come on the screen.
-    private func layoutViews(except others: Set<ContentItemView>) {
+    private func layoutViews(except earlierViews: [UInt64: ContentItemView]) {
         for view in documentViews.values {
             view.layoutIfNeeded()
         }
-        for view in contentViews.values where !others.contains(view) {
+        for (number, view) in contentViews where earlierViews[number] !== view {
             view.layoutIfNeeded()
         }
     }
