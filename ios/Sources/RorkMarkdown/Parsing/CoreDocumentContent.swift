@@ -51,10 +51,11 @@ package final class CoreDocumentContent {
     /// - Throws: ``CoreParser/Failure`` if the core fails, as in ``update(to:)``.
     func followGrowth(to parser: CoreParser) throws(CoreParser.Failure) -> DocumentContentChange? {
         var stays = false
-        let change = try parser.withPointer { parser throws(CoreParser.Failure) in
+        let news: DocumentContentChange = try parser.withPointer {
+            parser throws(CoreParser.Failure) in
             try change { rmd_document_content_follow_growth($0, parser, &$1, &stays) }
         }
-        return stays ? change : nil
+        return stays ? news : nil
     }
 
     /// Shows a whole document as plain text in place of its blocks, after its parser failed.
