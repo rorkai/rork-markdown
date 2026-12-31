@@ -41,7 +41,7 @@ pub fn functions() -> [NativeMethod; 7] {
 #[derive(Default)]
 pub(super) struct Stops {
     tree: AccessibilityTree,
-    pub(super) kept: KeptTexts,
+    kept: KeptTexts,
 }
 
 /// A stop with its index.
@@ -596,7 +596,7 @@ fn token(answer: &mut Answer, token: &Spoken) {
 }
 
 /// Returns the selection of a part of an element.
-pub(super) fn selection(fragment: FragmentId, range: &Range<u32>) -> TextSelection {
+fn selection(fragment: FragmentId, range: &Range<u32>) -> TextSelection {
     let place = |offset| TextPosition { fragment, offset };
     (place(range.start)..place(range.end)).into()
 }

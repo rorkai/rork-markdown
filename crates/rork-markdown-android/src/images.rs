@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rork_markdown_layout::block_text::ImageRequest;
+use rork_markdown_layout::block_text::{Attachment, ImageRequest};
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::font_state::{CheckedLineGroups, ElementLayout};
 use rork_markdown_layout::geometry::LineGroups;
@@ -123,6 +123,8 @@ impl Images {
 #[derive(Clone)]
 pub struct PlacedImage {
     pub image: Image,
+    /// The offset in the text of the element of the U+FFFC that stands for the image.
+    pub text_offset: u32,
     /// The number of the loader that sized the image, and that no other loader has.
     pub loader: u32,
     /// The box that the layout got for the image, before it is rounded.
@@ -132,11 +134,13 @@ pub struct PlacedImage {
 }
 
 impl PlacedImage {
-    /// Returns those of the images read last that have a box in the layout of their element.
+    /// Returns those of the images read last that have a box in the layout of their element, in the
+    /// order of the text.
     ///
-    /// `groups` are the line groups of the element's paragraphs.
+    /// `attachments` are those of the element's text, and `groups` the line groups of its paragraphs.
     pub fn all_in(
         images: &Images,
+        attachments: &[Attachment],
         layout: &ElementLayout,
         groups: &[CheckedLineGroups<'_>],
     ) -> Box<[Self]> {
@@ -164,12 +168,17 @@ impl PlacedImage {
                     else {
                         continue;
                     };
+                    let attachment = attachments.binary_search_by_key(&offset, |a| a.identity);
+                    let Ok(attachment) = attachment else {
+                        continue;
+                    };
                     let left = (f64::from(inline_box.left) + line.x_offset).round();
                     let top = (line.baseline - f64::from(inline_box.height)).round();
                     let width = f64::from(inline_box.right - inline_box.left);
                     let height = f64::from(inline_box.height + inline_box.depth);
                     placed.push(Self {
                         image: images[index].clone(),
+                        text_offset: attachments[attachment].offset,
                         loader: known.loader,
                         laid_out,
                         frame: Frame {
@@ -182,6 +191,7 @@ impl PlacedImage {
                 }
             }
         }
+        placed.sort_by_key(|image| image.text_offset);
         placed.into()
     }
 

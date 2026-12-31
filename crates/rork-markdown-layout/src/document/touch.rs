@@ -387,9 +387,12 @@ impl<T: Touchable> DocumentLayout<T> {
     ) -> Vec<Frame> {
         let found = self.fragment(fragment).and_then(|place| {
             let targets = place.fragment.value.as_ref()?.touch_targets();
-            let mut links = targets.links.iter();
-            let link = links.position(|link| link.range.contains(&offset))?;
-            Some(frames_of(&place, targets, link, cards))
+            let index = targets
+                .links
+                .partition_point(|link| link.range.end <= offset);
+            let link = targets.links.get(index)?;
+            let holds = link.range.contains(&offset);
+            holds.then(|| frames_of(&place, targets, index, cards))
         });
         found.unwrap_or_default()
     }
@@ -402,9 +405,10 @@ impl<T: Touchable> DocumentLayout<T> {
     pub fn task_box_frame(&self, fragment: FragmentId, marker_start: u32) -> Option<Frame> {
         let place = self.fragment(fragment)?;
         let targets = place.fragment.value.as_ref()?.touch_targets();
-        let mut boxes = targets.task_boxes.iter().map(|(_, task_box)| task_box);
-        let task_box = boxes.find(|task_box| task_box.marker_start == marker_start)?;
-        Some(task_box.frame.moved(0.0, place.top))
+        let boxes = &targets.task_boxes;
+        let index =
+            boxes.binary_search_by_key(&marker_start, |(_, task_box)| task_box.marker_start);
+        Some(boxes[index.ok()?].1.frame.moved(0.0, place.top))
     }
 
     fn place_task_box(
@@ -469,7 +473,9 @@ fn frames_of<T>(
     link: usize,
     cards: &[PlacedCard],
 ) -> Vec<Frame> {
-    let parts = targets.link_parts.iter().filter(|part| part.link == link);
+    let first = targets.link_parts.partition_point(|part| part.link < link);
+    let parts = targets.link_parts[first..].iter();
+    let parts = parts.take_while(|part| part.link == link);
     let frames = parts.map(|part| shown_part(place, part, cards));
     frames.filter(|frame| frame.left < frame.right).collect()
 }

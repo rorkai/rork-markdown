@@ -3,11 +3,10 @@
 use std::ops::Range;
 
 use rork_markdown_layout::accessibility::{AccessibilityElement, AccessibilityKind};
-use rork_markdown_layout::document::{self, DocumentText, FragmentId, PlacedCard};
+use rork_markdown_layout::document::{self, FragmentId, PlacedCard};
 use rork_markdown_layout::focus::{ArrowKey, next_part};
 
-use super::accessibility::selection;
-use super::selection::{ScrolledCards, SelectedTexts};
+use super::selection::ScrolledCards;
 use super::{Document, Shown, with_document};
 use crate::drawing::whole;
 use crate::jni::{NativeMethod, RawEnvironment, Reference};
@@ -97,7 +96,7 @@ impl Document {
     /// `bottom` is where the view ends in the text. Nothing below that takes the focus, because the
     /// reader cannot get to see it. From there, a step back goes to the last target above it.
     fn next_focus(
-        &mut self,
+        &self,
         focused: Option<Target>,
         is_coming: bool,
         step: Step,
@@ -106,8 +105,11 @@ impl Document {
         cards: &ScrolledCards,
     ) -> Option<Target> {
         let next = self.focus_after(focused, is_coming, step, listening, cards)?;
-        let shown = self.shown.as_mut()?;
-        if shown.starts_above(next, bottom) {
+        let shown = self.shown.as_ref()?;
+        let starts_above = |(target, stop): &(Target, &AccessibilityElement)| {
+            shown.heights_of_target(*target, stop).start < bottom
+        };
+        if starts_above(&(next, shown.stops.with_number(next.number)?)) {
             return Some(next);
         }
         let goes_back = matches!(
@@ -117,14 +119,8 @@ impl Document {
         if !goes_back {
             return None;
         }
-        let above: Vec<_> = shown
-            .targets(listening)
-            .rev()
-            .skip_while(|(_, stop)| shown.heights_of(stop.fragment).start >= bottom)
-            .map(|(target, _)| target)
-            .collect();
-        let mut above = above.into_iter();
-        above.find(|&target| shown.starts_above(target, bottom))
+        let last = shown.targets(listening).rfind(starts_above);
+        last.map(|(target, _)| target)
     }
 
     /// Returns what takes the focus after a step in a view that is as high as its text.
@@ -136,7 +132,7 @@ impl Document {
     /// `is_coming` says that the page still scrolls to the focused target, so that an arrow key goes
     /// on from there.
     fn focus_after(
-        &mut self,
+        &self,
         focused: Option<Target>,
         is_coming: bool,
         step: Step,
@@ -146,12 +142,12 @@ impl Document {
         if self.waits_for_stops() {
             return None;
         }
-        let shown = self.shown.as_mut()?;
+        let shown = self.shown.as_ref()?;
         let mut screen = shown.visible_area();
         if let Some(target) = focused.filter(|_| is_coming)
-            && let Some(heights) = shown.heights_of_target(target)
+            && let Some(stop) = shown.stops.with_number(target.number)
         {
-            screen = moved_to(&screen, &heights);
+            screen = moved_to(&screen, &shown.heights_of_target(target, stop));
         }
         let key = match step {
             Step::First => return shown.targets(listening).next().map(|(target, _)| target),
@@ -182,33 +178,21 @@ impl Document {
         if near.is_some() {
             return near;
         }
-        let is_far = |heights: &Range<f64>| {
+        let is_far = |(target, stop): &(Target, &AccessibilityElement)| {
+            let heights = shown.heights_of_target(*target, stop);
             if is_next {
                 heights.start >= screen.end
             } else {
                 heights.end <= screen.start
             }
         };
-        let reaches_far = |stop: &AccessibilityElement| {
-            let heights = shown.heights_of(stop.fragment);
-            if is_next {
-                heights.end > screen.end
-            } else {
-                heights.start < screen.start
-            }
+        let mut targets = shown.targets(listening);
+        let far = if is_next {
+            targets.find(is_far)
+        } else {
+            targets.rfind(is_far)
         };
-        let targets = shown.targets(listening);
-        let targets = targets.filter(|(_, stop)| reaches_far(stop));
-        let mut targets: Vec<_> = targets.map(|(target, _)| target).collect();
-        if !is_next {
-            targets.reverse();
-        }
-        let mut targets = targets.into_iter();
-        targets.find(|&target| {
-            shown
-                .heights_of_target(target)
-                .is_some_and(|heights| is_far(&heights))
-        })
+        far.map(|(target, _)| target)
     }
 
     /// Returns what marks the target with the focus, or nothing when it has no layout or the document
@@ -220,14 +204,14 @@ impl Document {
     /// Next come the count of the rectangles of it that the card does not hide, which can be 0, and
     /// the left, top, right and bottom edge of each. For a button, the id and the version of its
     /// block come last, in 64 bits each.
-    fn focus_mark(&mut self, target: Target, cards: &ScrolledCards) -> Vec<u8> {
-        let Some(shown) = &mut self.shown else {
+    fn focus_mark(&self, target: Target, cards: &ScrolledCards) -> Vec<u8> {
+        let Some(shown) = &self.shown else {
             return Vec::new();
         };
-        let Some(stop) = shown.stops.with_number(target.number).cloned() else {
+        let Some(stop) = shown.stops.with_number(target.number) else {
             return Vec::new();
         };
-        let whole_frames = shown.frames_of(target, &stop, &[]);
+        let whole_frames = shown.frames_of(target, stop, &[]);
         let left = whole_frames.iter().map(|frame| frame.left);
         let right = whole_frames.iter().map(|frame| frame.right);
         let (Some(left), Some(right)) = (left.reduce(f64::min), right.reduce(f64::max)) else {
@@ -235,7 +219,7 @@ impl Document {
         };
         let heights = shown.heights_of(stop.fragment);
         let cards = shown.placed_cards(heights, |id| cards.offset(id));
-        let frames = shown.frames_of(target, &stop, &cards);
+        let frames = shown.frames_of(target, stop, &cards);
         let is_button = stop.part.kind == AccessibilityKind::CopyButton;
         let kind = if is_button {
             2
@@ -337,7 +321,7 @@ impl Shown {
     /// A cell that its table scrolled out of sight counts at the place that it has beside the table,
     /// because the table scrolls to it once it has the focus.
     fn focus_beside(
-        &mut self,
+        &self,
         focused: Option<Target>,
         key: ArrowKey,
         screen: &Range<f64>,
@@ -346,34 +330,27 @@ impl Shown {
     ) -> Option<Target> {
         let reach = screen.end - screen.start;
         let near = screen.start - reach..screen.end + reach;
-        let is_near = |(_, stop): &(Target, &AccessibilityElement)| {
-            let heights = self.heights_of(stop.fragment);
-            heights.start < near.end && heights.end > near.start
-        };
-        let targets: Vec<_> = self
-            .targets(listening)
-            .filter(is_near)
-            .map(|(target, stop)| (target, stop.clone()))
-            .collect();
-        let mut placed = self.placed_cards(near, |id| cards.offset(id));
+        let is_near = |top: f64, bottom: f64| top < near.end && bottom > near.start;
+        let mut placed = self.placed_cards(near.clone(), |id| cards.offset(id));
         for card in &mut placed {
             card.columns = f64::NEG_INFINITY..f64::INFINITY;
         }
-        let frames: Vec<_> = targets
-            .iter()
-            .map(|(target, stop)| self.frames_of(*target, stop, &placed))
-            .collect();
-        let focused = targets
-            .iter()
-            .position(|(target, _)| Some(*target) == focused);
+        let targets = self.targets(listening).filter(|(_, stop)| {
+            let heights = self.heights_of(stop.fragment);
+            is_near(heights.start, heights.end)
+        });
+        let placed = targets.map(|(target, stop)| (target, self.frames_of(target, stop, &placed)));
+        let (targets, frames): (Vec<_>, Vec<_>) = placed
+            .filter(|(_, frames)| frames.iter().any(|frame| is_near(frame.top, frame.bottom)))
+            .unzip();
+        let focused = targets.iter().position(|&target| Some(target) == focused);
         let screen = document::Frame {
             left: 0.0,
             top: screen.start,
             right: self.layout.width(),
             bottom: screen.end,
         };
-        let next = next_part(&frames, focused, key, &screen)?;
-        Some(targets[next].0)
+        next_part(&frames, focused, key, &screen).map(|next| targets[next])
     }
 
     /// Returns the heights of an element, or those of its block while it has no layout.
@@ -385,27 +362,19 @@ impl Shown {
         block.map_or(0.0..0.0, |block| block.top..block.top + block.height)
     }
 
-    /// Returns the heights of a target, or those of its element while that has no layout, or `None`
-    /// when the document no longer has the target.
-    fn heights_of_target(&mut self, target: Target) -> Option<Range<f64>> {
-        let stop = self.stops.with_number(target.number)?.clone();
-        let frames = self.frames_of(target, &stop, &[]);
+    /// Returns the heights of a target, or those of its element while that has no layout.
+    fn heights_of_target(&self, target: Target, stop: &AccessibilityElement) -> Range<f64> {
+        let frames = self.frames_of(target, stop, &[]);
         let heights = frames.iter().map(|frame| frame.top..frame.bottom);
         let heights = heights.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end));
-        Some(heights.unwrap_or_else(|| self.heights_of(stop.fragment)))
-    }
-
-    /// Returns whether some of a target lies above a height.
-    fn starts_above(&mut self, target: Target, bottom: f64) -> bool {
-        let heights = self.heights_of_target(target);
-        heights.is_some_and(|heights| heights.start < bottom)
+        heights.unwrap_or_else(|| self.heights_of(stop.fragment))
     }
 
     /// Returns what a target covers, line after line, without what `cards` hide.
     ///
     /// The result is empty while the text has no layout.
     fn frames_of(
-        &mut self,
+        &self,
         target: Target,
         stop: &AccessibilityElement,
         cards: &[PlacedCard],
@@ -428,13 +397,19 @@ impl Shown {
                 frame.into_iter().collect()
             }
             AccessibilityKind::Image => {
-                let heights = self.heights_of(id);
-                let kept = &mut self.stops.kept;
-                kept.start_frame();
-                let mut texts = SelectedTexts::new(&self.layout, &mut self.elements, kept);
-                let mut text = DocumentText::new(&self.layout, cards, &mut texts);
-                let areas = text.selection_areas(&selection(id, &part.range), heights);
-                areas.into_iter().map(|area| area.frame).collect()
+                let frame = self.layout.fragment(id).and_then(|place| {
+                    let images = &place.fragment.value.as_ref()?.images;
+                    let offset = part.range.start;
+                    let index = images.binary_search_by_key(&offset, |image| image.text_offset);
+                    let frame = images[index.ok()?].frame;
+                    Some(document::Frame {
+                        left: frame.left,
+                        top: place.top + frame.top,
+                        right: frame.right,
+                        bottom: place.top + frame.bottom,
+                    })
+                });
+                frame.into_iter().collect()
             }
             _ => self.layout.link_frames(id, part.range.start, cards),
         }
@@ -451,8 +426,8 @@ fn moved_to(screen: &Range<f64>, heights: &Range<f64>) -> Range<f64> {
 /// Returns the [`code`](Target::code) of what takes the focus after a step, as
 /// [`Document::next_focus`] describes, or -1.
 ///
-/// `focused` is the code of what has the focus, or -1. `bottom` is in pixels. `cards` names those that the reader scrolled,
-/// as [`ScrolledCards::read`] describes.
+/// `focused` is the code of what has the focus, or -1. `bottom` is in pixels. `cards` names those
+/// that the reader scrolled, as [`ScrolledCards::read`] describes.
 unsafe extern "system" fn next_focus(
     environment: *mut RawEnvironment,
     _library: Reference,
