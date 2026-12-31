@@ -1145,6 +1145,25 @@ func appGlidesToTheEndWhileADocumentAboveGrows(listMovesForTheRow: Bool) async t
     #expect(list.end - list.view.contentOffset.y < 20)
 }
 
+/// A turn of the phone with the keyboard open gives a collection view two new widths.
+@MainActor
+@Test("A line below a bar stays there if a streamed document gets text between two new widths")
+func lineBelowABarStaysIfTheDocumentGetsTextBetweenTwoWidths() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.view.contentInset.top = 80
+    await list.stream(longParagraphs(20))
+    list.scrollToEnd(of: 2, showing: 1_200)
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.setWidth(280)
+    await list.change { _ in }
+    list.updateDocument(longParagraphs(21))
+    list.setWidth(240)
+    await list.change { _ in }
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+}
+
 /// Some layouts set the size of the content in every pass, also if it is the same.
 @MainActor
 @Test("An app can glide to the end in steps of less than a point")
@@ -2188,6 +2207,21 @@ private final class ListWithRowsAroundADocument {
     /// The distance of the text of the document from the top of the screen.
     var distanceOfDocumentFromTop: CGFloat {
         surface.convert(CGPoint.zero, to: view).y - view.contentOffset.y
+    }
+
+    /// The position in the text of the document that is first below the bar, or `nil` without one.
+    var firstTextOnScreen: Int? {
+        let top = view.contentOffset.y + view.adjustedContentInset.top + 12
+        return surface.closestPosition(to: view.convert(CGPoint(x: 0, y: top), to: surface)).map {
+            surface.offset(from: surface.beginningOfDocument, to: $0)
+        }
+    }
+
+    /// Returns the distance of a position in the text of the document from the top of the screen.
+    func distanceFromTop(ofText offset: Int) -> CGFloat? {
+        surface.position(from: surface.beginningOfDocument, offset: offset).map {
+            surface.convert(surface.caretRect(for: $0), to: view).minY - view.contentOffset.y
+        }
     }
 
     /// Gives the collection view and the document another width and leaves the rows at their
