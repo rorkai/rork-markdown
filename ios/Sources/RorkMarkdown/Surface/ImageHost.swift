@@ -14,8 +14,15 @@ package final class ImageHost {
     }
 
     let controller: RendererHostingController
-    private var image: MarkdownImage
-    private var renderer: ImageRenderer
+
+    /// The image that the view shows.
+    private(set) var image: PlacedImage
+
+    /// Whether the view may still tell sizes that an earlier view of the image told, as
+    /// ``PictureSizes`` describes.
+    var repeatsSizes = true
+
+    private let receiver = PictureSizeReceiver()
     private var environment: EnvironmentValues?
 
     /// Makes the view of an image.
@@ -26,17 +33,26 @@ package final class ImageHost {
     ///   - placed: The image.
     ///   - environment: The environment that the view reads, or `nil` to give it only what the
     ///     hosting controller gets from its traits.
-    package init(_ placed: PlacedImage, environment: EnvironmentValues?) {
-        image = placed.image
-        renderer = placed.renderer
+    ///   - onPictureSize: Runs when the view tells the size of its picture, also while it is laid out.
+    package init(
+        _ placed: PlacedImage,
+        environment: EnvironmentValues?,
+        onPictureSize: @escaping (ImageHost, CGSize) -> Void = { _, _ in }
+    ) {
+        image = placed
         self.environment = environment
         controller = RendererHostingController(
-            rootView: Self.rootView(of: image, renderer: renderer, environment: environment)
+            rootView: Self.rootView(of: placed, receiver: receiver, environment: environment)
         )
         controller.sizingOptions = []
         controller.safeAreaRegions = []
         controller.view.backgroundColor = .clear
         controller.view.accessibilityIgnoresInvertColors = true
+        receiver.receive = { [weak self] size in
+            if let self {
+                onPictureSize(self, size)
+            }
+        }
     }
 
     /// Shows an image that takes the place of the current one, or the same image with another
@@ -45,12 +61,11 @@ package final class ImageHost {
     /// The view keeps its state while the address of the image and the type of the renderer stay
     /// the same.
     func show(_ placed: PlacedImage) {
-        guard placed.image != image || placed.renderer !== renderer else {
-            return
+        let earlier = image
+        image = placed
+        if placed.image != earlier.image || placed.renderer !== earlier.renderer {
+            updateRootView()
         }
-        image = placed.image
-        renderer = placed.renderer
-        updateRootView()
     }
 
     /// Gives the view a new environment.
@@ -73,17 +88,18 @@ package final class ImageHost {
     private func updateRootView() {
         controller.rootView = Self.rootView(
             of: image,
-            renderer: renderer,
+            receiver: receiver,
             environment: environment
         )
     }
 
     private static func rootView(
-        of image: MarkdownImage,
-        renderer: ImageRenderer,
+        of image: PlacedImage,
+        receiver: PictureSizeReceiver,
         environment: EnvironmentValues?
     ) -> AnyView {
-        let view = renderer.makeView(image: image)
-        return environment.map { AnyView(view.environment(\.self, $0)) } ?? view
+        let view = image.renderer.makeView(image: image.image)
+            .environment(\.pictureSizeReceiver, receiver)
+        return environment.map { AnyView(view.environment(\.self, $0)) } ?? AnyView(view)
     }
 }

@@ -6,17 +6,24 @@ import SwiftUI
 ///
 /// The address of a picture names a symbol and a size, as in `demo:mountain.2.fill?300x200`. An
 /// address without a size gets a notice in place of a picture, and an image between words is as
-/// high as its line. A tap opens a picture on its own, or the link that the picture is in. VoiceOver
+/// high as its line. With `later=` before the size, the app learns the size only from the picture
+/// that arrives. A tap opens a picture on its own, or the link that the picture is in. VoiceOver
 /// finds that link in the text, so the picture is hidden from it.
 struct DemoImageRenderer: MarkdownImageRenderer {
-    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
+    nonisolated func size(
+        of image: MarkdownImage,
+        in context: MarkdownImageContext
+    ) -> MarkdownImageSize {
         guard image.isAlone else {
-            return CGSize(width: context.lineHeight, height: context.lineHeight)
+            return .fixed(CGSize(width: context.lineHeight, height: context.lineHeight))
         }
         guard let picture = DemoPicture(address: image.source) else {
-            return CGSize(width: context.maximumWidth, height: context.lineHeight * 2)
+            return .fixed(CGSize(width: context.maximumWidth, height: context.lineHeight * 2))
         }
-        return context.size(fitting: picture.aspectRatio, maximumHeight: 240)
+        guard !picture.tellsSizeLater else {
+            return .unknown
+        }
+        return .fixed(context.size(fitting: picture.aspectRatio, maximumHeight: 240))
     }
 
     func makeBody(image: MarkdownImage) -> some View {
@@ -46,18 +53,28 @@ struct DemoImageRenderer: MarkdownImageRenderer {
 /// A picture that an address of the demo names.
 struct DemoPicture {
     let symbol: String
-    let aspectRatio: CGFloat
+    let size: CGSize
+
+    /// Whether the app learns the size only once the picture is there.
+    let tellsSizeLater: Bool
+
+    var aspectRatio: CGFloat {
+        size.width / size.height
+    }
 
     init?(address: String) {
-        guard let url = URL(string: address), url.scheme == "demo", let size = url.query() else {
+        guard let url = URL(string: address), url.scheme == "demo", let query = url.query() else {
             return nil
         }
-        let sides = size.split(separator: "x").compactMap { Double($0) }
+        let later = "later="
+        tellsSizeLater = query.hasPrefix(later)
+        let sides = query.dropFirst(tellsSizeLater ? later.count : 0).split(separator: "x")
+            .compactMap { Double($0) }
         guard sides.count == 2, sides[1] > 0 else {
             return nil
         }
         symbol = url.path()
-        aspectRatio = sides[0] / sides[1]
+        size = CGSize(width: sides[0], height: sides[1])
     }
 }
 
@@ -110,6 +127,7 @@ private struct PictureView: View {
                 }
             }
             .clipShape(.rect(cornerRadius: 12))
+            .markdownImageSize(isLoaded ? picture.size : nil)
             .task {
                 guard !isLoaded else {
                     return

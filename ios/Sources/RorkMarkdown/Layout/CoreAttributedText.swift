@@ -280,6 +280,9 @@ class TextRequests {
     /// text of every image.
     private(set) var imageRenderer: ImageRenderer?
 
+    /// The sizes of the pictures that the document knows, or `nil` while it knows none.
+    private var imageSizes: CoreImageSizes?
+
     /// Whether the text gives up part of its style, so that its formulas show their source.
     private(set) var isSimplified = false
 
@@ -299,18 +302,21 @@ class TextRequests {
     ///   - style: The style of the text, which is simplified already.
     ///   - simplification: What the text gives up of its style.
     ///   - imageRenderer: The renderer of images in a text that keeps its style.
+    ///   - imageSizes: The sizes of the pictures that the document knows.
     func start(
         _ records: ElementRecords?,
         state: CoreFontState,
         style: CoreLayoutStyle,
         simplification: CoreBlockLayout.Simplification,
-        imageRenderer: ImageRenderer?
+        imageRenderer: ImageRenderer?,
+        imageSizes: CoreImageSizes? = nil
     ) {
         self.state = state
         self.style = style
         self.records = records
         isSimplified = simplification != .none
         self.imageRenderer = isSimplified ? nil : imageRenderer
+        self.imageSizes = imageSizes
         paragraph = nil
         images = []
     }
@@ -321,6 +327,7 @@ class TextRequests {
         style = nil
         records = nil
         imageRenderer = nil
+        imageSizes = nil
         paragraph = nil
         images = []
     }
@@ -422,7 +429,7 @@ class TextRequests {
             lineHeight: lineHeight,
             dynamicTypeSize: style.style.dynamicTypeSize
         )
-        guard let size = imageRenderer.size(of: image, in: context) else {
+        guard let size = imageRenderer.size(of: image, in: context, with: imageSizes) else {
             return nil
         }
         images.append(image)

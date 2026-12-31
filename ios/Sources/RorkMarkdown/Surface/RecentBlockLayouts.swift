@@ -38,10 +38,13 @@ package final class RecentBlockLayouts {
         /// The renderer that gives the boxes of images their sizes.
         let imageRenderer: ImageRenderer?
 
+        /// The sizes of the pictures that the document knows, or `nil` while it knows none.
+        let imageSizes: CoreImageSizes?
+
         @MainActor
         fileprivate func isSame(as other: Conditions) -> Bool {
             width == other.width && ImageRenderer.isSame(imageRenderer, other.imageRenderer)
-                && style == other.style
+                && imageSizes === other.imageSizes && style == other.style
         }
     }
 

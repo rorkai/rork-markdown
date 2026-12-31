@@ -374,6 +374,49 @@ package final class DocumentLayout {
         endChange()
     }
 
+    /// The sizes that the views of the images told for their pictures.
+    ///
+    /// The images get boxes by the sizes in ``callbacks``, which are earlier ones until
+    /// ``takePictureSizes()`` runs.
+    private var pictureSizes = PictureSizes()
+
+    /// Remembers the size that the view of an image told for its picture, until
+    /// ``takePictureSizes()`` gives the images new boxes.
+    ///
+    /// It changes nothing in the layout, so a view can tell its size while the surface lays it out.
+    /// The document also remembers the picture of an image that has a size from its renderer. Another
+    /// renderer can leave the size to the picture later, and a view that goes on does not tell it
+    /// again.
+    func rememberPictureSize(_ size: CGSize, from host: ImageHost) {
+        pictureSizes.take(size, of: host.image, repeats: &host.repeatsSizes)
+    }
+
+    /// Forgets the pictures that an earlier text had, once the blocks of the text that took its place
+    /// are there.
+    private func forgetEarlierPictures() {
+        guard pictureSizes.resets != state.reset_count, !state.waits_for_text else {
+            return
+        }
+        let boxesAreCurrent = pictureSizes.known === callbacks.documentImageSizes
+        core.withPointer { pictureSizes.forgetEarlierText(of: $0) }
+        pictureSizes.resets = state.reset_count
+        if boxesAreCurrent {
+            callbacks.documentImageSizes = pictureSizes.known
+        }
+    }
+
+    /// Gives the images new boxes in a layout job if a view told a size that changes any.
+    package func takePictureSizes() {
+        guard pictureSizes.known !== callbacks.documentImageSizes,
+            !putsAside({ $0.takePictureSizes() })
+        else {
+            return
+        }
+        callbacks.documentImageSizes = pictureSizes.known
+        report(core.change { rmd_document_layout_images_changed($0, $1) })
+        endChange()
+    }
+
     /// Whether the text of the latest changes is final, so that the last line of each code block
     /// counts as ended even without a line break.
     package private(set) var isComplete = false
@@ -764,7 +807,12 @@ package final class DocumentLayout {
     }
 
     private var layoutConditions: RecentBlockLayouts.Conditions {
-        RecentBlockLayouts.Conditions(width: width, style: style, imageRenderer: imageRenderer)
+        RecentBlockLayouts.Conditions(
+            width: width,
+            style: style,
+            imageRenderer: imageRenderer,
+            imageSizes: callbacks.documentImageSizes
+        )
     }
 
     /// Whether a block waits for the next layout job.
@@ -2191,6 +2239,7 @@ extension DocumentLayout {
             knownLayout.resets = state.reset_count
             forgetBlocks()
         }
+        forgetEarlierPictures()
         let events = core.takeEvents()
         for (index, event) in events.enumerated() {
             switch event.kind {

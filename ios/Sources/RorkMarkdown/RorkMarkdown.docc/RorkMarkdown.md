@@ -259,5 +259,7 @@ change.
 - ``SwiftUICore/View/markdownImageRenderer(_:)``
 - ``SwiftUICore/EnvironmentValues/markdownImageRenderer``
 - ``MarkdownImageRenderer``
+- ``MarkdownImageSize``
+- ``SwiftUICore/View/markdownImageSize(_:)``
 - ``MarkdownImage``
 - ``MarkdownImageContext``
