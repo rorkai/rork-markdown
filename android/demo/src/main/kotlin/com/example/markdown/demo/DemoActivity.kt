@@ -27,6 +27,7 @@ class DemoActivity : Activity() {
     private lateinit var view: MarkdownView
     private lateinit var document: MarkdownDocument
     private var sample = Sample.ENGLISH
+    private var charts = ChartRenderer()
     private var isStyled = false
 
     /** The part of the sample that has not arrived yet. */
@@ -69,6 +70,8 @@ class DemoActivity : Activity() {
         setContentView(screen)
 
         val kept = lastNonConfigurationInstance as? KeptText
+        if (kept != null) charts = kept.charts
+        view.codeBlockRenderers = listOf(charts)
         if (kept == null) {
             val sample = Sample.entries.find { it.name == intent.getStringExtra("sample") }
             show(sample ?: Sample.ENGLISH)
@@ -85,7 +88,7 @@ class DemoActivity : Activity() {
     }
 
     override fun onRetainNonConfigurationInstance(): Any =
-        KeptText(document, sample, rest, isStyled)
+        KeptText(document, sample, rest, isStyled, charts)
 
     override fun onDestroy() {
         view.removeCallbacks(addPiece)
@@ -99,6 +102,7 @@ class DemoActivity : Activity() {
                 R.string.english to { show(Sample.ENGLISH) },
                 R.string.arabic to { show(Sample.ARABIC) },
                 R.string.images to { show(Sample.IMAGES) },
+                R.string.charts to { show(Sample.CHARTS) },
                 R.string.stream to { stream(sample) },
                 R.string.style to {
                     isStyled = !isStyled
@@ -149,5 +153,6 @@ class DemoActivity : Activity() {
         val sample: Sample,
         val rest: String,
         val isStyled: Boolean,
+        val charts: ChartRenderer,
     )
 }

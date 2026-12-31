@@ -6,6 +6,11 @@
     <string name="compose_from_end">Compose from the end</string>
     <string name="arabic">Arabic</string>
     <string name="images">Images</string>
+    <string name="charts">Charts</string>
     <string name="stream">Stream</string>
     <string name="style">Style</string>
+    <plurals name="more_bars">
+        <item quantity="one">%d more</item>
+        <item quantity="other">%d more</item>
+    </plurals>
 </resources>

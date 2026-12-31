@@ -178,4 +178,52 @@ internal enum class Sample(val text: String) {
         Take a jacket ![jacket](demo:🧥) even in July.
         """.trimIndent(),
     ),
+    CHARTS(
+        """
+        # How we travel
+
+        An app can draw a block of code with a view of its own, such as a chart. A long one has a button for the rest of its bars, and the text below moves down.
+
+        ```chart
+        Train: 48
+        Bus: 27
+        Bicycle: 18
+        On foot: 12
+        Ferry: 6
+        Cable car: 3
+        ```
+
+        The [survey](https://example.com/survey) asked people in the spring.
+
+        - In the morning, more people take the train.
+
+          ```chart
+          Train: 61
+          Bus: 20
+          ```
+
+        - In the evening, they go home on foot.
+
+        > The hills are the reason why few people ride.
+        >
+        > ```chart
+        > Hills: 9
+        > Rain: 4
+        > ```
+
+        كيف يسافر الناس في القاهرة؟
+
+        ```chart
+        المترو: 52
+        الحافلة: 31
+        سيرًا على الأقدام: 17
+        ```
+
+        Any other code stays as it is.
+
+        ```kotlin
+        val trips = listOf("Train", "Bus", "Bicycle")
+        ```
+        """.trimIndent(),
+    ),
 }
