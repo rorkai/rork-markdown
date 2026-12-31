@@ -147,6 +147,16 @@ private struct PressedText {
     }
 }
 
+/// A text field that says it has the focus, and counts how often someone asks.
+private final class CountingField: UITextField {
+    var looks = 0
+
+    override var isFirstResponder: Bool {
+        looks += 1
+        return true
+    }
+}
+
 /// The tests of views with a finger on their text.
 ///
 /// They run one at a time, because each has a text field with the focus, and the windows of all
@@ -275,6 +285,24 @@ struct TextTouchTests {
         other.interactionWillBegin(UITextInteraction(for: .nonEditable))
         #expect(!pressed.view.isFirstResponder)
         #expect(other.textTouch?.waitsForFirstResponder == false)
+    }
+
+    @Test("A press looks once at a text field with the focus that lies deep in other views")
+    func pressLooksOnceAtADeepTextField() async throws {
+        let pressed = try await PressedText("One two", word: "two")
+        pressed.field.resignFirstResponder()
+        let field = CountingField()
+        var outermost: UIView = field
+        for _ in 0..<12 {
+            let view = UIView()
+            view.addSubview(outermost)
+            outermost = view
+        }
+        pressed.window.addSubview(outermost)
+        field.looks = 0
+        pressed.beginSelecting()
+        #expect(field.looks == 1)
+        #expect(pressed.touch?.waitsForFirstResponder == true)
     }
 
     @Test(

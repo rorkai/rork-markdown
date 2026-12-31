@@ -74,8 +74,9 @@ final class TextTouch: UIGestureRecognizer {
             return
         }
         let window = textView.window
-        let windows = [window].compactMap(\.self) + (window?.windowScene?.windows ?? [])
-        let other = windows.lazy.compactMap { $0.findFirstResponder() }.first
+        let other =
+            window?.findFirstResponder()
+            ?? UIView.findFirstResponder(in: window?.windowScene?.windows ?? [])
         if other == nil || other is any TouchedTextView {
             _ = textView.becomeFirstResponder()
         } else {
@@ -141,6 +142,19 @@ final class TextTouch: UIGestureRecognizer {
 extension UIView {
     /// Returns the first responder among the view and the views in it.
     fileprivate func findFirstResponder() -> UIView? {
-        isFirstResponder ? self : subviews.lazy.compactMap { $0.findFirstResponder() }.first
+        isFirstResponder ? self : Self.findFirstResponder(in: subviews)
+    }
+
+    /// Returns the first responder among some views and the views in them.
+    ///
+    /// A lazy `compactMap` followed by `first` looks twice at the view that it returns, which doubles
+    /// the work for each level of the hierarchy.
+    fileprivate static func findFirstResponder(in views: [UIView]) -> UIView? {
+        for view in views {
+            if let firstResponder = view.findFirstResponder() {
+                return firstResponder
+            }
+        }
+        return nil
     }
 }
