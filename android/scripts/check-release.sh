@@ -30,9 +30,9 @@ fi
 ANDROID_SERIAL=$("$adb" get-serialno)
 export ANDROID_SERIAL
 package=com.example.markdown.check
-"$adb" shell pm list packages -u "$package" | tr -d '\r' > "$work/packages"
+"$adb" shell pm list packages -u "$package" > "$work/packages"
 for module in views compose; do
-    if grep -qx "package:$package.$module" "$work/packages"; then
+    if tr -d '\r' < "$work/packages" | grep -qx "package:$package.$module"; then
         echo "The device already has the app with $module. Remove it with \"adb uninstall $package.$module\" and run this again." >&2
         exit 1
     fi
@@ -52,8 +52,8 @@ for module in views compose; do
         unzip -p "$apk" "assets/com.rork.markdown/$file" > "$work/$file"
         cmp "$file" "$work/$file"
     done
-    app=$package.$module
     "$adb" install "$apk"
+    app=$package.$module
     started=$("$adb" shell date "+%s.000")
     "$adb" shell am start -n "$app/$package.CheckActivity"
     deadline=$(($(date +%s) + 60))
