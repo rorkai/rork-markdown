@@ -10,7 +10,7 @@ use std::ptr;
 
 use rork_markdown_layout::collection::{
     CollectionLayout, CollectionLayoutChange, ContentChange, Extent, HorizontalAlignment, Item,
-    ItemPlace, ItemSize, Margins, ScrollPosition, Section, SectionPlace, Viewport,
+    ItemPlace, ItemSize, Margins, PlaceInView, ScrollPosition, Section, SectionPlace, Viewport,
 };
 
 use super::document::places::write_all;
@@ -216,6 +216,37 @@ pub struct RmdSectionPlace {
     /// The height with the margins of the items.
     pub height: f64,
 }
+
+/// Where the content lies in the scroll view at one moment, as distances in points from the top edge
+/// of the view.
+///
+/// A host gets it from `rmd_collection_layout_place_in_view` before the scroll view gets another
+/// size, and `rmd_collection_layout_distance_moved_since` takes it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RmdPlaceInView {
+    /// The top of the content.
+    pub content_top: f64,
+    /// The end of the content.
+    pub content_end: f64,
+    /// The text at the reader's place, or 0 without one.
+    ///
+    /// It lies at the top inset, or below it while an end of the content keeps the view from
+    /// scrolling that far.
+    pub text: f64,
+    /// Whether the reader's place is a text, which it is not for a reader at the end.
+    pub has_text: bool,
+    /// Whether all of the content fits between the insets.
+    pub shows_all: bool,
+}
+
+const NO_PLACE_IN_VIEW: RmdPlaceInView = RmdPlaceInView {
+    content_top: 0.0,
+    content_end: 0.0,
+    text: 0.0,
+    has_text: false,
+    shows_all: false,
+};
 
 /// What a call changed for the scroll view, which has to follow the content in the same frame.
 #[repr(C)]
@@ -532,6 +563,77 @@ pub unsafe extern "C" fn rmd_collection_layout_offset(
         out_offset,
         0.0,
         CollectionLayout::offset,
+    )
+}
+
+/// Gives where the content and the reader's place lie in the scroll view now.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_place` is null and `RMD_POISONED`
+/// after a panic. Any other status than `RMD_OK` leaves zeros in `*out_place`.
+///
+/// # Safety
+///
+/// `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+/// `out_place` is null or points to aligned storage for an `RmdPlaceInView`, which may be
+/// uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_collection_layout_place_in_view(
+    layout: Option<&RmdCollectionLayout>,
+    out_place: Option<&mut MaybeUninit<RmdPlaceInView>>,
+) -> RmdStatus {
+    read(
+        Function::CollectionLayoutPlaceInView,
+        layout,
+        out_place,
+        NO_PLACE_IN_VIEW,
+        |layout| {
+            let place = layout.place_in_view();
+            RmdPlaceInView {
+                content_top: place.content_top,
+                content_end: place.content_end,
+                text: place.text.unwrap_or(0.0),
+                has_text: place.text.is_some(),
+                shows_all: place.shows_all,
+            }
+        },
+    )
+}
+
+/// Gives how far down in the scroll view the reader sees the content move since an earlier moment,
+/// in points.
+///
+/// The text at the reader's place moves with the top inset, or farther when an end of the content
+/// comes into the view. For a reader at the end, the end moves with the lower edge of the visible
+/// part. Content that fits into the view at both moments moves with its top. A host that animates a
+/// new size puts everything at its new place at once and then slides the content by this distance.
+///
+/// The distance means nothing if the reader or the app scrolled in between. The call returns
+/// `RMD_INVALID_ARGUMENT` when `layout` or `out_distance` is null and `RMD_POISONED` after a panic.
+/// Any other status than `RMD_OK` leaves `*out_distance` at 0.
+///
+/// # Safety
+///
+/// `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+/// `out_distance` is null or points to aligned storage for a `double`, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_collection_layout_distance_moved_since(
+    layout: Option<&RmdCollectionLayout>,
+    earlier: RmdPlaceInView,
+    out_distance: Option<&mut MaybeUninit<f64>>,
+) -> RmdStatus {
+    read(
+        Function::CollectionLayoutDistanceMovedSince,
+        layout,
+        out_distance,
+        0.0,
+        |layout| {
+            layout.distance_moved_since(PlaceInView {
+                content_top: earlier.content_top,
+                content_end: earlier.content_end,
+                text: earlier.has_text.then_some(earlier.text),
+                shows_all: earlier.shows_all,
+            })
+        },
     )
 }
 

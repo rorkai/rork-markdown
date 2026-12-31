@@ -8,13 +8,13 @@ use crate::{
     RMD_OK, RMD_SCROLL_POSITION_BOTTOM, RMD_SCROLL_POSITION_TOP, RmdCollectionLayout,
     RmdCollectionLayoutChange, RmdItem, RmdItemPlace, RmdItemSize, RmdMargins, RmdSection,
     RmdSectionPlace, RmdStatus, RmdViewport, rmd_collection_layout_create,
-    rmd_collection_layout_far_items, rmd_collection_layout_free, rmd_collection_layout_items_in,
-    rmd_collection_layout_next_item, rmd_collection_layout_offset,
-    rmd_collection_layout_offset_of_item, rmd_collection_layout_place,
-    rmd_collection_layout_scroll, rmd_collection_layout_sections_in,
-    rmd_collection_layout_set_follows_end, rmd_collection_layout_set_needs_layout,
-    rmd_collection_layout_set_sections, rmd_collection_layout_set_sizes,
-    rmd_collection_layout_set_viewport,
+    rmd_collection_layout_distance_moved_since, rmd_collection_layout_far_items,
+    rmd_collection_layout_free, rmd_collection_layout_items_in, rmd_collection_layout_next_item,
+    rmd_collection_layout_offset, rmd_collection_layout_offset_of_item,
+    rmd_collection_layout_place, rmd_collection_layout_place_in_view, rmd_collection_layout_scroll,
+    rmd_collection_layout_sections_in, rmd_collection_layout_set_follows_end,
+    rmd_collection_layout_set_needs_layout, rmd_collection_layout_set_sections,
+    rmd_collection_layout_set_sizes, rmd_collection_layout_set_viewport,
 };
 
 /// Runs a call that writes one value, and checks that it succeeds.
@@ -349,6 +349,32 @@ fn a_collection_names_the_items_near_the_screen_and_far_from_it() {
         rmd_collection_layout_far_items(items.layout(), 600.0, places, capacity, Some(count))
     });
     assert_eq!(far, (vec![1, 2, 3], 3));
+}
+
+#[test]
+fn a_collection_tells_how_far_the_reader_sees_the_text_move() {
+    let items = Items::new(1..=30);
+    items.scroll(500.0);
+    // SAFETY: The layout is from this library, and the outputs point to storage.
+    unsafe {
+        let earlier =
+            output(|place| rmd_collection_layout_place_in_view(items.layout(), Some(place)));
+        assert_eq!(earlier.content_top, -500.0);
+        assert_eq!(earlier.content_end, 30.0 * 110.0 - 500.0);
+        assert_eq!((earlier.has_text, earlier.text), (true, 0.0));
+        assert!(!earlier.shows_all);
+        let viewport = RmdViewport {
+            top_inset: 40.0,
+            ..VIEWPORT
+        };
+        let _: RmdCollectionLayoutChange = output(|change| {
+            rmd_collection_layout_set_viewport(items.layout(), viewport, Some(change))
+        });
+        let distance = output(|distance| {
+            rmd_collection_layout_distance_moved_since(items.layout(), earlier, Some(distance))
+        });
+        assert_eq!(distance, 40.0);
+    }
 }
 
 #[test]

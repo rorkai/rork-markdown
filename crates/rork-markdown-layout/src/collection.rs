@@ -158,6 +158,25 @@ pub struct CollectionLayoutChange {
     pub earlier_height: Option<f64>,
 }
 
+/// Where the content lies in the view at one moment, as distances from the top edge of the view.
+///
+/// A host takes it before the view gets another size. [`CollectionLayout::distance_moved_since`]
+/// then tells how far the content has to slide in the animation of the new size.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlaceInView {
+    /// The top of the content.
+    pub content_top: f64,
+    /// The end of the content.
+    pub content_end: f64,
+    /// The text at the reader's place, or `None` for a reader at the end.
+    ///
+    /// It lies at the top inset, or below it while an end of the content keeps the view from
+    /// scrolling that far.
+    pub text: Option<f64>,
+    /// Whether all of the content fits between the insets.
+    pub shows_all: bool,
+}
+
 /// What the reader sees at the top of the part that no bar covers.
 #[derive(Clone, Copy, Debug)]
 enum Place {
@@ -228,6 +247,41 @@ impl CollectionLayout {
             }
         };
         self.between_ends(offset)
+    }
+
+    /// Returns where the content and the reader's place lie in the view now.
+    #[must_use]
+    pub fn place_in_view(&self) -> PlaceInView {
+        let offset = self.offset();
+        let text = match self.place {
+            Some(Place::Item { id, distance }) => self.item(id).map(|item| item.top + distance),
+            Some(Place::End) | None => None,
+        };
+        PlaceInView {
+            content_top: -offset,
+            content_end: self.height() - offset,
+            text: text.map(|text| text - offset),
+            shows_all: self.largest_offset() <= self.smallest_offset(),
+        }
+    }
+
+    /// Returns how far down in the view the reader sees the content move since an earlier moment.
+    ///
+    /// The text at the reader's place moves with the top inset, or farther when an end of the content
+    /// comes into the view. For a reader at the end, the end moves with the lower edge of the visible
+    /// part. Content that fits into the view at both moments moves with its top.
+    ///
+    /// The result means nothing if the reader or the app scrolled in between.
+    #[must_use]
+    pub fn distance_moved_since(&self, earlier: PlaceInView) -> f64 {
+        let now = self.place_in_view();
+        match (now.text, earlier.text) {
+            (Some(text), Some(earlier_text)) => text - earlier_text,
+            (None, None) if !(now.shows_all && earlier.shows_all) => {
+                now.content_end - earlier.content_end
+            }
+            _ => now.content_top - earlier.content_top,
+        }
     }
 
     /// Returns the closest offset between both ends of the content.

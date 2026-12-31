@@ -143,6 +143,46 @@ fn a_reader_at_the_end_follows_it_until_they_scroll_away() {
 }
 
 #[test]
+fn the_reader_sees_the_text_move_with_the_edges_of_the_view() {
+    let turned = Viewport {
+        width: 200.0,
+        height: 500.0,
+        top_inset: 40.0,
+        bottom_inset: 30.0,
+        ..SCREEN
+    };
+    let distance_from = |offset| {
+        let mut screen = Screen::new(1..=10, offset);
+        let earlier = screen.layout.place_in_view();
+        screen.set_viewport(turned);
+        screen.layout.distance_moved_since(earlier)
+    };
+    let (top_inset, lower_edge) = (40.0, 170.0);
+    let (middle, end) = (330.0, 800.0);
+    assert_near(distance_from(middle), top_inset);
+    assert_near(distance_from(end), lower_edge);
+    let above_the_end = 20.0;
+    assert_near(
+        distance_from(end - above_the_end),
+        lower_edge - above_the_end,
+    );
+}
+
+#[test]
+fn content_that_fits_moves_with_its_top() {
+    let mut screen = Screen::new(1..=2, 0.0);
+    let earlier = screen.layout.place_in_view();
+    screen.set_viewport(Viewport {
+        top_inset: 40.0,
+        ..SCREEN
+    });
+    screen.set_height(1, 60.0, ContentChange::Scaled);
+    assert_near(screen.layout.distance_moved_since(earlier), 40.0);
+    screen.set_height(1, 400.0, ContentChange::Scaled);
+    assert_near(screen.layout.distance_moved_since(earlier), 80.0);
+}
+
+#[test]
 fn a_finger_at_the_end_keeps_the_text_in_place() {
     let mut screen = Screen::new(1..=9, 9.0 * 110.0 - 300.0);
     screen.layout.set_follows_end(false);
