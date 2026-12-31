@@ -1708,8 +1708,8 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Gives the item of a view another height.
     ///
-    /// A reader at the end stays there while a text grows, and the rows above the last item move. The
-    /// view stays in place otherwise, also below a finger that tapped a button in it.
+    /// If people have seen the view at its earlier height, what they see of it stays where it is, also
+    /// below a finger that tapped a button in it.
     private func setHeight(ofViewIn number: UInt64, to height: CGFloat, isSeen: Bool = false) {
         if isVisible(contentViews[number]?.frameOfFocusedField(in: self, fitting: .infinity)) {
             keepsFocusVisible = true
@@ -1718,9 +1718,30 @@ package final class MarkdownScrollView: UIScrollView {
         if takesTime, !layout.hasMovingHeights {
             _ = secondsSinceLastFrame()
         }
-        let last = isSeen && follower.followsOtherContent && order.last != number ? order.last : nil
-        let size = CoreCollectionLayout.Size(height: inPixels(height), change: .scaled)
-        setSize(size, of: number, anchor: last, isAnimated: takesTime)
+        let height = inPixels(height)
+        let size = CoreCollectionLayout.Size(height: height, change: isSeen ? .moved(0) : .scaled)
+        let anchor = isSeen ? itemThatStays(below: number, ofHeight: height) : nil
+        setSize(size, of: number, anchor: anchor, isAnimated: takesTime)
+    }
+
+    /// Returns the item that stays where it is when a view above it gets another height, or `nil` if the
+    /// text at the top of the screen does.
+    ///
+    /// A reader at the end stays there while a text grows. A person who taps a button at the lower end of
+    /// a view, which then gets lower, sees the button and what follows stay, and the rest comes down.
+    private func itemThatStays(below number: UInt64, ofHeight height: CGFloat) -> UInt64? {
+        guard let index = index(of: number), index + 1 < order.count,
+            let frame = layout.place(of: number)?.frame
+        else {
+            return nil
+        }
+        if follower.followsOtherContent {
+            return order.last
+        }
+        let next = order[index + 1]
+        let isAroundTheTop = frame.minY < bounds.minY + viewport.topInset
+        let isBelowShown = isVisible(layout.place(of: next)?.frame)
+        return isAroundTheTop && height < frame.height && isBelowShown ? next : nil
     }
 
     private func putAwayContentView(of number: UInt64) {

@@ -879,7 +879,7 @@ An update with an animation opens each new item of a section that keeps another 
 | The app names a title on the screen | The title, until a scroll takes it off the screen, also if a text above it grows meanwhile. A reader at the end whose end goes off the screen stays with the row until they are at the end again. |
 | The app names nothing, and the reader follows the end | The last item, so the rows above it move up. If the row itself is the last one, its body is new content at the end, as in [Following the end](#following-the-end). |
 | The app names nothing, and the reader is anywhere else | The text at the top of the screen. |
-| A view of the app on the screen gets another height | The last item, if the reader is at the end and a text has grown since the last touch. Otherwise the text at the top of the screen, so a button that a person taps in the view stays where it is. |
+| A view of the app on the screen gets another height | The last item, if the reader is at the end and a text has grown since the last touch. Otherwise the text at the top of the screen, so a button that a person taps in the view stays where it is. If the view begins above the screen and gets lower, the row below it stays, and so does a button at its lower end. |
 | A body closes around the reader | Nothing. The reader ends with its title at the top of the screen. |
 | A selection ends in a body that closes | The rest of the selection. |
 

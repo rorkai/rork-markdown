@@ -578,7 +578,8 @@ impl CollectionLayout {
         let offset = self.offset();
         let held = self.held.or(update.anchor);
         let anchor = held.and_then(|id| Some((id, self.item(id)?.top - offset)));
-        let end = update.is_animated.then_some(offset + self.viewport.height);
+        let fixed = anchor.and_then(|(id, _)| self.indexes.get(&id).copied());
+        let end = offset + self.viewport.height;
         let mut first = self.items.len();
         let mut changed_sections = BTreeSet::new();
         for (id, size) in sizes {
@@ -587,8 +588,12 @@ impl CollectionLayout {
             };
             let item = &mut self.items[index];
             let earlier_height = item.height;
-            let start = item.outer_heights().start;
-            item.set_size(&size, end.map(|end| end - start));
+            let space = if fixed.is_some_and(|fixed| index < fixed) {
+                f64::INFINITY
+            } else {
+                end - item.outer_heights().start
+            };
+            item.set_size(&size, update.is_animated.then_some(space));
             self.has_moving_heights |= item.moves();
             changed_sections.insert(item.section);
             if earlier_height.total_cmp(&size.height).is_ne() {
@@ -602,7 +607,8 @@ impl CollectionLayout {
             {
                 *distance = size
                     .content
-                    .distance(*distance, earlier_height, size.height);
+                    .distance(*distance, earlier_height, size.height)
+                    .min(item.lowest_distance());
             }
         }
         for section in changed_sections {

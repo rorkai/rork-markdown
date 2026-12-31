@@ -145,9 +145,10 @@ pub(super) struct Lag {
     height: f64,
     /// The change of the distance per second.
     speed: f64,
-    /// The height from the top of the item down to the lower edge of the view at the latest change.
+    /// The largest height of the item that somebody can see, which reaches down to the lower edge of
+    /// the view at the latest change if the top of the item stays.
     ///
-    /// Nobody sees what changes below it, so a large change takes as long as a small one.
+    /// A large change therefore takes as long as a small one.
     space: f64,
 }
 
@@ -348,6 +349,12 @@ impl CollectionLayout {
             }
             first = first.min(index);
             item.lag.advance(seconds);
+            if let Some(place) = &mut self.place
+                && place.id == item.id
+                && !item.closes()
+            {
+                place.distance = place.distance.min(item.lowest_distance());
+            }
             let start = item.outer_heights().start;
             let height = if item.is_estimated {
                 f64::INFINITY
@@ -362,7 +369,7 @@ impl CollectionLayout {
                 opening.set_space(space.max(0.0), height);
             }
             opening.advance(seconds);
-            if opening.is_at_rest(height) {
+            if opening.is_at_rest(height) && item.lag.is_at_rest() {
                 if opening.closes {
                     opening.part = 0.0;
                 } else {
@@ -467,7 +474,7 @@ impl CollectionLayout {
         let fixed = self.held.or(self.place.map(|place| place.id));
         let first = fixed
             .and_then(|id| self.indexes.get(&id))
-            .map_or(0, |index| index + 1);
+            .map_or(0, |&index| index + usize::from(self.items[index].closes()));
         self.items[first..]
             .iter()
             .filter(|item| item.moves())

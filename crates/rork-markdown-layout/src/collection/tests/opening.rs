@@ -87,6 +87,17 @@ impl Rows {
         self.set_height_around(id, height, None);
     }
 
+    /// Gives an item another height that changes what lies below the reader's place.
+    fn change_below(&mut self, id: u64, height: f64) {
+        let update = CollectionUpdate {
+            is_animated: true,
+            ..CollectionUpdate::default()
+        };
+        let size = size(height, ContentChange::Moved(0.0));
+        let change = self.layout.update_sizes([(id, size)], update);
+        self.follow(change);
+    }
+
     fn set_height_around(&mut self, id: u64, height: f64, anchor: Option<u64>) {
         let update = CollectionUpdate {
             anchor,
@@ -732,16 +743,88 @@ fn an_item_that_stops_on_its_way_starts_slowly_again() {
 }
 
 #[test]
-fn an_item_that_gets_lower_at_once_on_its_way_shows_no_height_below_0() {
+fn an_item_that_changes_at_once_ends_the_motion_of_an_earlier_change() {
+    let mut rows = Rows::new(4, 200.0);
+    rows.update(&[2], None, false);
+    rows.set_height(body(2), 200.0);
+    rows.show_frame();
+    for height in [50.0, 120.0] {
+        let change = rows
+            .layout
+            .set_size(body(2), size(height, ContentChange::Scaled));
+        rows.follow(change);
+        assert_eq!(rows.shown_height(body(2)), Some(height));
+        assert_near(rows.top(202), rows.top(2) + TITLE + height);
+    }
+}
+
+#[test]
+fn a_reader_in_an_item_that_gets_higher_keeps_their_place_in_it() {
+    let mut rows = Rows::new(4, 100.0);
+    let top = rows.top(201);
+    let below = rows.top(2);
+    rows.change_below(201, 1_000.0);
+    assert_near(rows.top(2), below);
+    let end = rows.layout.distance_to_end(rows.offset).height;
+    while rows.layout.has_moving_heights() {
+        assert_near(rows.top(201), top);
+        assert_near(rows.layout.distance_to_end(rows.offset).height, end);
+        rows.show_frame();
+    }
+    assert_near(rows.top(2), top + 1_000.0);
+}
+
+#[test]
+fn a_reader_in_an_item_that_gets_much_lower_ends_below_it() {
+    let mut rows = Rows::new(4, 0.0);
+    rows.change_below(201, 1_000.0);
+    let _ = rows.rest(2);
+    rows.layout.scroll(TITLE + 600.0);
+    rows.offset = rows.layout.offset();
+    rows.change_below(201, 200.0);
+    let mut latest = rows.top(2);
+    for top in rows.rest(2) {
+        assert!(top <= latest + 0.001 && top >= 0.0, "{top} after {latest}");
+        latest = top;
+    }
+    assert_near(rows.top(2), 0.0);
+    assert!(!rows.layout.has_moving_heights());
+}
+
+#[test]
+fn a_reader_in_an_item_that_gets_much_lower_at_once_is_below_it() {
+    let mut rows = Rows::new(4, 0.0);
+    rows.change_below(201, 1_000.0);
+    let _ = rows.rest(2);
+    rows.layout.scroll(TITLE + 600.0);
+    rows.offset = rows.layout.offset();
+    let change = rows
+        .layout
+        .set_size(201, size(200.0, ContentChange::Moved(0.0)));
+    rows.follow(change);
+    assert_near(rows.top(2), 0.0);
+}
+
+#[test]
+fn a_large_change_above_an_item_that_stays_ends_without_a_jump() {
+    let mut rows = Rows::new(4, f64::INFINITY);
+    rows.layout.scroll(10_000.0);
+    rows.offset = rows.layout.offset();
+    let title = rows.top(4);
+    rows.set_height_around(4, 2_000.0, Some(204));
+    let tops = rows.rest(4);
+    assert_moves_evenly(&tops, title - 1_960.0 - tops[0]);
+}
+
+#[test]
+fn an_item_that_gets_lower_and_closes_does_so_over_some_frames() {
     let mut rows = Rows::new(4, 200.0);
     rows.update(&[2], None, false);
     rows.set_height(body(2), 0.0);
-    let _ = rows.rest(202);
-    rows.set_height(body(2), 200.0);
-    let change = rows
-        .layout
-        .set_size(body(2), size(50.0, ContentChange::Scaled));
-    rows.follow(change);
+    rows.update(&[], Some(2), true);
+    let tops = rows.rest(202);
+    assert!(tops.len() > 10, "{}", tops.len());
+    assert!(tops[0] > rows.top(2) + TITLE + 100.0);
     assert_near(rows.top(202), rows.top(2) + TITLE);
 }
 
@@ -838,6 +921,7 @@ fn the_end_counts_the_height_that_comes() {
     rows.offset = rows.layout.offset();
     rows.set_height(4, 100.0);
     assert!(rows.layout.has_moving_heights());
+    assert_near(rows.layout.distance_to_end(rows.offset).height, 60.0);
     while rows.layout.has_moving_heights() {
         assert_near(rows.layout.distance_to_end(rows.offset).height, 60.0);
         rows.show_frame();

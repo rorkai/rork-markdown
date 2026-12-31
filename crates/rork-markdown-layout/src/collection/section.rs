@@ -365,6 +365,12 @@ impl PlacedItem {
             .max(0.0)
     }
 
+    /// Returns how far below the top of the item the reader's place can lie, which is where the next
+    /// item begins.
+    pub(super) fn lowest_distance(&self) -> f64 {
+        self.outer_heights().end - self.top
+    }
+
     /// Returns the lower edge of what shows.
     pub(super) fn bottom(&self) -> f64 {
         self.top + self.shown_height()
@@ -407,8 +413,8 @@ impl PlacedItem {
 
     /// Takes a new size.
     ///
-    /// With a `space`, which is the height from the top of the item down to the lower edge of the
-    /// view, the height that shows follows over some frames.
+    /// With a `space`, which is the largest height of the item that somebody can see, the height that
+    /// shows follows over some frames.
     pub(super) fn set_size(&mut self, size: &ItemSize, space: Option<f64>) {
         let earlier = self.shown_outer_height();
         if size.height < self.height || size.content == ContentChange::Scaled {
@@ -423,8 +429,12 @@ impl PlacedItem {
         self.extent = size
             .extent
             .and_then(|extent| extent.within(self.content_width));
-        if let Some(space) = space {
-            self.lag.note_change(earlier, self.settled_height(), space);
+        match space {
+            Some(space) => self.lag.note_change(earlier, self.settled_height(), space),
+            None if self.shown_outer_height().total_cmp(&earlier).is_ne() => {
+                self.lag = Lag::default();
+            }
+            None => {}
         }
     }
 

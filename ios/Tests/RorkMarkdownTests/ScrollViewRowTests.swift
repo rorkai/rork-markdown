@@ -434,6 +434,36 @@ struct ScrollViewRowTests {
         #expect(abs(screen.restBelow - 100) < 0.5)
     }
 
+    @Test("A view that gets lower around the top of the screen leaves the next row in place")
+    func nextRowStaysBelowAViewThatGetsLower() throws {
+        let screen = try RowScreen(rows: 1...40)
+        let picture = screen.showPicture(in: 10)
+        for (height, places) in [(500, [200, 200]), (1500, [1200, 0])] as [(CGFloat, [CGFloat])] {
+            picture.height = height
+            screen.window.layoutIfNeeded()
+            screen.frames.showAll()
+            screen.scroll(to: screen.list.contentOffset.y + screen.top("body 10") + 300)
+            try #require(screen.top("title 11") == places[0])
+            picture.height = 80
+            screen.window.layoutIfNeeded()
+            let tops = screen.placesUntilRest(of: "title 11")
+            #expect(tops.count > 15 && zip(tops, tops.dropFirst()).allSatisfy { $1 < $0 + 0.5 })
+            #expect(abs(screen.top("title 11") - places[1]) < 0.5)
+            #expect(abs(screen.top("body 10") - places[1] + 80) < 0.5)
+        }
+    }
+
+    @Test("A reader in a view that gets higher keeps their place in it")
+    func readerStaysInAViewThatGetsHigher() throws {
+        let screen = try RowScreen(rows: 1...20)
+        let picture = screen.showPicture(in: 2)
+        screen.scroll(to: screen.top("body 2") + 50)
+        picture.height = 900
+        screen.window.layoutIfNeeded()
+        let tops = screen.placesUntilRest(of: "body 2")
+        #expect(tops.count > 15 && tops.allSatisfy { $0 == -50 })
+    }
+
     @Test("Nothing moves over some frames without motion, without animations and for new rows")
     func rowsGoToTheirPlacesAtOnce() throws {
         let screen = try RowScreen(rows: 1...4)
