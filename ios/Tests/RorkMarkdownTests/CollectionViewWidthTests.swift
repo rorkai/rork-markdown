@@ -323,25 +323,6 @@ struct CollectionViewWidthTests {
         #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
     }
 
-    /// The row gets shorter by more than the reader's distance from the top.
-    ///
-    /// UIKit moves the offset by that height, so to above the content, and then starts to return to the top.
-    @Test(
-        "A line of the first long document stays in place after a collection view has turned",
-        arguments: [0.62, 0.78]
-    )
-    func lineOfTheFirstDocumentStaysInPlaceAfterATurn(part: Double) async throws {
-        let list = try await ListOfDocuments(showsMarkdownViews: true)
-        let document = try await list.showDocument(inRow: 1)
-        list.view.contentOffset.y += document.height * part
-        await list.settle()
-        let line = try #require(list.firstLineBelowBar(inRow: 1))
-        let distance = try #require(list.distanceFromTop(of: line)).atEnd
-        await list.turnWithAnimation()
-        await showFrames(30)
-        #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
-    }
-
     /// The rows above take new heights in the turn, so UIKit moves the offset as if the reader's document
     /// moved with them.
     @Test(

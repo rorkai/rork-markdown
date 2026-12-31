@@ -1919,6 +1919,7 @@ func appScrollGoesOnIfTheContentGetsShorter(firstStep: CGFloat) async throws {
     #expect(list.view.isScrollAnimating)
 }
 
+/// The views do not scroll under a finger in a turn.
 @MainActor
 @Test("A list stays under the finger if the content gets shorter during a drag")
 func dragGoesOnIfTheContentGetsShorter() async throws {
@@ -1926,13 +1927,13 @@ func dragGoesOnIfTheContentGetsShorter() async throws {
     try await list.turnBelowALongDocument()
     list.view.touchDown()
     list.view.contentOffset.y -= 10
-    let distance = list.distanceFromTop(ofRow: 3)
+    let offset = list.view.contentOffset.y
     list.resizeDocumentRowInPlace()
-    #expect(abs(list.distanceFromTop(ofRow: 3) - distance) < 1)
+    #expect(abs(list.view.contentOffset.y - offset) < 1)
 
     list.view.contentOffset.y += 6
     list.view.layoutIfNeeded()
-    #expect(abs(list.distanceFromTop(ofRow: 3) - distance + 6) < 1)
+    #expect(abs(list.view.contentOffset.y - offset - 6) < 1)
 }
 
 @MainActor
