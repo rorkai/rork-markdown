@@ -293,6 +293,18 @@ struct ScrollViewTurnTests {
         #expect(screen.list.documentViews.count < 13)
     }
 
+    @Test("Text stays on the screen when a keyboard comes back before it has left")
+    func textStaysWhenAKeyboardComesBack() async throws {
+        let screen = try await TurningList(rows: 40, isShort: true)
+        Keyboard.height.cover(336, of: screen)
+        await screen.scrollToEnd(above: 2_000)
+        screen.startAnimation { Keyboard.height.cover(-336, of: screen) }
+        screen.startAnimation { Keyboard.height.cover(336, of: screen) }
+        let top = screen.list.contentOffset.y
+        let space = TurningList.margins.top + TurningList.margins.bottom + 1
+        #expect(screen.largestGap(in: top...top + 640) < space)
+    }
+
     /// What moves the content of a list in an animation.
     enum Change: CaseIterable {
         case insetGrows, listShrinks, keyboardCloses, turn

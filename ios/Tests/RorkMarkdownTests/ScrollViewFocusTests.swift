@@ -47,19 +47,32 @@ extension TextTouchTests {
                 $0.height = 900
                 $0.selectedRange = NSRange(location: 7 * 20, length: 0)
             }
-            let end = try #require(field.selectedTextRange?.end)
-            let distance = {
-                field.convert(field.caretRect(for: end), to: screen.list).maxY
-                    - screen.list.contentOffset.y
+            let endOfCaret = { () throws -> CGFloat in
+                let place = try #require(field.selectedTextRange?.end)
+                let caret = field.convert(field.caretRect(for: place), to: screen.list)
+                return caret.maxY - screen.list.contentOffset.y
             }
-            #expect(distance() > 304 && distance() < 640)
+            #expect(try endOfCaret() > 304 && endOfCaret() < 640)
             await screen.animate { Keyboard.inset.cover(336, of: screen) }
-            #expect(abs(distance() - (640 - 336 - 8)) < 1)
+            #expect(abs(try endOfCaret() - (640 - 336 - 8)) < 1)
 
             let offset = screen.list.contentOffset.y
             field.height = 940
             await screen.settle()
             #expect(screen.list.contentOffset.y == offset)
+
+            field.selectedRange.location += 7 * 20
+            field.height = 980
+            await screen.settle()
+            #expect(abs(try endOfCaret() - (640 - 336 - 8)) < 1)
+        }
+
+        @Test("A text field at the end of the list stays at the end above the keyboard")
+        func fieldAtTheEndStaysThere() async throws {
+            let (screen, _) = try await list(scrolledPastField: 0, hasViewBelow: false)
+            await screen.scrollToEnd()
+            screen.startAnimation { Keyboard.inset.cover(336, of: screen) }
+            #expect(abs(screen.distanceFromEnd) < 1)
         }
 
         @Test(
@@ -76,6 +89,7 @@ extension TextTouchTests {
         /// Returns a list with a text field below two texts, at a distance below the top of the field.
         private func list(
             scrolledPastField distance: CGFloat,
+            hasViewBelow: Bool = true,
             change: (FieldView) -> Void = { _ in }
         ) async throws -> (TurningList, FieldView) {
             let field = FieldView()
@@ -86,7 +100,8 @@ extension TextTouchTests {
                 view: field.configuration,
                 estimatedHeight: 40
             )
-            let screen = try await TurningList(rows: 2, others: [item, TurningList.view(101)])
+            let others = hasViewBelow ? [item, TurningList.view(101)] : [item]
+            let screen = try await TurningList(rows: 2, others: others)
             try await screen.scroll(toItem: 100, below: distance)
             return (screen, field)
         }

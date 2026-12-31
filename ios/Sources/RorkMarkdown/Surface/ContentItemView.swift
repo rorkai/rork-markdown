@@ -86,14 +86,7 @@ final class ContentItemView: UIView {
 
     /// Whether the content has the focus, such as a text field or text that someone has selected.
     var hasFocus: Bool {
-        focusedView != nil
-    }
-
-    private var focusedView: UIView? {
-        func focusedView(in view: UIView) -> UIView? {
-            view.isFirstResponder ? view : view.subviews.lazy.compactMap(focusedView).first
-        }
-        return focusedView(in: content)
+        content.findFirstResponder() != nil
     }
 
     /// Returns the frame of the text field with the focus.
@@ -106,12 +99,14 @@ final class ContentItemView: UIView {
     /// - Returns: The frame, or that of the caret if the field is taller than the space, or `nil`
     ///   without such a field.
     func frameOfFocusedField(in view: UIView, fitting height: CGFloat) -> CGRect? {
-        guard let field = focusedView, field.takesTypedText else {
+        guard let field = content.findFirstResponder() as? any UIView & UITextInput,
+            field.takesTypedText
+        else {
             return nil
         }
         let frame = field.convert(field.bounds, to: view)
-        guard frame.height > height, let input = field as? any UITextInput,
-            let caret = input.selectedTextRange.map({ input.caretRect(for: $0.end) }),
+        guard frame.height > height,
+            let caret = field.selectedTextRange.map({ field.caretRect(for: $0.end) }),
             !caret.isInfinite, !caret.isNull
         else {
             return frame
@@ -154,7 +149,7 @@ final class ContentItemView: UIView {
 }
 
 extension UIView {
-    /// Whether a keyboard types into the view while it has the focus.
+    /// Whether a keyboard types into the text of the view while it has the focus.
     fileprivate var takesTypedText: Bool {
         if let textView = self as? UITextView {
             return textView.isEditable

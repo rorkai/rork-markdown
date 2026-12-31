@@ -161,9 +161,13 @@ final class TurningList {
     /// - Parameter covered: The height at the lower edge that a keyboard covers there.
     /// - Returns: The height in points.
     func largestGapAtStart(aboveKeyboard covered: CGFloat) -> CGFloat {
-        CATransaction.flush()
         let all = list.visibleHeightsAtStart
-        let screen = all.lowerBound...all.upperBound - covered
+        return largestGap(in: all.lowerBound...all.upperBound - covered)
+    }
+
+    /// Returns the largest height without text in a part of the content, at the start of the animations.
+    func largestGap(in screen: ClosedRange<CGFloat>) -> CGFloat {
+        CATransaction.flush()
         let drawn = list.documentViews.values.flatMap { view in
             let top = list.topAtStart(of: view)
             return (view.layer.sublayers ?? []).filter { $0.contents != nil }

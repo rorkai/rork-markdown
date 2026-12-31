@@ -773,7 +773,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
         let hasNewWidth = latest.width != viewport.width
         let isAtTop = hasOpened && isReaderAtTop
-        keepsFocusVisible = keepsFocusVisible || isFocusVisible
+        keepsFocusVisible = keepsFocusVisible || isVisible(focus?.frame)
         viewport = latest
         let change = layout.setViewport(latest)
         if contentOffset.y == knownOffset {
@@ -802,21 +802,27 @@ package final class MarkdownScrollView: UIScrollView {
 
     package override func layoutSubviews() {
         super.layoutSubviews()
-        let isAnimated = isAnimated
         moveContentAsOnePiece { [self] in
             updateViewport()
             noteScroll()
         }
+        showItemsAsOnePiece()
+        if keepsFocusVisible {
+            keepsFocusVisible = false
+            if scrollToFocus() {
+                showItemsAsOnePiece()
+            }
+        }
+    }
+
+    private func showItemsAsOnePiece() {
+        let isAnimated = isAnimated
         moveContentAsOnePiece { [self] in
             let earlierViews = contentViews
             showItems()
             if isAnimated {
                 layoutViews(except: earlierViews)
             }
-        }
-        if keepsFocusVisible {
-            keepsFocusVisible = false
-            showFocus()
         }
     }
 
@@ -839,8 +845,9 @@ package final class MarkdownScrollView: UIScrollView {
         return start..<max(start, knownOffset + viewport.height - viewport.bottomInset)
     }
 
-    private var isFocusVisible: Bool {
-        guard let frame = focus?.frame else {
+    /// Returns whether a part of a text field shows.
+    private func isVisible(_ frame: CGRect?) -> Bool {
+        guard let frame else {
             return false
         }
         return visibleHeights.overlaps(frame.minY..<max(frame.maxY, frame.minY + 1))
@@ -850,23 +857,30 @@ package final class MarkdownScrollView: UIScrollView {
     ///
     /// UIKit does that too, but only when the field gets the focus, and only after the keyboard has
     /// moved (iOS 27.2, 2026-12-31).
-    private func showFocus() {
+    ///
+    /// - Returns: Whether the view scrolled.
+    private func scrollToFocus() -> Bool {
         focus?.item.layoutIfNeeded()
         guard !isTracking, !isDecelerating, let frame = focus?.frame else {
-            return
+            return false
         }
         let visible = visibleHeights
         let below = frame.maxY + Self.spaceBesideFocus - visible.upperBound
         let above = min(0, frame.minY - Self.spaceBesideFocus - visible.lowerBound)
-        let distance = below > 0 ? below : above
+        let start = -viewport.topInset
+        let height = laterContentHeight ?? contentSize.height
+        let end = max(start, height - viewport.height + viewport.bottomInset)
+        let offset = min(max(start, contentOffset.y + (below > 0 ? below : above)), end)
+        let distance = offset - contentOffset.y
         guard distance != 0 else {
-            return
+            return false
         }
         UIView.performWithoutAnimation {
-            moveOffset(to: contentOffset.y + distance)
+            moveOffset(to: offset)
             noteScroll()
         }
         slideContent(by: -distance)
+        return true
     }
 
     /// Lays out the documents on the screen, and the views of the app that some items did not have
@@ -982,16 +996,20 @@ package final class MarkdownScrollView: UIScrollView {
     /// The heights of the content on the screen, also what an animation has not covered yet.
     ///
     /// The view has its final size and its final offset as soon as an animation starts. The reader
-    /// sees the content where it was before, until the animation has moved it there.
+    /// sees the content where it was before, until the animation has moved it there. Animations that
+    /// overlap can move in opposite directions, each at its own speed, so they do not make up for each
+    /// other here.
     private var shownHeights: Range<CGFloat> {
-        let shift = layer.additiveAnimations(of: "bounds.origin").reduce(0) { sum, animation in
-            sum + ((animation.fromValue as? NSValue)?.cgPointValue.y ?? 0)
+        var (above, below) = (CGFloat(0), CGFloat(0))
+        for animation in layer.additiveAnimations(of: "bounds.origin") {
+            let shift = (animation.fromValue as? NSValue)?.cgPointValue.y ?? 0
+            above -= min(0, shift)
+            below += max(0, shift)
         }
-        let growth = layer.additiveAnimations(of: "bounds.size").reduce(0) { sum, animation in
-            sum + ((animation.fromValue as? NSValue)?.cgSizeValue.height ?? 0)
+        for animation in layer.additiveAnimations(of: "bounds.size") {
+            below += max(0, (animation.fromValue as? NSValue)?.cgSizeValue.height ?? 0)
         }
-        let start = bounds.minY + shift
-        return min(start, bounds.minY)..<max(start + bounds.height + growth, bounds.maxY)
+        return bounds.minY - above..<bounds.maxY + below
     }
 
     /// Shows the items on the screen in views and puts the others away.
@@ -1280,7 +1298,7 @@ package final class MarkdownScrollView: UIScrollView {
     }
 
     private func setHeight(ofViewIn number: UInt64, to height: CGFloat) {
-        if contentViews[number]?.hasFocus == true, isFocusVisible {
+        if isVisible(contentViews[number]?.frameOfFocusedField(in: self, fitting: .infinity)) {
             keepsFocusVisible = true
         }
         setSize(.init(height: inPixels(height), change: .scaled), of: number)
