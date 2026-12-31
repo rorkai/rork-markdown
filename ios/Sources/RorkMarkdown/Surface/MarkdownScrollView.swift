@@ -1028,19 +1028,19 @@ package final class MarkdownScrollView: UIScrollView {
     /// Heights far away do not count, as in a long scroll that the app animates. The view would have to
     /// show everything on the way.
     private var shownHeights: Range<CGFloat> {
-        var (above, below) = (CGFloat(0), CGFloat(0))
+        var (above, below, growth) = (CGFloat(0), CGFloat(0), CGFloat(0))
         for animation in layer.additiveAnimations(of: "bounds.origin") {
             let shift = (animation.fromValue as? NSValue)?.cgPointValue.y ?? 0
             above -= min(0, shift)
             below += max(0, shift)
         }
         for animation in layer.additiveAnimations(of: "bounds.size") {
-            below += max(0, (animation.fromValue as? NSValue)?.cgSizeValue.height ?? 0)
+            growth += max(0, (animation.fromValue as? NSValue)?.cgSizeValue.height ?? 0)
         }
-        guard max(above, below) <= 2 * bounds.height else {
+        guard max(above, below) <= 2 * (bounds.height + growth) else {
             return bounds.minY..<bounds.maxY
         }
-        return bounds.minY - above..<bounds.maxY + below
+        return bounds.minY - above..<bounds.maxY + below + growth
     }
 
     /// Shows the items on the screen in views and puts the others away.

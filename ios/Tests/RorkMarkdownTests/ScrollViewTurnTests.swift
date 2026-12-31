@@ -282,6 +282,7 @@ struct ScrollViewTurnTests {
             switch change {
             case .insetGrows: Keyboard.inset.cover(336, of: screen)
             case .listShrinks: Keyboard.height.cover(336, of: screen)
+            case .fewLinesStay: Keyboard.height.cover(500, of: screen)
             case .keyboardCloses: Keyboard.inset.cover(-336, of: screen)
             case .turn: screen.turn()
             }
@@ -325,9 +326,16 @@ struct ScrollViewTurnTests {
         #expect(screen.largestGap(in: top...top + 640) < space)
     }
 
+    @Test("A long scroll that the app animates builds no rows on the way")
+    func longScrollBuildsNoRowsOnTheWay() async throws {
+        let screen = try await TurningList(rows: 400, isShort: true)
+        screen.startAnimation { screen.list.contentOffset.y = screen.end }
+        #expect(screen.list.documentViews.count < 20)
+    }
+
     /// What moves the content of a list in an animation.
     enum Change: CaseIterable {
-        case insetGrows, listShrinks, keyboardCloses, turn
+        case insetGrows, listShrinks, fewLinesStay, keyboardCloses, turn
     }
 
     @Test(
