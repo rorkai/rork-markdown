@@ -32,6 +32,7 @@ import com.rork.markdown.touch.FocusTarget
 import com.rork.markdown.touch.TouchedLink
 import com.rork.markdown.views.CodeViewPlace
 import com.rork.markdown.views.DrawnCode
+import com.rork.markdown.views.NewCode
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
@@ -318,6 +319,15 @@ internal class CoreDocument(
     /** Returns the word that names the language of a block, or `null` without one. */
     fun codeLanguage(block: Long): String? =
         call { CoreLibrary.documentCodeLanguage(it, block) }.ifNotEmpty(ByteArray::decodeToString)
+
+    /**
+     * Returns the code that a view of a block lacks while the block still arrives, or `null` when the
+     * view has all of it.
+     *
+     * @param isNewView Whether the view has no code yet.
+     */
+    fun newCode(block: Long, isNewView: Boolean): NewCode? =
+        call { CoreLibrary.documentNewCode(it, block, isNewView) }.ifNotEmpty(::NewCode)
 
     /**
      * Shows the views of some blocks at their heights in pixels, by the ids of the blocks.

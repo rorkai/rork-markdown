@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use rork_markdown_core::RecordKind;
+use rork_markdown_layout::document::{CodeEvent, NewCode};
 use rork_markdown_layout::element_layout::ElementLayouts;
 
 use super::{Document, Shown, count, with_document};
@@ -12,7 +13,7 @@ use crate::elements::Elements;
 use crate::jni::{NativeMethod, RawEnvironment, Reference};
 
 /// Returns the functions that `CoreLibrary` declares for the views of an app.
-pub fn functions() -> [NativeMethod; 7] {
+pub fn functions() -> [NativeMethod; 8] {
     [
         NativeMethod::new(
             c"documentSetCodeViews",
@@ -27,6 +28,7 @@ pub fn functions() -> [NativeMethod; 7] {
         NativeMethod::new(c"documentCodeViews", c"(JII)[B", code_views as *const _),
         NativeMethod::new(c"documentCodeView", c"(JJ)[B", code_view as *const _),
         NativeMethod::new(c"documentCodeLanguage", c"(JJ)[B", language as *const _),
+        NativeMethod::new(c"documentNewCode", c"(JJZ)[B", new_code as *const _),
         NativeMethod::new(
             c"documentSetViewHeights",
             c"(J[I)V",
@@ -123,6 +125,22 @@ impl Document {
         language.unwrap_or_default().as_bytes()
     }
 
+    /// Returns the code that the live view of a block lacks, or nothing when it has all of it.
+    ///
+    /// The first byte is 0 when the code replaces what the view has, and 1 when the code follows it.
+    /// The code comes after that as UTF-8. `is_new_view` says that the view has none yet.
+    fn new_code(&mut self, block: u64, is_new_view: bool) -> Vec<u8> {
+        let shown = self.shown.as_mut();
+        let Some(code) = shown.and_then(|shown| shown.layout.new_code(block, is_new_view)) else {
+            return Vec::new();
+        };
+        let (kind, code) = match code {
+            NewCode::Whole(code) => (0, code),
+            NewCode::Added(code) => (1, code),
+        };
+        [&[kind], String::from_utf16_lossy(&code).as_bytes()].concat()
+    }
+
     /// Gives the views of the app the heights that they asked for, and shows them from then on.
     ///
     /// Each block has three numbers, which are the upper and the lower 32 bits of its id and the
@@ -164,6 +182,21 @@ impl Document {
 }
 
 impl Shown {
+    /// Asks for new heights of the live views whose code changed.
+    pub(super) fn measure_changed_views(&mut self, events: &[CodeEvent]) {
+        let changed = events.iter().filter_map(|event| match event {
+            CodeEvent::CodeChanged { block, .. } => Some(*block),
+            _ => None,
+        });
+        let changed: Vec<_> = changed.collect();
+        if changed.is_empty() {
+            return;
+        }
+        let mut elements = ElementLayouts::new(&mut self.elements);
+        let change = self.layout.measure_views_again(&changed, &mut elements);
+        self.follow(change);
+    }
+
     fn views_in(&self, heights: Range<f64>) -> Vec<ViewPlace> {
         let mut elements = self.elements.clone();
         let blocks = self.layout.blocks_in(heights);
@@ -279,6 +312,24 @@ unsafe extern "system" fn language(
         call(environment, |environment| {
             with_document(document, |document| {
                 environment.byte_array(document.code_language(block.cast_unsigned()))
+            })
+        })
+    }
+}
+
+/// Returns the code that a view lacks, as [`Document::new_code`] describes it.
+unsafe extern "system" fn new_code(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    block: i64,
+    is_new_view: bool,
+) -> Reference {
+    // SAFETY: As in `set_code_views`.
+    unsafe {
+        call(environment, |environment| {
+            with_document(document, |document| {
+                environment.byte_array(&document.new_code(block.cast_unsigned(), is_new_view))
             })
         })
     }

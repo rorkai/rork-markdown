@@ -2,8 +2,10 @@ package com.rork.markdown.views
 
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AnimationUtils
 import com.rork.markdown.MarkdownCode
 import com.rork.markdown.MarkdownCodeBlockRenderer
+import com.rork.markdown.MarkdownStreamingCodeBlockRenderer
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Heights
@@ -24,9 +26,14 @@ internal class CodeViews(private val view: MarkdownView) {
     private class Host(
         val renderer: MarkdownCodeBlockRenderer<View>,
         val view: View,
-        val code: MarkdownCode,
+        code: MarkdownCode,
         var place: CodeViewPlace,
     ) {
+        private var language = code.language
+
+        /** All code that the view got, which grows in place where a string would be copied. */
+        private var text: CharSequence = code.text
+
         /** The width that the view was measured at, or -1 before that. */
         var width = -1
 
@@ -43,6 +50,12 @@ internal class CodeViews(private val view: MarkdownView) {
         /** Whether the core got another height from the view since then. */
         var hasMoved = false
 
+        /** When the view got code last, as the time of the frame. */
+        var codeTime = AnimationUtils.currentAnimationTimeMillis()
+
+        /** Whether more code arrived in that frame, which the view gets in the next one. */
+        var lacksCode = false
+
         /** Whether the view asked for a layout, unless that has to wait for the next frame. */
         val needsLayout: Boolean
             get() = view.isLayoutRequested && layoutCount < MOST_LAYOUTS
@@ -53,6 +66,19 @@ internal class CodeViews(private val view: MarkdownView) {
         /** Whether the view has to stay, because the reader is in it or because it asks for that. */
         val isHeld: Boolean
             get() = view.hasFocus() || view.hasTransientState() || view.isRead()
+
+        fun add(code: String) {
+            val all = text as? StringBuilder ?: StringBuilder(text).also { text = it }
+            all.append(code)
+        }
+
+        fun replace(code: MarkdownCode) {
+            language = code.language
+            text = code.text
+        }
+
+        fun shows(code: MarkdownCode): Boolean =
+            language == code.language && code.text.contentEquals(text)
     }
 
     /** The blocks with a view, by their ids. */
@@ -93,14 +119,15 @@ internal class CodeViews(private val view: MarkdownView) {
     /**
      * Returns whether the views of the blocks take the focus of a keyboard, by the ids of the blocks.
      *
-     * Only a view can tell, so the blocks that never had one are left out.
+     * Only a view can tell, so the blocks that never had one are left out. So are those whose view
+     * had nothing to focus before their code changed.
      */
     fun focusables(core: CoreDocument): Map<Long, Boolean> {
         val known = HashMap<Long, Boolean>()
         for (place in core.codeViews(0, Int.MAX_VALUE)) {
             val block = place.id.block
             val takesFocus = hosts[block]?.view?.hasFocusable() ?: focusables[place.serial]
-            if (takesFocus != null) known[block] = takesFocus
+            if (takesFocus != null && (takesFocus || !place.needsHeight)) known[block] = takesFocus
         }
         return known
     }
@@ -108,16 +135,22 @@ internal class CodeViews(private val view: MarkdownView) {
     /**
      * Returns whether the view of a block takes the focus of a keyboard, and has that view ready if so.
      *
-     * A block without a view gets one, wherever it is in the text.
+     * A block without a view gets one, wherever it is in the text, and a view gets the code that it
+     * lacks.
      */
     fun prepareFocus(core: CoreDocument, block: Long): Boolean {
-        hosts[block]?.let { return it.view.hasFocusable() }
-        if (show(core, listOfNotNull(core.codeView(block)))) view.onLayoutChanged()
-        place(core)
+        val place = core.codeView(block) ?: return false
+        val hadView = block in hosts
+        if (!isShown(place)) {
+            if (show(core, listOf(place))) view.onLayoutChanged()
+            place(core)
+        }
         val host = hosts[block] ?: return false
         if (host.view.hasFocusable()) return true
-        hosts -= block
-        recycle(host)
+        if (!hadView) {
+            hosts -= block
+            recycle(host)
+        }
         return false
     }
 
@@ -237,7 +270,8 @@ internal class CodeViews(private val view: MarkdownView) {
 
     private fun isShown(place: CodeViewPlace): Boolean {
         val host = hosts[place.id.block] ?: return false
-        return host.place.serial == place.serial && host.isMeasured(place)
+        val hasLayout = host.place.serial == place.serial && host.isMeasured(place)
+        return hasLayout && !place.needsHeight && !host.lacksCode
     }
 
     /** Gives some blocks their views, and tells the core the heights that it does not know. */
@@ -262,7 +296,9 @@ internal class CodeViews(private val view: MarkdownView) {
 
     /** Returns the view of a block at its width, or `null` when no renderer draws the block. */
     private fun host(core: CoreDocument, place: CodeViewPlace): Host? {
-        val host = hosts[place.id.block] ?: newHost(core, place) ?: return null
+        val shown = hosts[place.id.block]
+        if (shown != null && (place.needsHeight || shown.lacksCode)) showNewCode(core, shown)
+        val host = shown ?: newHost(core, place) ?: return null
         hosts[host.block] = host
         host.place = place
         if (!host.isMeasured(place)) {
@@ -279,6 +315,30 @@ internal class CodeViews(private val view: MarkdownView) {
         view.postOnAnimation(layoutAgain)
     }
 
+    /**
+     * Gives a view the code that arrived since it got some last, if its renderer wants that.
+     *
+     * An app can change the text between the layout and the drawing of a frame.
+     */
+    private fun showNewCode(core: CoreDocument, host: Host) {
+        val renderer = host.renderer as? MarkdownStreamingCodeBlockRenderer ?: return
+        val time = AnimationUtils.currentAnimationTimeMillis()
+        host.lacksCode = host.codeTime == time
+        if (host.lacksCode) return view.postInvalidateOnAnimation()
+        host.codeTime = time
+        val new = core.newCode(host.block, isNewView = false) ?: return
+        if (new.isAdded) {
+            host.add(new.text)
+            renderer.onAppendCode(host.view, new.text)
+        } else {
+            val code = MarkdownCode(new.text, core.codeLanguage(host.block))
+            host.replace(code)
+            renderer.onBindView(host.view, code)
+        }
+        host.view.forceLayout()
+        host.layoutCount = 0
+    }
+
     private fun Host.isMeasured(place: CodeViewPlace): Boolean =
         width == place.frame.width() && !needsLayout
 
@@ -292,17 +352,23 @@ internal class CodeViews(private val view: MarkdownView) {
         val renderer = view.codeBlockRenderers.find { it.drawsBlocks(language) } ?: return null
         @Suppress("UNCHECKED_CAST")
         renderer as MarkdownCodeBlockRenderer<View>
-        val code = MarkdownCode(core.code(place.id), language)
+        val isStreaming = renderer is MarkdownStreamingCodeBlockRenderer<View>
+        val arrived = if (isStreaming) core.newCode(place.id.block, isNewView = true) else null
+        val code = MarkdownCode(arrived?.text ?: core.code(place.id), language)
         val known = leftOver.filter { it.renderer == renderer }
-        val same = known.find { it.code == code }
+        val same = known.find { it.shows(code) }
         val earlier = same ?: known.find { it.block == place.id.block }
         if (earlier != null) {
             leftOver -= earlier
-            if (same == null) renderer.onBindView(earlier.view, code)
+            if (same == null) {
+                renderer.onBindView(earlier.view, code)
+                earlier.view.forceLayout()
+            }
             return Host(renderer, earlier.view, code, place)
         }
         val child = spares[renderer]?.removeLastOrNull() ?: renderer.onCreateView(view.context)
         renderer.onBindView(child, code)
+        child.forceLayout()
         view.addCodeView(child)
         return Host(renderer, child, code, place)
     }

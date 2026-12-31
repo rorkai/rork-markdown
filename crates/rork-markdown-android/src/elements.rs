@@ -603,8 +603,9 @@ impl ElementHost for Elements {
 
     /// Only calls of the main thread change the text, so Kotlin gets this question there.
     fn code_view(&mut self, language: Option<&str>) -> Option<CodeViewKind> {
-        let has_view = self.has_code_views && callbacks::has_code_view(language);
-        has_view.then_some(CodeViewKind::WhenClosed)
+        self.has_code_views
+            .then(|| callbacks::code_view(language))
+            .flatten()
     }
 
     fn should_continue(&mut self) -> bool {

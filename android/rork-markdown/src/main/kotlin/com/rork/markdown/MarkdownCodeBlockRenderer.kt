@@ -7,7 +7,8 @@ import android.view.View
  * Shows blocks of code in views of the app, such as a chart that a block describes.
  *
  * The view of the app takes the place of the whole block once the block has ended, with its
- * background and the row above the code. While the code still arrives, the built-in block shows it.
+ * background and the row above the code. While the code still arrives, the built-in block shows it,
+ * unless the renderer is a [MarkdownStreamingCodeBlockRenderer].
  *
  * ```kotlin
  * object ChartRenderer : MarkdownCodeBlockRenderer<ChartView> {

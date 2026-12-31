@@ -293,10 +293,10 @@ impl Document {
             } = shown;
             let host = &mut ElementLayouts::new(elements);
             let shown_change = layout.apply(&self.content, change, starts_over, is_complete, host);
-            self.note_changed_code(change, starts_over);
-            if let Some(shown) = &mut self.shown {
-                shown.follow(shown_change);
-            }
+            let events = layout.take_events();
+            shown.follow(shown_change);
+            shown.measure_changed_views(&events);
+            self.note_changed_code(change, &events, starts_over);
         }
     }
 
