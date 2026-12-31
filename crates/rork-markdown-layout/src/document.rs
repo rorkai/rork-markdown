@@ -152,6 +152,7 @@ pub use queue::LayoutJob;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
 pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
+pub(crate) use text::TextVersion;
 pub use text::{Caret, DocumentText, LaidOutText, TextPosition, TextSelection, TextUnit};
 pub use touch::{
     CardContent, Frame, PlacedCard, TaskBox, TaskReach, TouchTargets, Touchable, TouchedLink,

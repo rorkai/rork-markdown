@@ -195,7 +195,8 @@ impl Document {
     /// These numbers come first.
     ///
     /// 1. What the stop is: 0 for text, 1 for a formula, 2 for a link, 3 for an image, 4 for a
-    ///    cell, 5 for the name of the language in the row above code and 6 for the button there.
+    ///    cell, 5 for the name of the language in the row above code, 6 for the button there and 7
+    ///    for code that a view of the app shows.
     /// 2. The level of the heading that it is, or -1.
     /// 3. The place in its list of the item that it starts, or the row of a cell, or -1.
     /// 4. The column of a cell, or -1.
@@ -237,6 +238,7 @@ impl Document {
             AccessibilityKind::Cell { destination, .. } => (4, destination),
             AccessibilityKind::CodeLanguage => (5, None),
             AccessibilityKind::CopyButton => (6, None),
+            AccessibilityKind::CodeView => (7, None),
         };
         answer.number(kind);
         answer.count(part.heading_level);

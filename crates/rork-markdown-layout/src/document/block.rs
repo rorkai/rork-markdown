@@ -296,6 +296,16 @@ impl<T> Block<T> {
         self.elements.len().max(shown)
     }
 
+    /// Returns the number of elements that a screen reader reads, which is one for a block that the app
+    /// draws.
+    pub(super) fn read_element_count(&self) -> usize {
+        if self.has_view() {
+            1
+        } else {
+            self.text_element_count()
+        }
+    }
+
     /// Returns the columns of the table that the block shows.
     pub(super) fn columns(&self) -> Option<&TableColumns> {
         let table = self.table.as_ref().filter(|_| !self.fragments.is_empty());

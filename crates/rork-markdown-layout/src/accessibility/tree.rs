@@ -7,12 +7,12 @@ use rork_markdown_core::{Block as CoreBlock, Record, RecordKind};
 
 use super::marks::images_in;
 use super::parts::{
-    AccessibilityKind, AccessibilityPart, characters, is_line_end, parts, slice, trimmed,
+    AccessibilityKind, AccessibilityPart, characters, code_view, is_line_end, parts, slice, trimmed,
 };
 use super::words::{FormulaLanguage, WordCounts};
 use crate::block_text::BlockText;
 use crate::content::{PART_BLOCK_BITS, PartContent, TextElement};
-use crate::document::{DocumentLayout, FragmentId, LaidOutText};
+use crate::document::{DocumentLayout, FragmentId, LaidOutText, TextVersion};
 use crate::excerpt::{SelectedText, source_offsets};
 
 /// How many rows of a table tell the language of a document without other text. One row often has
@@ -100,7 +100,7 @@ struct Fragment {
     id: FragmentId,
     element: Arc<TextElement>,
     /// The [version](DocumentLayout::text_version) of the text that the parts come from.
-    version: (Option<u64>, Option<u64>),
+    version: TextVersion,
     /// The words of the text outside of formulas, or none for code.
     words: WordCounts,
     /// A hash of the text with all its spaces, or `None` for anything but code.
@@ -130,7 +130,7 @@ struct NumberedPart {
     /// A hash of the text and the kind, which finds the part after a text that starts over.
     ///
     /// For a button, the text is all code of its block, because the button is the same as before only
-    /// when it copies the same code.
+    /// when it copies the same code. So it is for a view of the app.
     text_hash: u64,
 }
 
@@ -241,10 +241,10 @@ impl AccessibilityTree {
         let mut parts = parts.into_iter();
         let mut gone = Vec::new();
         let last = self.fragments.last().map(|held| held.id);
-        let mut next = layout.element_beside(last, true);
+        let mut next = layout.read_below(last);
         while let Some(id) = next {
-            next = layout.element_beside(Some(id), true);
-            while let Some(left) = earlier.next_if(|held| !layout.has_text_element(held.id)) {
+            next = layout.read_below(Some(id));
+            while let Some(left) = earlier.next_if(|held| !layout.is_read(held.id)) {
                 gone.extend(parts.by_ref().take(left.part_count));
             }
             let known = earlier.next_if(|held| held.id == id);
@@ -268,6 +268,13 @@ impl AccessibilityTree {
                         && let Some(text) = texts.text(id)
                     {
                         self.add_fragment(id, element, version, &text, &mut gone, first);
+                        if version.has_view
+                            && let Some(view) = self.parts.last_mut()
+                        {
+                            let code = layout.code(id.block).unwrap_or_default();
+                            let code = String::from_utf16_lossy(&code);
+                            view.text_hash = hash(CODE_VIEW, code.as_bytes(), &[]);
+                        }
                     }
                 }
             }
@@ -292,13 +299,17 @@ impl AccessibilityTree {
         &mut self,
         id: FragmentId,
         element: &Arc<TextElement>,
-        version: (Option<u64>, Option<u64>),
+        version: TextVersion,
         text: &BlockText,
         gone: &mut Vec<NumberedPart>,
         first: usize,
     ) {
-        let has_code_row = self.has_code_rows && starts_code(id, element);
-        let parts = parts(element, text, has_code_row);
+        let parts = if version.has_view {
+            vec![code_view(element, text)]
+        } else {
+            let has_code_row = self.has_code_rows && starts_code(id, element);
+            parts(element, text, has_code_row)
+        };
         self.fragments.push(Fragment {
             id,
             element: Arc::clone(element),
@@ -667,6 +678,7 @@ const TABLE: u8 = 6;
 const MARKER: u8 = 7;
 const CODE_LANGUAGE: u8 = 8;
 const COPY_BUTTON: u8 = 9;
+const CODE_VIEW: u8 = 10;
 
 /// The markers that a hash tells apart in the text of a list item.
 const BULLET: u8 = 1;
@@ -717,13 +729,17 @@ fn name(
             place = column.into();
             CELL
         }
-        AccessibilityKind::CodeLanguage | AccessibilityKind::CopyButton => {
+        AccessibilityKind::CodeLanguage => {
             place = 0;
-            if part.kind == AccessibilityKind::CopyButton {
-                COPY_BUTTON
-            } else {
-                CODE_LANGUAGE
-            }
+            CODE_LANGUAGE
+        }
+        AccessibilityKind::CopyButton => {
+            place = 0;
+            COPY_BUTTON
+        }
+        AccessibilityKind::CodeView => {
+            place = 0;
+            CODE_VIEW
         }
     };
     let has_box = matches!(kind, LINK | IMAGE) && part.task.is_some();
@@ -766,6 +782,7 @@ fn text_hash(part: &AccessibilityPart, whole: &SelectedText<'_>) -> u64 {
         AccessibilityKind::Cell { destination, .. } => (CELL, destination),
         AccessibilityKind::CodeLanguage => (CODE_LANGUAGE, None),
         AccessibilityKind::CopyButton => (COPY_BUTTON, None),
+        AccessibilityKind::CodeView => (CODE_VIEW, None),
     };
     let mut images = 0;
     for image in &whole.text.attachments[images_in(whole.text, &part.range)] {

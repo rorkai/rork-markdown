@@ -310,7 +310,8 @@ impl Shown {
             AccessibilityKind::CopyButton => true,
             AccessibilityKind::Text
             | AccessibilityKind::Formula
-            | AccessibilityKind::CodeLanguage => false,
+            | AccessibilityKind::CodeLanguage
+            | AccessibilityKind::CodeView => false,
         };
         let has_box = listening.tasks && stop.part.task.is_some();
         let number = stop.number;

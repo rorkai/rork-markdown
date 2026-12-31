@@ -10,7 +10,7 @@ use rork_markdown_core::{MathDelimiters, Parser, TextMetrics};
 use rork_markdown_layout::block_text::{self, Bounds, ImageRequest, MeasuredLine};
 use rork_markdown_layout::content::{DocumentContent, DocumentContentChange};
 use rork_markdown_layout::document::{
-    BlockValues, DocumentLayout, DocumentStyle, ElementRequest, FragmentMetrics,
+    BlockValues, CodeViewKind, DocumentLayout, DocumentStyle, ElementRequest, FragmentMetrics,
 };
 use rork_markdown_layout::element_layout::{
     ElementHost, ElementLayouts, LaidOutElement, Simplification, TextSources,
@@ -140,6 +140,8 @@ pub struct Platform {
     state: Arc<FontState>,
     pub fonts: Fonts,
     cells: Option<Arc<[CellPlacement]>>,
+    /// When a view of the app shows a block of code, or `None` when the document draws it itself.
+    pub code_view: Option<CodeViewKind>,
 }
 
 /// What the platform keeps for an element, which is all of its layout.
@@ -195,6 +197,14 @@ impl ElementHost for Platform {
     ) -> Shown {
         Shown(laid_out.map(Arc::new))
     }
+
+    fn has_code_views(&self) -> bool {
+        self.code_view.is_some()
+    }
+
+    fn code_view(&mut self, _: Option<&str>) -> Option<CodeViewKind> {
+        self.code_view
+    }
 }
 
 impl Platform {
@@ -210,6 +220,7 @@ impl Platform {
             },
             state,
             cells: cells.map(Arc::from),
+            code_view: None,
         })
     }
 }

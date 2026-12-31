@@ -18,7 +18,7 @@ use rork_markdown_layout::accessibility::{
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::content::{DocumentContent, LINES_PER_ELEMENT};
 use rork_markdown_layout::document::{
-    DocumentLayout, DocumentStyle, FragmentId, KeptFragments, LaidOutText, TextUnit,
+    CodeViewKind, DocumentLayout, DocumentStyle, FragmentId, KeptFragments, LaidOutText, TextUnit,
 };
 use rork_markdown_layout::element_layout::{ElementLayouts, LaidOutElement, Simplification};
 use rork_markdown_math::Spoken;
@@ -106,6 +106,24 @@ impl Read {
         layout.set_width_and_style(layout.width(), style, kept, &mut elements);
     }
 
+    /// Shows all code in views of the app, or in the blocks of the document.
+    fn show_code_views(&mut self, are_shown: bool) {
+        let platform = self.platform.get_mut();
+        platform.code_view = are_shown.then_some(CodeViewKind::WhenClosed);
+        let mut elements = ElementLayouts::new(platform);
+        self.document.layout.code_views_changed(&mut elements);
+        self.measure_code_views();
+        self.update();
+    }
+
+    /// Gives the views of the app a height, from which on they show.
+    fn measure_code_views(&mut self) {
+        let mut elements = ElementLayouts::new(self.platform.get_mut());
+        let layout = &mut self.document.layout;
+        let heights: Vec<_> = layout.blocks().map(|block| (block.id, 50.0)).collect();
+        layout.set_view_heights(&heights, &mut elements);
+    }
+
     fn push(&mut self, markdown: &str, is_finished: bool) {
         self.document.push(markdown, is_finished);
         self.update();
@@ -145,6 +163,7 @@ impl Read {
         let change = content.update(parser);
         let mut elements = ElementLayouts::new(self.platform.get_mut());
         layout.apply(content, &change, true, true, &mut elements);
+        self.measure_code_views();
         self.update();
     }
 
@@ -205,6 +224,7 @@ fn kind(part: &AccessibilityPart) -> &'static str {
         AccessibilityKind::Cell { .. } => "cell",
         AccessibilityKind::CodeLanguage => "language",
         AccessibilityKind::CopyButton => "copy button",
+        AccessibilityKind::CodeView => "code view",
     }
 }
 
@@ -891,6 +911,32 @@ fn a_button_keeps_its_number_only_with_its_code() -> Result {
         focus_button(&mut read, expected)?;
         assert_eq!(now, read.focused, "{edited:?}");
     }
+    Ok(())
+}
+
+/// Long code has several elements, and a view of the app shows all of it.
+#[test]
+fn code_in_a_view_of_the_app_is_one_stop() -> Result {
+    let code = "line\n".repeat(LINES_PER_ELEMENT + 1);
+    let mut read = Read::new(&format!("Intro\n\n```js\n{code}```\n\nEnd"), true)?;
+    assert_eq!(numbered_kinds(&read).len(), 6);
+    read.focused = Some(numbered_kinds(&read)[4].0);
+    read.show_code_views(true);
+    let shown = numbered_kinds(&read);
+    let kinds: Vec<_> = shown.iter().map(|(_, kind, _)| *kind).collect();
+    assert_eq!(kinds, ["text", "code view", "text"]);
+    let view = Some(shown[1].0);
+    assert_eq!(read.focused, view);
+    for (edited, keeps) in [("New\n\n", true), ("Other\n\n```\none\n```\n\n", false)] {
+        read.replace(&format!("{edited}```js\n{code}```\n\nEnd"));
+        let now = numbered_kinds(&read);
+        let views = now.iter().filter(|(_, kind, _)| *kind == "code view");
+        let first = views.map(|(number, ..)| *number).next();
+        assert_eq!(first == view, keeps, "{edited:?}");
+        assert_eq!(read.focused, view, "{edited:?}");
+    }
+    read.show_code_views(false);
+    assert_eq!(numbered_kinds(&read).len(), 8);
     Ok(())
 }
 
