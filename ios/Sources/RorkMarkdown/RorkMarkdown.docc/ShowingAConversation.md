@@ -81,10 +81,10 @@ of its messages, use a collection view as
 
 ### Follow the end of a lazy stack
 
-A `LazyVStack` creates no view for a row below the screen, so a Markdown view in that row cannot
-take the reader there. If your chat needs a `LazyVStack`, add an anchor for size changes to the
-scroll view. SwiftUI then keeps a reader at the end there, and leaves a reader above the end in
-place.
+A `LazyVStack` may not have created a view for a new row below the screen yet, so a Markdown view in
+that row cannot take the reader there. If your chat needs a `LazyVStack`, add an anchor for size
+changes to the scroll view. SwiftUI then keeps a reader at the end there, and leaves a reader above
+the end in place.
 
 ```swift
 ScrollView {
