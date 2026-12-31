@@ -1,6 +1,7 @@
 package com.rork.markdown.text
 
 import android.content.res.Resources
+import android.graphics.Typeface
 import com.rork.markdown.MarkdownSide
 import com.rork.markdown.MarkdownStyle
 import kotlin.math.max
@@ -33,6 +34,12 @@ internal class DocumentStyle(
     private val parts = style.parts
     private val settings = TextSettings(resources)
     private val density = resources.displayMetrics.density
+    private val typefacesOfApp = LinkedHashSet<TextTypeface>()
+
+    /** The typefaces that are not of the system, for the [FontState] of the texts in this style. */
+    val typefaces: Set<TextTypeface>
+        get() = typefacesOfApp
+
     private val body = text(parts.text, Text(Typefaces.SANS_SERIF, 16f, REGULAR, 1.5f))
     private val scale = settings.pixels(body.size) / body.size
     private val blockSpacing = grown(parts.blockSpacing ?: 12f)
@@ -123,7 +130,7 @@ internal class DocumentStyle(
 
     private fun codeHeader(): FloatArray {
         val code = parts.codeBlock
-        val typeface = code.headerTypeface?.let(Typefaces::numberOf) ?: body.typeface
+        val typeface = code.headerTypeface?.let(::numberOf) ?: body.typeface
         val name = Text(typeface, code.headerSize ?: 13f, code.headerWeight ?: MEDIUM, 1.5f)
         return flag(code.isHeaderVisible ?: true) +
             numbers(name) +
@@ -132,7 +139,7 @@ internal class DocumentStyle(
 
     private fun codeSpan(): FloatArray {
         val code = parts.codeSpan
-        val typeface = code.typeface?.let(Typefaces::numberOf) ?: Typefaces.MONOSPACE
+        val typeface = code.typeface?.let(::numberOf) ?: Typefaces.MONOSPACE
         val text = Text(typeface, code.size ?: 14.5f, code.weight ?: REGULAR, 1.43f)
         return numbers(text) + flag(code.color != null)
     }
@@ -165,7 +172,7 @@ internal class DocumentStyle(
         val rows = text(table, body)
         val quotedRows = text(table, text(parts.quote, body))
         fun header(rows: Text): FloatArray {
-            val typeface = table.headerTypeface?.let(Typefaces::numberOf) ?: rows.typeface
+            val typeface = table.headerTypeface?.let(::numberOf) ?: rows.typeface
             val weight = table.headerWeight ?: rows.weight
             return numbers(Text(typeface, rows.size, weight, rows.lineHeight))
         }
@@ -210,11 +217,17 @@ internal class DocumentStyle(
         val size = part.size ?: otherwise.size
         val lineHeight = part.lineHeight?.let { min(it / size, Float.MAX_VALUE) }
         return Text(
-            part.typeface?.let(Typefaces::numberOf) ?: otherwise.typeface,
+            part.typeface?.let(::numberOf) ?: otherwise.typeface,
             size,
             part.weight ?: otherwise.weight,
             lineHeight ?: otherwise.lineHeight,
         )
+    }
+
+    private fun numberOf(typeface: Typeface): Int {
+        val known = Typefaces.of(typeface)
+        if (known.isOfApp) typefacesOfApp += known
+        return known.number
     }
 
     /** Returns the typeface of a text, its size, its weight and the distance between baselines. */

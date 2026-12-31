@@ -3,22 +3,27 @@ package com.rork.markdown
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.fonts.Font
+import android.graphics.fonts.FontFamily
 import android.os.Build
 import android.os.LocaleList
 import android.util.TypedValue
 import android.widget.TextView
 import com.rork.markdown.core.CoreLibrary
-import com.rork.markdown.text.AndroidFont
 import com.rork.markdown.text.AppTypefaces
 import com.rork.markdown.text.DocumentStyle
+import com.rork.markdown.text.Face
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.Typefaces
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import org.junit.Assume.assumeTrue
 
 internal class MarkdownStyleTest {
@@ -130,10 +135,42 @@ internal class MarkdownStyleTest {
         val before = view.layoutAt().picture()
         view.style = MarkdownStyle { text.typeface = AppTypefaces.unreadable }
         assertTrue(view.layoutAt().picture().sameAs(before))
-        val number = Typefaces.numberOf(AppTypefaces.unreadable)
-        val languages = LocaleList.forLanguageTags("en")
-        val font = AndroidFont.pick(number, 400, isItalic = false, languages, "a")
-        assertNull(font.file)
+        val face = Face("unreadable", AppTypefaces.unreadable, 400, isItalic = false)
+        assertNull(face.pick(LocaleList.forLanguageTags("en"), "a").file)
+    }
+
+    /** The files of a family can take megabytes. */
+    @Test
+    fun theFontsOfTheAppGoWithTheLastTextInThem() {
+        val file = AppTypefaces.copyOf("NotoSerif-Regular.ttf")
+        fun isInMemory() = File("/proc/self/maps").readText().contains(file.canonicalPath)
+        onMainThread {
+            val family = FontFamily.Builder(Font.Builder(file).build()).build()
+            val view = viewAt(fontScale = 1f)
+            view.style = MarkdownStyle { text.typeface = MarkdownStyle.createTypeface(family) }
+            view.document = MarkdownDocument("A **bold** *and* `other` text")
+            view.layoutAt().picture()
+            assertTrue(isInMemory())
+        }
+        repeat(100) {
+            if (!isInMemory()) return
+            Runtime.getRuntime().gc()
+            Runtime.getRuntime().runFinalization()
+            onMainThread { viewAt(fontScale = 1f).layoutAt() }
+            drawOtherText()
+        }
+        fail("Something keeps the font.")
+    }
+
+    /** Draws so much text that Android drops the fonts from its caches that it used before. */
+    private fun drawOtherText() {
+        val paint = Paint()
+        repeat(6_000) { paint.measureText("word$it") }
+        val canvas = Canvas(Bitmap.createBitmap(400, 100, Bitmap.Config.ARGB_8888))
+        repeat(3_000) {
+            paint.textSize = 10f + it / 10f
+            canvas.drawText("a", 0f, 50f, paint)
+        }
     }
 
     @Test
@@ -190,7 +227,7 @@ internal class MarkdownStyleTest {
     fun manySizesDoNotFillTheCore() = onMainThread {
         val view = viewAt(fontScale = 1f)
         view.layoutAt()
-        val earlier = FontState.shared(view.resources.configuration.locales)
+        val earlier = FontState.shared(view.resources.configuration.locales, emptySet())
         var size = 100f
         while (!earlier.isFull) earlier.addFont(Typefaces.SANS_SERIF, 400, false, size++)
         val fontCount = earlier.call(CoreLibrary::fontStateFontCount)

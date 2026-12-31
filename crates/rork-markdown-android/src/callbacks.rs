@@ -9,7 +9,7 @@ use rork_markdown_layout::images::ImageSize;
 
 use crate::Failure;
 use crate::drawing::whole;
-use crate::jni::{Environment, StaticMethod, VirtualMachine};
+use crate::jni::{Environment, KeptBuffer, StaticMethod, VirtualMachine};
 
 /// The functions, which [`Callbacks::register`] finds while the library loads.
 static CALLBACKS: OnceLock<Callbacks> = OnceLock::new();
@@ -22,6 +22,8 @@ pub struct FontRequest<'a> {
     pub italic: bool,
     /// BCP 47 tags in the order of preference, with commas between them.
     pub languages: &'a str,
+    /// Whether the font of the style itself lacks the text, so that it needs another one.
+    pub is_fallback: bool,
 }
 
 /// The Kotlin functions and the virtual machine that runs them.
@@ -29,6 +31,7 @@ pub struct Callbacks {
     machine: *mut VirtualMachine,
     pick_font: StaticMethod,
     font_in_memory: StaticMethod,
+    font_bytes: StaticMethod,
     math_font: StaticMethod,
     line_breaks: StaticMethod,
     word_breaks: StaticMethod,
@@ -52,11 +55,16 @@ impl Callbacks {
         let class = c"com/rork/markdown/core/CoreCallbacks";
         let callbacks = Self {
             machine,
-            pick_font: environment.static_method(class, c"pickFont", c"(IIZ[B[B)[B")?,
+            pick_font: environment.static_method(class, c"pickFont", c"(IIZZ[B[B)[B")?,
             font_in_memory: environment.static_method(
                 class,
                 c"fontInMemory",
-                c"(I)Ljava/nio/ByteBuffer;",
+                c"(II)Landroid/graphics/fonts/Font;",
+            )?,
+            font_bytes: environment.static_method(
+                class,
+                c"fontBytes",
+                c"(Landroid/graphics/fonts/Font;)Ljava/nio/ByteBuffer;",
             )?,
             math_font: environment.static_method(class, c"mathFont", c"()Ljava/nio/ByteBuffer;")?,
             line_breaks: environment.static_method(class, c"lineBreaks", c"([B)[I")?,
@@ -77,6 +85,7 @@ pub fn pick_font(request: &FontRequest<'_>, text: &str) -> Option<Vec<u8>> {
             request.typeface.cast_signed().into(),
             i32::from(request.weight).into(),
             request.italic.into(),
+            request.is_fallback.into(),
             environment.byte_array(request.languages.as_bytes())?.into(),
             environment.byte_array(text.as_bytes())?.into(),
         ];
@@ -86,16 +95,21 @@ pub fn pick_font(request: &FontRequest<'_>, text: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// Returns the bytes of a font by its number in the Kotlin object `FontsInMemory`, or `None` on a
-/// thread that the virtual machine does not know.
-pub fn font_in_memory(number: i32) -> Option<&'static [u8]> {
+/// Returns the bytes of a font by the number of its typeface and by its own, or `None` on a thread
+/// that the virtual machine does not know.
+///
+/// The Kotlin class `FontState` keeps the typeface with its fonts, and every call and every job that
+/// can ask for a font keeps that object.
+pub fn font_in_memory(typeface: u32, number: i32) -> Option<KeptBuffer> {
     call(|callbacks, environment| {
-        // SAFETY: The function takes an integer. The Kotlin object keeps the buffer until the process
-        // ends. The documentation of `MarkdownStyle` asks an app not to write into the bytes of a
-        // font that it made, and Android draws with the same bytes.
+        let arguments = [typeface.cast_signed().into(), number.into()];
+        // SAFETY: The first function takes two integers, and the second one the font that the first
+        // one returned. The font has the bytes. The documentation of `MarkdownStyle` asks an app not
+        // to write into those of a font that it made, and Android draws with the same bytes.
         unsafe {
-            let buffer = environment.call(&callbacks.font_in_memory, &[number.into()])?;
-            Ok(environment.buffer(buffer))
+            let font = environment.call(&callbacks.font_in_memory, &arguments)?;
+            let buffer = environment.call(&callbacks.font_bytes, &[font.into()])?;
+            Ok(environment.keep_buffer(callbacks.machine, font, buffer))
         }
     })
     .flatten()
@@ -103,13 +117,12 @@ pub fn font_in_memory(number: i32) -> Option<&'static [u8]> {
 
 /// Returns the file of the math font, or `None` when the app does not have it or on a thread that
 /// the virtual machine does not know.
-pub fn math_font() -> Option<&'static [u8]> {
+pub fn math_font() -> Option<KeptBuffer> {
     call(|callbacks, environment| {
-        // SAFETY: The function takes nothing. The Kotlin object `MathFont` keeps the buffer until the
-        // process ends, and nothing writes into it.
+        // SAFETY: The function takes nothing, and nothing writes into the file of the library.
         unsafe {
             let buffer = environment.call(&callbacks.math_font, &[])?;
-            Ok(environment.buffer(buffer))
+            Ok(environment.keep_buffer(callbacks.machine, buffer, buffer))
         }
     })
     .flatten()

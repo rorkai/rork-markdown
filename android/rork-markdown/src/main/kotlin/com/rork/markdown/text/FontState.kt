@@ -7,6 +7,7 @@ import com.rork.markdown.core.CoreLibrary
 import com.rork.markdown.core.CoreObject
 import java.io.ByteArrayOutputStream
 import java.lang.ref.Reference
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 
@@ -21,8 +22,13 @@ import java.util.concurrent.ConcurrentHashMap
  * @param languages The languages of the device, in the order of preference. They decide which font
  *   shows a character that several languages write in their own ways, and which form of a letter a
  *   font draws when some languages have a form of their own.
+ * @property typefaces The typefaces of the app that the texts need. The core asks for their fonts by
+ *   number, so every document and every job that has the state keeps this object.
  */
-internal class FontState(languages: LocaleList) {
+internal class FontState(
+    private val languages: LocaleList,
+    val typefaces: Set<TextTypeface> = emptySet(),
+) {
     private val state =
         CoreObject(
             this,
@@ -56,7 +62,7 @@ internal class FontState(languages: LocaleList) {
             val size = font.getFloat()
             val androidFont =
                 if (font.hasRemaining()) {
-                    androidFonts.getOrPut(font.slice()) { AndroidFont.read(font) }
+                    androidFonts.getOrPut(font.slice()) { AndroidFont.read(font, typefaces) }
                 } else {
                     null
                 }
@@ -124,19 +130,30 @@ internal class FontState(languages: LocaleList) {
          */
         private const val MOST_FONTS = 1_000
 
-        private var latest: Pair<LocaleList, FontState>? = null
+        private var latest: FontState? = null
+
+        /** The states with typefaces of the app, which go together with the last text in them. */
+        private val ofApps = ArrayList<WeakReference<FontState>>()
 
         /**
-         * Returns the state that all views share.
+         * Returns the state that all views share, or the one that those with some typefaces of the
+         * app do.
          *
-         * A new list of languages replaces it, and so does the first text after it is full.
+         * A new list of languages replaces the first one, and so does the first text after it is
+         * full. The state never drops a font, so those of the app need one of their own. Their files
+         * would otherwise stay in memory after the app has no use for them any more.
          */
         @Synchronized
-        fun shared(languages: LocaleList): FontState {
-            latest?.let { (known, state) ->
-                if (known == languages && !state.isFull) return state
-            }
-            return FontState(languages).also { latest = languages to it }
+        fun shared(languages: LocaleList, typefaces: Set<TextTypeface>): FontState {
+            ofApps.removeAll { it.get() == null }
+            Typefaces.forgetUnused()
+            val known = if (typefaces.isEmpty()) listOfNotNull(latest) else ofApps.mapNotNull { it.get() }
+            known
+                .find { it.languages == languages && it.typefaces == typefaces && !it.isFull }
+                ?.let { return it }
+            val state = FontState(languages, typefaces)
+            if (typefaces.isEmpty()) latest = state else ofApps += WeakReference(state)
+            return state
         }
     }
 }

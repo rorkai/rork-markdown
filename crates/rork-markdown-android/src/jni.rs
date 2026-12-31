@@ -59,7 +59,8 @@ pub struct Functions {
     push_local_frame: unsafe extern "system" fn(*mut RawEnvironment, i32) -> i32,
     pop_local_frame: unsafe extern "system" fn(*mut RawEnvironment, Reference) -> Reference,
     new_global_reference: unsafe extern "system" fn(*mut RawEnvironment, Reference) -> Reference,
-    after_new_global_reference: [Unused; 91],
+    delete_global_reference: unsafe extern "system" fn(*mut RawEnvironment, Reference),
+    after_delete_global_reference: [Unused; 90],
     get_static_method: unsafe extern "system" fn(
         *mut RawEnvironment,
         Reference,
@@ -116,6 +117,7 @@ const _: () = {
     assert!(offset_of!(Functions, push_local_frame) == 19 * place);
     assert!(offset_of!(Functions, pop_local_frame) == 20 * place);
     assert!(offset_of!(Functions, new_global_reference) == 21 * place);
+    assert!(offset_of!(Functions, delete_global_reference) == 22 * place);
     assert!(offset_of!(Functions, get_static_method) == 113 * place);
     assert!(offset_of!(Functions, call_static_object_method) == 116 * place);
     assert!(offset_of!(Functions, get_array_length) == 171 * place);
@@ -167,6 +169,42 @@ pub struct StaticMethod {
 unsafe impl Send for StaticMethod {}
 // SAFETY: As above, and nothing changes either of them.
 unsafe impl Sync for StaticMethod {}
+
+/// The bytes of a direct `ByteBuffer`, whose owner stays in memory until this value is dropped.
+pub struct KeptBuffer {
+    machine: *mut VirtualMachine,
+    /// A global reference to the object that has the bytes.
+    owner: Reference,
+    start: *const u8,
+    length: usize,
+}
+
+// SAFETY: JNI allows the virtual machine and a global reference on every thread, and nothing changes
+// the bytes.
+unsafe impl Send for KeptBuffer {}
+// SAFETY: As above.
+unsafe impl Sync for KeptBuffer {}
+
+impl AsRef<[u8]> for KeptBuffer {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: Whoever made this value guarantees that the owner has `length` bytes at this address
+        // and that they do not change. The reference keeps the owner.
+        unsafe { slice::from_raw_parts(self.start, self.length) }
+    }
+}
+
+impl Drop for KeptBuffer {
+    /// Lets go of the owner. On a thread that the virtual machine does not know, it stays.
+    fn drop(&mut self) {
+        // SAFETY: The virtual machine lives as long as the process, and nothing uses the reference
+        // after this.
+        unsafe {
+            if let Some(environment) = Environment::of(self.machine) {
+                (environment.functions().delete_global_reference)(environment.0, self.owner);
+            }
+        }
+    }
+}
 
 /// An argument for a [`StaticMethod`], which JNI calls `jvalue`.
 #[repr(C)]
@@ -340,22 +378,55 @@ impl Environment {
         self.bytes(array, 0, length)
     }
 
-    /// Returns the bytes of a direct `ByteBuffer`, or `None` for any other buffer and for `null`.
+    /// Keeps the bytes of a direct `ByteBuffer`, or returns `None` for any other buffer, for `null`
+    /// and when the virtual machine has no room for the reference.
     ///
     /// # Safety
     ///
-    /// The bytes stay in memory and nothing changes them for as long as the process runs.
-    pub unsafe fn buffer(&self, buffer: Reference) -> Option<&'static [u8]> {
+    /// `machine` is the virtual machine of this environment. The bytes stay in memory for as long as
+    /// `owner` does, which can be the buffer itself, and nothing changes them any more.
+    pub unsafe fn keep_buffer(
+        &self,
+        machine: *mut VirtualMachine,
+        owner: Reference,
+        buffer: Reference,
+    ) -> Option<KeptBuffer> {
         if buffer.is_null() {
             return None;
         }
+        // SAFETY: The caller passes a buffer. A direct one gives its address and its length.
+        unsafe {
+            let start = (self.functions().get_direct_buffer_address)(self.0, buffer);
+            let capacity = (self.functions().get_direct_buffer_capacity)(self.0, buffer);
+            let length = usize::try_from(capacity).ok()?;
+            if start.is_null() {
+                return None;
+            }
+            let owner = (self.functions().new_global_reference)(self.0, owner);
+            (!owner.is_null()).then_some(KeptBuffer {
+                machine,
+                owner,
+                start: start.cast(),
+                length,
+            })
+        }
+    }
+
+    /// Returns the bytes of a direct `ByteBuffer` for changes, or `None` for any other buffer.
+    ///
+    /// # Safety
+    ///
+    /// Nothing else reads or changes the bytes for as long as the caller uses them, and the buffer
+    /// stays until then.
+    pub unsafe fn changeable_buffer(&self, buffer: Reference) -> Option<&'static mut [u8]> {
         // SAFETY: The caller passes a buffer. A direct one gives its address and its length, and the
-        // caller guarantees that the bytes there stay the same.
+        // caller guarantees that nothing else uses the bytes.
         unsafe {
             let address = (self.functions().get_direct_buffer_address)(self.0, buffer);
             let capacity = (self.functions().get_direct_buffer_capacity)(self.0, buffer);
             let length = usize::try_from(capacity).ok()?;
-            (!address.is_null()).then(|| slice::from_raw_parts(address.cast(), length))
+            (!address.is_null())
+                .then(|| slice::from_raw_parts_mut(address.cast_mut().cast(), length))
         }
     }
 

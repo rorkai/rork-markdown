@@ -353,7 +353,7 @@ public class MarkdownDocument @JvmOverloads constructor(
             val configuration = context.resources.configuration
             val isRightToLeft = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
             val sizes = DocumentStyle(context.resources, style, isRightToLeft)
-            core.prepare(FontState.shared(configuration.locales), sizes, width)
+            core.prepare(FontState.shared(configuration.locales, sizes.typefaces), sizes, width)
             shownBy?.onTextChanged()
         }
         val callbacks = preparation?.callbacks ?: ArrayDeque()

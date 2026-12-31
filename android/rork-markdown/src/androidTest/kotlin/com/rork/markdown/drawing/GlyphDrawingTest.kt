@@ -36,7 +36,7 @@ internal class GlyphDrawingTest {
             val core = view.layoutAt().document!!.core
             val fragment = core.places(0, view.height).fragments.single()
             val (glyphs, characters) = listOf(false, true).map { drawsText ->
-                val fonts = FontState.shared(view.resources.configuration.locales)
+                val fonts = FontState.shared(view.resources.configuration.locales, emptySet())
                 val colors = DocumentColors(view.context, MarkdownStyle.DEFAULT, contrast = 0f)
                 val picture = Bitmap.createBitmap(view.width, fragment.height, Bitmap.Config.ARGB_8888)
                 val player = DrawingPlayer(fonts, colors, drawsText)
