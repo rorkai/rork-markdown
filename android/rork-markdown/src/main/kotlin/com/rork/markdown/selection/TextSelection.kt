@@ -6,7 +6,6 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
-import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -84,7 +83,8 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         lazy(LazyThreadSafetyMode.NONE) { listOf(false, true).map(::handle) }
 
     /** Whether anything is selected, as far as the view shows it. */
-    private var isShown = false
+    var isShown = false
+        private set
     private var areas: SelectionAreas? = null
 
     /** Whether the latest touch is still where it began, so that it can be a tap or a long press. */
@@ -102,6 +102,10 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     /** Whether the view could take the focus before the selection needed it. */
     private var earlierFocusable = View.FOCUSABLE_AUTO
     private var wasFocusableInTouchMode = false
+
+    /** Whether the view has the focus only for the selection, although the app lets it take none. */
+    val isFocusBorrowed: Boolean
+        get() = isShown && earlierFocusable == View.NOT_FOCUSABLE
 
     /** Gives the back gesture of Android 13 and later back to the app. */
     private var releaseBack: (() -> Unit)? = null
@@ -387,7 +391,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         handles.forEach(SelectionHandle::hide)
         toolbar.close()
         followBack(false)
-        view.clearFocus()
+        if (view.keyboardFocus.focused == null) view.clearFocus()
         view.isFocusableInTouchMode = wasFocusableInTouchMode
         view.focusable = earlierFocusable
     }
@@ -396,26 +400,15 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
      * Gives the view the focus, so that it gets the back key and the selection ends once another
      * view takes the focus.
      *
-     * The view can take the focus only while it has a selection. Otherwise a list could scroll to it
-     * when a text field loses the focus.
-     *
-     * A scrolling view must not move now. A `ScrollView` respects the wish of the view, but a
-     * `RecyclerView` starts to scroll to the top of the row. It stops before its first frame when it
-     * hears that the touch was canceled, and it gets nothing more of this touch anyway.
+     * While the reader touches the screen, the view can take the focus only with a selection.
+     * Otherwise a list could scroll to it when a text field loses the focus.
      */
     private fun takeFocus() {
         followBack(true)
         earlierFocusable = view.focusable
         wasFocusableInTouchMode = view.isFocusableInTouchMode
         view.isFocusableInTouchMode = true
-        val reveals = view.revealOnFocusHint
-        view.revealOnFocusHint = false
         view.requestFocus()
-        view.revealOnFocusHint = reveals
-        val time = SystemClock.uptimeMillis()
-        val cancellation = MotionEvent.obtain(time, time, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
-        view.scrollingParent()?.onInterceptTouchEvent(cancellation)
-        cancellation.recycle()
     }
 
     /**

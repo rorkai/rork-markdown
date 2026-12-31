@@ -15,6 +15,7 @@ use rork_markdown_layout::document::{
 use rork_markdown_layout::fragment::FragmentLines;
 use rork_markdown_math::Spoken;
 
+use super::keyboard::{Listening, Target};
 use super::selection::{KeptTexts, ScrolledCards, SelectedTexts, in_format, unit};
 use super::{Document, Shown, with_document};
 use crate::call;
@@ -24,9 +25,10 @@ use crate::font_state::SystemBreaks;
 use crate::jni::{NativeMethod, RawEnvironment, Reference};
 
 /// Returns the functions that `CoreLibrary` declares for a screen reader.
-pub fn functions() -> [NativeMethod; 6] {
+pub fn functions() -> [NativeMethod; 7] {
     [
-        NativeMethod::new(c"documentStops", c"(JI)[B", stops as *const _),
+        NativeMethod::new(c"documentFollowStops", c"(JIIZZ)J", follow as *const _),
+        NativeMethod::new(c"documentStops", c"(J)[B", stops as *const _),
         NativeMethod::new(c"documentStop", c"(JI)[B", stop as *const _),
         NativeMethod::new(c"documentStopPlace", c"(JI)[B", place as *const _),
         NativeMethod::new(c"documentStopAt", c"(JFF[B)I", stop_at as *const _),
@@ -39,7 +41,7 @@ pub fn functions() -> [NativeMethod; 6] {
 #[derive(Default)]
 pub(super) struct Stops {
     tree: AccessibilityTree,
-    kept: KeptTexts,
+    pub(super) kept: KeptTexts,
 }
 
 /// A stop with its index.
@@ -50,6 +52,18 @@ impl Stops {
     /// one.
     fn at(&self, index: i32) -> Option<&AccessibilityElement> {
         self.tree.element_at(usize::try_from(index).ok()?)
+    }
+
+    /// Returns the stop with a number, or `None` when the text no longer has it.
+    pub(super) fn with_number(&self, number: u32) -> Option<&AccessibilityElement> {
+        self.tree.element(number)
+    }
+
+    /// Returns the stops of the latest update in their order.
+    pub(super) fn all(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &AccessibilityElement> + ExactSizeIterator {
+        self.tree.elements()
     }
 
     /// Lets go of the texts, because the images in them got boxes or lost them.
@@ -88,29 +102,62 @@ impl Answer {
 }
 
 impl Document {
-    /// Follows the text, and returns where the focus is now and how the stops lie in each other.
+    /// Follows the text, and returns the number of the stop that has the focus of a screen reader now
+    /// and what has that of a keyboard.
     ///
-    /// The number of the stop with the focus comes first, or -1 without one. The number of the
-    /// lists and tables follows, and for each of them its own number, that of the list around it or
-    /// -1, and then 0, the count of its items and its level for a list, or 1 and the counts of its
-    /// rows and columns for a table. After the count of the stops, each has its number and that of
-    /// the list or the table around it or -1.
+    /// The arguments have both before the change. The focus of a screen reader goes from a stop that
+    /// is gone to the one in its place, or to the closest one with something to say. That of a
+    /// keyboard goes to the closest one that reacts to a tap.
     ///
-    /// The answer is empty before the first layout and while another thread reads a text that shows
-    /// nothing until then. The focus then stays, because the text can still have its stop.
-    fn stops(&mut self, focused: Option<u32>) -> Vec<u8> {
-        let mut answer = Answer::default();
-        if self.reading.as_ref().is_some_and(|text| !text.is_edit) {
-            return answer.0;
+    /// Both stay as they are before the first layout and while another thread reads a text that shows
+    /// nothing until then, because the text can still have their stops.
+    fn follow_stops(
+        &mut self,
+        reader: Option<u32>,
+        keyboard: Option<Target>,
+        listening: Listening,
+    ) -> (Option<u32>, Option<Target>) {
+        if self.waits_for_stops() {
+            return (reader, keyboard);
         }
         let Some(shown) = &mut self.shown else {
-            return answer.0;
+            return (reader, keyboard);
         };
         let Stops { tree, kept } = &mut shown.stops;
         let mut texts = SelectedTexts::new(&shown.layout, &mut shown.elements, kept);
         let blocks = &self.parser.document().blocks;
-        let focused = tree.update(&shown.layout, blocks, &mut texts, focused);
-        answer.count(focused);
+        let focused = [reader, keyboard.map(|target| target.number)];
+        let [read, stop] = tree.update(&shown.layout, blocks, &mut texts, focused);
+        let is_read =
+            |stop: &AccessibilityElement| !stop.part.is_silent || Some(stop.number) == focused[0];
+        let read = read.and_then(|number| shown.closest_stop(number, is_read));
+        let kept = |(target, number)| shown.kept_target(target, number, listening);
+        (
+            read.map(|stop| stop.number),
+            keyboard.zip(stop).and_then(kept),
+        )
+    }
+
+    /// Returns whether another thread reads a text that shows nothing until then.
+    pub(super) fn waits_for_stops(&self) -> bool {
+        self.reading.as_ref().is_some_and(|text| !text.is_edit)
+    }
+
+    /// Returns how the stops lie in each other, as the latest [`follow_stops`](Self::follow_stops)
+    /// found them.
+    ///
+    /// The number of the lists and tables comes first, and for each of them its own number, that of
+    /// the list around it or -1, and then 0, the count of its items and its level for a list, or 1 and
+    /// the counts of its rows and columns for a table. After the count of the stops, each has its
+    /// number and that of the list or the table around it or -1.
+    ///
+    /// The answer is empty as long as `follow_stops` finds no text.
+    fn stops(&self) -> Vec<u8> {
+        let mut answer = Answer::default();
+        let Some(shown) = self.shown.as_ref().filter(|_| !self.waits_for_stops()) else {
+            return answer.0;
+        };
+        let tree = &shown.stops.tree;
         answer.count(Some(tree.containers().len()));
         for container in tree.containers() {
             answer.count(Some(container.number));
@@ -150,7 +197,8 @@ impl Document {
     ///    current text.
     /// 7. Whether it starts a quote.
     /// 8. Whether it has text to copy.
-    /// 9. The language of its formulas, which is 0 for English and 1 for Russian.
+    /// 9. Whether a screen reader leaves it out, because it has nothing to say there.
+    /// 10. The language of its formulas, which is 0 for English and 1 for Russian.
     ///
     /// The address of its link follows, which is empty without one, and then the count of the parts
     /// of its text. A part is 0 and a text, or 1 for a bullet, or 2, the count of the tokens of a
@@ -197,6 +245,7 @@ impl Document {
         answer.number(part.starts_quote.into());
         let can_copy = part.copied.as_ref().is_some_and(|range| !range.is_empty());
         answer.number(can_copy.into());
+        answer.number(part.is_silent.into());
         let has_formula = runs.iter().any(|run| matches!(run, SpokenRun::Formula(_)));
         let is_russian =
             has_formula && tree.formula_language(element.fragment) == FormulaLanguage::Russian;
@@ -313,7 +362,8 @@ impl Document {
             start < line.end && line.start < end.max(start.saturating_add(1))
         };
         let beside = |(_, element): &Found<'_>| {
-            element.fragment == place.fragment && !is_in_code_row(element.part.kind)
+            let part = &element.part;
+            element.fragment == place.fragment && !is_in_code_row(part.kind) && !part.is_silent
         };
         let holds = |(_, element): &Found<'_>| {
             let Range { start, end } = element.part.range;
@@ -326,9 +376,9 @@ impl Document {
                 AccessibilityKind::Link { .. } | AccessibilityKind::Image
             )
         };
-        let found = tree.elements().enumerate().filter(beside).filter(holds);
+        let mut found = tree.elements().enumerate().filter(beside).filter(holds);
         let found = if is_on_character {
-            found.last()
+            found.next_back()
         } else {
             found.filter(is_on_line).find(is_around)
         };
@@ -545,25 +595,53 @@ fn token(answer: &mut Answer, token: &Spoken) {
     answer.text(text);
 }
 
-fn selection(fragment: FragmentId, range: &Range<u32>) -> TextSelection {
+/// Returns the selection of a part of an element.
+pub(super) fn selection(fragment: FragmentId, range: &Range<u32>) -> TextSelection {
     let place = |offset| TextPosition { fragment, offset };
     (place(range.start)..place(range.end)).into()
 }
 
-/// Follows the text for a screen reader, as [`Document::stops`] describes. `focused` is the number
-/// of the stop that has the focus, or -1.
+/// Follows the text, as [`Document::follow_stops`] describes.
+///
+/// `reader` is the number of the stop with the focus of a screen reader, and `keyboard` the
+/// [`code`](Target::code) of what has that of a keyboard. Either is -1 for none. The result has the
+/// first in its upper 32 bits and the second in the lower ones.
+pub(super) unsafe extern "system" fn follow(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    reader: i32,
+    keyboard: i32,
+    tasks: bool,
+    images: bool,
+) -> i64 {
+    // SAFETY: The virtual machine passes the environment of the thread, and `MarkdownDocument` a
+    // document that it has not freed and that no other call uses.
+    unsafe {
+        call(environment, |_| {
+            let (reader, keyboard) = (u32::try_from(reader).ok(), Target::read(keyboard));
+            let listening = Listening { tasks, images };
+            with_document(document, |document| {
+                let (reader, keyboard) = document.follow_stops(reader, keyboard, listening);
+                let reader = reader.unwrap_or(u32::MAX);
+                let keyboard = keyboard.map_or(-1, Target::code).cast_unsigned();
+                Ok(i64::from(reader) << 32 | i64::from(keyboard))
+            })
+        })
+    }
+}
+
+/// Returns the stops of the text, as [`Document::stops`] describes.
 pub(super) unsafe extern "system" fn stops(
     environment: *mut RawEnvironment,
     _library: Reference,
     document: i64,
-    focused: i32,
 ) -> Reference {
-    // SAFETY: The virtual machine passes the environment of the thread, and `MarkdownDocument` a
-    // document that it has not freed and that no other call uses.
+    // SAFETY: As in `follow`.
     unsafe {
         call(environment, |environment| {
             with_document(document, |document| {
-                environment.byte_array(&document.stops(u32::try_from(focused).ok()))
+                environment.byte_array(&document.stops())
             })
         })
     }
@@ -576,7 +654,7 @@ pub(super) unsafe extern "system" fn stop(
     document: i64,
     index: i32,
 ) -> Reference {
-    // SAFETY: As in `stops`.
+    // SAFETY: As in `follow`.
     unsafe {
         call(environment, |environment| {
             with_document(document, |document| {
@@ -593,7 +671,7 @@ pub(super) unsafe extern "system" fn place(
     document: i64,
     index: i32,
 ) -> Reference {
-    // SAFETY: As in `stops`.
+    // SAFETY: As in `follow`.
     unsafe {
         call(environment, |environment| {
             with_document(document, |document| {
@@ -614,7 +692,7 @@ pub(super) unsafe extern "system" fn stop_at(
     y: f32,
     cards: Reference,
 ) -> i32 {
-    // SAFETY: As in `stops`.
+    // SAFETY: As in `follow`.
     unsafe {
         call(environment, |environment| {
             let cards = ScrolledCards::read(&environment.all_bytes(cards)?);
@@ -635,7 +713,7 @@ pub(super) unsafe extern "system" fn copied(
     index: i32,
     format: i32,
 ) -> Reference {
-    // SAFETY: As in `stops`.
+    // SAFETY: As in `follow`.
     unsafe {
         call(environment, |environment| {
             with_document(document, |document| {

@@ -36,6 +36,7 @@ import com.rork.markdown.frames.ReaderPlace
 import com.rork.markdown.frames.ScrollAnchor
 import com.rork.markdown.frames.ScrollingLayout
 import com.rork.markdown.frames.SkippedFrames
+import com.rork.markdown.frames.stopScrolling
 import com.rork.markdown.images.DocumentImages
 import com.rork.markdown.images.LoadedImage
 import com.rork.markdown.images.PlacedImage
@@ -46,6 +47,7 @@ import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.MathFont
 import com.rork.markdown.touch.CardScroll
+import com.rork.markdown.touch.KeyboardFocus
 import com.rork.markdown.touch.LinkMenu
 import com.rork.markdown.touch.TextTaps
 import com.rork.markdown.touch.activity
@@ -135,6 +137,11 @@ import kotlin.math.min
  * for a picture when the image comes near the window, and lets go of it when the image is far away
  * again.
  *
+ * A keyboard reaches all that reacts to a tap, such as a link or the button above code. Tab and the
+ * arrow keys go from one to the next, and it has the color of selected text behind it. Enter and
+ * Space do what a tap does, and holding one of them opens the menu of a link. An app turns this off
+ * when it sets [isFocusable] to `false`. A tap never gives the view the focus.
+ *
  * TalkBack reads the text part by part, such as a paragraph, an item of a list, a cell of a table, a
  * link or a formula. A double tap on a link, a task, an image or the button above code does what a
  * tap does without TalkBack, and a double tap that holds opens the menu of a link. Every part with a
@@ -166,12 +173,14 @@ public class MarkdownView @JvmOverloads constructor(
 
     init {
         MathFont.assets = context.assets
+        if (focusable == FOCUSABLE_AUTO) focusable = FOCUSABLE
     }
 
     private val scrollAnchor = ScrollAnchor(this)
     private val cardScroll = CardScroll(this)
     internal val textTaps = TextTaps(this)
     internal val linkMenu = LinkMenu(this, textTaps)
+    internal val keyboardFocus = KeyboardFocus(this, textTaps)
     private val documentImages = DocumentImages(ImageEvents())
     internal val contentFades = ContentFades(this)
     internal val textSelection = TextSelection(this)
@@ -264,6 +273,7 @@ public class MarkdownView @JvmOverloads constructor(
             field?.leave(this)
             field = value
             textNodes.leave()
+            keyboardFocus.leave()
             value?.moveTo(this)
             findStart()
             measureAgain()
@@ -417,6 +427,24 @@ public class MarkdownView @JvmOverloads constructor(
             scrollAnchor.reset()
             scrollAnchor.layout = value
             requestLayout()
+        }
+
+    /**
+     * Scrolls a layout of Compose until the reader sees a frame of the view, or `null` for a view in
+     * other views.
+     *
+     * The view asks the views around it first. Compose 1.12.1 hears that, but 1.7.0 does not
+     * (2026-12-31).
+     *
+     * @suppress
+     */
+    @InternalMarkdownApi
+    @get:JvmSynthetic
+    @set:JvmSynthetic
+    public var frameScroller: ((Rect) -> Unit)? = null
+        set(value) {
+            checkMainThread()
+            field = value
         }
 
     /**
@@ -804,6 +832,7 @@ public class MarkdownView @JvmOverloads constructor(
             documentImages.follow(core, windowHeights())
         }
         if (this.document === document) textSelection.follow(drawnHeights())
+        keyboardFocus.followFrame()
         return fits || scrollAnchor.isInLayout || !SkippedFrames.skip(this)
     }
 
@@ -830,8 +859,8 @@ public class MarkdownView @JvmOverloads constructor(
         var fades: FadingFrame? = null
         val drawHighlight = { target: Canvas ->
             textSelection.draw(target)
-            textTaps.draw(target)
-            textTaps.codeButtons.drawPressed(picture ?: renderer.recorded, target)
+            keyboardFocus.draw(picture ?: renderer.recorded, target)
+            textTaps.draw(picture ?: renderer.recorded, target)
         }
         if (picture != null) {
             renderer.drawGlyphs(core, document.cardOffsets, picture, canvas, drawHighlight)
@@ -847,7 +876,9 @@ public class MarkdownView @JvmOverloads constructor(
             cardScroll.drawBar(offsets, core.height, canvas)
         }
         textTaps.codeButtons.draw(picture ?: renderer.recorded, renderer.player, fades, canvas)
-        documentImages.draw(core, fades, canvas, textTaps::markOf)
+        documentImages.draw(core, fades, canvas) {
+            textTaps.markOf(it) ?: keyboardFocus.markOf(it)
+        }
         canvas.restoreToCount(save)
     }
 
@@ -917,23 +948,87 @@ public class MarkdownView @JvmOverloads constructor(
     internal fun scrollingParent(): ViewGroup? = scrollAnchor.scrollingParent()
 
     /**
-     * Ends the selection when another view gets the focus.
+     * Gives the focus of a keyboard to a link or something else that reacts to a tap, and ends the
+     * selection when another view gets the focus.
      *
-     * A `ListView` takes the focus from its rows for a moment while it lays them out.
+     * The default highlight of Android would cover the whole text, so the view leaves it out unless
+     * the app made the view itself clickable. A `ListView` takes the focus from its rows for a moment
+     * while it lays them out.
      */
     override fun onFocusChanged(
         gainFocus: Boolean,
         direction: Int,
         previouslyFocusedRect: Rect?,
     ) {
+        val showsHighlight = defaultFocusHighlightEnabled
+        defaultFocusHighlightEnabled = showsHighlight && isClickable
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        defaultFocusHighlightEnabled = showsHighlight
+        keyboardFocus.onFocusChanged(gainFocus, direction)
         if (!gainFocus && !isTemporarilyDetached) textSelection.clear()
     }
 
     /** Ends the selection if a `ListView` did not give the focus back after its layout. */
     override fun onFinishTemporaryDetach() {
         super.onFinishTemporaryDetach()
-        if (!isFocused) textSelection.clear()
+        if (isFocused) return
+        keyboardFocus.leave()
+        textSelection.clear()
+    }
+
+    /**
+     * Returns whether the view can take the focus of a keyboard, for which its text needs a link or
+     * something else that reacts to a tap.
+     */
+    override fun hasFocusable(): Boolean =
+        super.hasFocusable() && keyboardFocus.canTakeFocus(FOCUS_FORWARD)
+
+    /**
+     * Returns whether the view takes the focus as a whole.
+     *
+     * A `ListView` leaves out the clicks on a row that holds such a view. It counts a view that is
+     * only [isFocusable] as one, although a tap never gives this view the focus.
+     */
+    override fun hasExplicitFocusable(): Boolean =
+        super.hasExplicitFocusable() && (isFocusableInTouchMode || isClickable)
+
+    /**
+     * Offers the view to a keyboard unless its text has nothing in this direction to go to.
+     *
+     * A view that has the focus is always there, because the next view is the one after it.
+     */
+    override fun addFocusables(views: ArrayList<View>?, direction: Int, focusableMode: Int) {
+        if (isFocused || keyboardFocus.canTakeFocus(direction)) {
+            super.addFocusables(views, direction, focusableMode)
+        }
+    }
+
+    /**
+     * Takes the focus if the text has something in this direction to go to.
+     *
+     * The views around this one must not scroll to its top now, because the text brings the link
+     * with the focus into sight itself. A `ScrollView` respects the wish of the view, but a
+     * `RecyclerView` starts to scroll and has to stop before its first frame.
+     */
+    override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
+        if (!keyboardFocus.canTakeFocus(direction)) return false
+        if (isClickable && !textSelection.isShown) {
+            return super.requestFocus(direction, previouslyFocusedRect)
+        }
+        val reveals = revealOnFocusHint
+        revealOnFocusHint = false
+        val isFocused = super.requestFocus(direction, previouslyFocusedRect)
+        revealOnFocusHint = reveals
+        if (isFocused) stopScrolling()
+        return isFocused
+    }
+
+    /** Tells where the link with the focus is, from which Android looks for the next view. */
+    override fun getFocusedRect(frame: Rect) {
+        super.getFocusedRect(frame)
+        val link = keyboardFocus.frame() ?: return
+        frame.set(link)
+        frame.offset(scrollX, scrollY)
     }
 
     /** Adds the entries for a link, or "Copy" and "Select all" after a right click on other text. */
@@ -949,9 +1044,18 @@ public class MarkdownView @JvmOverloads constructor(
     override fun showContextMenu(x: Float, y: Float): Boolean =
         if (linkMenu.info != null) showContextMenu() else super.showContextMenu(x, y)
 
-    /** Copies the selected text with the Copy key of a keyboard. */
+    /** Copies the selected text with the Copy key, and goes through the links with a keyboard. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        textSelection.onKeyDown(keyCode, event) || super.onKeyDown(keyCode, event)
+        textSelection.onKeyDown(keyCode, event) || keyboardFocus.onKeyDown(keyCode, event) ||
+            super.onKeyDown(keyCode, event)
+
+    /** Opens the menu of the link with the focus. */
+    override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean =
+        keyboardFocus.onKeyLongPress(keyCode) || super.onKeyLongPress(keyCode, event)
+
+    /** Opens the link with the focus, or does what else a tap there does. */
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        keyboardFocus.onKeyUp(keyCode, event) || super.onKeyUp(keyCode, event)
 
     /** Copies the selected text with Ctrl+C, and selects all of it with Ctrl+A. */
     override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean =
@@ -1109,6 +1213,7 @@ public class MarkdownView @JvmOverloads constructor(
         documentImages.clear()
         contentFades.forget()
         textNodes.onDetachedFromWindow()
+        keyboardFocus.leave()
         renderer = null
         isMeasured = false
         forceLayout()

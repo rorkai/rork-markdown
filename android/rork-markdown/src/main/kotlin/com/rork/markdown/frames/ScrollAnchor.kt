@@ -716,7 +716,7 @@ internal class ScrollAnchor(private val view: View) {
          * A move alone asks for a drawing only in the next frame, so the scrolling view is also told
          * to draw in this one.
          */
-        private fun scroll(parent: ViewGroup, distance: Int) {
+        fun scroll(parent: ViewGroup, distance: Int) {
             if (parent is AbsListView) {
                 val most = max(parent.height - parent.paddingTop - parent.paddingBottom - 1, 1)
                 var rest = distance

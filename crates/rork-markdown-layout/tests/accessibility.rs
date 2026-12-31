@@ -116,7 +116,7 @@ impl Read {
         let layout = &self.document.layout;
         let platform = self.platform.get_mut();
         let mut texts = Texts { layout, platform };
-        self.focused = self.tree.update(layout, blocks, &mut texts, self.focused);
+        [self.focused] = self.tree.update(layout, blocks, &mut texts, [self.focused]);
     }
 
     /// Shows a finished text that differs only in the boxes of tasks, without a new start.
@@ -148,10 +148,15 @@ impl Read {
         self.update();
     }
 
+    /// Returns the parts that a screen reader reads.
+    fn elements(&self) -> impl Iterator<Item = &AccessibilityElement> {
+        let elements = self.tree.elements();
+        elements.filter(|element| !element.part.is_silent)
+    }
+
     /// Returns the number of each part with what a screen reader reads there.
     fn numbers(&self) -> Vec<(u32, String)> {
-        let elements = self.tree.elements();
-        elements
+        self.elements()
             .map(|element| (element.number, self.words(element)))
             .collect()
     }
@@ -208,7 +213,7 @@ fn kind(part: &AccessibilityPart) -> &'static str {
 fn transcript(markdown: &str) -> Result<String> {
     let read = Read::new(markdown, true)?;
     let mut lines = String::from("kind\twords\tplace\n");
-    for element in read.tree.elements() {
+    for element in read.elements() {
         let part = &element.part;
         let kind = kind(part);
         let words = read.words(element).replace('\\', "\\\\");
@@ -291,8 +296,7 @@ fn a_screen_reader_stops_where_the_fixtures_say() -> Result {
 
 /// Returns what the parts of a document say with their places, without their numbers.
 fn stops(read: &Read) -> Vec<(String, Vec<String>)> {
-    let elements = read.tree.elements();
-    elements
+    read.elements()
         .map(|element| (read.words(element), places(read, element)))
         .collect()
 }
@@ -966,6 +970,46 @@ fn an_image_with_only_spaces_as_its_text_is_no_stop() -> Result {
     Ok(())
 }
 
+/// A tap on such an image can do something, so a keyboard has to reach it.
+#[test]
+fn an_image_without_words_is_a_silent_part_after_its_text() -> Result {
+    let markdown = "See ![](/a) here\n\n- [ ] ![](/b)\n- [ ] ![](/c) ![D](/d)\n\n> ![](/e)\n\n\
+                    > ![](/f) ![G](/g)\n\n[![](/h)](/i)";
+    let mut read = Read::new(markdown, false)?;
+    let parts = |read: &Read| {
+        let parts = read.tree.elements().map(|element| {
+            let part = &element.part;
+            let starts = part.task.is_some() || part.starts_quote;
+            (element.number, kind(part), part.is_silent, starts)
+        });
+        parts.collect::<Vec<_>>()
+    };
+    let before = parts(&read);
+    let kinds: Vec<_> = before
+        .iter()
+        .map(|&(_, kind, is_silent, starts)| (kind, is_silent, starts))
+        .collect();
+    let image = ("image", true, false);
+    let expected = [
+        ("text", false, false),
+        image,
+        ("text", false, true),
+        image,
+        ("text", false, true),
+        image,
+        ("image", false, false),
+        ("text", false, true),
+        image,
+        image,
+        ("image", false, true),
+        ("link", false, false),
+    ];
+    assert_eq!(kinds, expected);
+    read.push("\n\nMore", true);
+    assert_eq!(parts(&read)[..before.len()], before);
+    Ok(())
+}
+
 /// The words of a formula need a space where the text beside them has none.
 #[test]
 fn a_formula_never_runs_into_the_words_beside_it() -> Result {
@@ -1008,7 +1052,7 @@ fn the_words_near_a_formula_tell_its_language() -> Result {
             layout: &layout,
             platform: &mut platform,
         };
-        let _ = tree.update(&layout, &[], &mut texts, None);
+        let [] = tree.update(&layout, &[], &mut texts, []);
         let mut fragments: Vec<FragmentId> =
             tree.elements().map(|element| element.fragment).collect();
         fragments.dedup();

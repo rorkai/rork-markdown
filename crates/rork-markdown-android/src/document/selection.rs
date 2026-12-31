@@ -78,7 +78,8 @@ impl ScrolledCards {
         Self(cards.collect())
     }
 
-    fn offset(&self, id: CardId) -> f64 {
+    /// Returns how far the content of a card moved to the left.
+    pub(super) fn offset(&self, id: CardId) -> f64 {
         let card = self.0.iter().find(|(card, _)| *card == id);
         card.map_or(0.0, |(_, offset)| *offset)
     }

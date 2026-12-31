@@ -57,6 +57,9 @@ internal class TextStop(bytes: ByteArray) {
     val startsQuote: Boolean
     val canCopy: Boolean
 
+    /** Whether a screen reader passes over the stop, unless a keyboard brought the reader to it. */
+    val isSilent: Boolean
+
     /** The language of the formulas in the stop. */
     val language: FormulaLanguage
 
@@ -92,6 +95,7 @@ internal class TextStop(bytes: ByteArray) {
         markerStart = number()
         startsQuote = flag()
         canCopy = flag()
+        isSilent = flag()
         language = FormulaLanguage.entries[rest.getInt()]
         destination = text().ifEmpty { null }
         runs = List(rest.getInt()) {

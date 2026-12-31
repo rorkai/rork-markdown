@@ -17,6 +17,9 @@ import com.rork.markdown.text.AndroidFont
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.GlyphFonts
+import com.rork.markdown.touch.FocusMark
+import com.rork.markdown.touch.FocusStep
+import com.rork.markdown.touch.FocusTarget
 import com.rork.markdown.touch.TouchedLink
 import java.nio.ByteBuffer
 
@@ -265,11 +268,51 @@ internal object CoreLibrary {
     external fun documentSelectedText(document: Long, format: Int): ByteArray
 
     /**
-     * Follows the text for a screen reader, and returns its stops as [DocumentStops] reads them.
+     * Follows the text, and returns the number of the stop with the focus of a screen reader in the
+     * upper 32 bits and the code of the [FocusTarget] of a keyboard in the lower ones. Either is -1
+     * without one.
      *
-     * @param focused The number of the stop with the focus, or -1 without one.
+     * @param reader The number of the stop with the focus of a screen reader, or -1.
+     * @param keyboard The code of what has the focus of a keyboard, or -1.
+     * @param tasks Whether the app listens for tasks, whose boxes a keyboard then reaches.
+     * @param images Whether the app listens for images, which a keyboard then reaches.
      */
-    external fun documentStops(document: Long, focused: Int): ByteArray
+    external fun documentFollowStops(
+        document: Long,
+        reader: Int,
+        keyboard: Int,
+        tasks: Boolean,
+        images: Boolean,
+    ): Long
+
+    /**
+     * Returns the stops of the text as the latest [documentFollowStops] found them, which
+     * [DocumentStops] reads.
+     */
+    external fun documentStops(document: Long): ByteArray
+
+    /**
+     * Returns the code of the [FocusTarget] that takes the focus of a keyboard, or -1 when none does.
+     *
+     * @param focused The code of what has the focus, or -1.
+     * @param isComing Whether the page still scrolls to it.
+     * @param step The place of a step in [FocusStep].
+     * @param bottom Where the view ends in the text, below which nothing takes the focus.
+     * @param cards The cards that are not at their start, as [scrolledCards] writes them.
+     */
+    external fun documentNextFocus(
+        document: Long,
+        focused: Int,
+        isComing: Boolean,
+        step: Int,
+        bottom: Int,
+        tasks: Boolean,
+        images: Boolean,
+        cards: ByteArray,
+    ): Int
+
+    /** Returns what marks the [FocusTarget] with a code, as [FocusMark] reads it. */
+    external fun documentFocusMark(document: Long, focused: Int, cards: ByteArray): ByteArray
 
     /**
      * Returns what a stop is and says, as [TextStop] reads it.

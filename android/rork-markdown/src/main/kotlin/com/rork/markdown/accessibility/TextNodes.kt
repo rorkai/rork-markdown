@@ -23,6 +23,7 @@ import com.rork.markdown.R
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.CoreLibrary
 import com.rork.markdown.drawing.DocumentPlaces
+import com.rork.markdown.frames.bringIntoSight
 import com.rork.markdown.selection.CopyFormat
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.copyText
@@ -46,6 +47,9 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
 
     /** The stops of the text, or `null` when nobody asked for them since the last change. */
     private var stops: DocumentStops? = null
+
+    /** Whether the core followed the text since the last change. */
+    private var isCurrent = false
 
     /**
      * The id of the node whose stop has the number 0, and how far the id of a section lies below its
@@ -122,6 +126,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         view.removeCallbacks(waitingReport)
         isReportWaiting = false
         stops = null
+        isCurrent = false
         hovered = null
         forgetFocus()
     }
@@ -148,6 +153,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      */
     fun onChanged() {
         stops = null
+        isCurrent = false
         if (isReportWaiting || !manager.isEnabled || !view.isAttachedToWindow) return
         isReportWaiting = true
         view.postDelayed(waitingReport, REPORT_DELAY)
@@ -181,6 +187,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (id == HOST_VIEW_ID) {
             val node = newNode(view)
             view.onInitializeAccessibilityNodeInfo(node)
+            if (!view.isClickable) {
+                node.isFocusable = false
+                node.removeAction(AccessibilityAction.ACTION_FOCUS)
+            }
             for (number in stops?.roots.orEmpty()) node.addChild(view, idOf(number))
             return node
         }
@@ -231,9 +241,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     }
 
     override fun findFocus(focus: Int): AccessibilityNodeInfo? {
-        if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || core == null) return null
-        stops()
-        return focused?.let { createAccessibilityNodeInfo(idOf(it)) }
+        follow()
+        val isKeyboard = focus == AccessibilityNodeInfo.FOCUS_INPUT
+        val number = if (isKeyboard) view.keyboardFocus.focused?.stop else focused
+        return number?.takeIf { core != null }?.let { createAccessibilityNodeInfo(idOf(it)) }
     }
 
     override fun performAction(id: Int, action: Int, arguments: Bundle?): Boolean {
@@ -257,16 +268,28 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         }
     }
 
+    /** Lets the core follow the text, where a focus moves on if its stop is gone. */
+    fun follow() {
+        val core = core ?: return
+        if (isCurrent) return
+        isCurrent = true
+        val keyboard = view.keyboardFocus
+        val (tasks, images) = (taps.taskListener != null) to (taps.imageListener != null)
+        val (reader, next) = core.followStops(focused, keyboard.focused, tasks, images)
+        focused = reader
+        keyboard.focused = next
+    }
+
     /**
      * Returns the stops of the text, where the focus moves on if its stop is gone, or `null` without
      * a text and while another thread reads a long one.
      */
     private fun stops(): DocumentStops? {
         val core = core ?: return null
+        follow()
         stops?.let { return it }
-        val found = core.stops(focused) ?: return null
+        val found = core.stops() ?: return null
         stops = found
-        focused = found.focused
         lastNumber = max(lastNumber, found.last)
         links.keys.removeAll { found.index(it) == null }
         headers.clear()
@@ -371,6 +394,13 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         val stop = stop(number) ?: return false
         val place = place(number) ?: return false
         val words = stop.words.trimToParcel()
+        val hasKey = number == view.keyboardFocus.focused?.stop
+        if (stop.isSilent && !hasKey && number != focused) {
+            className = IMAGE
+            isImportantForAccessibility = false
+            setPlace(place.frame)
+            return true
+        }
         className = TEXT
         text = words
         isHeading = stop.isHeading
@@ -429,6 +459,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             addAction(AccessibilityAction.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY)
         }
         addAction(AccessibilityAction.ACTION_SHOW_ON_SCREEN)
+        if (hasKey) {
+            isFocusable = true
+            isFocused = true
+        }
         isAccessibilityFocused = number == focused
         addAction(
             if (number == focused) {
@@ -594,23 +628,36 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      * Returns what a click on a stop does, as a tap on its text would, or `null` for nothing.
      *
      * A task can have nothing but a link or an image. The click then checks the task, and TalkBack
-     * opens the link from its list of links.
+     * opens the link from its list of links. A keyboard goes to each of them, and [isBox] tells which
+     * one it is on.
      */
-    private fun clickOn(stop: TextStop, place: Place): (() -> Unit)? {
+    private fun clickOn(
+        stop: TextStop,
+        place: Place,
+        isBox: Boolean = stop.isChecked != null && taps.taskListener != null,
+    ): (() -> Unit)? {
         if (!view.isEnabled) return null
-        if (stop.isChecked != null && taps.taskListener != null) {
-            return stop.markerStart?.let { { taps.checkTask(it) } }
-        }
+        if (isBox) return stop.markerStart?.let { { taps.checkTask(it) } }
         if (stop.destination != null) return { taps.openLink(stop.destination) }
         if (stop.button != null) return { taps.codeButtons.copy(stop.button) }
         if (stop.kind != TextStop.Kind.IMAGE || !place.isLaidOut) return null
         return taps.imageIn(place.frame)?.let { { taps.openImage(it) } }
     }
 
+    /** Does what a tap on the box of a task does, or on what else a stop has, and reports a click. */
+    fun click(number: Int, isBox: Boolean) {
+        val (stop, place) = (stop(number) ?: return) to (place(number) ?: return)
+        click(number, clickOn(stop, place, isBox))
+    }
+
     private fun click(number: Int): Boolean {
         val stop = stop(number) ?: return false
         val place = place(number) ?: return false
-        val click = clickOn(stop, place) ?: return false
+        return click(number, clickOn(stop, place))
+    }
+
+    private fun click(number: Int, click: (() -> Unit)?): Boolean {
+        if (click == null) return false
         val document = view.document
         click()
         if (view.document === document) send(number, AccessibilityEvent.TYPE_VIEW_CLICKED)
@@ -629,7 +676,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         return focused?.let(::stop)?.destination
     }
 
-    private fun openLinkMenu(number: Int): Boolean {
+    /** Opens the menu of the link that a stop is, and returns whether it shows. */
+    fun openLinkMenu(number: Int): Boolean {
         val destination = stop(number)?.destination?.takeIf { view.isEnabled } ?: return false
         if (!view.linkMenu.open(LinkPress(destination))) return false
         send(number, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
@@ -659,20 +707,36 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /** Scrolls the table of a cell and the views around this one until the reader sees the stop. */
     private fun show(number: Int): Boolean {
         scrollTable(number)
-        val frame = place(number)?.frame ?: return false
+        val frame = frame(number) ?: return false
         frame.offset(view.scrollX, view.scrollY)
-        view.requestRectangleOnScreen(frame, true)
+        view.bringIntoSight(frame)
         return true
+    }
+
+    /** Returns where a stop lies in the view, or `null` when the text no longer has it. */
+    fun frame(number: Int): Rect? = place(number)?.frame
+
+    /** Tells a screen reader that the focus of a keyboard is on a stop now. */
+    fun onKeyboardFocus(number: Int) {
+        send(number, AccessibilityEvent.TYPE_VIEW_FOCUSED)
     }
 
     /**
      * Scrolls the table of a cell as little as it takes to show the cell, and returns whether the
      * text of the stop has the layout that this needs.
+     *
+     * A cell can be wider than its table. The link with the focus of a keyboard then comes into sight
+     * and not the start of the cell.
      */
-    private fun scrollTable(number: Int): Boolean {
+    fun scrollTable(number: Int): Boolean {
         val place = place(number)?.takeIf { it.isLaidOut } ?: return false
         val card = place.card ?: return true
         val frame = stopPlace(number)?.frame ?: return false
+        val link = view.keyboardFocus.columnsOf(number)
+        if (link != null && frame.width() > card.frame.width()) {
+            frame.left = link.first
+            frame.right = link.last
+        }
         val offset = view.offset(card)
         val atLeft = frame.left - card.frame.left.toInt()
         val atRight = frame.right - card.frame.right.toInt()

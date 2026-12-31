@@ -88,6 +88,7 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
             environment.register(CORE_LIBRARY, &document::fades::functions())?;
             environment.register(CORE_LIBRARY, &document::highlights::functions())?;
             environment.register(CORE_LIBRARY, &document::images::functions())?;
+            environment.register(CORE_LIBRARY, &document::keyboard::functions())?;
             environment.register(CORE_LIBRARY, &document::selection::functions())?;
             environment.register(CORE_LIBRARY, &job::functions())?;
             environment.register(CORE_LIBRARY, &link_address::functions())?;

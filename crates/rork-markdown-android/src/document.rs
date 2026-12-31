@@ -5,6 +5,7 @@ pub mod code;
 pub mod fades;
 pub mod highlights;
 pub mod images;
+pub mod keyboard;
 mod reading;
 pub mod selection;
 mod text;

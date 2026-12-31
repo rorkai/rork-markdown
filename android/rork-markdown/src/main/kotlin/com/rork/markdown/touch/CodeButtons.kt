@@ -52,7 +52,6 @@ internal class CodeButtons(private val view: MarkdownView) {
         set(value) {
             if (value == field) return
             field = value
-            pressedColor.color = view.context.pressedColor()
             view.invalidate()
         }
 
@@ -124,11 +123,14 @@ internal class CodeButtons(private val view: MarkdownView) {
         }
     }
 
-    /** Marks the pressed button, on a canvas that starts at the top left of the text. */
-    fun drawPressed(heights: Heights, canvas: Canvas) {
-        val id = pressed ?: return
+    /**
+     * Marks a button that is pressed or has the focus, on a canvas that starts at the top left of the
+     * text.
+     */
+    fun drawPressed(button: CodeRows.Id, heights: Heights, canvas: Canvas) {
         val rows = rows(heights) ?: return
-        val row = rows.rows.find { it.id == id } ?: return
+        val row = rows.rows.find { it.id == button } ?: return
+        pressedColor.color = view.context.pressedColor()
         val card = Path()
         card.addRoundRect(row.card, rows.radius, rows.radius, Path.Direction.CW)
         val outside = canvas.save()

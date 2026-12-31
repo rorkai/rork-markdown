@@ -40,9 +40,6 @@ internal class DocumentStops(bytes: ByteArray) {
      */
     class Section : Group()
 
-    /** The number of the stop with the focus, or `null` without one. */
-    val focused: Int?
-
     /** The numbers of the stops and the groups outside of others, in their order. */
     val roots: List<Int>
 
@@ -65,7 +62,6 @@ internal class DocumentStops(bytes: ByteArray) {
     init {
         val rest = ByteBuffer.wrap(bytes)
         fun number() = rest.getInt().takeIf { it >= 0 }
-        focused = number()
         val outer = HashMap<Int, Int?>()
         repeat(rest.getInt()) {
             val number = rest.getInt()
