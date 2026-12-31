@@ -351,7 +351,7 @@ check-panics:
 	mkdir -p $(PANIC_BUILD)/include
 	cp $(HEADER) $(PANIC_BUILD)/include/
 	printf 'module CRorkMarkdown {\n    header "rork_markdown.h"\n    export *\n}\n' > $(PANIC_BUILD)/include/module.modulemap
-	xcrun swiftc -O -swift-version 6 -warnings-as-errors -I $(PANIC_BUILD)/include $(PANIC_CHECKS)/PanicChecks.swift $(PANIC_CHECKS)/DocumentLayoutPanicChecks.swift $(PANIC_CHECKS)/CollectionLayoutPanicChecks.swift $(PANIC_CHECKS)/main.swift $(PANIC_BUILD)/target/release/librork_markdown_ffi.a -o $(PANIC_BUILD)/panic-checks
+	xcrun swiftc -O -swift-version 6 -warnings-as-errors -I $(PANIC_BUILD)/include $(PANIC_CHECKS)/PanicChecks.swift $(PANIC_CHECKS)/DocumentLayoutPanicChecks.swift $(PANIC_CHECKS)/CollectionLayoutPanicChecks.swift $(PANIC_CHECKS)/EndFollowerPanicChecks.swift $(PANIC_CHECKS)/main.swift $(PANIC_BUILD)/target/release/librork_markdown_ffi.a -o $(PANIC_BUILD)/panic-checks
 	$(PANIC_BUILD)/panic-checks
 
 check-abi-build: xcframework

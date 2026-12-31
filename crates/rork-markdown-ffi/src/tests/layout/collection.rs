@@ -8,13 +8,14 @@ use crate::{
     RMD_OK, RMD_SCROLL_POSITION_BOTTOM, RMD_SCROLL_POSITION_TOP, RmdCollectionLayout,
     RmdCollectionLayoutChange, RmdItem, RmdItemPlace, RmdItemSize, RmdMargins, RmdSection,
     RmdSectionPlace, RmdStatus, RmdViewport, rmd_collection_layout_create,
-    rmd_collection_layout_distance_moved_since, rmd_collection_layout_far_items,
-    rmd_collection_layout_free, rmd_collection_layout_items_in, rmd_collection_layout_next_item,
-    rmd_collection_layout_offset, rmd_collection_layout_offset_of_item,
-    rmd_collection_layout_place, rmd_collection_layout_place_in_view, rmd_collection_layout_scroll,
-    rmd_collection_layout_sections_in, rmd_collection_layout_set_follows_end,
-    rmd_collection_layout_set_needs_layout, rmd_collection_layout_set_sections,
-    rmd_collection_layout_set_sizes, rmd_collection_layout_set_viewport,
+    rmd_collection_layout_distance_moved_since, rmd_collection_layout_distance_to_end,
+    rmd_collection_layout_far_items, rmd_collection_layout_free, rmd_collection_layout_items_in,
+    rmd_collection_layout_next_item, rmd_collection_layout_offset,
+    rmd_collection_layout_offset_of_item, rmd_collection_layout_place,
+    rmd_collection_layout_place_in_view, rmd_collection_layout_scroll,
+    rmd_collection_layout_sections_in, rmd_collection_layout_set_needs_layout,
+    rmd_collection_layout_set_sections, rmd_collection_layout_set_sizes,
+    rmd_collection_layout_set_viewport,
 };
 
 /// Runs a call that writes one value, and checks that it succeeds.
@@ -77,6 +78,7 @@ const fn size(id: u64, height: f64) -> RmdItemSize {
         extent_right: 0.0,
         is_scaled: true,
         fills_width: true,
+        is_estimated: false,
     }
 }
 
@@ -221,9 +223,6 @@ fn a_collection_places_items_and_moves_the_offset() {
     assert_eq!(offset(4, RMD_SCROLL_POSITION_TOP), Some(380.0));
     assert_eq!(offset(4, RMD_SCROLL_POSITION_BOTTOM), Some(390.0));
     assert_eq!(offset(10, RMD_SCROLL_POSITION_TOP), None);
-    // SAFETY: The layout is from this library.
-    let status = unsafe { rmd_collection_layout_set_follows_end(items.layout(), false) };
-    assert_eq!(status, RMD_OK);
     assert_eq!(items.set_items(3..=30).offset_shift, -270.0);
 }
 
@@ -374,9 +373,17 @@ fn a_collection_tells_how_far_the_reader_sees_the_text_move() {
             rmd_collection_layout_set_viewport(items.layout(), viewport, Some(change))
         });
         let distance = output(|distance| {
-            rmd_collection_layout_distance_moved_since(items.layout(), earlier, Some(distance))
+            rmd_collection_layout_distance_moved_since(
+                items.layout(),
+                earlier,
+                false,
+                Some(distance),
+            )
         });
         assert_eq!(distance, 40.0);
+        let end =
+            output(|end| rmd_collection_layout_distance_to_end(items.layout(), 500.0, Some(end)));
+        assert_eq!((end.height, end.is_exact), (30.0 * 110.0 - 800.0, false));
     }
 }
 

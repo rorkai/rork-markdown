@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 48u
+#define RMD_ABI_VERSION 49u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -181,6 +181,18 @@ typedef struct RmdDocumentUpdate RmdDocumentUpdate;
  * time uses it. The host never reads the fields.
  */
 typedef struct RmdDroppedLayouts RmdDroppedLayouts;
+
+/**
+ * Decides whether the reader of one scroll view follows the end of its content, and how the content
+ * moves there.
+ *
+ * The host tells it what happens in the scroll view with `rmd_end_follower_handle`, and asks it in
+ * each frame with `rmd_end_follower_step` how far to scroll. It knows no offset and no views, only
+ * the distance to the end, so it works for each kind of scroll view. Create one with
+ * `rmd_end_follower_create` and free it with `rmd_end_follower_free`. Its calls may run on any
+ * thread, but only one at a time.
+ */
+typedef struct RmdEndFollower RmdEndFollower;
 
 /**
  * How the content that a document gained fades in for one view.
@@ -2708,6 +2720,11 @@ typedef struct {
    * needs them. Edges that are not finite numbers in their order count as the whole width.
    */
   bool fills_width;
+  /**
+   * Whether the height can still change without new content, as in a document that waits for its
+   * lines at another width.
+   */
+  bool is_estimated;
 } RmdItemSize;
 
 /**
@@ -2764,18 +2781,30 @@ typedef struct {
    */
   uint64_t item;
   /**
-   * Whether the reader's place is a text, which it is not for a reader at the end.
+   * Whether the reader's place is a text, which it is not without items.
    */
   bool has_text;
   /**
    * Whether all of the content fits between the insets.
    */
   bool shows_all;
-  /**
-   * Whether all of it has fit there since the reader or the app last scrolled.
-   */
-  bool has_shown_all;
 } RmdPlaceInView;
+
+/**
+ * How far the end of the content is below what a scroll view shows.
+ */
+typedef struct {
+  /**
+   * The height in points from the lower edge of the part that no bar covers down to the end, or 0
+   * when the content ends in that part.
+   */
+  double height;
+  /**
+   * Whether that height is final, which it is not while it holds estimates or while more content
+   * without a layout lies below it.
+   */
+  bool is_exact;
+} RmdEndDistance;
 
 /**
  * Where in the scroll view a scroll to an item puts it, together with its margins.
@@ -2825,6 +2854,10 @@ typedef struct {
    * The width to lay out the content at, which is the largest one that the item can have.
    */
   double content_width;
+  /**
+   * Whether the height is an estimate, as before the item gets its first size.
+   */
+  bool is_estimated;
 } RmdItemPlace;
 
 /**
@@ -3905,6 +3938,11 @@ typedef struct {
 } RmdDocumentStyleValues;
 
 /**
+ * Something that happens in a scroll view.
+ */
+typedef uint8_t RmdScrollEvent;
+
+/**
  * A line of a fragment, in points from the top left corner of the fragment with y growing down.
  */
 typedef struct {
@@ -4940,6 +4978,57 @@ typedef struct {
  * The code that the highlighter received changed, so its colors are gone.
  */
 #define RMD_CODE_EVENT_COLORS_DROPPED 4u
+
+/**
+ * A finger came down on the scroll view.
+ */
+#define RMD_SCROLL_EVENT_TOUCHED 0
+
+/**
+ * The last finger lifted.
+ */
+#define RMD_SCROLL_EVENT_LET_GO 1
+
+/**
+ * The reader or the app scrolled by a distance. A scroll that the follower asked for does not count.
+ */
+#define RMD_SCROLL_EVENT_SCROLLED 2
+
+/**
+ * The scroll view moved on by itself by a distance, as after a drag or in a scroll that the app
+ * animates.
+ */
+#define RMD_SCROLL_EVENT_FLUNG 3
+
+/**
+ * A text grew, or a new row shows a text that is still open.
+ */
+#define RMD_SCROLL_EVENT_TEXT_GREW 4
+
+/**
+ * A text that had grown is finished.
+ */
+#define RMD_SCROLL_EVENT_TEXT_FINISHED 5
+
+/**
+ * The reader selected text. A line that a screen reader reads counts as selected.
+ */
+#define RMD_SCROLL_EVENT_TEXT_SELECTED 6
+
+/**
+ * No text is selected anymore.
+ */
+#define RMD_SCROLL_EVENT_SELECTION_ENDED 7
+
+/**
+ * Another document took the place of the one that the reader saw.
+ */
+#define RMD_SCROLL_EVENT_DOCUMENT_REPLACED 8
+
+/**
+ * The scroll view got another size, or its rows took new heights for it.
+ */
+#define RMD_SCROLL_EVENT_RESIZED 9
 
 /**
  * The rectangle is a background behind text.
@@ -6339,8 +6428,6 @@ RmdStatus rmd_attributed_text_free(RmdAttributedText **text);
 /**
  * Creates a layout without items, whose reader starts at the top of the first ones.
  *
- * A reader at the end follows it.
- *
  * On `RMD_OK`, `*out_layout` holds a layout that the caller owns and frees with
  * `rmd_collection_layout_free`. The call returns `RMD_INVALID_ARGUMENT` when `out_layout` is null.
  * Any other status than `RMD_OK` leaves `*out_layout` null.
@@ -6444,19 +6531,6 @@ RmdStatus rmd_collection_layout_set_viewport(const RmdCollectionLayout *layout,
 RmdStatus rmd_collection_layout_scroll(const RmdCollectionLayout *layout, double offset);
 
 /**
- * Sets whether a reader at the end follows new content there.
- *
- * A host turns it off while a finger holds the content. The call returns the
- * same statuses as `rmd_collection_layout_scroll`.
- *
- * # Safety
- *
- * As for `rmd_collection_layout_scroll`.
- */
-RmdStatus rmd_collection_layout_set_follows_end(const RmdCollectionLayout *layout,
-                                                bool follows_end);
-
-/**
  * Records whether an item waits for a layout, which a new item does.
  *
  * The call does nothing for an item that the collection does not have, and returns the same
@@ -6503,13 +6577,15 @@ RmdStatus rmd_collection_layout_place_in_view(const RmdCollectionLayout *layout,
  * in points.
  *
  * The text at the reader's place moves with the top inset, or farther when an end of the content
- * comes into the view. For a reader at the end, the end moves with the lower edge of the visible
- * part. Content that fits into the view at both moments moves with its top. A host that animates a
- * new size puts everything at its new place at once and then slides the content by this distance.
+ * comes into the view. For a reader who `follows_end`, the end moves with the lower edge of the
+ * visible part. Content that fits into the view at both moments moves with its top. A host that
+ * animates a new size puts everything at its new place at once and then slides the content by this
+ * distance.
  *
- * The distance means nothing if the reader or the app scrolled in between. The call returns
- * `RMD_INVALID_ARGUMENT` when `layout` or `out_distance` is null and `RMD_POISONED` after a panic.
- * Any other status than `RMD_OK` leaves `*out_distance` at 0.
+ * The distance means nothing if the reader or the app scrolled in between, unless the host took a
+ * reader who follows the end there. The call returns `RMD_INVALID_ARGUMENT` when `layout` or
+ * `out_distance` is null and `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves
+ * `*out_distance` at 0.
  *
  * # Safety
  *
@@ -6518,7 +6594,24 @@ RmdStatus rmd_collection_layout_place_in_view(const RmdCollectionLayout *layout,
  */
 RmdStatus rmd_collection_layout_distance_moved_since(const RmdCollectionLayout *layout,
                                                      RmdPlaceInView earlier,
+                                                     bool follows_end,
                                                      double *out_distance);
+
+/**
+ * Gives how far the end of the content is below what the scroll view shows at an offset.
+ *
+ * The distance is not exact while an item in the view or below it has an estimated height.
+ * `rmd_end_follower_step` takes it. The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_end`
+ * is null and `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves zeros in `*out_end`.
+ *
+ * # Safety
+ *
+ * `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+ * `out_end` is null or points to aligned storage for an `RmdEndDistance`, which may be uninitialized.
+ */
+RmdStatus rmd_collection_layout_distance_to_end(const RmdCollectionLayout *layout,
+                                                double offset,
+                                                RmdEndDistance *out_end);
 
 /**
  * Gives the offset that shows an item, as far as the ends of the content allow it.
@@ -7910,6 +8003,146 @@ RmdStatus rmd_document_style_create(const RmdDocumentStyleValues *values,
  * nothing else frees or uses.
  */
 RmdStatus rmd_document_style_free(RmdDocumentStyle **style);
+
+/**
+ * Creates a follower for a scroll view that nobody has seen yet.
+ *
+ * All lengths of the follower are in points. `pixel` is the shortest length by which the scroll view
+ * can scroll, such as a third of a point on a screen with a scale of 3.
+ *
+ * On `RMD_OK`, `*out_follower` holds a follower that the caller owns and frees with
+ * `rmd_end_follower_free`. The call returns `RMD_INVALID_ARGUMENT` when `out_follower` is null and
+ * when `pixel` is not a finite number larger than 0. Any other status than `RMD_OK` leaves
+ * `*out_follower` null.
+ *
+ * # Safety
+ *
+ * `out_follower` is null or points to aligned storage for a pointer, which may be uninitialized.
+ */
+RmdStatus rmd_end_follower_create(double pixel,
+                                  RmdEndFollower **out_follower);
+
+/**
+ * Frees a follower and sets the caller's pointer to null.
+ *
+ * A null `follower` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
+ * returns `RMD_OK`. If freeing it panics, the call returns `RMD_PANIC` and the pointer is null
+ * anyway.
+ *
+ * # Safety
+ *
+ * `follower` is null or points to a null pointer or to a follower from `rmd_end_follower_create`
+ * that no other thread uses and nothing else frees.
+ */
+RmdStatus rmd_end_follower_free(RmdEndFollower **follower);
+
+/**
+ * Sets whether the content glides to the end, which a new follower does, or goes there at once for a
+ * reader who turned animations off.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `follower` is null and `RMD_POISONED` after a panic.
+ *
+ * # Safety
+ *
+ * `follower` is null or a follower from `rmd_end_follower_create` that no other thread uses.
+ */
+RmdStatus rmd_end_follower_set_glides(const RmdEndFollower *follower,
+                                      bool glides);
+
+/**
+ * Notes what happened in the scroll view.
+ *
+ * The host reports the events of a frame before it calls `rmd_end_follower_step`, and asks for a
+ * frame if `rmd_end_follower_needs_frame` gives true afterwards. `distance` counts only for the two
+ * events with one. It is positive for a scroll down.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `follower` is null, when `event` is not an
+ * `RmdScrollEvent` and when `distance` is not a finite number. It returns `RMD_POISONED` after a
+ * panic.
+ *
+ * # Safety
+ *
+ * As for `rmd_end_follower_set_glides`.
+ */
+RmdStatus rmd_end_follower_handle(const RmdEndFollower *follower,
+                                  RmdScrollEvent event,
+                                  double distance);
+
+/**
+ * Takes the reader to the end in the next step, as when the app opens a list there.
+ *
+ * The call returns the same statuses as `rmd_end_follower_set_glides`.
+ *
+ * # Safety
+ *
+ * As for `rmd_end_follower_set_glides`.
+ */
+RmdStatus rmd_end_follower_return_to_end(const RmdEndFollower *follower);
+
+/**
+ * Gives how far the host scrolls down in this frame, which is a whole number of pixels.
+ *
+ * The host calls it in every frame that it draws, after it laid out the content, and scrolls before
+ * the frame shows. `end` is the distance to the end in this frame, `height` is the height of the part
+ * that no bar covers, and `seconds` is the time since the frame of the call before. The distance can
+ * be more than is left to an end that is not exact, and the host then scrolls as far as its content
+ * goes.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `follower` or `out_distance` is null and when a number
+ * is not finite, and `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves
+ * `*out_distance` at 0.
+ *
+ * # Safety
+ *
+ * `follower` is as for `rmd_end_follower_set_glides`. `out_distance` is null or points to aligned
+ * storage for a `double`, which may be uninitialized.
+ */
+RmdStatus rmd_end_follower_step(const RmdEndFollower *follower,
+                                RmdEndDistance end,
+                                double height,
+                                double seconds,
+                                double *out_distance);
+
+/**
+ * Gives whether the reader follows the end, so that they are there again in a view of another size.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `follower` or `out_follows_end` is null and
+ * `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves `*out_follows_end` false.
+ *
+ * # Safety
+ *
+ * `follower` is as for `rmd_end_follower_set_glides`. `out_follows_end` is null or points to storage
+ * for a `bool`, which may be uninitialized.
+ */
+RmdStatus rmd_end_follower_follows_end(const RmdEndFollower *follower,
+                                       bool *out_follows_end);
+
+/**
+ * Gives whether the reader stays at the end while rows take other heights in the same frame, as after
+ * a step to an end that was not exact.
+ *
+ * The host then scrolls to the new end once more before it draws the frame. The call returns the same
+ * statuses as `rmd_end_follower_follows_end`, and leaves `*out_stays_at_end` false in the same cases.
+ *
+ * # Safety
+ *
+ * As for `rmd_end_follower_follows_end`.
+ */
+RmdStatus rmd_end_follower_stays_at_end(const RmdEndFollower *follower,
+                                        bool *out_stays_at_end);
+
+/**
+ * Gives whether the host has to draw another frame, because the content still moves or a text grew
+ * since the latest step.
+ *
+ * The call returns the same statuses as `rmd_end_follower_follows_end`, and leaves
+ * `*out_needs_frame` false in the same cases.
+ *
+ * # Safety
+ *
+ * As for `rmd_end_follower_follows_end`.
+ */
+RmdStatus rmd_end_follower_needs_frame(const RmdEndFollower *follower, bool *out_needs_frame);
 
 /**
  * Gives what a layout fragment holds.

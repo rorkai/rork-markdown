@@ -4,9 +4,9 @@ import UIKit
 /// The items of a scroll view with their places, and the place of its reader.
 ///
 /// The layout knows only the id and the size of an item and the space around it. Neighboring items
-/// form a section, whose box can be narrower than the view. The reader's place is the end of the
-/// content or an item with a distance in it, so items above can come, go and change their heights
-/// while the reader sees the same text.
+/// form a section, whose box can be narrower than the view. The reader's place is an item with a
+/// distance in it, so items above can come, go and change their heights while the reader sees the same
+/// text.
 final class CoreCollectionLayout {
     /// What a call changed for the scroll view, which follows the content in the same frame.
     struct Change: Equatable {
@@ -53,6 +53,9 @@ final class CoreCollectionLayout {
         /// From where to where the content reaches in its width, or `nil` if it takes all of it.
         var extent: ClosedRange<CGFloat>?
         var change: ContentChange
+
+        /// Whether the height can still change without new content.
+        var isEstimated = false
     }
 
     /// The part of the scroll view that shows the content.
@@ -70,14 +73,11 @@ final class CoreCollectionLayout {
         var contentEnd: CGFloat
 
         /// The text at the reader's place with the id of the item that holds it or lies below it, or
-        /// `nil` for a reader at the end.
+        /// `nil` without items.
         var text: (item: UInt64, top: CGFloat)?
 
         /// Whether all of the content fits between the insets.
         var showsAll: Bool
-
-        /// Whether all of it has fit there since the reader or the app last scrolled.
-        var hasShownAll: Bool
     }
 
     /// Where an item lies in the content.
@@ -94,6 +94,9 @@ final class CoreCollectionLayout {
         /// The frame at the width that the content is laid out at, which a box as wide as its widest
         /// item can be too narrow for.
         var contentFrame: CGRect
+
+        /// Whether the height is an estimate, as before the item gets its first size.
+        var isEstimated: Bool
     }
 
     /// Where the box of a section lies in the content.
@@ -138,27 +141,37 @@ final class CoreCollectionLayout {
             contentTop: place.content_top,
             contentEnd: place.content_end,
             text: place.has_text ? (item: place.item, top: CGFloat(place.text)) : nil,
-            showsAll: place.shows_all,
-            hasShownAll: place.has_shown_all
+            showsAll: place.shows_all
         )
     }
 
     /// Returns how far down in the view the reader sees the content move since an earlier moment.
     ///
     /// The distance means nothing if the reader or the app scrolled in between.
-    func distanceMoved(since earlier: PlaceInView) -> CGFloat {
+    ///
+    /// - Parameters:
+    ///   - earlier: The place at the earlier moment.
+    ///   - movesWithEnd: Whether the reader follows the end, so that the text moves with it.
+    /// - Returns: The distance in points.
+    func distanceMoved(since earlier: PlaceInView, withEnd movesWithEnd: Bool) -> CGFloat {
         let earlier = RmdPlaceInView(
             content_top: earlier.contentTop,
             content_end: earlier.contentEnd,
             text: Double(earlier.text?.top ?? 0),
             item: earlier.text?.item ?? 0,
             has_text: earlier.text != nil,
-            shows_all: earlier.showsAll,
-            has_shown_all: earlier.hasShownAll
+            shows_all: earlier.showsAll
         )
         var distance = 0.0
-        _ = rmd_collection_layout_distance_moved_since(layout, earlier, &distance)
+        _ = rmd_collection_layout_distance_moved_since(layout, earlier, movesWithEnd, &distance)
         return distance
+    }
+
+    /// Returns how far the end of the content is below what the view shows at an offset.
+    func distanceToEnd(from offset: CGFloat) -> CoreEndFollower.Distance {
+        var end = RmdEndDistance()
+        _ = rmd_collection_layout_distance_to_end(layout, offset, &end)
+        return .init(height: end.height, isExact: end.is_exact)
     }
 
     /// Takes the sections with their items in their order.
@@ -210,6 +223,7 @@ final class CoreCollectionLayout {
             case .moved(let distance): item.content_shift = distance
             case .scaled: item.is_scaled = true
             }
+            item.is_estimated = size.isEstimated
             if let extent = size.extent {
                 item.extent_left = extent.lowerBound
                 item.extent_right = extent.upperBound
@@ -236,11 +250,6 @@ final class CoreCollectionLayout {
     /// Takes the offset after a scroll by the reader or the app, which chooses another place.
     func scroll(to offset: CGFloat) {
         _ = rmd_collection_layout_scroll(layout, offset)
-    }
-
-    /// Sets whether a reader at the end follows new content there.
-    func setFollowsEnd(_ followsEnd: Bool) {
-        _ = rmd_collection_layout_set_follows_end(layout, followsEnd)
     }
 
     /// Returns where an item lies, or `nil` if the layout does not have it.
@@ -340,7 +349,8 @@ extension CoreCollectionLayout.Place {
                 y: place.top,
                 width: place.content_width,
                 height: place.height
-            )
+            ),
+            isEstimated: place.is_estimated
         )
     }
 }

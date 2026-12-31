@@ -161,8 +161,11 @@ pub struct EndFollower {
     activity: Activity,
     changes: Changes,
     fling: Option<Fling>,
-    /// Whether the reader goes to the end at once, however many steps that takes.
-    goes_at_once: bool,
+    way: Way,
+    /// Whether the view got another size while the reader was above the end, and its rows do not all
+    /// have their heights at that size yet. If the reader is at the end next, only the size took them
+    /// there, unless somebody scrolled or a text grew since.
+    has_other_size: bool,
     /// The height that the scrolling view showed in the latest step.
     height: f64,
     /// The distance after the latest step, less all that the reader or the app scrolled since.
@@ -187,10 +190,23 @@ enum Place {
     AtEarlierEnd,
 }
 
+/// How the reader gets to the end from where they are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// The content glides, unless the reader turned animations off.
+    Glide,
+    /// They go there at once, however many steps that takes.
+    AtOnce,
+    /// They go there at once in the next step, because the latest one left its frame to a scroll of
+    /// the reader or the app.
+    AtOnceAfterScroll,
+}
+
 /// What happened in the scrolling view so far.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Activity {
-    /// Nobody scrolled and no text grew. A reader is at the end only because all content fits.
+    /// Nobody scrolled and no text grew, so a reader is at the end only because all content fits. A
+    /// reader above it whom another size took there counts as such a reader too.
     Nothing,
     /// The reader or the app scrolled, or a text grew before the last touch.
     Something,
@@ -385,7 +401,8 @@ impl EndFollower {
             activity: Activity::Nothing,
             changes: Changes::default(),
             fling: None,
-            goes_at_once: false,
+            way: Way::Glide,
+            has_other_size: false,
             height: f64::INFINITY,
             distance: None,
             had_text: false,
@@ -411,7 +428,9 @@ impl EndFollower {
         if self.activity == Activity::Nothing {
             self.activity = Activity::Something;
         }
-        self.goes_at_once = true;
+        self.way = Way::AtOnce;
+        self.changes.has_scrolled = false;
+        self.distance = None;
     }
 
     /// Returns whether the reader follows the end, so that they are there again in a view of another
@@ -419,6 +438,16 @@ impl EndFollower {
     #[must_use]
     pub fn follows_end(&self) -> bool {
         self.place == Place::AtEnd && self.activity != Activity::Nothing
+    }
+
+    /// Returns whether the reader stays at the end while rows take other heights in the same frame.
+    ///
+    /// They do from a step that took them to an end that is not exact until a step finds an exact one.
+    /// A host that learns the heights only as it shows the rows then scrolls to the new end once more
+    /// before it draws the frame.
+    #[must_use]
+    pub fn stays_at_end(&self) -> bool {
+        self.way == Way::AtOnce && self.follows()
     }
 
     /// Notes what happened in the scrolling view.
@@ -446,6 +475,7 @@ impl EndFollower {
             ScrollEvent::TextGrew | ScrollEvent::TextFinished => {
                 self.motion.is_growing = event == ScrollEvent::TextGrew;
                 self.activity = Activity::TextSinceTouch;
+                self.has_other_size = false;
                 self.changes.has_text = true;
                 if let Some(fling) = &mut self.fling {
                     fling.has_text = true;
@@ -510,6 +540,9 @@ impl EndFollower {
         if is_resized && self.place == Place::AtEnd && self.activity == Activity::Nothing {
             self.place = Place::AtEarlierEnd;
         }
+        if is_resized && self.place != Place::AtEnd && !has_text && !has_scrolled {
+            self.has_other_size = true;
+        }
         let growth = end.height - earlier.height;
         let has_more = earlier.is_exact && (growth > self.units.pixel / 2.0 || !end.is_exact);
         let follows_all = self.activity == Activity::TextSinceTouch;
@@ -536,21 +569,31 @@ impl EndFollower {
             0.0
         };
         let is_far = end.height > FARTHEST_GLIDE * height;
-        self.goes_at_once = self.place == Place::AtEnd
+        let goes_at_once = self.place == Place::AtEnd
             && Self::is_away(end)
-            && (self.goes_at_once || is_resized || is_far);
+            && (self.way != Way::Glide || is_resized || is_far);
+        self.way = match (goes_at_once, has_scrolled) {
+            (true, false) => Way::AtOnce,
+            (true, true) => Way::AtOnceAfterScroll,
+            (false, _) => Way::Glide,
+        };
         let is_measured = self.follows() && !is_resized;
         self.motion
             .measure(if is_measured { growth } else { 0.0 }, seconds);
         if !self.follows() || has_scrolled {
             self.motion.stop();
             self.note_end(end);
+            self.has_other_size &= !end.is_exact;
             return 0.0;
         }
-        let distance = if self.goes_at_once || !self.glides {
+        let distance = if goes_at_once || !self.glides {
             self.motion.stop();
             self.motion.end_speed = 0.0;
-            self.goes_at_once = !end.is_exact;
+            self.way = if end.is_exact {
+                Way::Glide
+            } else {
+                Way::AtOnce
+            };
             end.height + if end.is_exact { 0.0 } else { height }
         } else {
             let seconds = seconds.min(LONGEST_STEP);
@@ -601,6 +644,9 @@ impl EndFollower {
         };
         if !self.hold.is_selected && end.is_exact && end.height.abs() <= tolerance {
             self.place = Place::AtEnd;
+            if std::mem::take(&mut self.has_other_size) {
+                self.activity = Activity::Nothing;
+            }
         }
     }
 
@@ -627,6 +673,7 @@ impl EndFollower {
 
     fn scrolled(&mut self, distance: f64, is_up: bool) {
         self.changes.has_scrolled = true;
+        self.has_other_size = false;
         if self.activity == Activity::Nothing {
             self.activity = Activity::Something;
         }

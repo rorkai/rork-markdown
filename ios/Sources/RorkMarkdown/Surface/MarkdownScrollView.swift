@@ -150,21 +150,46 @@ package final class MarkdownScrollView: UIScrollView {
     /// before the change that needs the pass.
     private var keepsFocusVisible = false
 
-    /// Whether a finger holds the content or an end of the selection, so that a reader at the end does
-    /// not follow it.
+    /// Whether the follower knows of a finger that holds the content or an end of the selection.
     private var isHeld = false
 
+    /// Tells when a finger lands anywhere on the content, also on a button of the app, and when the last
+    /// one lifts.
+    private let touchRecognizer = TouchDownRecognizer()
+
     /// Whether the first items on the screen have their sizes.
-    ///
-    /// Until then all of them can fit on the screen, where the reader would count as one at the end.
     private var hasOpened = false
 
-    /// Whether the reader stays at the top until the documents on the screen have their heights at a
-    /// new width.
+    /// Whether the follower knows that text is selected.
+    private var hasSelection = false
+
+    /// Decides whether the reader goes to the end after the content changed.
+    private lazy var follower = CoreEndFollower(pixel: 1 / pixelScale)
+
+    /// How many times each document had got more text or had ended when the follower last heard of it,
+    /// and how many times its text had made way for another one.
+    private var knownVersions: [UInt64: DocumentVersion] = [:]
+
+    /// The time of the frame with the latest step to the end.
+    private var latestStep: CFTimeInterval?
+
+    /// The time of the frame that asked for the next layout pass, or `nil` if something else did.
+    private var frameTime: CFTimeInterval?
+
+    private var waitsForFrame = false
+
+    /// The time now.
     ///
-    /// All of the content can fit on the screen before that, where the reader would count as one at
-    /// the end.
-    private var staysAtTop = false
+    /// Tests replace it, and the next frame, to take the steps at known times.
+    var currentTime: () -> CFTimeInterval = CACurrentMediaTime
+
+    /// Calls an action with the time of the next frame.
+    var nextFrame: (@escaping @MainActor (CFTimeInterval) -> Void) -> Void = {
+        NextFrame.main.schedule($0)
+    }
+
+    /// Whether the content goes to the end at once.
+    var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
 
     private var textInteraction: UITextInteraction?
     private var handleDrag: HandleDrag?
@@ -248,7 +273,12 @@ package final class MarkdownScrollView: UIScrollView {
     package override init(frame: CGRect) {
         super.init(frame: frame)
         alwaysBounceVertical = true
-        layout.setFollowsEnd(false)
+        touchRecognizer.onTouchDown = { [weak self] _ in self?.noteTouch() }
+        touchRecognizer.onTouchUp = { [weak self] in
+            self?.noteTouch()
+            self?.setNeedsLayout()
+        }
+        addGestureRecognizer(touchRecognizer)
         registerForTraitChanges(
             [
                 UITraitPreferredContentSizeCategory.self,
@@ -295,7 +325,6 @@ package final class MarkdownScrollView: UIScrollView {
         let earlier = items
         if earlier.isEmpty {
             hasOpened = false
-            layout.setFollowsEnd(false)
         }
         let earlierHuggedItems = huggedItems
         let hadSelection = layout.selection != nil
@@ -318,14 +347,24 @@ package final class MarkdownScrollView: UIScrollView {
             }
         }
         takeDocuments(replacing: earlier)
+        if !earlier.keys.contains(where: { items[$0] != nil }) {
+            follower.handle(.documentReplaced)
+        }
         follow(layout.setSections(placed))
         for (number, item) in earlier where item.content.document != nil {
             if case .view(_, let estimatedHeight, _) = items[number]?.content {
-                setHeight(ofViewIn: number, to: estimatedHeight)
+                let height = inPixels(estimatedHeight)
+                let size = CoreCollectionLayout.Size(
+                    height: height,
+                    change: .scaled,
+                    isEstimated: true
+                )
+                setSize(size, of: number)
                 layout.setNeedsLayout(true, of: number)
             }
         }
         updateDocuments(measuring: huggedItems.subtracting(earlierHuggedItems))
+        noteVersions()
         if hadSelection {
             inputDelegate?.selectionWillChange(self)
             selectionDidChange()
@@ -503,10 +542,8 @@ package final class MarkdownScrollView: UIScrollView {
             setNeedsSelectionLayout()
         }
         if opensAtEnd, !hasOpened {
-            open()
-            layout.scroll(to: .greatestFiniteMagnitude)
-            moveOffset(to: layout.offset)
-            knownOffset = contentOffset.y
+            hasOpened = true
+            follower.returnToEnd()
         }
     }
 
@@ -522,12 +559,6 @@ package final class MarkdownScrollView: UIScrollView {
             return nil
         }
         return (first.fragment, last.fragment)
-    }
-
-    /// Follows the end from now on while the reader is there.
-    private func open() {
-        hasOpened = true
-        updateFollowsEnd()
     }
 
     /// Gives a document and its view the look of a configuration, unless they have it.
@@ -569,13 +600,13 @@ package final class MarkdownScrollView: UIScrollView {
         movedBy shift: CGFloat
     ) {
         keepSelection(afterChangeOf: number)
+        noteVersion(of: document, number)
         if collectedShifts != nil {
             collectedShifts?[number, default: 0] += shift
             return
         }
         setSize(size(of: document, number, after: .moved(shift)), of: number)
-        leaveTopIfPossible()
-        if documentViews[number] == nil, document.isComplete {
+        if documentViews[number] == nil && document.isComplete || follower.needsFrame {
             setNeedsLayout()
         }
     }
@@ -591,7 +622,12 @@ package final class MarkdownScrollView: UIScrollView {
         if huggedItems.contains(number), let lines = document.storage?.layout.extent {
             extent = -inPixels(-lines.lowerBound)...inPixels(lines.upperBound)
         }
-        return .init(height: inPixels(document.height), extent: extent, change: change)
+        return .init(
+            height: inPixels(document.height),
+            extent: extent,
+            change: change,
+            isEstimated: document.storage?.layout.awaitsHeightsForWidth == true
+        )
     }
 
     /// Takes the new size of an item.
@@ -605,6 +641,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
         guard let place = layout.place(of: number),
             size.height != place.frame.height || movesText || huggedItems.contains(number)
+                || size.isEstimated != place.isEstimated
         else {
             return
         }
@@ -689,46 +726,168 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Tells the layout whether a reader at the end follows it now.
-    private func updateFollowsEnd() {
-        layout.setFollowsEnd(hasOpened && !isHeld && !staysAtTop)
-    }
-
-    /// Lets a reader at the top follow the end once the documents on the screen have their heights,
-    /// if all of the content fits there then.
-    private func leaveTopIfPossible() {
-        guard staysAtTop,
-            !documentViews.values.contains(where: { $0.layout?.awaitsHeightsForWidth == true })
-        else {
-            return
-        }
-        staysAtTop = false
-        updateFollowsEnd()
-    }
-
-    /// Tells the layout where a scroll went since the last call.
-    private func noteScroll() {
-        let isHeldNow = isTracking || isInTextInteraction || handleDrag?.isActive == true
+    /// Tells the follower whether a finger holds the content.
+    ///
+    /// UIKit ends the tracking of a finger that starts a selection. A trackpad scrolls without a touch.
+    private func noteTouch() {
+        let isHeldNow =
+            isTracking || touchRecognizer.isTouched || isInTextInteraction
+            || handleDrag?.isActive == true
         if isHeld != isHeldNow {
             isHeld = isHeldNow
-            updateFollowsEnd()
+            follower.handle(isHeld ? .touched : .letGo)
         }
-        if contentOffset.y != knownOffset {
-            keepsFocusVisible = false
-            if staysAtTop {
-                staysAtTop = false
-                updateFollowsEnd()
+    }
+
+    /// Tells the layout and the follower where a scroll went since the last call.
+    private func noteScroll() {
+        noteTouch()
+        let distance = contentOffset.y - knownOffset
+        guard distance != 0 else {
+            return
+        }
+        keepsFocusVisible = false
+        let goesOnByItself = isDecelerating || isScrollAnimating
+        follower.handle(goesOnByItself ? .flung(distance) : .scrolled(distance))
+        showLaterContentHeight()
+        knownOffset = contentOffset.y
+        layout.scroll(to: knownOffset)
+        let end = contentSize.height + viewport.bottomInset - viewport.height
+        if distance > 0, knownOffset > end - 1, !layout.distanceToEnd(from: knownOffset).isExact {
+            follower.returnToEnd()
+        }
+    }
+
+    /// Tells the follower whether text is selected, which keeps the text where it is.
+    func noteSelection() {
+        let hasSelectionNow = layout.selection != nil
+        if hasSelection != hasSelectionNow {
+            hasSelection = hasSelectionNow
+            follower.handle(hasSelection ? .textSelected : .selectionEnded)
+        }
+    }
+
+    /// Tells the follower which documents are new or have changed.
+    private func noteVersions() {
+        knownVersions = knownVersions.filter { items[$0.key]?.content.document != nil }
+        for (number, item) in items {
+            if let document = item.content.document {
+                noteVersion(of: document, number)
             }
-            showLaterContentHeight()
-            knownOffset = contentOffset.y
-            layout.scroll(to: knownOffset)
         }
+    }
+
+    /// The item with the topmost document on the screen, which is the one that the reader reads.
+    private var topmostDocument: UInt64? {
+        let top = contentOffset.y + viewport.topInset
+        let shown = layout.items(in: top..<max(top, bounds.maxY))
+        return shown.first { items[$0.id]?.content.document != nil }?.id
+    }
+
+    /// Tells the follower what happened to the text of a document.
+    private func noteVersion(of document: MarkdownDocument, _ number: UInt64) {
+        let version = DocumentVersion(
+            document: ObjectIdentifier(document),
+            updates: document.storage?.layout.updateCount ?? 0,
+            replacements: document.storage?.replacementCount ?? 0,
+            isComplete: document.isComplete,
+            isEmpty: document.height == 0
+        )
+        guard let known = knownVersions.updateValue(version, forKey: number),
+            known.document == version.document
+        else {
+            if !document.isComplete {
+                follower.handle(.textGrew)
+            }
+            return
+        }
+        let hasOtherText = version.replacements > known.replacements
+        let isRead = hasOtherText && topmostDocument == number
+        if isRead {
+            follower.handle(.documentReplaced)
+        }
+        let hasFirstText = !known.isComplete && known.isEmpty && !version.isEmpty
+        let endsOrOpensAgain = known.isComplete != version.isComplete
+        let hasUpdate = version.updates > known.updates || hasFirstText || endsOrOpensAgain
+        if hasUpdate || hasOtherText && !isRead {
+            follower.handle(document.isComplete ? .textFinished : .textGrew)
+        }
+    }
+
+    /// Moves a reader who follows the end there, or a part of the way in this frame.
+    ///
+    /// The content moves by the times of the frames. A layout pass between two of them, as for new text,
+    /// shows in the same frame as the one before it, so it takes no time.
+    private func followEnd() {
+        let timeBetweenFrames = waitsForFrame ? latestStep : nil
+        let now = max(frameTime ?? timeBetweenFrames ?? currentTime(), latestStep ?? 0)
+        frameTime = nil
+        follower.glides = !reducesMotion()
+        let end = layout.distanceToEnd(from: contentOffset.y)
+        let distance = follower.step(
+            to: end,
+            height: max(0, viewport.height - viewport.topInset - viewport.bottomInset),
+            seconds: now - (latestStep ?? now)
+        )
+        latestStep = now
+        let moved = min(distance, end.height)
+        if moved > 0 || end.height == 0 && follower.followsEnd {
+            moveDown(by: moved)
+        }
+        if moved < end.height, follower.needsFrame, !waitsForFrame, window != nil {
+            waitsForFrame = true
+            nextFrame { [weak self] time in
+                self?.waitsForFrame = false
+                self?.frameTime = time
+                self?.setNeedsLayout()
+            }
+        }
+    }
+
+    /// Goes on to the end if the rows on the screen took other heights and the reader stays there.
+    ///
+    /// - Returns: Whether the content moved.
+    private func stayAtEnd() -> Bool {
+        guard follower.staysAtEnd else {
+            return false
+        }
+        let distance = layout.distanceToEnd(from: contentOffset.y).height
+        moveDown(by: distance)
+        return distance > 0
+    }
+
+    /// Scrolls down for the follower, and takes the text at the top of the screen as the reader's place.
+    private func moveDown(by distance: CGFloat) {
+        if distance > 0 {
+            showLaterContentHeight()
+            moveOffset(to: contentOffset.y + distance)
+            knownOffset = contentOffset.y
+        }
+        layout.scroll(to: knownOffset)
+    }
+
+    /// The size of the view and its insets now, which the layout learns in the next pass.
+    private var latestViewport: CoreCollectionLayout.Viewport {
+        let insets = adjustedContentInset
+        return .init(
+            width: max(0, bounds.width - insets.left - insets.right),
+            height: bounds.height,
+            topInset: insets.top,
+            bottomInset: insets.bottom,
+            isRightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft
+        )
     }
 
     /// Whether the layout knows the parts of the view that bars or the keyboard cover now.
     private var hasLatestInsets: Bool {
         let insets = adjustedContentInset
         return insets.top == viewport.topInset && insets.bottom == viewport.bottomInset
+    }
+
+    /// Whether the end of the content moves with the lower edge of the view in the next pass, because
+    /// the reader is there again at another size.
+    private var movesWithEnd: Bool {
+        follower.followsEnd && latestViewport != viewport
     }
 
     /// Gives the view another size without a move of the offset.
@@ -743,39 +902,19 @@ package final class MarkdownScrollView: UIScrollView {
         isChangingSize = false
     }
 
-    /// Whether the reader is at the top of the content.
-    ///
-    /// The view also shows the top while all of the content fits for a moment, as when a keyboard
-    /// leaves. A reader who was at a line below it or at the end stays there.
-    private var isReaderAtTop: Bool {
-        let top = viewport.topInset
-        guard contentOffset.y == knownOffset, abs(contentOffset.y + top) < 1 / pixelScale else {
-            return false
-        }
-        let place = layout.placeInView
-        return place.text.map { $0.top < top + 1 } ?? place.hasShownAll
-    }
-
     /// Takes the size of the view and its insets.
     ///
     /// The app can scroll at the new size before the view lays out. The reader is then where the app
-    /// scrolled to. A reader at the top stays there at a new width.
+    /// scrolled to.
     private func updateViewport() {
-        let insets = adjustedContentInset
-        let latest = CoreCollectionLayout.Viewport(
-            width: max(0, bounds.width - insets.left - insets.right),
-            height: bounds.height,
-            topInset: insets.top,
-            bottomInset: insets.bottom,
-            isRightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft
-        )
+        let latest = latestViewport
         guard latest != viewport else {
             return
         }
         let hasNewWidth = latest.width != viewport.width
-        let isAtTop = hasOpened && isReaderAtTop
         keepsFocusVisible = keepsFocusVisible || isVisible(focus?.frame)
         viewport = latest
+        follower.handle(.resized)
         let change = layout.setViewport(latest)
         if contentOffset.y == knownOffset {
             follow(change)
@@ -785,29 +924,27 @@ package final class MarkdownScrollView: UIScrollView {
         if hasNewWidth {
             contentSize.width = latest.width
             updateDocuments(measuring: huggedItems)
-            if isAtTop {
-                staysAtTop = true
-                updateFollowsEnd()
-                layout.scroll(to: -latest.topInset)
-                moveOffset(to: layout.offset)
-                knownOffset = contentOffset.y
-            }
         }
     }
 
     /// Keeps the reader's place when a bar or the keyboard covers another part of the view.
     package override func adjustedContentInsetDidChange() {
         super.adjustedContentInsetDidChange()
-        moveContentAsOnePiece(updateViewport)
+        moveContentAsOnePiece(withEnd: movesWithEnd) { [self] in
+            updateViewport()
+            followEnd()
+        }
     }
 
     package override func layoutSubviews() {
         super.layoutSubviews()
-        moveContentAsOnePiece { [self] in
+        let movesWithEnd = movesWithEnd
+        moveContentAsOnePiece(withEnd: movesWithEnd) { [self] in
             updateViewport()
             noteScroll()
+            followEnd()
         }
-        showItemsAsOnePiece()
+        showItemsAsOnePiece(withEnd: movesWithEnd)
         if keepsFocusVisible {
             keepsFocusVisible = false
             if let offset = offsetThatShowsFocus() {
@@ -820,13 +957,13 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    private func showItemsAsOnePiece() {
+    /// Shows the items on the screen, also after they took other heights there than expected.
+    private func showItemsAsOnePiece(withEnd movesWithEnd: Bool = false) {
         let isAnimated = isAnimated
-        moveContentAsOnePiece { [self] in
-            let earlierViews = contentViews
-            showItems()
-            if isAnimated {
-                layoutViews(except: earlierViews)
+        moveContentAsOnePiece(withEnd: movesWithEnd) { [self] in
+            showItems(laysOut: isAnimated)
+            if stayAtEnd() {
+                showItems(laysOut: isAnimated)
             }
         }
     }
@@ -913,9 +1050,11 @@ package final class MarkdownScrollView: UIScrollView {
     /// - Parameters:
     ///   - distance: How far the content moves down on the screen, or `nil` for the distance that keeps
     ///     the reader's place.
+    ///   - movesWithEnd: Whether the end of the content moves with the lower edge of the view.
     ///   - change: Gives everything its new place.
     private func moveContentAsOnePiece(
         by distance: CGFloat? = nil,
+        withEnd movesWithEnd: Bool = false,
         _ change: @escaping () -> Void
     ) {
         guard isAnimated else {
@@ -940,7 +1079,9 @@ package final class MarkdownScrollView: UIScrollView {
                 moveToTheSide(shown.view, from: earlier.frame, to: shown.frame)
             }
         }
-        let distance = distance ?? (isAtKnownOffset ? layout.distanceMoved(since: place) : 0)
+        let distance =
+            distance
+            ?? (isAtKnownOffset ? layout.distanceMoved(since: place, withEnd: movesWithEnd) : 0)
         guard distance != 0 else {
             return
         }
@@ -1044,7 +1185,10 @@ package final class MarkdownScrollView: UIScrollView {
     }
 
     /// Shows the items on the screen in views and puts the others away.
-    private func showItems() {
+    ///
+    /// - Parameter laysOut: Whether the views lay out in this call, as in an animation.
+    private func showItems(laysOut: Bool) {
+        let earlierViews = contentViews
         var places = layout.items(in: shownHeights)
         for number in documentViews.keys where !places.contains(where: { $0.id == number }) {
             putAwayDocumentView(of: number)
@@ -1062,9 +1206,8 @@ package final class MarkdownScrollView: UIScrollView {
             places = layout.items(in: shownHeights)
         }
         if !hasOpened, !places.isEmpty, viewport.width > 0 {
-            open()
+            hasOpened = true
         }
-        leaveTopIfPossible()
         showBackgrounds()
         if isWaiting {
             idleQueue.add(self)
@@ -1078,6 +1221,9 @@ package final class MarkdownScrollView: UIScrollView {
             view.updateAfterMove()
         }
         updateSelectionDisplay()
+        if laysOut {
+            layoutViews(except: earlierViews)
+        }
     }
 
     /// Has the next layout pass put the highlights and the handles where the selected text is then.
@@ -1348,6 +1494,21 @@ package final class MarkdownScrollView: UIScrollView {
         }
         layout.setNeedsLayout(true, of: number)
     }
+}
+
+/// How far the text of a document has come.
+private struct DocumentVersion {
+    let document: ObjectIdentifier
+
+    /// How many times it got more text or ended, without the first text, the end of an empty document
+    /// and the text that opens a finished one again.
+    let updates: UInt64
+
+    /// How many times another text took its place.
+    let replacements: UInt64
+
+    let isComplete: Bool
+    let isEmpty: Bool
 }
 
 extension MarkdownScrollView: IdleWork {

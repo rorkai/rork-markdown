@@ -8,10 +8,12 @@
 //! can be narrower than the view and lie at one side of it. A plain list is one section with every
 //! item in it.
 //!
-//! The layout also keeps the reader's place. That place is the end of the content, or an item with
-//! a distance in it, and never an offset. Items above it can therefore come, go and change their
-//! heights, and the view can change its size, while the reader sees the same text. Each call that
-//! can move the content returns how far the host has to move its offset with it.
+//! The layout also keeps the reader's place. That place is an item with a distance in it, and never
+//! an offset. Items above it can therefore come, go and change their heights, and the view can
+//! change its size, while the reader sees the same text. Each call that can move the content
+//! returns how far the host has to move its offset with it. An
+//! [`EndFollower`](crate::end_follower::EndFollower) decides whether the reader goes to the end
+//! after that, by the [distance](CollectionLayout::distance_to_end) that the layout tells.
 //!
 //! A [selection](CollectionLayout::select) can go over several items. The layout knows the order of
 //! its ends and the part of each item, and [`CopiedItems`] joins the texts of these parts.
@@ -30,7 +32,12 @@
 //! layout.scroll(120.0);
 //!
 //! // The first item gets its height, and the reader goes on with the second one.
-//! let size = ItemSize { height: 130.0, content: ContentChange::Scaled, extent: None };
+//! let size = ItemSize {
+//!     height: 130.0,
+//!     content: ContentChange::Scaled,
+//!     extent: None,
+//!     is_estimated: false,
+//! };
 //! let change = layout.set_size(1, size);
 //! assert_eq!(change.offset_shift, 30.0);
 //! assert_eq!(layout.offset(), 150.0);
@@ -49,12 +56,8 @@ pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
 use section::{PlacedItem, PlacedSection};
 pub use selection::{CollectionPosition, CollectionSelection, ItemPosition};
 
+use crate::end_follower::EndDistance;
 pub use crate::geometry::Extent;
-
-/// How far in points an offset can be from the end and still count as the end.
-///
-/// Hosts round the offsets of their scroll views to pixels.
-const END_TOLERANCE: f64 = 1.0;
 
 /// What the content of an item did when its height changed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,6 +97,9 @@ pub struct ItemSize {
     /// Only a section that [hugs its content](Section::hugs_content) needs it. An extent whose
     /// edges are not finite numbers in their order counts as `None`.
     pub extent: Option<Extent>,
+    /// Whether the height can still change without new content, as in a document that waits for its
+    /// lines at another width.
+    pub is_estimated: bool,
 }
 
 /// The part of the scroll view that shows the content.
@@ -135,6 +141,8 @@ pub struct ItemPlace {
     pub content_left: f64,
     /// The width to lay out the content at, which is the largest one that the item can have.
     pub content_width: f64,
+    /// Whether the height is an estimate, as before the item gets its first size.
+    pub is_estimated: bool,
 }
 
 /// Where in the view a scroll to an item puts it, together with its margins.
@@ -168,12 +176,10 @@ pub struct PlaceInView {
     pub content_top: f64,
     /// The end of the content.
     pub content_end: f64,
-    /// The text at the reader's place, or `None` for a reader at the end.
+    /// The text at the reader's place, or `None` without items.
     pub text: Option<TextInView>,
     /// Whether all of the content fits between the insets.
     pub shows_all: bool,
-    /// Whether all of it has fit there since the reader or the app last scrolled.
-    pub has_shown_all: bool,
 }
 
 /// The text at the reader's place.
@@ -190,11 +196,11 @@ pub struct TextInView {
 
 /// What the reader sees at the top of the part that no bar covers.
 #[derive(Clone, Copy, Debug)]
-enum Place {
-    /// The reader follows the end of the content.
-    End,
-    /// The place lies this far below the top of an item, or above it if the distance is negative.
-    Item { id: u64, distance: f64 },
+struct Place {
+    /// The id of an item.
+    id: u64,
+    /// How far the place lies below the top of the item, or a negative distance above it.
+    distance: f64,
 }
 
 /// The sections and the items of a collection with their places.
@@ -205,9 +211,6 @@ pub struct CollectionLayout {
     indexes: HashMap<u64, usize>,
     viewport: Viewport,
     place: Option<Place>,
-    follows_end: bool,
-    /// Whether all of the content has fit into the view since the place was chosen.
-    has_shown_all: bool,
     /// Whether the last scroll went up.
     scrolls_up: bool,
     selection: Option<CollectionSelection>,
@@ -221,8 +224,6 @@ impl Default for CollectionLayout {
 
 impl CollectionLayout {
     /// Creates a layout without items, whose reader starts at the top of the first ones.
-    ///
-    /// A reader at the end follows it.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -231,8 +232,6 @@ impl CollectionLayout {
             indexes: HashMap::new(),
             viewport: Viewport::default(),
             place: None,
-            follows_end: true,
-            has_shown_all: true,
             scrolls_up: false,
             selection: None,
         }
@@ -254,8 +253,7 @@ impl CollectionLayout {
     pub fn offset(&self) -> f64 {
         let offset = match self.place {
             None => self.smallest_offset(),
-            Some(Place::End) => self.largest_offset(),
-            Some(Place::Item { id, distance }) => {
+            Some(Place { id, distance }) => {
                 let top = self.item(id).map_or(0.0, |item| item.top);
                 top + distance - self.viewport.top_inset
             }
@@ -267,19 +265,18 @@ impl CollectionLayout {
     #[must_use]
     pub fn place_in_view(&self) -> PlaceInView {
         let offset = self.offset();
-        let text = match self.place {
-            Some(Place::Item { id, distance }) => self.item(id).map(|item| TextInView {
+        let text = self.place.and_then(|Place { id, distance }| {
+            let item = self.item(id)?;
+            Some(TextInView {
                 item: id,
                 top: item.top + distance - offset,
-            }),
-            Some(Place::End) | None => None,
-        };
+            })
+        });
         PlaceInView {
             content_top: -offset,
             content_end: self.height() - offset,
             text,
             shows_all: self.shows_all(),
-            has_shown_all: self.has_shown_all,
         }
     }
 
@@ -290,19 +287,33 @@ impl CollectionLayout {
     /// Returns how far down in the view the reader sees the content move since an earlier moment.
     ///
     /// The text at the reader's place moves with the top inset, or farther when an end of the content
-    /// comes into the view. For a reader at the end, the end moves with the lower edge of the visible
-    /// part. Content that fits into the view at both moments moves with its top.
+    /// comes into the view. For a reader who `follows_end`, the end moves with the lower edge of the
+    /// visible part. Content that fits into the view at both moments moves with its top.
     ///
-    /// The result means nothing if the reader or the app scrolled in between.
+    /// The result means nothing if the reader or the app scrolled in between, unless the host took a
+    /// reader who follows the end there.
     #[must_use]
-    pub fn distance_moved_since(&self, earlier: PlaceInView) -> f64 {
+    pub fn distance_moved_since(&self, earlier: PlaceInView, follows_end: bool) -> f64 {
         let now = self.place_in_view();
+        if follows_end && !(now.shows_all && earlier.shows_all) {
+            return now.content_end - earlier.content_end;
+        }
         match (now.text, earlier.text) {
-            (Some(text), Some(earlier_text)) => text.top - earlier_text.top,
-            (None, None) if !(now.shows_all && earlier.shows_all) => {
-                now.content_end - earlier.content_end
-            }
+            (Some(text), Some(earlier_text)) if !follows_end => text.top - earlier_text.top,
             _ => now.content_top - earlier.content_top,
+        }
+    }
+
+    /// Returns how far the end of the content is below what the view shows at an offset.
+    ///
+    /// The distance is not exact while an item in the view or below it has an estimated height. A
+    /// host asks an [`EndFollower`](crate::end_follower::EndFollower) with it how far to scroll.
+    #[must_use]
+    pub fn distance_to_end(&self, offset: f64) -> EndDistance {
+        let first = self.first_below(offset + self.viewport.top_inset);
+        EndDistance {
+            height: (self.largest_offset() - offset).max(0.0),
+            is_exact: !self.items[first..].iter().any(|item| item.is_estimated),
         }
     }
 
@@ -355,6 +366,7 @@ impl CollectionLayout {
             height: item.height,
             content_left,
             content_width: item.content_width,
+            is_estimated: item.is_estimated,
         }
     }
 
@@ -462,7 +474,7 @@ impl CollectionLayout {
         self.fit_sections();
         self.stack(0);
         self.keep_ends(&earlier_items, &earlier_indexes);
-        if let Some(Place::Item { id, .. }) = self.place
+        if let Some(Place { id, .. }) = self.place
             && !self.indexes.contains_key(&id)
         {
             let index = earlier_indexes.get(&id).copied().unwrap_or(0);
@@ -470,7 +482,7 @@ impl CollectionLayout {
                 .iter()
                 .find(|item| self.indexes.contains_key(&item.id));
             self.place = match next {
-                Some(item) => Some(Place::Item {
+                Some(item) => Some(Place {
                     id: item.id,
                     distance: 0.0,
                 }),
@@ -478,7 +490,7 @@ impl CollectionLayout {
             };
         }
         if self.place.is_none() && !self.items.is_empty() {
-            self.choose_place(self.smallest_offset());
+            self.place = self.place_of(self.smallest_offset());
         }
         self.change_since(earlier)
     }
@@ -513,7 +525,7 @@ impl CollectionLayout {
             if earlier_height.total_cmp(&size.height).is_ne() {
                 first = first.min(index);
             }
-            if let Some(Place::Item {
+            if let Some(Place {
                 id: place,
                 distance,
             }) = &mut self.place
@@ -533,7 +545,7 @@ impl CollectionLayout {
 
     /// Takes another size of the scroll view, for example when the phone turns or the keyboard moves.
     ///
-    /// The reader's place stays, and a reader at the end stays there. An item whose content gets
+    /// The reader's place stays. An item whose content gets
     /// another width waits for a layout again and keeps its height until then.
     pub fn set_viewport(&mut self, viewport: Viewport) -> CollectionLayoutChange {
         let earlier = self.state();
@@ -568,43 +580,20 @@ impl CollectionLayout {
         } else if offset > earlier {
             self.scrolls_up = false;
         }
-        self.choose_place(offset);
-    }
-
-    /// Sets whether a reader at the end follows new content there.
-    ///
-    /// A host turns it off while a finger holds the content.
-    pub fn set_follows_end(&mut self, follows_end: bool) {
-        if self.follows_end == follows_end {
-            return;
-        }
-        let offset = self.offset();
-        self.follows_end = follows_end;
-        if follows_end || matches!(self.place, Some(Place::End)) {
-            self.choose_place(offset);
-        }
-    }
-
-    fn choose_place(&mut self, offset: f64) {
         self.place = self.place_of(offset);
-        self.has_shown_all = self.shows_all();
     }
 
     /// Returns what the reader sees at an offset, or `None` without items.
     fn place_of(&self, offset: f64) -> Option<Place> {
         let last = self.items.len().checked_sub(1)?;
-        let offset = self.between_ends(offset);
-        if self.follows_end && offset >= self.largest_offset() - END_TOLERANCE {
-            return Some(Place::End);
-        }
-        let place = offset + self.viewport.top_inset;
+        let place = self.between_ends(offset) + self.viewport.top_inset;
         let index = if place > 0.0 {
             self.first_below(place).min(last)
         } else {
             0
         };
         let item = &self.items[index];
-        Some(Place::Item {
+        Some(Place {
             id: item.id,
             distance: place - item.top,
         })
@@ -705,10 +694,8 @@ impl CollectionLayout {
         (self.offset(), self.height())
     }
 
-    /// Returns what changed since an earlier state, and records whether all of the content still
-    /// fits.
-    fn change_since(&mut self, (offset, height): (f64, f64)) -> CollectionLayoutChange {
-        self.has_shown_all &= self.shows_all();
+    /// Returns what changed since an earlier state.
+    fn change_since(&self, (offset, height): (f64, f64)) -> CollectionLayoutChange {
         CollectionLayoutChange {
             offset_shift: self.offset() - offset,
             earlier_height: height.total_cmp(&self.height()).is_ne().then_some(height),

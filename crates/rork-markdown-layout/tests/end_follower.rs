@@ -923,6 +923,166 @@ fn a_text_that_grows_right_after_a_selection_asks_for_a_frame() {
 }
 
 #[test]
+fn a_reader_at_the_end_only_because_of_the_size_is_back_at_the_earlier_one() {
+    check(&[
+        (
+            "the earlier width after one that brought the reader to the end",
+            40.0,
+            &[
+                Event(Resized),
+                Content(-40.0),
+                Rest,
+                Event(Resized),
+                Content(40.0),
+                Rest,
+            ],
+            40.0,
+        ),
+        (
+            "the earlier height after one that showed all of a new row",
+            0.0,
+            &[
+                Text(24.0),
+                Rest,
+                Event(Touched),
+                Event(LetGo),
+                Content(60.0),
+                Rest,
+                Event(Resized),
+                Content(-60.0),
+                Rest,
+                Event(Resized),
+                Content(60.0),
+                Rest,
+            ],
+            60.0,
+        ),
+        (
+            "the earlier width after a text at the end of the other one",
+            40.0,
+            &[
+                Event(Resized),
+                Content(-40.0),
+                Rest,
+                Text(24.0),
+                Rest,
+                Event(Resized),
+                Content(40.0),
+                Frame,
+            ],
+            0.0,
+        ),
+        (
+            "the earlier width after a scroll to the end in the frame of the other one",
+            40.0,
+            &[
+                Event(Resized),
+                Scroll(40.0),
+                Rest,
+                Event(Resized),
+                Content(40.0),
+                Frame,
+            ],
+            0.0,
+        ),
+    ]);
+}
+
+#[test]
+fn a_new_size_above_the_end_keeps_the_text_that_grew_before() {
+    check(&[
+        (
+            "a fling to the end that the content had before a text",
+            300.0,
+            &[
+                Fling(100.0),
+                Frame,
+                Text(24.0),
+                Frame,
+                Event(Resized),
+                Frame,
+                Fling(200.0),
+                Rest,
+            ],
+            0.0,
+        ),
+        (
+            "rows below the reader that go away, and buttons there",
+            300.0,
+            &[
+                Text(24.0),
+                Rest,
+                Event(Resized),
+                Rest,
+                Content(-324.0),
+                Rest,
+                Content(44.0),
+                Rest,
+            ],
+            0.0,
+        ),
+        (
+            "a scroll of the app to the end, and buttons there",
+            300.0,
+            &[
+                Text(24.0),
+                Rest,
+                Event(Resized),
+                Rest,
+                Scroll(324.0),
+                Rest,
+                Content(44.0),
+                Rest,
+            ],
+            0.0,
+        ),
+    ]);
+}
+
+#[test]
+fn a_reader_who_returns_to_the_end_is_there_whatever_came_in_before() {
+    let mut screen = Screen::new(0.0);
+    screen.play(Event(Touched));
+    screen.play(Event(LetGo));
+    screen.play(Event(Scrolled(40.0)));
+    screen.follower.return_to_end();
+    screen.is_exact = false;
+    screen.play(Frame);
+    screen.distance = 200.0;
+    screen.is_exact = true;
+    screen.play(Frame);
+    assert_eq!(screen.distance, 0.0);
+}
+
+#[test]
+fn a_reader_stays_at_an_end_that_is_not_exact_unless_the_app_scrolls() {
+    let mut screen = Screen::new(0.0);
+    screen.is_exact = false;
+    screen.play(Event(Resized));
+    screen.follower.return_to_end();
+    let end = EndDistance {
+        height: 0.0,
+        is_exact: false,
+    };
+    assert!(screen.follower.step(end, HEIGHT, FRAME) > 0.0);
+    assert!(screen.follower.stays_at_end());
+
+    screen.play(Event(Scrolled(4.0)));
+    assert_eq!(screen.follower.step(end, HEIGHT, FRAME), 0.0);
+    assert!(!screen.follower.stays_at_end());
+
+    screen.play(Event(Scrolled(4.0)));
+    screen.follower.return_to_end();
+    assert!(screen.follower.step(end, HEIGHT, FRAME) > 0.0);
+    let end = EndDistance {
+        height: 0.0,
+        is_exact: true,
+    };
+    let _distance = screen.follower.step(end, HEIGHT, FRAME);
+    assert!(!screen.follower.stays_at_end());
+}
+
+#[test]
 fn a_new_size_can_bring_the_reader_to_the_end() {
     let mut screen = Screen::new(100.0);
     screen.play(Event(Resized));

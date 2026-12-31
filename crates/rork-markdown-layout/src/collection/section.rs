@@ -91,6 +91,7 @@ pub enum HorizontalAlignment {
 ///     height: 40.0,
 ///     content: ContentChange::Moved(0.0),
 ///     extent: Some(Extent { left: 0.0, right: 100.0 }),
+///     is_estimated: false,
 /// };
 /// let _ = layout.set_size(1, size);
 /// let place = layout.sections_in(0.0..800.0).next();
@@ -266,6 +267,8 @@ pub(super) struct PlacedItem {
     kept_width: f64,
     /// Whether the item waits for a layout.
     pub(super) needs_layout: bool,
+    /// Whether the height can still change without new content.
+    pub(super) is_estimated: bool,
 }
 
 impl PlacedItem {
@@ -280,6 +283,7 @@ impl PlacedItem {
             extent: None,
             kept_width: 0.0,
             needs_layout: true,
+            is_estimated: true,
         }
     }
 
@@ -327,6 +331,7 @@ impl PlacedItem {
             self.extent = None;
             self.kept_width = 0.0;
             self.needs_layout = true;
+            self.is_estimated = true;
         }
     }
 
@@ -339,6 +344,7 @@ impl PlacedItem {
             self.kept_width = self.kept_width.max(extent.width());
         }
         self.height = size.height;
+        self.is_estimated = size.is_estimated;
         self.extent = size
             .extent
             .and_then(|extent| extent.within(self.content_width));

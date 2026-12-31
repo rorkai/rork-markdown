@@ -19,6 +19,7 @@ final class TurningList {
     var laysOutAtOnce = true
 
     private let bar: CGFloat
+    private let frames: ListFrames
     private let idleQueue = IdleQueue(now: { 0 })
 
     /// Creates a list on a screen of 320 by 640 points, which `isWide` turns to its side.
@@ -33,6 +34,7 @@ final class TurningList {
         others: [MarkdownScrollView.Item] = []
     ) async throws {
         self.bar = bar
+        frames = ListFrames(of: list)
         let sentences = String(repeating: "The gauge was clean at the visit. ", count: 12)
         documents = (0..<rows).map { row in
             let paragraphs = (0..<8).map { "Paragraph \($0) of document \(row). " + sentences }
@@ -82,6 +84,7 @@ final class TurningList {
             window.layoutIfNeeded()
             idleQueue.startTurn()
             idleQueue.doWaitingWork()
+            frames.showAll()
         } while list.isWaiting && rounds < 500
         #expect(!list.isWaiting)
         window.layoutIfNeeded()
