@@ -95,8 +95,14 @@ impl Document {
     /// -1, and then 0, the count of its items and its level for a list, or 1 and the counts of its
     /// rows and columns for a table. After the count of the stops, each has its number and that of
     /// the list or the table around it or -1.
+    ///
+    /// The answer is empty before the first layout and while another thread reads a text that shows
+    /// nothing until then. The focus then stays, because the text can still have its stop.
     fn stops(&mut self, focused: Option<u32>) -> Vec<u8> {
         let mut answer = Answer::default();
+        if self.reading.as_ref().is_some_and(|text| !text.is_edit) {
+            return answer.0;
+        }
         let Some(shown) = &mut self.shown else {
             return answer.0;
         };
