@@ -136,6 +136,25 @@ package final class MarkdownSurfaceView: UIView {
     /// reader's place.
     var placeInScrollView: CGFloat = 0
 
+    /// How much the reader sees above the visible part of a scroll view that places the view itself,
+    /// which is more than 0 while an animation moves the content.
+    var shownHeightAbove: CGFloat = 0 {
+        didSet {
+            if shownHeightAbove != oldValue {
+                setNeedsLayout()
+            }
+        }
+    }
+
+    /// How much the reader sees below that part.
+    var shownHeightBelow: CGFloat = 0 {
+        didSet {
+            if shownHeightBelow != oldValue {
+                setNeedsLayout()
+            }
+        }
+    }
+
     /// Whether the view scrolls the enclosing scroll view after a change to the document, so that
     /// the reader keeps their place or keeps following the end.
     ///
@@ -954,6 +973,12 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns a visible part of the view with what the reader still sees around it, as
     /// ``shownRect()`` describes.
     func includingAreaBeforeResize(_ visible: CGRect) -> CGRect {
+        guard watchesScrollView else {
+            var shown = visible
+            shown.origin.y -= shownHeightAbove
+            shown.size.height += shownHeightAbove + shownHeightBelow
+            return shown
+        }
         guard let areaBeforeResize else {
             return visible
         }

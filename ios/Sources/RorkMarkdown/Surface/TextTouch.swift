@@ -141,7 +141,7 @@ final class TextTouch: UIGestureRecognizer {
 
 extension UIView {
     /// Returns the first responder among the view and the views in it.
-    fileprivate func findFirstResponder() -> UIView? {
+    func findFirstResponder() -> UIView? {
         isFirstResponder ? self : Self.findFirstResponder(in: subviews)
     }
 

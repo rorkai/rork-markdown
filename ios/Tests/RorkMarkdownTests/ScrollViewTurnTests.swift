@@ -268,6 +268,77 @@ struct ScrollViewTurnTests {
     }
 
     @Test(
+        "Text stays on the screen until an animation has moved something else there",
+        arguments: Change.allCases
+    )
+    func textStaysUntilItIsCovered(change: Change) async throws {
+        let screen = try await TurningList(rows: 40, isShort: true)
+        let covered: CGFloat = change == .keyboardCloses ? 336 : 0
+        Keyboard.inset.cover(covered, of: screen)
+        await screen.scrollToEnd()
+        let space = TurningList.margins.top + TurningList.margins.bottom + 1
+        #expect(screen.largestGapAtStart(aboveKeyboard: covered) < space)
+        screen.startAnimation {
+            switch change {
+            case .insetGrows: Keyboard.inset.cover(336, of: screen)
+            case .listShrinks: Keyboard.height.cover(336, of: screen)
+            case .fewLinesStay: Keyboard.height.cover(500, of: screen)
+            case .keyboardCloses: Keyboard.inset.cover(-336, of: screen)
+            case .turn: screen.turn()
+            }
+        }
+        #expect(screen.largestGapAtStart(aboveKeyboard: covered) < space)
+        await screen.endAnimations()
+        screen.list.contentOffset.y -= 1
+        screen.window.layoutIfNeeded()
+        #expect(screen.list.documentViews.count < 13)
+    }
+
+    @Test(
+        "A view that stays in place as the content scrolls also does so as the content slides",
+        arguments: Keyboard.allCases
+    )
+    func viewStaysAsTheContentSlides(keyboard: Keyboard) async throws {
+        let screen = try await TurningList(rows: 20)
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 50))
+        screen.list.addSubview(view)
+        let observation = screen.list.observe(\.contentOffset, options: .initial) { list, _ in
+            MainActor.assumeIsolated { view.frame.origin.y = list.contentOffset.y }
+        }
+        await screen.scrollToEnd()
+        screen.startAnimation { keyboard.cover(336, of: screen) }
+        let list = screen.list
+        #expect(abs(list.offsetAtStart - list.contentOffset.y + 336) < 1)
+        #expect(abs(list.topAtStart(of: view) - list.offsetAtStart) < 1)
+        #expect(view.frame.minY == list.contentOffset.y)
+        observation.invalidate()
+    }
+
+    @Test("Text stays on the screen when a keyboard comes back before it has left")
+    func textStaysWhenAKeyboardComesBack() async throws {
+        let screen = try await TurningList(rows: 40, isShort: true)
+        Keyboard.height.cover(336, of: screen)
+        await screen.scrollToEnd(above: 2_000)
+        screen.startAnimation { Keyboard.height.cover(-336, of: screen) }
+        screen.startAnimation { Keyboard.height.cover(336, of: screen) }
+        let top = screen.list.contentOffset.y
+        let space = TurningList.margins.top + TurningList.margins.bottom + 1
+        #expect(screen.largestGap(in: top...top + 640) < space)
+    }
+
+    @Test("A long scroll that the app animates builds no rows on the way")
+    func longScrollBuildsNoRowsOnTheWay() async throws {
+        let screen = try await TurningList(rows: 400, isShort: true)
+        screen.startAnimation { screen.list.contentOffset.y = screen.end }
+        #expect(screen.list.documentViews.count < 20)
+    }
+
+    /// What moves the content of a list in an animation.
+    enum Change: CaseIterable {
+        case insetGrows, listShrinks, fewLinesStay, keyboardCloses, turn
+    }
+
+    @Test(
         "The same part of a view of the app is at the top after each turn",
         arguments: [0.1, 0.5, 0.9]
     )
@@ -410,17 +481,5 @@ struct ScrollViewTurnTests {
         screen.startAnimation { screen.turn() }
         #expect(view.frame.maxX > right + 300)
         #expect(abs(screen.list.leftAtStart(of: view) + view.bounds.width - right) < 1)
-    }
-}
-
-extension Keyboard {
-    /// Covers more of a list, or less with a negative height.
-    @MainActor
-    fileprivate func cover(_ height: CGFloat, of screen: TurningList) {
-        switch self {
-        case .height: screen.list.frame.size.height -= height
-        case .inset: screen.list.contentInset.bottom += height
-        }
-        screen.window.layoutIfNeeded()
     }
 }
