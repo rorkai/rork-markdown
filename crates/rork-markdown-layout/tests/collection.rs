@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use rork_markdown_layout::collection::{
-    CollectionLayout, ContentChange, Item, ItemSize, Section, SectionsUpdate, Viewport,
+    CollectionLayout, CollectionUpdate, ContentChange, Item, ItemSize, Section, Viewport,
 };
 use thread_time::thread_time;
 
@@ -44,7 +44,7 @@ fn time_of_moves(count: u64, height: f64) -> (Duration, usize) {
     let mut most = 0;
     let start = thread_time();
     for items in [&titles, &items] {
-        let update = SectionsUpdate {
+        let update = CollectionUpdate {
             anchor: Some(count),
             is_animated: true,
         };

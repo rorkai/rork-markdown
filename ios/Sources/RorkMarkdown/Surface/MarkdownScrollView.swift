@@ -788,7 +788,12 @@ package final class MarkdownScrollView: UIScrollView {
     ///
     /// The views need no layout pass when only text below the screen grew. That text can still make the
     /// background around the text on the screen wider.
-    private func setSize(_ size: CoreCollectionLayout.Size, of number: UInt64) {
+    private func setSize(
+        _ size: CoreCollectionLayout.Size,
+        of number: UInt64,
+        anchor: UInt64? = nil,
+        isAnimated: Bool = false
+    ) {
         var movesText = false
         if case .moved(let distance) = size.change {
             movesText = distance != 0
@@ -800,7 +805,7 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         noteScroll()
-        let change = layout.setSizes([(number, size)])
+        let change = layout.setSizes([(number, size)], anchor: anchor, isAnimated: isAnimated)
         let growsBelow = place.frame.minY >= bounds.maxY && size.height > place.frame.height
         let isMoving = change.offsetShift != 0 || isTracking || isDecelerating
         if growsBelow, !huggedItems.contains(number), !isMoving {
@@ -1598,7 +1603,7 @@ package final class MarkdownScrollView: UIScrollView {
         if view.frame != frame {
             view.frame = frame
         }
-        view.showTop(place.shownHeight < frame.height ? place.shownHeight : nil)
+        view.showTop(place.shownHeight == place.frame.height ? nil : place.shownHeight)
     }
 
     /// Adds a view above the backgrounds.
@@ -1676,8 +1681,8 @@ package final class MarkdownScrollView: UIScrollView {
     private func showView(_ configuration: any UIContentConfiguration, of number: UInt64) {
         let index = spareContentViews.lastIndex { $0.reuse(for: configuration) }
         let view = index.map { spareContentViews.remove(at: $0) } ?? ContentItemView(configuration)
-        view.onHeightChange = { [weak self] height in
-            self?.setHeight(ofViewIn: number, to: height)
+        view.onHeightChange = { [weak self] height, isSeen in
+            self?.setHeight(ofViewIn: number, to: height, isSeen: isSeen)
         }
         contentViews[number] = view
         add(view)
@@ -1690,11 +1695,54 @@ package final class MarkdownScrollView: UIScrollView {
         setHeight(ofViewIn: number, to: height)
     }
 
-    private func setHeight(ofViewIn number: UInt64, to height: CGFloat) {
+    /// Whether the items below a view of the app follow it over some frames when it changes its height.
+    ///
+    /// SwiftUI does not tell whether it animates that change, so they follow it in any case, as the
+    /// cells of a collection view do (iOS 27.2, 2026-12-31). A person who types into the view sees
+    /// their text at once.
+    private func movesHeight(ofViewIn number: UInt64) -> Bool {
+        window != nil && UIView.areAnimationsEnabled && !reducesMotion()
+            && contentViews[number]?.hasFocus != true
+            && isVisible(layout.place(of: number)?.shownFrame)
+    }
+
+    /// Gives the item of a view another height.
+    ///
+    /// If people have seen the view at its earlier height, what they see of it stays where it is, also
+    /// below a finger that tapped a button in it.
+    private func setHeight(ofViewIn number: UInt64, to height: CGFloat, isSeen: Bool = false) {
         if isVisible(contentViews[number]?.frameOfFocusedField(in: self, fitting: .infinity)) {
             keepsFocusVisible = true
         }
-        setSize(.init(height: inPixels(height), change: .scaled), of: number)
+        let takesTime = isSeen && !isAnimated && movesHeight(ofViewIn: number)
+        if takesTime, !layout.hasMovingHeights {
+            _ = secondsSinceLastFrame()
+        }
+        let height = inPixels(height)
+        let size = CoreCollectionLayout.Size(height: height, change: isSeen ? .moved(0) : .scaled)
+        let anchor = isSeen ? itemThatStays(below: number, ofHeight: height) : nil
+        setSize(size, of: number, anchor: anchor, isAnimated: takesTime)
+    }
+
+    /// Returns the item that stays where it is when a view gets another height, or `nil` if the text at
+    /// the top of the screen does, below the view or once the view is above it.
+    ///
+    /// A reader at the end stays there while a text grows. A person who taps a button at the lower end of
+    /// a view, which then gets lower, sees the button and what follows stay, and the rest comes down.
+    /// Otherwise the view itself stays with its upper edge.
+    private func itemThatStays(below number: UInt64, ofHeight height: CGFloat) -> UInt64? {
+        if follower.followsOtherContent, order.last != number {
+            return order.last
+        }
+        guard let place = layout.place(of: number), isVisible(place.shownFrame) else {
+            return nil
+        }
+        guard height < place.frame.height, place.frame.minY < bounds.minY + viewport.topInset,
+            let next = index(of: number).map({ $0 + 1 }), next < order.count
+        else {
+            return number
+        }
+        return isVisible(layout.place(of: order[next])?.frame) ? order[next] : nil
     }
 
     private func putAwayContentView(of number: UInt64) {

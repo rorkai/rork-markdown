@@ -20,11 +20,12 @@ final class SectionSteps {
                 .init(id: "guide", document: MarkdownDocument(texts.guide), margins: Step.margins)
             },
             Step(title: texts.steps[1], state: .done) {
-                let chart = UIHostingConfiguration { ForecastChart() }.margins(.all, 0)
+                let chart = UIHostingConfiguration { ForecastChart(rainTitle: texts.rain) }
+                    .margins(.all, 0)
                 return .init(
                     id: "forecast",
                     view: chart,
-                    estimatedHeight: 150,
+                    estimatedHeight: 180,
                     margins: Step.margins
                 )
             },
@@ -146,18 +147,43 @@ private struct StepTitle: View {
     }
 }
 
-/// The temperatures of a day in bars.
+/// The temperatures of a day in bars, and its rain below them once a person asks for it.
 private struct ForecastChart: View {
     private static let temperatures = [6, 7, 9, 12, 15, 17, 18, 17, 14, 11]
+    private static let chancesOfRain = [5, 5, 10, 10, 20, 35, 60, 80, 55, 30]
+
+    let rainTitle: String
+
+    @State private var showsRain = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            bars(of: Self.temperatures, unit: "°", color: .orange, scale: 6)
+                .frame(height: 150, alignment: .bottom)
+            Button {
+                withAnimation(.snappy) {
+                    showsRain.toggle()
+                }
+            } label: {
+                Label(rainTitle, systemImage: showsRain ? "minus.circle" : "plus.circle")
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .font(.subheadline)
+            if showsRain {
+                bars(of: Self.chancesOfRain, unit: "%", color: .blue, scale: 1)
+            }
+        }
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func bars(of values: [Int], unit: String, color: Color, scale: CGFloat) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
-            ForEach(Array(Self.temperatures.enumerated()), id: \.offset) { hour, temperature in
+            ForEach(Array(values.enumerated()), id: \.offset) { hour, value in
                 VStack(spacing: 4) {
-                    Text("\(temperature)°")
+                    Text("\(value)\(unit)")
                     RoundedRectangle(cornerRadius: 4)
-                        .fill(.orange.gradient)
-                        .frame(height: CGFloat(temperature) * 6)
+                        .fill(color.gradient)
+                        .frame(height: CGFloat(value) * scale)
                     Text("\(hour + 8)")
                         .foregroundStyle(.secondary)
                 }
@@ -165,7 +191,6 @@ private struct ForecastChart: View {
         }
         .font(.caption2)
         .monospacedDigit()
-        .frame(height: 150, alignment: .bottom)
     }
 }
 

@@ -272,6 +272,28 @@ pub unsafe extern "C" fn rmd_end_follower_follows_end(
     )
 }
 
+/// Gives whether other content than text moves the reader with the end too, because a text still grows
+/// or has grown since the last touch.
+///
+/// The call returns the same statuses as `rmd_end_follower_follows_end`, and leaves
+/// `*out_follows_other_content` false in the same cases.
+///
+/// # Safety
+///
+/// As for `rmd_end_follower_follows_end`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_end_follower_follows_other_content(
+    follower: Option<&RmdEndFollower>,
+    out_follows_other_content: Option<&mut MaybeUninit<bool>>,
+) -> RmdStatus {
+    read(
+        Function::EndFollowerFollowsOtherContent,
+        follower,
+        out_follows_other_content,
+        EndFollower::follows_other_content,
+    )
+}
+
 /// Gives whether the reader stays at the end while rows take other heights in the same frame, as after
 /// a step to an end that was not exact.
 ///
