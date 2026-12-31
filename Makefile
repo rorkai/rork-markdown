@@ -24,6 +24,7 @@ XTASK_MANIFEST ?= Cargo.toml
 XTASK = $(CARGO) run --quiet --locked --manifest-path "$(XTASK_MANIFEST)" --package xtask --
 CBINDGEN ?= mise exec -- cbindgen
 GRADLE := mise exec -- android/gradlew --project-dir android
+EMULATOR_ABI := $(if $(filter arm64,$(shell uname -m)),arm64-v8a,x86_64)
 ANDROID_RUST_TARGETS := aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ANDROID_AAR := android/rork-markdown/build/outputs/aar/rork-markdown-release.aar
 TYPOS := mise exec -- typos
@@ -132,7 +133,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/document-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android test-demo-android check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android test-newest-compose check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -397,12 +398,15 @@ benchmark-android: install-ndk
 	$(GRADLE) :benchmark:assembleRelease
 	android/scripts/benchmark.sh $(BENCHMARK_ARGUMENTS)
 
+test-android: DEVICES = $(if $(ANDROID_VERSION),android$(ANDROID_VERSION),emulators)
+test-android: SHARD_ARGUMENTS = $(if $(SHARD),-Pandroid.testInstrumentationRunnerArguments.shardIndex=$$(($(word 1,$(subst /, ,$(SHARD))) - 1)) -Pandroid.testInstrumentationRunnerArguments.numShards=$(word 2,$(subst /, ,$(SHARD))))
 test-android:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
-	$(GRADLE) $(if $(ANDROID_VERSION),android$(ANDROID_VERSION),emulators)GroupDebugAndroidTest --continue
+	$(GRADLE) $(if $(ANDROID_MODULE),:$(ANDROID_MODULE):)$(DEVICES)GroupDebugAndroidTest -PcoreAbi=$(EMULATOR_ABI) $(SHARD_ARGUMENTS) --continue
 
-test-demo-android:
+test-newest-compose:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
-	$(GRADLE) :demo:api36DebugAndroidTest
+	$(GRADLE) :demo:api36DebugAndroidTest -PcoreAbi=$(EMULATOR_ABI)
+	$(GRADLE) :rork-markdown-compose:api36DebugAndroidTest -PcoreAbi=$(EMULATOR_ABI) -PnewestCompose
 
 check: lint check-rust test-layout-release check-header-import check-panics check-android test-android test-check-swift test check-abi check-link docs-site

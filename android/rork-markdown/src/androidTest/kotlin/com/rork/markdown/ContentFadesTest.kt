@@ -17,6 +17,7 @@ import org.junit.Before
 /** Checks how much of the new content shows at times that the tests set. */
 internal class ContentFadesTest {
     private var time = 0L
+    private val workers = TestWorkers()
 
     /** Hardware bitmaps of a view take Android 13. */
     @Before
@@ -65,6 +66,49 @@ internal class ContentFadesTest {
     }
 
     @Test
+    fun theBoxOfAHeadingFadesInWithItsFirstWord() = withAnimations {
+        onMainThread {
+            val view = fadingView("Swing")
+            view.style = MarkdownStyle { heading(1).backgroundColor = Color.BLACK }
+            view.hardwarePicture()
+            view.add("\n\n# Low")
+            view.hardwarePicture()
+            fun box() = Color.red(view.hardwarePicture().run { getPixel(width - 1, height - 1) })
+            assertEquals(255, box())
+            time += 100
+            assertTrue(box() in 1..254)
+            time += 1_000
+            assertEquals(0, box())
+        }
+    }
+
+    /** The lowest line of the view is the border, and the formula scrolls inside it. */
+    @Test
+    fun aWideFormulaFadesInLikeItsBox() = withAnimations {
+        onMainThread {
+            val formula = "\n\n$$" + List(40) { "x" }.joinToString(" + ") + "$$"
+            val view = fadingView("Swing")
+            view.style = MarkdownStyle {
+                mathBlock.borderWidth = 4f
+                mathBlock.borderColor = Color.BLACK
+                mathBlock.horizontalPadding = 20f
+            }
+            view.hardwarePicture()
+            view.add(formula)
+            view.hardwarePicture()
+            time += 100
+            val early = view.hardwarePicture()
+            time += 1_000
+            val whole = view.hardwarePicture()
+            val (width, height) = whole.width to whole.height
+            val box = early.opacity(Rect(0, height - 4, width, height), whole)
+            assertTrue(box in 0.3f..0.8f, "$box")
+            val inside = early.opacity(Rect(20, height - 20, width - 20, height - 6), whole)
+            assertEquals(box, inside, 0.05f)
+        }
+    }
+
+    @Test
     fun whatArrivesWhileTheViewIsAwayShowsAtOnce() = withAnimations {
         lateinit var view: MarkdownView
         TestScreen { context ->
@@ -72,29 +116,29 @@ internal class ContentFadesTest {
             val below = View(context).apply { minimumHeight = 2 * TestScreen.SCREEN_HEIGHT }
             context.scrollViewOf(view, below).apply { translationY = 300f }
         }.use { screen ->
-            screen.frame { view.document!!.append(" low") }
+            screen.add(" low", view)
             assertTrue(screen.onScreen { view.isFading() })
             screen.frame { view.visibility = View.INVISIBLE }
-            screen.frame { view.document!!.append(" sweet") }
+            screen.add(" sweet", view)
             screen.frame { view.visibility = View.VISIBLE }
             assertFalse(screen.onScreen { view.isFading() })
 
-            screen.frame { view.document!!.append(" chariot") }
+            screen.add(" chariot", view)
             assertTrue(screen.onScreen { view.isFading() })
             screen.frame { screen.scrollView.scrollTo(0, 2 * view.height) }
-            screen.frame { view.document!!.append(" coming") }
+            screen.add(" coming", view)
             screen.frame { screen.scrollView.scrollTo(0, 0) }
             assertFalse(screen.onScreen { view.isFading() })
 
             screen.frame { screen.scrollView.scrollTo(0, 2 * view.height) }
             screen.frame { screen.scrollView.scrollTo(0, 0) }
-            screen.frame { view.document!!.append(" home") }
+            screen.add(" home", view)
             assertTrue(screen.onScreen { view.isFading() })
 
             fun setWidth(width: Int) =
                 screen.frame { view.layoutParams = view.layoutParams.apply { this.width = width } }
             setWidth(0)
-            screen.frame { view.document!!.append(" to") }
+            screen.add(" to", view)
             setWidth(MATCH_PARENT)
             assertFalse(screen.onScreen { view.isFading() })
         }
@@ -109,7 +153,7 @@ internal class ContentFadesTest {
             context.scrollViewOf(view)
         }.use { screen ->
             screen.onScreen { assertEquals(0, view.height) }
-            screen.frame { view.document!!.append("Swing") }
+            screen.add("Swing", view)
             assertTrue(screen.onScreen { view.isFading() })
         }
     }
@@ -134,7 +178,7 @@ internal class ContentFadesTest {
                 }
             screen.rest()
             assertEquals(0, framesOfIdleScreen())
-            screen.frame { view.document!!.append(" low") }
+            screen.add(" low", view)
             assertTrue(framesOfIdleScreen() > 5)
             assertTrue(rate() == null || rate() == 60f)
             time += 1_000
@@ -158,7 +202,7 @@ internal class ContentFadesTest {
         brightView(densityDpi = 160).apply {
             contentFades.time = { time }
             contentTransition = MarkdownContentTransition.FADE_IN
-            document = MarkdownDocument(text)
+            document = MarkdownDocument(text).withWorkers(workers)
             if (text.isNotEmpty()) layoutAt().hardwarePicture()
         }
 
@@ -169,6 +213,12 @@ internal class ContentFadesTest {
     private fun MarkdownView.add(text: String) {
         document!!.append(text)
         layoutAt()
+    }
+
+    /** Adds text in a frame that shows it, because a worker can need more time than one frame. */
+    private fun TestScreen<*>.add(text: String, view: MarkdownView) = frame {
+        view.document!!.append(text)
+        while (workers.runJob()) Unit
     }
 
     private fun picture(text: String): Bitmap =

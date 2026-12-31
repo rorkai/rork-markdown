@@ -10,7 +10,7 @@ use rork_markdown_layout::fragment::{Line, Rectangle, TextExtent};
 use rork_markdown_layout::geometry::LineGroups;
 
 use crate::formula::{self, WideFormula};
-use crate::style::{Color, Sizes};
+use crate::style::{ALL_SIDES, BoxStyle, Color, Sizes, list_index};
 
 /// The number that starts the glyphs of one font and one color.
 const GLYPHS: u32 = 0;
@@ -26,6 +26,9 @@ const UPRIGHT_LINES: u32 = 3;
 
 /// The number that starts a distance by which all that follows moves.
 const MOVE: u32 = 4;
+
+/// The number that starts lines along some sides of a rectangle.
+const SIDES: u32 = 5;
 
 /// The id of a glyph that draws nothing.
 const NO_GLYPH: u16 = 0xFFFF;
@@ -89,8 +92,8 @@ pub fn whole(distance: f64) -> i32 {
 ///   the font state and the number of glyphs come first, then the ids of the glyphs, and then the
 ///   x* and the y* of each.
 /// - For a rectangle, the kind is 1. The color comes first, then the radius* of the corners, the
-///   width* of the outline, which is 0 for a filled rectangle, and the left*, top*, right* and
-///   bottom* edge.
+///   width* of the outline inside it, which is 0 for a filled rectangle, and the left*, top*,
+///   right* and bottom* edge.
 /// - For a line through several points, the kind is 2. The color comes first, then the width* of
 ///   the line and the number of points, and then the x* and the y* of each.
 /// - For lines from the top to the bottom, the kind is 3. The color and the number of lines come
@@ -98,6 +101,10 @@ pub fn whole(distance: f64) -> i32 {
 ///   middle of each.
 /// - For a distance by which all that follows moves, the kind is 4. The distance* to the right and
 ///   the one* down come next.
+/// - For lines along some sides of a rectangle, inside it, the kind is 5. The color and the
+///   [sides](crate::style::BoxSizes::sides) come first, then the radius* of the corners, which
+///   cut off the ends of the lines, the width* of the lines, and the left*, top*, right* and
+///   bottom* edge.
 ///
 /// A color is the number of a [`Color`].
 #[derive(Clone, Default)]
@@ -159,22 +166,36 @@ impl Drawing {
     }
 
     /// Adds the outline of a rectangle, which lies inside it, or nothing without a width.
+    ///
+    /// An outline that has no room inside fills the rectangle.
     pub fn outline(&mut self, color: u32, radius: f64, width: f64, frame: Frame) {
+        let width = width.min(frame.width().min(frame.height()) / 2.0);
         if width > 0.0 {
-            let radius = (radius - width / 2.0).max(0.0);
-            self.rectangle(color, radius, width, frame.inset(width / 2.0));
+            self.rectangle(color, radius, width, frame);
+        }
+    }
+
+    /// Adds the box behind a heading or a formula.
+    pub fn block_box(&mut self, style: &BoxStyle, frame: Frame) {
+        let sizes = &style.sizes;
+        self.in_background(|drawing| drawing.fill(style.background, sizes.radius, frame));
+        if sizes.sides == ALL_SIDES {
+            self.outline(style.border, sizes.radius, sizes.border, frame);
+        } else if sizes.sides != 0 {
+            self.numbers(&[SIDES, style.border, sizes.sides]);
+            self.distances(&[sizes.radius, sizes.border]);
+            self.frame(frame);
         }
     }
 
     fn rectangle(&mut self, color: u32, radius: f64, width: f64, frame: Frame) {
-        let Frame {
-            left,
-            top,
-            right,
-            bottom,
-        } = frame;
         self.numbers(&[RECTANGLE, color]);
-        self.distances(&[radius.max(0.0), width, left, top, right, bottom]);
+        self.distances(&[radius.max(0.0), width]);
+        self.frame(frame);
+    }
+
+    fn frame(&mut self, frame: Frame) {
+        self.distances(&[frame.left, frame.top, frame.right, frame.bottom]);
     }
 
     /// Adds a line through several points, with round ends and corners.
@@ -446,7 +467,8 @@ fn add_marker(
     line: &Line,
     sizes: &Sizes,
 ) {
-    let color = Color::Marker.number();
+    let list = list_index(marker.level, marker.is_ordered);
+    let color = Color::Marker.number() + list;
     match marker.kind {
         TextMarkerKind::TaskBox { is_checked, .. } => {
             let side = marker.height;
@@ -464,7 +486,7 @@ fn add_marker(
             };
             let frame = frame.on_pixels();
             if is_checked {
-                drawing.fill(Color::TaskBox.number(), sizes.task_box_radius, frame);
+                drawing.fill(Color::TaskBox.number() + list, sizes.task_box_radius, frame);
                 add_check_mark(drawing, frame);
             } else {
                 drawing.outline(color, sizes.task_box_radius, sizes.task_line, frame);

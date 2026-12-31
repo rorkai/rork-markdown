@@ -2,14 +2,17 @@
 //!
 //! The style names a color by what it is for, so a document that turns dark needs no new layout.
 
+use std::array;
 use std::slice;
 use std::sync::Arc;
 
-use rork_markdown_core::TextMetrics;
+use rork_markdown_core::{RecordKind, TextMetrics};
 use rork_markdown_layout::code_header::CodeHeader;
-use rork_markdown_layout::document::{BlockValues, DocumentStyle};
+use rork_markdown_layout::content::PLAIN_TEXT_PART;
+use rork_markdown_layout::document::{BlockPlace, BlockValues, DocumentStyle};
 use rork_markdown_layout::style::{
-    CodeSpanStyle, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle, TextStyle,
+    CodeSpanStyle, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding, QuoteStyle,
+    TextStyle,
 };
 
 /// The width in pixels at which a line of code wraps after all.
@@ -23,7 +26,7 @@ pub const LONGEST_CODE_LINE: f64 = 100_000.0;
 /// half a pixel each.
 pub const DRAWING_SHIFT: f64 = 1.0;
 
-/// What a color is for, by the number that the Kotlin class `ColorRole` gives it.
+/// What a color is for, by the number that the Kotlin object `ColorRole` gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Color {
     Text,
@@ -40,10 +43,6 @@ pub enum Color {
     CodeSpan,
     CodeSpanBackground,
     Link,
-    /// The numbers and the bullets of lists, and the outline of an open task.
-    Marker,
-    /// The box of a done task.
-    TaskBox,
     CheckMark,
     QuoteRule,
     /// Thematic breaks.
@@ -63,6 +62,18 @@ pub enum Color {
     InlineFormula,
     /// Characters that draw nothing, because a shape stands in their place.
     Hidden,
+    /// The box behind headings of level 1. The numbers after it are for the other levels.
+    HeadingBackground,
+    /// The border of that box, with a number for each level too.
+    HeadingBorder = 35,
+    /// The box behind formulas that stand alone.
+    FormulaBackground = 41,
+    FormulaBorder,
+    /// The numbers and the bullets of the lists at level 1 without numbers, and the outline of an
+    /// open task there. The numbers after it are for the other [lists](list_index).
+    Marker,
+    /// The box of a done task, with a number for each of the lists too.
+    TaskBox = 63,
 }
 
 impl Color {
@@ -108,6 +119,63 @@ pub struct TextSizes {
     line_height: f32,
 }
 
+/// Returns the place of a list among those of all levels, first without numbers and then with them.
+///
+/// The first level is 1, and lists below the last level count as those at it.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "Lists have only a few levels with a look of their own."
+)]
+pub const fn list_index(level: u32, is_ordered: bool) -> u32 {
+    const LEVELS: u32 = LIST_LEVELS as u32;
+    let level = if level < LEVELS {
+        level.saturating_sub(1)
+    } else {
+        LEVELS - 1
+    };
+    if is_ordered { LEVELS + level } else { level }
+}
+
+/// The sizes of the lists at one level, with or without numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ListSizes {
+    /// The least distance from the text around a list to that of its items, or `None` for the room
+    /// of any number with two digits.
+    indent: Option<f64>,
+    /// The space between the marker of a list item and its text.
+    marker_spacing: f64,
+    /// The width of a disc, or `None` for that of the font's own bullet.
+    bullet_size: Option<f64>,
+    /// The space between two items of a loose list and between two blocks in an item.
+    paragraph_spacing: f64,
+}
+
+/// The sizes of the box behind a heading or a formula.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BoxSizes {
+    /// Whether the style gives the block a box at all.
+    is_visible: bool,
+    /// The radius of the corners.
+    pub radius: f64,
+    /// The width of the border, which lies inside the box.
+    pub border: f64,
+    /// The sum of the numbers of the sides that have the border, which are 1 for the left one, 2 for
+    /// the top, 4 for the right one and 8 for the bottom.
+    pub sides: u32,
+}
+
+/// The number for a border on all sides.
+pub const ALL_SIDES: u32 = 15;
+
+/// The box behind a heading or a formula.
+#[derive(Clone, Copy, Debug)]
+pub struct BoxStyle {
+    pub sizes: BoxSizes,
+    /// The numbers of its colors.
+    pub background: u32,
+    pub border: u32,
+}
+
 /// The space around the text of the blocks of one kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BlockSizes {
@@ -132,6 +200,7 @@ pub struct Sizes {
     body: TextSizes,
     headings: [TextSizes; 6],
     heading_blocks: [BlockSizes; 6],
+    heading_boxes: [BoxSizes; 6],
     code: TextSizes,
     code_block: BlockSizes,
     /// The radius of the corners of a code block.
@@ -150,20 +219,15 @@ pub struct Sizes {
     pub quote_rule: f64,
     /// The space between two blocks in a quote.
     quote_paragraph_spacing: f64,
-    /// The least distance from the text around a list to that of its items, or `None` for the room
-    /// of any number with two digits.
-    list_indent: Option<f64>,
     tab_interval: f64,
-    /// The space between the marker of a list item and its text.
-    marker_spacing: f64,
-    /// The width of a disc, or `None` for that of the font's own bullet.
-    bullet_size: Option<f64>,
     task_box: f64,
     pub task_box_radius: f64,
     /// The width of the outline of an open task.
     pub task_line: f64,
-    /// The space between two items of a loose list and between two blocks in an item.
+    /// The space between two items of a loose list, for the estimate of the height of any list.
     list_paragraph_spacing: f64,
+    /// The lists at each [index](list_index).
+    lists: [ListSizes; 2 * LIST_LEVELS],
     table: TextSizes,
     table_header: TextSizes,
     /// The text of tables in quotes.
@@ -179,6 +243,7 @@ pub struct Sizes {
     /// around them.
     formula_size: Option<f32>,
     formula_block: BlockSizes,
+    formula_box: BoxSizes,
     /// The color of display formulas, or `None` for that of the text around them.
     formula_color: Option<Color>,
     /// The color of the formulas between words, or `None` for that of these words.
@@ -224,13 +289,13 @@ impl Numbers<'_> {
         clippy::cast_sign_loss,
         reason = "Kotlin wrote a small integer."
     )]
-    fn typeface(&mut self) -> Option<u32> {
+    fn integer(&mut self) -> Option<u32> {
         self.number().map(|number| number as u32)
     }
 
     fn text(&mut self) -> Option<TextSizes> {
         Some(TextSizes {
-            typeface: self.typeface()?,
+            typeface: self.integer()?,
             size: self.number()?,
             weight: self.number()?,
             line_height: self.number()?,
@@ -241,6 +306,25 @@ impl Numbers<'_> {
         Some(CodeHeaderSizes {
             text: self.text()?,
             border: self.length()?,
+        })
+    }
+
+    fn list(&mut self) -> Option<ListSizes> {
+        let chosen = |length: f32| Some(f64::from(length)).filter(|length| *length >= 0.0);
+        Some(ListSizes {
+            indent: chosen(self.any()?),
+            marker_spacing: self.length()?,
+            bullet_size: chosen(self.any()?),
+            paragraph_spacing: self.length()?,
+        })
+    }
+
+    fn block_box(&mut self) -> Option<BoxSizes> {
+        Some(BoxSizes {
+            is_visible: self.flag()?,
+            radius: self.length()?,
+            border: self.length()?,
+            sides: self.integer()?,
         })
     }
 
@@ -270,13 +354,19 @@ impl Sizes {
         let mut numbers = Numbers(numbers.iter());
         let body = numbers.text()?;
         let (mut headings, mut heading_blocks) = ([body; 6], [BlockSizes::default(); 6]);
-        for (text, block) in headings.iter_mut().zip(&mut heading_blocks) {
-            (*text, *block) = (numbers.text()?, numbers.block()?);
+        let mut heading_boxes = [BoxSizes::default(); 6];
+        for ((text, block), behind) in headings
+            .iter_mut()
+            .zip(&mut heading_blocks)
+            .zip(&mut heading_boxes)
+        {
+            (*text, *block, *behind) = (numbers.text()?, numbers.block()?, numbers.block_box()?);
         }
         let sizes = Self {
             body,
             headings,
             heading_blocks,
+            heading_boxes,
             code: numbers.text()?,
             code_block: numbers.block()?,
             code_radius: numbers.length()?,
@@ -293,14 +383,18 @@ impl Sizes {
             quote_indent: numbers.length()?,
             quote_rule: numbers.length()?,
             quote_paragraph_spacing: numbers.length()?,
-            list_indent: value(numbers.any()?).map(f64::from),
             tab_interval: numbers.length()?,
-            marker_spacing: numbers.length()?,
-            bullet_size: value(numbers.any()?).map(f64::from),
             task_box: numbers.length()?,
             task_box_radius: numbers.length()?,
             task_line: numbers.length()?,
             list_paragraph_spacing: numbers.length()?,
+            lists: {
+                let mut lists = [ListSizes::default(); _];
+                for list in &mut lists {
+                    *list = numbers.list()?;
+                }
+                lists
+            },
             table: numbers.text()?,
             table_header: numbers.text()?,
             quoted_table: numbers.text()?,
@@ -311,6 +405,7 @@ impl Sizes {
             table_border: numbers.length()?,
             formula_size: value(numbers.any()?),
             formula_block: numbers.block()?,
+            formula_box: numbers.block_box()?,
             formula_color: numbers.flag()?.then_some(Color::Formula),
             inline_formula_color: numbers.flag()?.then_some(Color::InlineFormula),
             rule: numbers.length()?,
@@ -339,6 +434,32 @@ impl Sizes {
             CODE_HEADER => self.code_header.map_or(self.body, |header| header.text),
             _ => self.body,
         }
+    }
+
+    /// Returns the box behind a block, or `None` when it has none.
+    ///
+    /// A heading or a formula in a list or a quote belongs to the block of that, so it has none.
+    pub fn box_behind(&self, block: &BlockPlace) -> Option<BoxStyle> {
+        if block.id & PLAIN_TEXT_PART != 0 {
+            return None;
+        }
+        let (sizes, background, border, index) = match block.kind? {
+            RecordKind::Heading => {
+                let index = block.heading_level.clamp(1, 6) - 1;
+                let sizes = self.heading_boxes[index as usize];
+                (sizes, Color::HeadingBackground, Color::HeadingBorder, index)
+            }
+            RecordKind::Math => {
+                let sizes = self.formula_box;
+                (sizes, Color::FormulaBackground, Color::FormulaBorder, 0)
+            }
+            _ => return None,
+        };
+        sizes.is_visible.then(|| BoxStyle {
+            sizes,
+            background: background.number() + index,
+            border: border.number() + index,
+        })
     }
 
     /// Returns the text on the line that holds a thematic break.
@@ -403,13 +524,19 @@ impl Sizes {
                 Color::Heading.number() + level,
             );
         }
-        let list = ListStyle {
-            indent: self.list_indent,
-            marker_spacing: self.marker_spacing,
-            paragraph_spacing: self.list_paragraph_spacing,
-            number_color: Color::Marker.number(),
-            bullet_size: self.bullet_size,
-            task_box_size: self.task_box,
+        let mut lists = self.lists.iter().zip(Color::Marker.number()..);
+        let mut ten_lists = || {
+            array::from_fn(|_| {
+                let (sizes, color) = lists.next().unwrap_or((&self.lists[0], 0));
+                ListStyle {
+                    indent: sizes.indent,
+                    marker_spacing: sizes.marker_spacing,
+                    paragraph_spacing: sizes.paragraph_spacing,
+                    number_color: color,
+                    bullet_size: sizes.bullet_size,
+                    task_box_size: self.task_box,
+                }
+            })
         };
         let style = LayoutStyle {
             body,
@@ -438,8 +565,8 @@ impl Sizes {
                 paragraph_spacing: self.quote_paragraph_spacing,
                 rule_width: self.quote_rule,
             },
-            bulleted_lists: [list; _],
-            ordered_lists: [list; _],
+            bulleted_lists: ten_lists(),
+            ordered_lists: ten_lists(),
             hidden_color: Color::Hidden.number(),
             inline_formula_color: self.inline_formula_color.map(Color::number),
             formula_font: self.formula_size.map(|_| FORMULA),
@@ -501,7 +628,9 @@ impl Sizes {
                 ..BlockValues::default()
             },
             has_background: BlockValues {
+                headings: self.heading_boxes.map(|behind| behind.is_visible),
                 code: true,
+                math: self.formula_box.is_visible,
                 ..BlockValues::default()
             },
             code_header_baseline: header.map(|header| header.baseline.round()),

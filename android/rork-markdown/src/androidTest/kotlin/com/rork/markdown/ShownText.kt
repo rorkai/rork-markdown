@@ -110,11 +110,19 @@ internal fun Bitmap.ink(): Rect {
     return box
 }
 
-/** Returns the colors in a picture, each once. */
+/**
+ * Returns the colors in a picture, each once.
+ *
+ * Most pixels look like the one before, and a set of all of them would take most of a test's time.
+ */
 internal fun Bitmap.colors(): Set<Int> {
     val pixels = IntArray(width * height)
     getPixels(pixels, 0, width, 0, 0, width, height)
-    return pixels.toSet()
+    val colors = HashSet<Int>()
+    for ((index, color) in pixels.withIndex()) {
+        if (index == 0 || color != pixels[index - 1]) colors += color
+    }
+    return colors
 }
 
 /** Returns the number of lines that run below or through all text in a color. */

@@ -22,6 +22,9 @@ abstract class BuildCore @Inject constructor(
     @get:Input
     abstract val minimumApiLevel: Property<Int>
 
+    @get:Input
+    abstract val abis: ListProperty<String>
+
     @get:Internal
     abstract val ndk: DirectoryProperty
 
@@ -41,6 +44,7 @@ abstract class BuildCore @Inject constructor(
                 cargoBuild.get(),
                 libraries.get(),
             )
+            args(abis.get())
         }
     }
 }
@@ -170,6 +174,9 @@ androidComponents {
             script = repository.file("android/scripts/build-core.sh")
             ndkVersion = libs.versions.ndk
             minimumApiLevel = android.defaultConfig.minSdk
+            abis =
+                providers.gradleProperty("coreAbi").map(::listOf)
+                    .orElse(listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
             ndk = sdkComponents.ndkDirectory
             cargoBuild = layout.buildDirectory.dir("core/release")
         }

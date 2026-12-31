@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::document::{
-    FadeArea, Fades, FadingLines, FadingTexts, FragmentId, LaidOutText,
+    BlockPlace, FadeArea, Fades, FadingLines, FadingTexts, FragmentId, LaidOutText,
 };
 
 use super::selection::{KeptTexts, SelectedTexts};
@@ -62,8 +62,8 @@ impl Document {
     /// infinity for what shows already.
     ///
     /// - First comes the time at which everything has faded in.
-    /// - Then come the number of the cards of tables and code that fade in and these numbers for each
-    ///   of them.
+    /// - Then come the number of the cards of tables and code and of the boxes behind headings and
+    ///   formulas that fade in and these numbers for each of them.
     ///   1. The id of the block in 64 bits.
     ///   2. The top and the bottom of all that the card draws and of the rules beside it.
     ///   3. The time at which it starts.
@@ -83,6 +83,11 @@ impl Document {
         };
         let ViewFades { fades, kept } = view;
         let layout = &shown.layout;
+        let sizes = shown.elements.sizes();
+        let has_card =
+            |place: &BlockPlace| place.card.is_some() || sizes.box_behind(place).is_some();
+        let blocks = layout.blocks_around(heights.clone(), 1);
+        let blocks: Vec<_> = blocks.map(|place| (has_card(&place), place)).collect();
         kept.start_frame();
         let mut texts = SelectedTexts::new(layout, &mut shown.elements, kept);
         fades.update(layout, heights.clone(), &mut texts, now);
@@ -93,13 +98,11 @@ impl Document {
         };
         let mut cards = List::default();
         let mut above = 0.0;
-        for place in layout.blocks_around(heights.clone(), 1) {
+        for (has_card, place) in blocks {
             let top = place.top - place.top_padding;
             let bottom = place.top + place.height + place.bottom_padding;
-            let start = place
-                .card
-                .and_then(|_| fades.start_of_block(layout, place.id, now));
-            if let Some(start) = start {
+            let start = has_card.then(|| fades.start_of_block(layout, place.id, now));
+            if let Some(start) = start.flatten() {
                 let card = cards.add();
                 card.extend(place.id.to_be_bytes());
                 card.extend(whole(top.min(above)).to_be_bytes());

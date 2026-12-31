@@ -604,11 +604,12 @@ package final class MarkdownSurfaceView: UIView {
         fatalError("MarkdownSurfaceView is created in code only.")
     }
 
-    /// The document's height, rounded up to whole pixels.
+    /// The document's height, rounded up to whole pixels, or 0 for a document without a width.
     package override var intrinsicContentSize: CGSize {
         let scale = max(1, traitCollection.displayScale)
-        let documentHeight = layout?.height ?? sizeWithoutDocument?.height ?? 0
-        let height = (documentHeight * scale).rounded(.up) / scale
+        let sizeOfLayout = layout.map { CGSize(width: $0.width, height: $0.height) }
+        let size = sizeOfLayout ?? sizeWithoutDocument ?? .zero
+        let height = size.width > 0 ? (size.height * scale).rounded(.up) / scale : 0
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 

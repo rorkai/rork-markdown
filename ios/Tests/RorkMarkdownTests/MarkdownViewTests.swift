@@ -83,6 +83,49 @@ private func measuresExactly(_ view: MarkdownView, atWidth width: CGFloat) async
     return abs(height - prepared.height) < 1
 }
 
+/// UIKit moves the offset for the navigation bar before the scroll view has a size.
+@MainActor
+@Test("A text that grows past the screen below a navigation bar takes the reader along")
+func textBelowANavigationBarTakesTheReaderAlong() async throws {
+    let document = MarkdownDocument("The first line", isComplete: false)
+    let page = UIViewController()
+    let scrollView = UIScrollView()
+    let view = MarkdownView()
+    view.document = document
+    page.view.addSubview(scrollView)
+    scrollView.addSubview(view)
+    scrollView.translatesAutoresizingMaskIntoConstraints = false
+    view.translatesAutoresizingMaskIntoConstraints = false
+    let content = scrollView.contentLayoutGuide
+    NSLayoutConstraint.activate([
+        scrollView.topAnchor.constraint(equalTo: page.view.topAnchor),
+        scrollView.bottomAnchor.constraint(equalTo: page.view.bottomAnchor),
+        scrollView.leadingAnchor.constraint(equalTo: page.view.leadingAnchor),
+        scrollView.trailingAnchor.constraint(equalTo: page.view.trailingAnchor),
+        view.topAnchor.constraint(equalTo: content.topAnchor),
+        view.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+        view.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+        view.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+    ])
+    let window = try makeWindow()
+    window.rootViewController = UINavigationController(rootViewController: page)
+    window.isHidden = false
+    window.layoutIfNeeded()
+    try #require(scrollView.adjustedContentInset.top > 0)
+
+    for line in 0..<60 {
+        document.append("\n\nLine \(line)")
+        await document.storage?.layout.waitForLayout()
+        window.layoutIfNeeded()
+    }
+    let end =
+        scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+        - scrollView.bounds.height
+    try #require(end > 100)
+    #expect(abs(scrollView.contentOffset.y - end) < 1)
+}
+
 @MainActor
 @Test(
     "The view draws what a SwiftUI view with the same look draws",

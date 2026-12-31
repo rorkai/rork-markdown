@@ -66,6 +66,24 @@ extension UICollectionView {
         animation.delegate = nil
         layer.add(animation, forKey: key)
     }
+
+    /// Changes the distance by which the running animation of ``slideContent(by:)`` moves the content, and
+    /// does nothing if none runs.
+    ///
+    /// - Parameter distance: The distance that the content moves down.
+    func changeSlide(to distance: CGFloat) {
+        guard let key = layer.keyOfRunningSlide,
+            let slide = layer.animation(forKey: key) as? CABasicAnimation,
+            (slide.fromValue as? NSValue)?.cgPointValue.y != distance
+        else {
+            return
+        }
+        layer.removeAnimation(forKey: key)
+        if distance != 0, let slide = slide.copy() as? CABasicAnimation {
+            slide.fromValue = NSValue(cgPoint: CGPoint(x: 0, y: distance))
+            layer.add(slide, forKey: key)
+        }
+    }
 }
 
 /// Keeps the end of a table view on screen while UIKit animates the table view to another width.
@@ -182,6 +200,14 @@ extension CALayer {
             number += 1
         }
         return Self.slideKey + String(number)
+    }
+
+    /// The key of the slide that began last and still runs, or `nil` if none does.
+    fileprivate var keyOfRunningSlide: String? {
+        (animationKeys() ?? []).filter {
+            $0.hasPrefix(Self.slideKey) && animation(forKey: $0)?.isNew == false
+        }
+        .max { ($0.count, $0) < ($1.count, $1) }
     }
 
     /// Removes the vertical part of the new animations of a row and of everything in it except the

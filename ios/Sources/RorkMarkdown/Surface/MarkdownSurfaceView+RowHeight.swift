@@ -182,8 +182,10 @@ extension MarkdownSurfaceView {
     /// line, which stays at the bottom of the screen. For any other reader, it is the line at their
     /// place, which starts where it was. If its new place is another one, it slides there.
     ///
-    /// Heights that become exact later get no animation at all, because the text at the reader's
-    /// place does not move then.
+    /// The list can scroll to that place only a frame later if the row or the content is still too short for
+    /// it. The slide that already runs takes the new distance once the view has scrolled there, and not
+    /// before, because another view can move the list too. Heights that become exact later get no animation
+    /// at all, because the text at the reader's place does not move then.
     ///
     /// The method does nothing if the app scrolls in the turn, because the content then moves away
     /// from the line.
@@ -191,17 +193,21 @@ extension MarkdownSurfaceView {
         guard let list = scrollView as? UICollectionView, let layout, let scrollAnchor else {
             return
         }
+        let line = convert(CGPoint(x: 0, y: layout.anchor), to: list).y
+        let distance = line - list.contentOffset.y - scrollAnchor.distanceAtEarlierWidth
         if startsTurnAtScrollAnchor {
             scrollAnchor.endVerticalMoves(in: list)
-            let line = convert(CGPoint(x: 0, y: layout.anchor), to: list).y
-            list.slideContent(
-                by: line - list.contentOffset.y - scrollAnchor.distanceAtEarlierWidth
-            )
+            list.slideContent(by: distance)
         } else if startsTurnAtEnd {
             scrollAnchor.endVerticalMoves(in: list)
             scrollAnchor.slideToEnd(of: list)
         } else if takesHeightsAtOnce, !list.startsWidthAnimation, movesOffset {
             scrollAnchor.endVerticalMoves(in: list)
+        }
+        if !list.startsWidthAnimation, scrollAnchor.isInTurn, pendingShift == nil,
+            scrollAnchor.viewAtEarlierWidth === self, scrollAnchor.movesWithText(of: self)
+        {
+            list.changeSlide(to: distance)
         }
         takesHeightsAtOnce =
             takesHeightsAtOnce && (layout.isHeightEstimated || rowHeightCheck.isPending)

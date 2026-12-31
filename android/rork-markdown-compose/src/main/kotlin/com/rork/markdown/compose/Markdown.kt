@@ -1,8 +1,8 @@
 package com.rork.markdown.compose
 
 import android.net.Uri
+import android.view.View
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -15,10 +15,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toComposeRect
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.AndroidUriHandler
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.viewinterop.AndroidView
 import com.rork.markdown.InternalMarkdownApi
@@ -28,6 +30,7 @@ import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.MarkdownMathDelimiter
+import com.rork.markdown.MarkdownScrollAdjustment
 import com.rork.markdown.MarkdownSelectionAction
 import com.rork.markdown.MarkdownStyle
 import com.rork.markdown.MarkdownTask
@@ -86,13 +89,21 @@ import kotlinx.coroutines.launch
  * moves along when the text above the reader grows, so `animateScrollTo` can end at a larger one. So
  * does an offset inside the item that the reader is already in.
  *
- * New text at the end moves nothing, so a reader at the end does not see it before they scroll. A
- * `LazyColumn` can start at its end instead, with `reverseLayout`. A reader at its end then sees new
- * text arrive, and every other reader keeps their line. On Android 14, they are now and then about
- * two lines off after the screen turned.
+ * A reader at the end of that layout follows the text while it grows. The content glides to its new
+ * end, so the text does not jump by a line, and stops as long as a finger scrolls it or rests on the
+ * text. A reader above the end keeps their line. An app that follows the end itself, for example with
+ * `animateScrollToItem` after each change, passes another [scrollAdjustment].
+ *
+ * A `LazyColumn` does not compose an item that begins below the screen. An app that adds a long item
+ * and one with an open text below it therefore scrolls to them, and the composable then follows that
+ * text.
+ *
+ * A `LazyColumn` with `reverseLayout` starts at its end. A reader there sees new text arrive without a
+ * glide, and every other reader keeps their line. On Android 14, they are now and then about two
+ * lines off after the screen turned.
  *
  * A `verticalScroll` with `reverseScrolling` does not use the state yet. There, new heights still
- * move the text on the screen, and after a turn the reader sees another line.
+ * move the text on the screen, after a turn the reader sees another line, and nobody follows the end.
  *
  * When the composable leaves the composition or shows another document, it frees the laid-out lines
  * of this one with [MarkdownDocument.discardContentIfPossible]. One composable or view at a time
@@ -102,7 +113,11 @@ import kotlinx.coroutines.launch
  * @param style The typefaces, sizes, colors and spacing of the text. An app keeps the same style
  *   with `remember`, because each new one that differs causes another layout.
  * @param scrollState The state of the `LazyColumn` or of the `verticalScroll` that scrolls the text,
- *   or `null` without one. A state of another kind does nothing.
+ *   or `null` without one. Without a state, the composable cannot scroll such a layout, so its reader
+ *   neither keeps their line nor follows the end. The same is true for a state of another kind.
+ * @param scrollAdjustment How the composable moves the layout of the [scrollState] when texts change.
+ *   At first, it keeps the line of the reader and follows the end for a reader who is there. It does
+ *   nothing in a layout of Compose without a [scrollState]. All texts in a layout take the same value.
  * @param isTextSelectable Whether the reader can select and copy the text.
  * @param selectionActions The entries that the app adds to the menu of selected text, as
  *   [MarkdownView.selectionActions] describes. An app needs no `remember` for them, because an open
@@ -129,6 +144,7 @@ public fun Markdown(
     modifier: Modifier = Modifier,
     style: MarkdownStyle = MarkdownStyle.DEFAULT,
     scrollState: ScrollableState? = null,
+    scrollAdjustment: MarkdownScrollAdjustment = MarkdownScrollAdjustment.AUTOMATIC,
     isTextSelectable: Boolean = true,
     selectionActions: List<MarkdownSelectionAction> = emptyList(),
     imageLoader: MarkdownImageLoader? = null,
@@ -139,16 +155,23 @@ public fun Markdown(
     onImageClick: ((MarkdownImage) -> Unit)? = null,
 ) {
     val linkOpener = LocalUriHandler.current.linkOpener()
-    val layout = remember(scrollState) { TextInLayout.of(scrollState) }
-    if (scrollState is ScrollState) LaunchedEffect(layout) { layout?.followScrolls() }
+    val window = LocalView.current
+    val layout = remember(scrollState, window) { TextInLayout.of(scrollState, window) }
+    LaunchedEffect(layout) { layout?.followScrolls() }
     val sight = remember { BringIntoViewRequester() }
+    val measured = remember { MeasuredView() }
     val scope = rememberCoroutineScope()
     AndroidView(
         factory = { context -> MarkdownView(context) },
-        modifier = modifier.onPlaced { layout?.onPlaced(it) }.bringIntoViewRequester(sight),
+        modifier =
+            modifier
+                .onPlaced { layout?.onPlaced(it) }
+                .bringIntoViewRequester(sight)
+                .then(measured.modifier),
         onReset = MarkdownView::letGoOfDocument,
         onRelease = MarkdownView::letGoOfDocument,
         update = { view ->
+            measured.view = view
             if (view.document !== document) view.letGoOfDocument()
             view.style = style
             view.isTextSelectable = isTextSelectable
@@ -156,6 +179,7 @@ public fun Markdown(
             view.imageLoader = imageLoader
             view.codeHighlighter = codeHighlighter
             view.contentTransition = contentTransition
+            view.scrollAdjustment = scrollAdjustment
             view.openLinksWith(linkOpener)
             view.follow(layout)
             view.scrollWith { scope.launch { sight.bringIntoView(it) } }
@@ -191,7 +215,10 @@ public fun Markdown(
  * @param style The typefaces, sizes, colors and spacing of the text. An app keeps the same style
  *   with `remember`, because each new one that differs causes another layout.
  * @param scrollState The state of the `LazyColumn` or of the `verticalScroll` that scrolls the text,
- *   or `null` without one. The other variant describes what it does.
+ *   or `null` without one. Without a state, nothing in such a layout follows the end, as the other
+ *   variant describes.
+ * @param scrollAdjustment How the composable moves the layout of the [scrollState] when the text
+ *   changes. It does nothing in a layout of Compose without a [scrollState].
  * @param isTextSelectable Whether the reader can select and copy the text.
  * @param selectionActions The entries that the app adds to the menu of selected text, as
  *   [MarkdownView.selectionActions] describes. An app needs no `remember` for them, because an open
@@ -216,6 +243,7 @@ public fun Markdown(
     mathDelimiters: Set<MarkdownMathDelimiter> = MarkdownMathDelimiter.ALL,
     style: MarkdownStyle = MarkdownStyle.DEFAULT,
     scrollState: ScrollableState? = null,
+    scrollAdjustment: MarkdownScrollAdjustment = MarkdownScrollAdjustment.AUTOMATIC,
     isTextSelectable: Boolean = true,
     selectionActions: List<MarkdownSelectionAction> = emptyList(),
     imageLoader: MarkdownImageLoader? = null,
@@ -237,6 +265,7 @@ public fun Markdown(
         modifier = modifier,
         style = style,
         scrollState = scrollState,
+        scrollAdjustment = scrollAdjustment,
         isTextSelectable = isTextSelectable,
         selectionActions = selectionActions,
         imageLoader = imageLoader,
@@ -246,6 +275,23 @@ public fun Markdown(
         onTaskClick = onTaskClick,
         onImageClick = onImageClick,
     )
+}
+
+/**
+ * The view of a composable, which Android measures again whenever the text asked for that.
+ *
+ * A list prepares an item before it shows, in the view of an item that left. Compose 1.12.1 can lay
+ * out the parent of the view before it measures it, and Android then forgets that the text asked
+ * (2026-12-31). The item would come in with the height of the earlier text.
+ */
+private class MeasuredView {
+    var view: MarkdownView? = null
+
+    val modifier: Modifier = Modifier.layout { measurable, constraints ->
+        view?.let { if (it.isLayoutRequested) (it.parent as? View)?.forceLayout() }
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
 }
 
 /** Takes the document away from a view that no longer shows it, and frees its lines. */

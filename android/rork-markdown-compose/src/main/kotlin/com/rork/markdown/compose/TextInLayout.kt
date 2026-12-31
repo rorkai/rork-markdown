@@ -1,5 +1,6 @@
 package com.rork.markdown.compose
 
+import android.view.View
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.lazy.LazyListItemInfo
@@ -10,11 +11,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInWindow
 import com.rork.markdown.InternalMarkdownApi
+import com.rork.markdown.frames.ScrolledLayout
 import com.rork.markdown.frames.ScrollingLayout
-import java.util.WeakHashMap
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.launch
 
 /**
  * A text in a scrolling layout of Compose, which finds that layout around itself.
@@ -23,7 +26,10 @@ import kotlinx.coroutines.flow.filterNot
  * text. The places of the layouts around the text do.
  */
 @OptIn(InternalMarkdownApi::class)
-internal abstract class TextInLayout(final override val id: ScrollableState) : ScrollingLayout {
+internal abstract class TextInLayout(
+    final override val id: ScrollableState,
+    private val view: View,
+) : ScrollingLayout {
     /** Where the text is, or `null` before its first layout. */
     protected var coordinates: LayoutCoordinates? = null
         private set
@@ -33,8 +39,22 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
         private set
         get() = field?.takeIf { it.isAttached }
 
+    /** What this text and the others in the layout share. */
+    protected abstract val shared: SharedContent<*>
+
     /** What this text and the others asked the layout to scroll. */
-    protected val moves: OwnMoves = OwnMoves.of(id)
+    protected val moves: OwnMoves
+        get() = shared.moves
+
+    /** Whether the layout has shown the text. */
+    private var isInContent = false
+
+    /**
+     * The view asks for this once more when it leaves the window, and Compose has already let go of
+     * the layouts then. So this does not look at them.
+     */
+    override val content: ScrolledLayout?
+        get() = shared.takeIf { isInContent && !it.startsAtEnd }
 
     override val isPlaced: Boolean
         get() = coordinates?.isAttached == true
@@ -59,9 +79,13 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
      */
     fun onPlaced(coordinates: LayoutCoordinates) {
         this.coordinates = coordinates
+        shared.view = view
         moves.endPass()
         Snapshot.withoutReadObservation {
-            if (isReversed()) viewport = null else parents().find(::shows)?.let(::notePlace)
+            val isReversed = isReversed()
+            shared.startsAtEnd = isReversed || keepsLowerEdge
+            if (isReversed) viewport = null else parents().find(::shows)?.let(::notePlace)
+            isInContent = viewport != null
         }
     }
 
@@ -76,7 +100,7 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
     override fun readerTop(): Int? = viewport?.let { it.topInWindow() + padding }
 
     /** Follows the scrolls of the layout until the text leaves the composition. */
-    open suspend fun followScrolls() {}
+    open suspend fun followScrolls(): Unit = shared.followDrags()
 
     /** The height at the start of the layout that the app keeps free, which its content can cover. */
     protected abstract val padding: Int
@@ -99,32 +123,25 @@ internal abstract class TextInLayout(final override val id: ScrollableState) : S
             get() = top + inner.size.height
     }
 
-    /**
-     * Gives the state another offset, and tells Compose of it at once.
-     *
-     * Compose hears of a new state only after the frame otherwise. The view already gives its text
-     * another place in this frame, and the two have to move together.
-     */
-    protected fun moveNow(change: () -> Unit) {
-        change()
-        Snapshot.sendApplyNotifications()
-    }
-
     protected fun LayoutCoordinates.topInWindow(): Int = positionInWindow().y.roundToInt()
 
     internal companion object {
-        /** Returns the text in the layout of a state, or `null` for a state of another kind. */
-        fun of(state: ScrollableState?): TextInLayout? =
+        /**
+         * Returns the text in the layout of a state, or `null` for a state of another kind.
+         *
+         * @param view The view that draws the layout.
+         */
+        fun of(state: ScrollableState?, view: View): TextInLayout? =
             when (state) {
-                is LazyListState -> TextInList(state)
-                is ScrollState -> TextInColumn(state)
+                is LazyListState -> TextInList(state, view)
+                is ScrollState -> TextInColumn(state, view)
                 else -> null
             }
     }
 }
 
 /** The distances that the texts in one layout asked it to scroll. */
-internal class OwnMoves private constructor() {
+internal class OwnMoves {
     /** The sum of all of them. */
     var total = 0
         private set
@@ -163,12 +180,6 @@ internal class OwnMoves private constructor() {
     fun endScroll() {
         duringScroll = 0
     }
-
-    companion object {
-        private val all = WeakHashMap<ScrollableState, OwnMoves>()
-
-        fun of(state: ScrollableState): OwnMoves = all.getOrPut(state, ::OwnMoves)
-    }
 }
 
 /** An offset in an item of a list. */
@@ -176,9 +187,14 @@ private data class ItemPlace(val index: Int, val offset: Int)
 
 /** A text in an item of a `LazyColumn`. */
 @OptIn(InternalMarkdownApi::class)
-private class TextInList(private val state: LazyListState) : TextInLayout(state) {
+private class TextInList(private val state: LazyListState, view: View) : TextInLayout(state, view) {
+    override val shared = SharedContent.of(state)
+
     override val hasContent: Boolean
         get() = state.layoutInfo.visibleItemsInfo.isNotEmpty()
+
+    override val isShown: Boolean
+        get() = findItem() != null
 
     override val height: Int
         get() = state.layoutInfo.viewportSize.height
@@ -286,7 +302,10 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
     }
 
     private fun request(index: Int, offset: Int) = moveNow {
-        moves.add(offset - state.firstVisibleItemScrollOffset, isDuringScroll = false)
+        val item = state.layoutInfo.visibleItemsInfo.find { it.index == index }
+        val isFirst = item == null || index == state.firstVisibleItemIndex
+        val earlier = if (isFirst) -state.firstVisibleItemScrollOffset else item.offset
+        shared.noteRequest(offset + earlier)
         state.requestScrollToItem(index, offset)
     }
 
@@ -310,9 +329,14 @@ private class TextInList(private val state: LazyListState) : TextInLayout(state)
 
 /** A text in a layout with the modifier `verticalScroll`. */
 @OptIn(InternalMarkdownApi::class)
-private class TextInColumn(private val state: ScrollState) : TextInLayout(state) {
+private class TextInColumn(private val state: ScrollState, view: View) : TextInLayout(state, view) {
+    override val shared = SharedContent.of(state)
+
     override val hasContent: Boolean
         get() = state.viewportSize > 0
+
+    override val isShown: Boolean
+        get() = true
 
     override val height: Int
         get() = state.viewportSize
@@ -327,6 +351,11 @@ private class TextInColumn(private val state: ScrollState) : TextInLayout(state)
         get() = 0
 
     override fun shows(pair: LayoutPair): Boolean = pair.isScrolled && pair.top == -state.value
+
+    override fun notePlace(content: LayoutPair) {
+        super.notePlace(content)
+        shared.width = content.outer.size.width
+    }
 
     /** Whether the outer layout shows a part of the inner one, going by their heights. */
     private val LayoutPair.isScrolled: Boolean
@@ -381,7 +410,8 @@ private class TextInColumn(private val state: ScrollState) : TextInLayout(state)
      * An app that scrolls to the start with an animation gives a distance, and the content above the
      * reader can grow meanwhile.
      */
-    override suspend fun followScrolls() =
+    override suspend fun followScrolls() = coroutineScope {
+        launch { super.followScrolls() }
         snapshotFlow { state.isScrollInProgress }.filterNot { it }.collect {
             val distance = moves.duringScroll
             moves.endScroll()
@@ -389,6 +419,7 @@ private class TextInColumn(private val state: ScrollState) : TextInLayout(state)
                 state.dispatchRawDelta(-distance.toFloat())
             }
         }
+    }
 
     override fun scrollTo(height: Int, viewHeight: Int) {
         val top = coordinates?.topInWindow() ?: return

@@ -728,7 +728,8 @@ impl Shown {
     }
 
     /// Returns the cards of the tables and the code in some heights, and draws these cards without
-    /// what scrolls on them and the rules of the quotes beside them.
+    /// what scrolls on them, the boxes behind headings and formulas, and the rules of the quotes
+    /// beside the cards.
     ///
     /// A rule can lie in these heights while its card does not. [`heights_of_rule`] looks past the
     /// markers of a card at one more part on each side, so two neighbors are enough.
@@ -741,6 +742,9 @@ impl Shown {
         for (index, part) in parts.iter().enumerate() {
             let insets = &part.drawing.card_insets;
             let card = self.room(part);
+            if let Some(style) = sizes.box_behind(&part.place) {
+                drawing.block_box(&style, card.on_pixels());
+            }
             match (part.place.card, &part.drawing.columns) {
                 (Some(CardKind::Code), _) => {
                     let card = card.on_pixels();

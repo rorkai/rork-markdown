@@ -1,5 +1,7 @@
 package com.rork.markdown.text
 
+import com.rork.markdown.MarkdownSide
+import java.util.Collections
 import java.util.TreeMap
 import kotlin.math.min
 import kotlin.reflect.KProperty
@@ -55,6 +57,10 @@ internal class StyleValues {
 
     /** Returns a property for the weight of a font. */
     fun weight(): Property<Int> = Property(this) { it.coerceIn(1, 1000) }
+
+    /** Returns a property for some sides, in a copy that neither Kotlin nor Java can change. */
+    fun sides(): Property<Set<MarkdownSide>> =
+        Property(this) { Collections.unmodifiableSet(it.toSet()) }
 
     /** Returns a property that takes every value. */
     fun <T : Any> any(): Property<T> = Property(this) { it }
