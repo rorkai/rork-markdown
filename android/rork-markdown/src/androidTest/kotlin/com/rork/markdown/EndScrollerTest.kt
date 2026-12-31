@@ -194,6 +194,7 @@ internal class EndScrollerTest {
         rows.grow(text)
         val places = ArrayList<Int>()
         screen.frames { step ->
+            if (step == 10) assertTrue(screen.isGliding, "${rows.kind}: $places")
             text.append("\n\nMore words")
             while (workers.runJob()) Unit
             if (step == 10) rows.scrollBy(-TestScreen.SCREEN_HEIGHT / 4)
@@ -201,7 +202,7 @@ internal class EndScrollerTest {
             step < 20
         }
         val moves = places.zipWithNext { earlier, later -> earlier - later }
-        assertTrue(moves[8] > 0, "${rows.kind}: $moves")
+        assertTrue(moves.take(9).sum() > 0, "${rows.kind}: $moves")
         assertTrue(moves[9] < 0, "${rows.kind}: $moves")
         assertTrue(moves.drop(10).all { it == 0 }, "${rows.kind}: $moves")
     }
