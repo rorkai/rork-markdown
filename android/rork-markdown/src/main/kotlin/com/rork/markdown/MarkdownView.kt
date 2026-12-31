@@ -31,6 +31,7 @@ import com.rork.markdown.drawing.DocumentRenderer
 import com.rork.markdown.drawing.FadingFrame
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.frames.FirstLayoutTime
+import com.rork.markdown.frames.FrameRate
 import com.rork.markdown.frames.ListRows
 import com.rork.markdown.frames.ReaderPlace
 import com.rork.markdown.frames.ScrollAnchor
@@ -173,7 +174,10 @@ public class MarkdownView @JvmOverloads constructor(
     internal val textTaps = TextTaps(this)
     internal val linkMenu = LinkMenu(this, textTaps)
     private val documentImages = DocumentImages(ImageEvents())
-    internal val contentFades = ContentFades(this)
+
+    /** The rate of frames that the view asks for while something in it moves. */
+    private val frameRate = FrameRate(this)
+    internal val contentFades = ContentFades(this, frameRate)
     internal val textSelection = TextSelection(this)
     private val contrast = ContrastSetting(context, ::followStyle)
 
