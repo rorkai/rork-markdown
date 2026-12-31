@@ -112,8 +112,7 @@ struct ScrollViewTurnTests {
 
     @Test(
         "A scroll of the app to another text at a new width shows that text",
-        arguments: [1, 3],
-        [700, 1_900]
+        arguments: [(1, 700), (1, 1_900), (3, 700), (3, -15)]
     )
     func appScrollsToAnotherTextAtANewWidth(item: Int, place: CGFloat) async throws {
         let screen = try await TurningList()

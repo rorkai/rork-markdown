@@ -2760,6 +2760,10 @@ typedef struct {
    */
   double text;
   /**
+   * The id of the item that holds the text or lies below it, or 0 without a text.
+   */
+  uint64_t item;
+  /**
    * Whether the reader's place is a text, which it is not for a reader at the end.
    */
   bool has_text;

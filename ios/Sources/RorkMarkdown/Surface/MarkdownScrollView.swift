@@ -430,7 +430,8 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         let traits = lookTraits
-        let readerPlace = layout.placeInView.text.map { layout.offset + $0 }
+        let readerPlace = layout.placeInView.text
+        let offset = layout.offset
         var changes: [UInt64: CoreCollectionLayout.ContentChange] = [:]
         var sizes: [(id: UInt64, size: CoreCollectionLayout.Size)] = []
         for number in numbers {
@@ -456,9 +457,8 @@ package final class MarkdownScrollView: UIScrollView {
             if let layout = document.storage?.layout {
                 layout.estimatesNewWidths = true
                 layout.selectedFragments = fragmentsWithEndsOfSelection(in: number)
-                if let readerPlace, place.frame.minY <= readerPlace, readerPlace < place.frame.maxY
-                {
-                    layout.anchor = readerPlace - place.frame.minY
+                if let readerPlace, readerPlace.item == number {
+                    layout.anchor = offset + readerPlace.top - place.frame.minY
                 }
             }
             document.width = place.contentFrame.width
@@ -711,7 +711,7 @@ package final class MarkdownScrollView: UIScrollView {
     private var isReaderAtTop: Bool {
         let top = viewport.topInset
         return contentOffset.y == knownOffset && abs(contentOffset.y + top) < 1 / pixelScale
-            && (layout.placeInView.text ?? top) < top + 1
+            && (layout.placeInView.text?.top ?? top) < top + 1
     }
 
     /// Takes the size of the view and its insets.
@@ -898,7 +898,7 @@ package final class MarkdownScrollView: UIScrollView {
         if isWaiting {
             idleQueue.add(self)
         }
-        let place = layout.placeInView.text ?? viewport.topInset
+        let place = layout.placeInView.text?.top ?? viewport.topInset
         for view in documentViews.values {
             view.placeInScrollView = place
             view.updateAfterMove()

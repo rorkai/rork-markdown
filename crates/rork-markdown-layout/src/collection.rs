@@ -169,12 +169,21 @@ pub struct PlaceInView {
     /// The end of the content.
     pub content_end: f64,
     /// The text at the reader's place, or `None` for a reader at the end.
-    ///
-    /// It lies at the top inset, or below it while an end of the content keeps the view from
-    /// scrolling that far.
-    pub text: Option<f64>,
+    pub text: Option<TextInView>,
     /// Whether all of the content fits between the insets.
     pub shows_all: bool,
+}
+
+/// The text at the reader's place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextInView {
+    /// The id of the item that holds the text or lies below it.
+    pub item: u64,
+    /// The distance of the text from the top edge of the view.
+    ///
+    /// That is the top inset, or more while an end of the content keeps the view from scrolling that
+    /// far.
+    pub top: f64,
 }
 
 /// What the reader sees at the top of the part that no bar covers.
@@ -254,13 +263,16 @@ impl CollectionLayout {
     pub fn place_in_view(&self) -> PlaceInView {
         let offset = self.offset();
         let text = match self.place {
-            Some(Place::Item { id, distance }) => self.item(id).map(|item| item.top + distance),
+            Some(Place::Item { id, distance }) => self.item(id).map(|item| TextInView {
+                item: id,
+                top: item.top + distance - offset,
+            }),
             Some(Place::End) | None => None,
         };
         PlaceInView {
             content_top: -offset,
             content_end: self.height() - offset,
-            text: text.map(|text| text - offset),
+            text,
             shows_all: self.largest_offset() <= self.smallest_offset(),
         }
     }
@@ -276,7 +288,7 @@ impl CollectionLayout {
     pub fn distance_moved_since(&self, earlier: PlaceInView) -> f64 {
         let now = self.place_in_view();
         match (now.text, earlier.text) {
-            (Some(text), Some(earlier_text)) => text - earlier_text,
+            (Some(text), Some(earlier_text)) => text.top - earlier_text.top,
             (None, None) if !(now.shows_all && earlier.shows_all) => {
                 now.content_end - earlier.content_end
             }

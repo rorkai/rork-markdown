@@ -10,7 +10,8 @@ use std::ptr;
 
 use rork_markdown_layout::collection::{
     CollectionLayout, CollectionLayoutChange, ContentChange, Extent, HorizontalAlignment, Item,
-    ItemPlace, ItemSize, Margins, PlaceInView, ScrollPosition, Section, SectionPlace, Viewport,
+    ItemPlace, ItemSize, Margins, PlaceInView, ScrollPosition, Section, SectionPlace, TextInView,
+    Viewport,
 };
 
 use super::document::places::write_all;
@@ -234,6 +235,8 @@ pub struct RmdPlaceInView {
     /// It lies at the top inset, or below it while an end of the content keeps the view from
     /// scrolling that far.
     pub text: f64,
+    /// The id of the item that holds the text or lies below it, or 0 without a text.
+    pub item: u64,
     /// Whether the reader's place is a text, which it is not for a reader at the end.
     pub has_text: bool,
     /// Whether all of the content fits between the insets.
@@ -244,6 +247,7 @@ const NO_PLACE_IN_VIEW: RmdPlaceInView = RmdPlaceInView {
     content_top: 0.0,
     content_end: 0.0,
     text: 0.0,
+    item: 0,
     has_text: false,
     shows_all: false,
 };
@@ -591,7 +595,8 @@ pub unsafe extern "C" fn rmd_collection_layout_place_in_view(
             RmdPlaceInView {
                 content_top: place.content_top,
                 content_end: place.content_end,
-                text: place.text.unwrap_or(0.0),
+                text: place.text.map_or(0.0, |text| text.top),
+                item: place.text.map_or(0, |text| text.item),
                 has_text: place.text.is_some(),
                 shows_all: place.shows_all,
             }
@@ -630,7 +635,10 @@ pub unsafe extern "C" fn rmd_collection_layout_distance_moved_since(
             layout.distance_moved_since(PlaceInView {
                 content_top: earlier.content_top,
                 content_end: earlier.content_end,
-                text: earlier.has_text.then_some(earlier.text),
+                text: earlier.has_text.then_some(TextInView {
+                    item: earlier.item,
+                    top: earlier.text,
+                }),
                 shows_all: earlier.shows_all,
             })
         },

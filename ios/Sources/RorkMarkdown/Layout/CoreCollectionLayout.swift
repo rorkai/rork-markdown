@@ -69,8 +69,9 @@ final class CoreCollectionLayout {
         var contentTop: CGFloat
         var contentEnd: CGFloat
 
-        /// The text at the reader's place, or `nil` for a reader at the end.
-        var text: CGFloat?
+        /// The text at the reader's place with the id of the item that holds it or lies below it, or
+        /// `nil` for a reader at the end.
+        var text: (item: UInt64, top: CGFloat)?
 
         /// Whether all of the content fits between the insets.
         var showsAll: Bool
@@ -133,7 +134,7 @@ final class CoreCollectionLayout {
         return PlaceInView(
             contentTop: place.content_top,
             contentEnd: place.content_end,
-            text: place.has_text ? place.text : nil,
+            text: place.has_text ? (item: place.item, top: CGFloat(place.text)) : nil,
             showsAll: place.shows_all
         )
     }
@@ -145,7 +146,8 @@ final class CoreCollectionLayout {
         let earlier = RmdPlaceInView(
             content_top: earlier.contentTop,
             content_end: earlier.contentEnd,
-            text: earlier.text ?? 0,
+            text: Double(earlier.text?.top ?? 0),
+            item: earlier.text?.item ?? 0,
             has_text: earlier.text != nil,
             shows_all: earlier.showsAll
         )

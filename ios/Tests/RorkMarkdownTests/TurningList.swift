@@ -119,9 +119,9 @@ final class TurningList {
     }
 
     /// Runs a change in an animation that is still at its start when the call returns.
-    func startAnimation(_ change: () -> Void) {
+    func startAnimation(_ change: @escaping () -> Void) {
         let options: UIView.AnimationOptions = laysOutAtOnce ? .layoutSubviews : []
-        UIView.animate(withDuration: 3_600, delay: 0, options: options) {
+        UIView.animate(withDuration: 3_600, delay: 0, options: options) { [self] in
             change()
             window.layoutIfNeeded()
         }
@@ -139,7 +139,7 @@ final class TurningList {
     }
 
     /// Runs a change in an animation and waits until the list has settled after it.
-    func animate(_ change: () -> Void) async {
+    func animate(_ change: @escaping () -> Void) async {
         startAnimation(change)
         await endAnimations()
     }

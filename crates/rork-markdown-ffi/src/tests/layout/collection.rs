@@ -361,7 +361,10 @@ fn a_collection_tells_how_far_the_reader_sees_the_text_move() {
             output(|place| rmd_collection_layout_place_in_view(items.layout(), Some(place)));
         assert_eq!(earlier.content_top, -500.0);
         assert_eq!(earlier.content_end, 30.0 * 110.0 - 500.0);
-        assert_eq!((earlier.has_text, earlier.text), (true, 0.0));
+        assert_eq!(
+            (earlier.has_text, earlier.item, earlier.text),
+            (true, 5, 0.0)
+        );
         assert!(!earlier.shows_all);
         let viewport = RmdViewport {
             top_inset: 40.0,
