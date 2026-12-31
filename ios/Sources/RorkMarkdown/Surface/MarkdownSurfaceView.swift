@@ -585,13 +585,29 @@ package final class MarkdownSurfaceView: UIView {
         fatalError("MarkdownSurfaceView is created in code only.")
     }
 
-    /// The document's height, rounded up to whole pixels, or 0 for a document without a width.
+    /// The height that the view asks its host for, which is ``heightForHost(_:scale:)`` of the document's.
+    ///
+    /// A document without a width counts as one without a height.
     package override var intrinsicContentSize: CGSize {
-        let scale = max(1, traitCollection.displayScale)
         let sizeOfLayout = layout.map { CGSize(width: $0.width, height: $0.height) }
         let size = sizeOfLayout ?? sizeWithoutDocument ?? .zero
-        let height = size.width > 0 ? (size.height * scale).rounded(.up) / scale : 0
+        let height = heightForHost(
+            size.width > 0 ? size.height : 0,
+            scale: traitCollection.displayScale
+        )
         return CGSize(width: UIView.noIntrinsicMetric, height: height)
+    }
+
+    /// Returns a height rounded up to whole pixels, and at least one pixel in a cell.
+    ///
+    /// UIKit takes the cell away from a row of a collection view that has no height, up to half a second
+    /// later. No view would then tell the collection view the height of a text that comes after that, and the
+    /// row would stay empty. A table view gives a cell that needs no height another one, such as the height
+    /// that it had (iOS 27.2 simulator, 2026-12-31).
+    func heightForHost(_ height: CGFloat, scale: CGFloat) -> CGFloat {
+        let fewestPixels: CGFloat = enclosingCell == nil ? 0 : 1
+        let scale = max(1, scale)
+        return max(fewestPixels, (height * scale).rounded(.up)) / scale
     }
 
     /// Invalidates the size and calls ``onSizeInvalidation``.
@@ -646,8 +662,19 @@ package final class MarkdownSurfaceView: UIView {
         } else {
             ViewMoveObserver.main.add(self)
         }
+        askForHeightInCell()
         setNeedsLayout()
         addTextInteractionAtNextFrame()
+    }
+
+    /// Tells the host about the pixel that ``heightForHost(_:scale:)`` adds in a cell to a document without a
+    /// height.
+    ///
+    /// SwiftUI can measure the view before it is in the cell, and would then keep the height of 0.
+    private func askForHeightInCell() {
+        if window != nil, enclosingCell != nil, layout.map({ $0.height == 0 }) ?? true {
+            invalidateIntrinsicContentSize()
+        }
     }
 
     /// Lays the document out at the view's width and draws the visible tiles.
