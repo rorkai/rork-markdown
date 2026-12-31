@@ -2043,9 +2043,10 @@ public class MarkdownView @JvmOverloads constructor(
         do {
             val revision = core.revision
             core.layoutArea(visible.top - textTop, visible.bottom - textTop)
-            codeViews.showIn(core, Heights(visible.top - textTop, visible.bottom - textTop))
+            val area = Heights(visible.top - textTop, visible.bottom - textTop)
+            val isMoved = codeViews.showIn(core, area)
             followHeight(core)
-        } while (!isWhole() && core.revision != revision)
+        } while (isMoved || !isWhole() && core.revision != revision)
         if (isHardwareAccelerated && !isWhole()) {
             core.layout(fonts(), sizes, contentWidth(width))
             followHeight(core)
