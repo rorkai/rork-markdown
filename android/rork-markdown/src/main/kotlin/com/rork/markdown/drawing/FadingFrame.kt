@@ -41,6 +41,8 @@ internal class FadingFrame(
      * Draws a layer of a fragment with each word at its opacity, on a canvas that starts at the top
      * left corner of the fragment.
      *
+     * A row of a table or code fades in with its card. A wide formula has a time of its own.
+     *
      * @param source What draws the layer. Another one draws something else.
      */
     fun draw(
@@ -50,7 +52,8 @@ internal class FadingFrame(
         canvas: Canvas,
         draw: (Canvas) -> Unit,
     ) {
-        val card = fragment.card?.let { opacityOfCard(it.id.block) } ?: 1f
+        val block = fragment.card?.id?.takeIf { it.formula < 0 }?.block
+        val card = block?.let(::opacityOfCard) ?: 1f
         val drawing = parts.drawings[fragment.id]
         if (drawing == null && card == 1f) return draw(canvas)
         val rest = drawing?.rest ?: FadingParts.SHOWS_ALREADY

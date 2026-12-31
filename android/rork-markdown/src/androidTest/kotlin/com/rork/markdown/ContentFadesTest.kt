@@ -81,6 +81,32 @@ internal class ContentFadesTest {
         }
     }
 
+    /** The lowest line of the view is the border, and the formula scrolls inside it. */
+    @Test
+    fun aWideFormulaFadesInLikeItsBox() = withAnimations {
+        onMainThread {
+            val formula = "\n\n$$" + List(40) { "x" }.joinToString(" + ") + "$$"
+            val view = fadingView("Swing")
+            view.style = MarkdownStyle {
+                mathBlock.borderWidth = 4f
+                mathBlock.borderColor = Color.BLACK
+                mathBlock.horizontalPadding = 20f
+            }
+            view.hardwarePicture()
+            view.add(formula)
+            view.hardwarePicture()
+            time += 100
+            val early = view.hardwarePicture()
+            time += 1_000
+            val whole = view.hardwarePicture()
+            val (width, height) = whole.width to whole.height
+            val box = early.opacity(Rect(0, height - 4, width, height), whole)
+            assertTrue(box in 0.3f..0.8f, "$box")
+            val inside = early.opacity(Rect(20, height - 20, width - 20, height - 6), whole)
+            assertEquals(box, inside, 0.05f)
+        }
+    }
+
     @Test
     fun whatArrivesWhileTheViewIsAwayShowsAtOnce() = withAnimations {
         lateinit var view: MarkdownView
