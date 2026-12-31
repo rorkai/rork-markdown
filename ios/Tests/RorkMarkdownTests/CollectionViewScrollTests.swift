@@ -1869,6 +1869,72 @@ func documentEndsTheReturnToTheEndOfShorterContent() async throws {
     #expect(!list.view.isScrollAnimating)
 }
 
+/// The document above the reader gets shorter in a turn, and the list leaves its offset.
+///
+/// The content then ends above the bottom until the view of that document scrolls.
+@MainActor
+@Test("A reader stays in place if UIKit starts to return to the end of shorter content")
+func readerStaysIfUIKitStartsToReturnToTheEnd() async throws {
+    let list = try await ListWithRowsAroundADocument(hasDocumentBelow: true)
+    try await list.turnBelowALongDocument()
+    let distance = list.distanceFromTop(ofRow: 3)
+    list.resizeDocumentRowInPlace()
+    #expect(abs(list.distanceFromTop(ofRow: 3) - distance) < 1)
+    #expect(!list.view.isScrollAnimating)
+}
+
+/// The document gets shorter below the reader by more than their distance from the top, and the list moves
+/// the offset by that height, so to above the content.
+@MainActor
+@Test("A reader stays in place if UIKit starts to return to the top of shorter content")
+func readerStaysIfUIKitStartsToReturnToTheTop() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.grow([:], addingBelow: 2_000)
+    await list.stream(paragraphs(80))
+    list.scrollToTop(of: 2)
+    list.view.contentOffset.y += 112
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    await list.layoutDocument { $0.update(text: paragraphs(20), isComplete: false) }
+    try #require(-list.growthOfDocumentBeforeItsRow > list.view.contentOffset.y)
+    list.resizeDocument()
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+    #expect(!list.view.isScrollAnimating)
+}
+
+/// UIKit makes no step of an animation in the test runner, so the test makes the first one.
+@MainActor
+@Test(
+    "An animated scroll of the app goes on if the content gets shorter on the way",
+    arguments: [-2, 2]
+)
+func appScrollGoesOnIfTheContentGetsShorter(firstStep: CGFloat) async throws {
+    let list = try await ListWithRowsAroundADocument(hasDocumentBelow: true)
+    try await list.turnBelowALongDocument()
+    list.view.setContentOffset(CGPoint(x: 0, y: firstStep < 0 ? 0 : list.end), animated: true)
+    list.view.contentOffset.y += firstStep
+    try #require(list.view.isScrollAnimating)
+    list.resizeDocumentRowInPlace()
+    #expect(list.view.isScrollAnimating)
+}
+
+@MainActor
+@Test("A list stays under the finger if the content gets shorter during a drag")
+func dragGoesOnIfTheContentGetsShorter() async throws {
+    let list = try await ListWithRowsAroundADocument(hasDocumentBelow: true)
+    try await list.turnBelowALongDocument()
+    list.view.touchDown()
+    list.view.contentOffset.y -= 10
+    let distance = list.distanceFromTop(ofRow: 3)
+    list.resizeDocumentRowInPlace()
+    #expect(abs(list.distanceFromTop(ofRow: 3) - distance) < 1)
+
+    list.view.contentOffset.y += 6
+    list.view.layoutIfNeeded()
+    #expect(abs(list.distanceFromTop(ofRow: 3) - distance + 6) < 1)
+}
+
 @MainActor
 @Test("A list glides back to its end when a line there goes away and nothing else changes")
 func listGlidesBackToItsEnd() async throws {
@@ -1903,7 +1969,7 @@ func appScrollsToANewRowDuringTheReturn() async throws {
 @Test("An app's scroll in place of UIKit's return to the end is ahead of it after four frames")
 func appScrollOvertakesTheReturnToTheEnd() {
     func isOvertaken(after distance: CGFloat, frame: Int) -> Bool {
-        ScrollAnchor.ReturnToEnd(startTime: 0, start: 308, end: 0, offset: 308 - distance)
+        ScrollAnchor.ReturnToEdge(startTime: 0, start: 308, edge: 0, offset: 308 - distance)
             .isOvertaken(at: Double(frame) / 60)
     }
 
@@ -1956,7 +2022,12 @@ private func longParagraphs(_ count: Int) -> String {
 
 /// Returns text with a title and a number of short paragraphs.
 private func titled(_ count: Int) -> String {
-    "# Title\n\n" + (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
+    "# Title\n\n" + paragraphs(count)
+}
+
+/// Returns text with a number of short paragraphs.
+private func paragraphs(_ count: Int) -> String {
+    (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
 }
 
 /// A collection view whose only row holds a streaming document and gets the document's height after
@@ -2594,6 +2665,27 @@ private final class ListWithRowsAroundADocument {
         surfaceBelow.frame.size.height += growth
         surfaceBelow.layoutIfNeeded()
         addContentToTheRow(height: growth - height, isAbove: true, isCentered: isCentered)
+    }
+
+    /// Gives the list more width while a reader is at the top of the last row, below a long document.
+    ///
+    /// The document has its new height then, but not its row. With that height, the content will end above the
+    /// bottom of the list at this offset.
+    func turnBelowALongDocument() async throws {
+        view.contentInset.top = 80
+        await layoutDocumentBelow { $0.update(text: titled(30), isComplete: false) }
+        resizeDocumentBelow()
+        await stream(longParagraphs(60))
+        scrollToEnd(of: 2, showing: 40)
+        setWidth(480)
+        await layoutDocument { _ in }
+        try #require(end + growthOfDocumentBeforeItsRow < view.contentOffset.y - 1)
+    }
+
+    /// Gives the view of the document and its row the new height at once, and leaves the offset where it is.
+    func resizeDocumentRowInPlace() {
+        surface.frame.size.height = document.layout.height
+        grow([2: growthOfDocumentBeforeItsRow], andMoveOffsetBy: 0)
     }
 
     /// Gives the view of the document and then its row the new height, and leaves the offset where it is.
