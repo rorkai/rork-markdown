@@ -24,10 +24,14 @@ internal class ContentEnd(private val parent: ViewGroup) {
     /** The space that a list keeps below its last row beside its padding, such as for a divider. */
     private var spaceBelow = 0
 
+    /** Whether the row that the list counts first is the lowest one, as with `reverseLayout`. */
+    private var isReversed = false
+
     /** Finds the end in the latest layout. */
     fun update() {
         val lowest = lowestEdge()
         val space = parent.height - parent.paddingBottom
+        if (parent !is FrameLayout) noteOrder()
         when {
             !ScrollAnchor.canScroll(parent, 1) -> {
                 if (ScrollAnchor.canScroll(parent, -1)) spaceBelow = max(space - lowest, 0)
@@ -53,16 +57,42 @@ internal class ContentEnd(private val parent: ViewGroup) {
         bottom + ((layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0)
 
     /**
-     * Returns whether a list shows its last row.
+     * Returns whether a list shows the row at its end.
      *
      * A `RecyclerView` tells this only to a screen reader. One with a layout manager of the app can
      * tell nothing, and its lowest row then counts as the last.
      */
     private fun showsLastRow(): Boolean {
         if (parent is AbsListView) return parent.lastVisiblePosition == parent.count - 1
+        val rows = shownRows() ?: return true
+        return if (isReversed) rows.first == 0 else rows.last == rows.count - 1
+    }
+
+    /**
+     * Notes whether the list counts its rows from the lowest one.
+     *
+     * The order of two rows shows it. If a long text leaves room for no other row, a list at its end
+     * shows it by the row that is there.
+     */
+    private fun noteOrder() {
+        if (parent is AbsListView || parent.childCount == 0) return
+        val order = parent.getChildAt(0).top - parent.getChildAt(parent.childCount - 1).top
+        if (order != 0) {
+            isReversed = order > 0
+        } else if (!ScrollAnchor.canScroll(parent, 1)) {
+            isReversed = shownRows()?.let { it.last < it.count - 1 } == true
+        }
+    }
+
+    /** The first and the last row that a list shows, as it counts them, and the number of all rows. */
+    private class ShownRows(val first: Int, val last: Int, val count: Int)
+
+    private fun shownRows(): ShownRows? {
         @Suppress("DEPRECATION")
         val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_SCROLLED)
         parent.onInitializeAccessibilityEvent(event)
-        return event.toIndex < 0 || event.itemCount < 0 || event.toIndex == event.itemCount - 1
+        return ShownRows(event.fromIndex, event.toIndex, event.itemCount).takeIf {
+            it.last >= 0 && it.count >= 0
+        }
     }
 }

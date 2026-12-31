@@ -224,6 +224,13 @@ private class ListContent(view: ViewGroup) : ViewContent(view) {
     private var row = WeakReference<View>(null)
     private var rowTop = 0
 
+    /**
+     * The room above the rows at that time, if all of them fit.
+     *
+     * A list from its end moves its rows up into that room as they grow, which is no scroll.
+     */
+    private var room = 0
+
     override val knowsEnd: Boolean
         get() = false
 
@@ -239,6 +246,8 @@ private class ListContent(view: ViewGroup) : ViewContent(view) {
                 .minByOrNull { it.top }
         if (row.get() !== topmost) row = WeakReference(topmost)
         rowTop = topmost?.top ?: 0
+        val fits = !ScrollAnchor.canScroll(view, 1) && !ScrollAnchor.canScroll(view, -1)
+        room = if (fits) max(rowTop - view.paddingTop, 0) else 0
     }
 
     override fun noteMove(distance: Int) {
@@ -249,7 +258,8 @@ private class ListContent(view: ViewGroup) : ViewContent(view) {
         val row = row.get()
         if (row?.parent === view && row.top == rowTop) return 0
         val text = texts.filter { viewOf(it) != null }.minByOrNull { it.top } ?: return null
-        return text.top - topOf(viewOf(text)!!)
+        val distance = text.top - topOf(viewOf(text)!!)
+        return distance - distance.coerceIn(0, room)
     }
 
     /**

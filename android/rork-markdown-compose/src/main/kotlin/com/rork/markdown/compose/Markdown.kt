@@ -98,9 +98,9 @@ import kotlinx.coroutines.launch
  * and one with an open text below it therefore scrolls to them, and the composable then follows that
  * text.
  *
- * A `LazyColumn` with `reverseLayout` starts at its end. A reader there sees new text arrive without a
- * glide, and every other reader keeps their line. On Android 14, they are now and then about two
- * lines off after the screen turned.
+ * A `LazyColumn` with `reverseLayout` starts at its end. The glide begins there once the items no
+ * longer fit on the screen. Until then, nothing can scroll, and they go up line by line. On Android
+ * 14, a reader above the end is now and then about two lines off after the screen turned.
  *
  * A `verticalScroll` with `reverseScrolling` does not use the state yet. There, new heights still
  * move the text on the screen, after a turn the reader sees another line, and nobody follows the end.

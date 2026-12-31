@@ -40,7 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.junit.After
 
-/** Texts that grow at the end of each scrolling layout of Compose that starts at its top. */
+/** Texts that grow at the end of each scrolling layout of Compose. */
 internal class EndTest {
     private var rows by mutableStateOf<Rows?>(null)
     private val screen = TestScreen { key(rows) { rows?.Content() } }
@@ -63,7 +63,7 @@ internal class EndTest {
 
     /** The layout gets higher with each line at first, which is no other size that ends the glide. */
     @Test
-    fun aLayoutThatIsFullForTheFirstTimeGlides() = forEachLayout { rows ->
+    fun aLayoutThatIsFullForTheFirstTimeGlides() = forEachLayout(layouts = FROM_TOP) { rows ->
         rows.wrapsContent = true
         rows.addSpace(400)
         val text = rows.addText("A line")
@@ -106,7 +106,7 @@ internal class EndTest {
 
     /** Compose shows such a header at the same place while the list scrolls under it. */
     @Test
-    fun aReaderWhoScrollsUpUnderAStickyHeaderStaysThere() = forEachLayout(lists = true) { rows ->
+    fun aReaderWhoScrollsUpUnderAStickyHeaderStaysThere() = forEachLayout(layouts = listOf(Layout.LIST)) { rows ->
         rows.hasHeader = true
         rows.addSpace(300)
         val text = rows.addText("A line")
@@ -119,7 +119,7 @@ internal class EndTest {
 
     /** It keeps its end by itself, and the state does not tell that before the content is higher. */
     @Test
-    fun aColumnThatStartsAtItsEndStaysThere() = forEachLayout(lists = false) { rows ->
+    fun aColumnThatStartsAtItsEndStaysThere() = forEachLayout(layouts = listOf(Layout.COLUMN)) { rows ->
         rows.isReversed = true
         rows.addSpace(400)
         val text = rows.addText("A line")
@@ -175,7 +175,7 @@ internal class EndTest {
      * A list keeps its place by the row above the text.
      */
     @Test
-    fun aReaderOfAnotherTextDoesNotGoToItsEnd() = forEachLayout { rows ->
+    fun aReaderOfAnotherTextDoesNotGoToItsEnd() = forEachLayout(layouts = FROM_TOP) { rows ->
         for (hasKeys in listOf(false, true)) {
             rows.hasKeys = hasKeys
             rows.addSpace(300)
@@ -197,6 +197,26 @@ internal class EndTest {
         rows.replaceFirst(401)
         rows.grow(text)
         assertTrue(rows.isAtEnd, rows.name)
+    }
+
+    /** With keys, a list from its end keeps the row that was its first one, and the new one is below. */
+    @Test
+    fun aNewRowMovesTheReaderOnlyAfterATextGrew() = forEachLayout { rows ->
+        rows.hasKeys = true
+        rows.addSpace(600)
+        val text = rows.addText("A line")
+        rows.scrollBy(100_000f)
+        assertTrue(rows.isAtEnd, rows.name)
+        rows.addSpace(100)
+        rows.rest()
+        assertTrue(!rows.isAtEnd, rows.name)
+
+        rows.scrollBy(100_000f)
+        rows.grow(text)
+        rows.scrollBy(100_000f)
+        rows.addSpace(100)
+        rows.rest()
+        assertTrue(rows.isAtEnd, "${rows.name}, after a text grew")
     }
 
     @Test
@@ -235,7 +255,7 @@ internal class EndTest {
     }
 
     @Test
-    fun anAppCanFollowTheEndItself() = forEachLayout { rows ->
+    fun anAppCanFollowTheEndItself() = forEachLayout(layouts = FROM_TOP) { rows ->
         rows.scrollAdjustment = MarkdownScrollAdjustment.SCROLL_POSITION
         rows.addSpace(400)
         val text = rows.addText("A line")
@@ -257,18 +277,18 @@ internal class EndTest {
      * The first window of a process takes over whether Android shows animations, so the test turns
      * them on or off only after that.
      *
-     * @param lists Whether the test runs in a list or in a column, or `null` for both.
+     * @param layouts The kinds that the test is for.
      */
     private fun forEachLayout(
         glides: Boolean = true,
-        lists: Boolean? = null,
+        layouts: List<Layout> = Layout.entries,
         test: (Rows) -> Unit,
     ) {
         val wereOn = ValueAnimator.areAnimatorsEnabled()
         setAnimations(glides)
         try {
-            for (isList in listOfNotNull(lists).ifEmpty { listOf(false, true) }) {
-                val rows = Rows(isList)
+            for (layout in layouts) {
+                val rows = Rows(layout)
                 screen.onScreen { this.rows = rows }
                 screen.waitUntil("${rows.name} does not show.") { rows.isShown }
                 test(rows)
@@ -292,9 +312,19 @@ internal class EndTest {
         }
     }
 
+    private enum class Layout {
+        COLUMN,
+        LIST,
+        REVERSED_LIST,
+    }
+
     /** Texts and spaces below each other in a scrolling layout. */
-    private inner class Rows(private val isList: Boolean) {
-        val name = if (isList) "A list" else "A column"
+    private inner class Rows(layout: Layout) {
+        val name = "$layout"
+        private val isList = layout != Layout.COLUMN
+
+        /** Whether the list counts its rows from its lower edge. */
+        private val isFromEnd = layout == Layout.REVERSED_LIST
         private val rows = mutableStateListOf<Any>()
         var height by mutableStateOf(500.dp)
 
@@ -322,10 +352,15 @@ internal class EndTest {
             private set
 
         val isAtEnd: Boolean
-            get() = screen.onScreen { !state.canScrollForward }
+            get() = screen.onScreen { !canScrollDown }
 
         val isAtStart: Boolean
-            get() = screen.onScreen { !state.canScrollBackward }
+            get() = screen.onScreen {
+                if (isFromEnd) !state.canScrollForward else !state.canScrollBackward
+            }
+
+        private val canScrollDown: Boolean
+            get() = if (isFromEnd) state.canScrollBackward else state.canScrollForward
 
         /**
          * Shows the layout in a parent whose size is fixed, like the window of most apps.
@@ -348,9 +383,10 @@ internal class EndTest {
             val modifier =
                 Modifier.fillMaxWidth().heightIn(if (wrapsContent) 0.dp else height, height)
             if (isList) {
-                LazyColumn(modifier, list, PaddingValues(bottom = 20.dp)) {
+                LazyColumn(modifier, list, PaddingValues(bottom = 20.dp), isFromEnd) {
                     if (hasHeader) stickyHeader { Spacer(Modifier.fillMaxWidth().height(100.dp)) }
-                    items(rows, key = if (hasKeys) System::identityHashCode else null) { Row(it) }
+                    val items = if (isFromEnd) rows.asReversed() else rows
+                    items(items, key = if (hasKeys) System::identityHashCode else null) { Row(it) }
                 }
             } else {
                 Column(modifier.verticalScroll(column, reverseScrolling = isReversed)) {
@@ -401,7 +437,7 @@ internal class EndTest {
 
         fun scrollBy(distance: Float) {
             repeat(2) {
-                screen.onScreen { state.dispatchRawDelta(distance) }
+                screen.onScreen { state.dispatchRawDelta(if (isFromEnd) -distance else distance) }
                 showFrames()
             }
         }
@@ -409,7 +445,7 @@ internal class EndTest {
         fun goToStart() {
             screen.onScreen {
                 when (val state = state) {
-                    is LazyListState -> state.requestScrollToItem(0)
+                    is LazyListState -> state.requestScrollToItem(if (isFromEnd) rows.size else 0)
                     else -> state.dispatchRawDelta(-100_000f)
                 }
             }
@@ -419,7 +455,8 @@ internal class EndTest {
             scope.launch {
                 withContext(FullSpeed) {
                     when (val state = state) {
-                        is LazyListState -> state.animateScrollToItem(rows.lastIndex)
+                        is LazyListState ->
+                            state.animateScrollToItem(if (isFromEnd) 0 else rows.lastIndex)
                         is ScrollState -> state.animateScrollTo(state.maxValue)
                     }
                 }
@@ -431,7 +468,9 @@ internal class EndTest {
             when (val state = state) {
                 is LazyListState ->
                     state.layoutInfo.run {
-                        visibleItemsInfo.find { it.index == totalItemsCount - 1 }?.offset
+                        val last = if (isFromEnd) 0 else totalItemsCount - 1
+                        val row = visibleItemsInfo.find { it.index == last }
+                        row?.let { if (isFromEnd) -it.offset - it.size else it.offset }
                     }
                 is ScrollState -> -state.value
                 else -> null
@@ -484,7 +523,7 @@ internal class EndTest {
          * A glide begins so slowly that several frames show no move. At the end, it is over.
          */
         private fun rests(frames: Int): Boolean =
-            frames >= if (state.canScrollForward) STILL_FRAMES else STILL_FRAMES_AT_END
+            frames >= if (canScrollDown) STILL_FRAMES else STILL_FRAMES_AT_END
     }
 
     private object FullSpeed : MotionDurationScale {
@@ -492,6 +531,8 @@ internal class EndTest {
     }
 
     private companion object {
+        /** The kinds that show new text at their end only below the screen. */
+        val FROM_TOP = listOf(Layout.COLUMN, Layout.LIST)
         const val PIECES = 5
 
         /** The frames between two paragraphs. */
