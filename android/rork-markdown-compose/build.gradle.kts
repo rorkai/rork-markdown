@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+description = "Shows Markdown in Jetpack Compose, whether the text is finished or still being written."
+
 android {
     namespace = "com.rork.markdown.compose"
     compileSdk = 37

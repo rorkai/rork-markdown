@@ -27,6 +27,7 @@ GRADLE := mise exec -- android/gradlew --project-dir android
 EMULATOR_ABI := $(if $(filter arm64,$(shell uname -m)),arm64-v8a,x86_64)
 ANDROID_RUST_TARGETS := aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ANDROID_AAR := android/rork-markdown/build/outputs/aar/rork-markdown-release.aar
+MAVEN_REPOSITORY := .build/release/maven
 TYPOS := mise exec -- typos
 FFI_CRATE := rork-markdown-ffi
 HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
@@ -133,7 +134,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/document-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android test-newest-compose check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk maven-repository check-android test-android test-newest-compose check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -385,10 +386,14 @@ check-link: check-link-build
 install-ndk:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk
 
-check-android: install-ndk
+maven-repository: install-ndk
+	rm -rf $(MAVEN_REPOSITORY)
+	$(GRADLE) publish -Pversion=$(RELEASE_VERSION)
+
+check-android: maven-repository
 	$(CARGO) build -p $(FFI_CRATE) --locked $(addprefix --target ,$(ANDROID_RUST_TARGETS))
 	$(GRADLE) build
-	scripts/check-build-paths.sh $(ANDROID_AAR)
+	scripts/check-build-paths.sh $(MAVEN_REPOSITORY)
 	scripts/check-android-library.sh $(ANDROID_AAR)
 
 demo-android: install-ndk

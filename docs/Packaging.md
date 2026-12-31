@@ -12,7 +12,7 @@ The script builds the FFI crate in Release for devices, and for the simulator an
 
 Apple wants an app to declare a reason for some calls in its privacy manifest, such as `fstat`, and a library has to bring a manifest of its own for them ([Apple's documentation](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api), read 2026-12-23). The core has no use for any of them. The standard library of Rust 1.100.1 calls `fstat` only to read the names of functions for the backtrace of a panic (2026-12-23), and none of Apple's reasons describes that. `ld -r` therefore links the `fstat` in `ios/Sources/CRorkMarkdown/fstat.rs`, which always fails. The message of a panic keeps its file and line. A backtrace has no names, so `RUST_BACKTRACE=1` prints no frames and `RUST_BACKTRACE=full` prints addresses. The script fails if a library calls one of these functions of the system again.
 
-Rust writes the path of a source file into the library wherever its code can panic. Without remapping, the device library of 2026-12-19 held 65 paths of dependencies under the home folder of the machine that built it. The script passes `--remap-path-prefix` to the compiler, which turns the repository's root into `.` and the folder of each dependency outside it into `/cargo/deps/` followed by the folder's name. It reads those folders from `cargo metadata`, which spells them as Cargo passes them to the compiler, whether the dependencies sit in Cargo's home, a vendor folder or a Git checkout. An `=` in a folder's name becomes `_`, because the compiler splits the option at its last `=`, and the script stops when `cargo metadata` gives a path with a character that JSON escapes. The script sets the compiler flags itself, from `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` and the remaps, so rustflags that configuration or the environment sets for one target do not apply. The standard library names its files under `/rustc/` and its commit. If the toolchain has the `rust-src` component of rustup, the compiler writes the path of that component's sources instead (Rust 1.100.1, 2026-12-27), so the script turns it back into the same name. Cargo's own `trim-paths` profile option does the same and is stable from Rust 1.101, as the [Cargo reference](https://doc.rust-lang.org/nightly/cargo/reference/profiles.html#trim-paths) says (read 2026-12-19), but the toolchain is pinned to 1.100.1. `ld -r` also takes `-S`, which leaves out the debug map that it would write, because the map names the object files in the build folder, which only the machine that built the library can read. The script then runs `scripts/check-build-paths.sh` on the xcframework. It removes the xcframework and fails when a file in it holds a path under `/Users` or `/home`, or one that starts with the home folder, the repository's root or Cargo's home. The check unpacks each AAR and JAR it finds, in any letter case and inside another, and reads both the archive and its files. `make check-android` runs it on the release AAR.
+Rust writes the path of a source file into the library wherever its code can panic. Without remapping, the device library of 2026-12-19 held 65 paths of dependencies under the home folder of the machine that built it. The script passes `--remap-path-prefix` to the compiler, which turns the repository's root into `.` and the folder of each dependency outside it into `/cargo/deps/` followed by the folder's name. It reads those folders from `cargo metadata`, which spells them as Cargo passes them to the compiler, whether the dependencies sit in Cargo's home, a vendor folder or a Git checkout. An `=` in a folder's name becomes `_`, because the compiler splits the option at its last `=`, and the script stops when `cargo metadata` gives a path with a character that JSON escapes. The script sets the compiler flags itself, from `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` and the remaps, so rustflags that configuration or the environment sets for one target do not apply. The standard library names its files under `/rustc/` and its commit. If the toolchain has the `rust-src` component of rustup, the compiler writes the path of that component's sources instead (Rust 1.100.1, 2026-12-27), so the script turns it back into the same name. Cargo's own `trim-paths` profile option does the same and is stable from Rust 1.101, as the [Cargo reference](https://doc.rust-lang.org/nightly/cargo/reference/profiles.html#trim-paths) says (read 2026-12-19), but the toolchain is pinned to 1.100.1. `ld -r` also takes `-S`, which leaves out the debug map that it would write, because the map names the object files in the build folder, which only the machine that built the library can read. The script then runs `scripts/check-build-paths.sh` on the xcframework. It removes the xcframework and fails when a file in it holds a path under `/Users` or `/home`, or one that starts with the home folder, the repository's root or Cargo's home. The check unpacks each AAR and JAR it finds, in any letter case and inside another, and reads both the archive and its files. `make check-android` runs it on the Maven repository of the Android libraries.
 
 The release profile in `Cargo.toml` builds the FFI crate for size, at optimization level `s`. The generic code of the document layout is compiled into that crate, because only there it learns what a host keeps for each fragment. An app is about 190 KB smaller that way than with level 3. Laying out long documents takes about 1% more instructions, and what a frame that only scrolls asks the layout takes up to 7% more (iOS 27.2 simulator, 2026-12-28).
 
@@ -39,9 +39,32 @@ The script also sets `LLD_VERSION`. The linker otherwise writes its own version 
 `make check-android` runs `scripts/check-android-library.sh` on the release AAR. It prints the size and the SHA-256 of each library, and fails in each of these cases.
 
 - A library is missing, or the AAR has one for another processor.
+- The assets hold no copy of `LICENSE` or `NOTICE`.
 - A library exports anything beyond `JNI_OnLoad`, or needs a library of the system other than `libc`, `libdl`, `libm` and `libandroid`, which picks fonts.
 - A 64-bit library has a segment that is not aligned to 16 KB. Devices with memory pages of that size cannot load it, and Google Play asks for such pages in every update from February 2027 ([Android's documentation](https://developer.android.com/guide/practices/page-sizes), read 2026-12-26).
 - The library for arm64 is larger than 3.7 MB. A pull request that needs more raises the limit in the script and says why.
+
+### The Maven artifacts
+
+`make maven-repository` builds the library and the composable as the Maven artifacts `com.rork:rork-markdown` and `com.rork:rork-markdown-compose`. It writes them into the folder `.build/release/maven`, with `RELEASE_VERSION` as their version. No public repository has them yet. An app on the same computer can name the folder as a repository.
+
+```kotlin
+repositories {
+    google()
+    mavenCentral()
+    maven { url = uri("/path/to/rork-markdown/.build/release/maven") }
+}
+
+dependencies {
+    implementation("com.rork:rork-markdown-compose:0.1.0")
+}
+```
+
+Each artifact is an AAR with its Kotlin sources and a POM. The POM names the license, the repository and the tag of the version. `LICENSE` lies at the top of each AAR and in the `META-INF` folder of each archive of sources, where it does not reach the app. The app gets `LICENSE` and `NOTICE` once, from the assets of `rork-markdown`.
+
+An app that uses the library has to compile against API level 34 or later. R8 stops when a class that the library names is missing from the SDK of the app, and the newest one that it names came with that level. The library itself compiles against a later one, which the Android Gradle Plugin would otherwise ask of every app (9.5.3, 2026-12-31). So `android/build.gradle.kts` sets `minCompileSdk`, and it has to go up with the first newer class.
+
+In an empty app that R8 shrinks, the library adds 4.6 MB to the APK for arm64, and 2.7 MB to what a phone downloads. The core takes 3.6 MB of that and the font of formulas 0.6 MB (Android Gradle Plugin 9.5.3, 2026-12-31).
 
 ## Releasing
 
