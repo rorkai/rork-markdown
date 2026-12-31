@@ -1223,9 +1223,9 @@ final class ScrollAnchor {
         views.allObjects.contains { $0.growthBeforeCell != 0 && !$0.isInCellWithoutRow }
     }
 
-    /// Returns whether a row on screen has another height in the layout than its cell.
+    /// Returns whether a row on screen has another height in the layout than before.
     private func hasChangedRows(in scrollView: UIScrollView) -> Bool {
-        (scrollView as? UICollectionView).map { !Self.changedRows(in: $0).isEmpty } ?? false
+        (scrollView as? UICollectionView).map { !changedRows(in: $0).isEmpty } ?? false
     }
 
     /// Returns whether the app has just added or removed rows and UIKit sets up their animation.
@@ -1782,7 +1782,7 @@ final class ScrollAnchor {
             && !Self.isGrowth(
                 distance,
                 ofRowsAbove: observedOffset + list.adjustedContentInset.top,
-                among: Self.changedRows(in: list)
+                among: changedRows(in: list)
             )
         if var earlier = anchorBeforeMove, !followsEnd || earlier.followsEnd {
             earlier.distance += distance
@@ -1845,19 +1845,87 @@ final class ScrollAnchor {
         views.allObjects.reduce(offset) { $0 - $1.distanceScrolledBeforeCell }
     }
 
+    /// A row that has another height in the layout than before.
+    private struct ChangedRow {
+        let cell: UICollectionViewCell
+
+        /// The top of the row before the change.
+        let earlierTop: CGFloat
+
+        /// The points by which the row grows.
+        let growth: CGFloat
+    }
+
     /// Returns the rows on screen, from top to bottom, that have another height in the layout that the
-    /// collection view shows next, and the points by which each of them grows.
-    private static func changedRows(
-        in list: UICollectionView
-    ) -> [(cell: UICollectionViewCell, growth: CGFloat)] {
-        list.visibleCells
-            .compactMap { cell in
-                list.indexPath(for: cell)
-                    .flatMap { list.collectionViewLayout.layoutAttributesForItem(at: $0) }
-                    .map { (cell, $0.size.height - cell.bounds.height) }
+    /// collection view shows next.
+    private func changedRows(in list: UICollectionView) -> [ChangedRow] {
+        let noted = rowsBeforeNewHeights.flatMap {
+            $0.count == Self.rowCount(of: list) ? $0.frames : nil
+        }
+        return list.visibleCells
+            .compactMap { cell -> ChangedRow? in
+                guard let indexPath = list.indexPath(for: cell),
+                    let row = list.collectionViewLayout.layoutAttributesForItem(at: indexPath)
+                else {
+                    return nil
+                }
+                let earlier =
+                    noted?[indexPath]
+                    ?? CGRect(origin: cell.frame.origin, size: cell.bounds.size)
+                return ChangedRow(
+                    cell: cell,
+                    earlierTop: earlier.minY,
+                    growth: row.size.height - earlier.height
+                )
             }
             .filter { $0.growth != 0 }
-            .sorted { $0.cell.frame.minY < $1.cell.frame.minY }
+            .sorted { $0.earlierTop < $1.earlierTop }
+    }
+
+    /// The frames of the rows on screen at one time.
+    private struct RowFrames {
+        /// The number of rows in the collection view.
+        ///
+        /// With another number, the index paths can belong to other rows.
+        let count: Int
+
+        let frames: [IndexPath: CGRect]
+    }
+
+    /// The rows on screen before documents take the heights that they waited with, or `nil` at any other
+    /// time.
+    private var rowsBeforeNewHeights: RowFrames?
+
+    /// Notes the frames of the rows on screen before a view gives its document the heights that it waited
+    /// with.
+    ///
+    /// UIKit gives a cell that is told to measure its content again the new height before it moves the
+    /// offset, so the cell does not tell any more by how much its row grows (iOS 26.5 and 27.2 simulators,
+    /// 2026-12-31). The list takes the heights in the next layout pass, which can run in the next frame
+    /// after its display links. The note therefore ends a frame later.
+    func noteRowsBeforeNewHeights(in scrollView: UIScrollView) {
+        guard let list = scrollView as? UICollectionView, rowsBeforeNewHeights == nil else {
+            return
+        }
+        rowsBeforeNewHeights = Self.framesOfRows(in: list)
+        NextFrame.main.schedule { [weak self] in
+            NextFrame.main.schedule { [weak self] in
+                self?.rowsBeforeNewHeights = nil
+            }
+        }
+    }
+
+    /// Returns the frames of the rows on screen in the layout.
+    private static func framesOfRows(in list: UICollectionView) -> RowFrames {
+        let frames = list.subviews.lazy
+            .compactMap { $0 as? UICollectionViewCell }
+            .filter { !$0.isHidden }
+            .compactMap { list.indexPath(for: $0) }
+            .reduce(into: [IndexPath: CGRect]()) { frames, indexPath in
+                frames[indexPath] =
+                    list.collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame
+            }
+        return RowFrames(count: rowCount(of: list), frames: frames)
     }
 
     /// Notes a change of the scroll view's content size, and restores the place if the collection
@@ -1921,7 +1989,12 @@ final class ScrollAnchor {
             hasContentChanged: scrollView.contentSize.height != heightBeforeResize
         )
         self.heightBeforeResize = nil
-        defer { noteWhetherAtEnd(of: scrollView) }
+        defer {
+            noteWhetherAtEnd(of: scrollView)
+            if let list = scrollView as? UICollectionView, rowsBeforeNewHeights != nil {
+                rowsBeforeNewHeights = Self.framesOfRows(in: list)
+            }
+        }
         guard !returnToPlaceInRow(of: scrollView) else {
             anchorBeforeMove = nil
             recognizedGrowth = 0
@@ -1952,8 +2025,8 @@ final class ScrollAnchor {
                 list.contentOffset.y - recognizedGrowth - earlier.distance
                 + list.adjustedContentInset.top
             let growth = list.contentSize.height - heightBeforeResize - recognizedGrowth
-            let growthBelow = Self.changedRows(in: list)
-                .reduce(0) { $0 + ($1.cell.frame.minY > top ? $1.growth : 0) }
+            let growthBelow = changedRows(in: list)
+                .reduce(0) { $0 + ($1.earlierTop > top ? $1.growth : 0) }
             let isAtEnd =
                 list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
                 && !wentUpWithNewRows(since: earlier, in: list)
@@ -2183,7 +2256,7 @@ final class ScrollAnchor {
             return true
         }
         let top = observedOffset + scrollView.adjustedContentInset.top
-        lazy var resizedRows = Self.changedRows(in: list)
+        lazy var resizedRows = changedRows(in: list)
         let changed = views.allObjects
             .compactMap { view -> (view: MarkdownSurfaceView, rowTop: CGFloat)? in
                 guard let cell = view.enclosingCell, cell.frame.minY <= top,
@@ -2322,10 +2395,10 @@ final class ScrollAnchor {
     private static func isGrowth(
         _ distance: CGFloat,
         ofRowsAbove top: CGFloat,
-        among resizedRows: [(cell: UICollectionViewCell, growth: CGFloat)]
+        among resizedRows: [ChangedRow]
     ) -> Bool {
         var growth: CGFloat = 0
-        return resizedRows.prefix { $0.cell.frame.minY <= top }.contains { row in
+        return resizedRows.prefix { $0.earlierTop <= top }.contains { row in
             growth += row.growth
             return abs(growth - distance) < 1
         }
@@ -2342,7 +2415,7 @@ final class ScrollAnchor {
     /// The views return to the end only while they follow other content too. If the reader has opened
     /// a section with a tap, the list stays where UIKit leaves it.
     private func movedWithRows(
-        _ resizedRows: [(cell: UICollectionViewCell, growth: CGFloat)],
+        _ resizedRows: [ChangedRow],
         from top: CGFloat,
         by distance: CGFloat,
         in list: UICollectionView
