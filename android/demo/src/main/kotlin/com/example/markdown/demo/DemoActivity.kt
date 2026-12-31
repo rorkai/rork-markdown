@@ -71,7 +71,7 @@ class DemoActivity : Activity() {
 
         val kept = lastNonConfigurationInstance as? KeptText
         if (kept != null) charts = kept.charts
-        view.codeBlockRenderers = listOf(charts)
+        view.codeBlockRenderers = listOf(charts, LogRenderer)
         if (kept == null) {
             val sample = Sample.entries.find { it.name == intent.getStringExtra("sample") }
             show(sample ?: Sample.ENGLISH)
