@@ -1,6 +1,7 @@
 package com.rork.markdown
 
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.util.Size
 import android.view.ContextMenu
@@ -25,6 +26,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.junit.After
+import org.junit.Assume.assumeTrue
 
 /** How a keyboard reaches what reacts to a tap. */
 internal class KeyboardFocusTest {
@@ -418,6 +420,29 @@ internal class KeyboardFocusTest {
             screen.tap(view, view.paddingLeft + 20, view.paddingTop + 20)
             assertEquals(listOf("/1"), taps)
             assertTrue(screen.onScreen(field::isFocused))
+        }
+    }
+
+    /** Later versions of Android keep these keys for the list of the open apps. */
+    @Test
+    fun theMetaKeyWithTabPassesATextWithoutLinks() {
+        assumeTrue(Build.VERSION.SDK_INT == Build.VERSION_CODES.Q)
+        for ((text, stop) in listOf("Words" to "After", "A [link](/1)" to "link")) {
+            val view = view(text)
+            keyboardScreen(view, space = 40).use { screen ->
+                onMainThread {
+                    val gap = (view.parent as ViewGroup).run { getChildAt(indexOfChild(view) + 1) }
+                    gap.isFocusable = true
+                    for (group in listOf(screen.scrollView.findFocus(), gap)) {
+                        group.isKeyboardNavigationCluster = true
+                    }
+                }
+                val modifiers = KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON
+                screen.press(KeyEvent.KEYCODE_TAB, modifiers)
+                assertEquals("View", screen.focus(view))
+                screen.press(KeyEvent.KEYCODE_TAB, modifiers)
+                assertEquals(stop, screen.focus(view))
+            }
         }
     }
 

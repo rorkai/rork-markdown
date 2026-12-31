@@ -109,6 +109,7 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
     /** What the reader saw at the latest key that scrolled the page, and where the key pointed. */
     private var page: Pair<FocusStep, Rect>? = null
     private val show = Runnable(::showFocused)
+    private val passOn = Runnable(::passOnFocus)
 
     private var mark: FocusMark? = null
     private val highlight = Paint()
@@ -131,6 +132,10 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
      *
      * A `ListView` scrolls toward the end of a long row after it gave the row the focus, so the part
      * has to come into sight once more.
+     *
+     * The Meta key with Tab jumps out of a group of controls, and Android then gives the focus to the
+     * first `ViewGroup` that is focusable. It does not ask with `requestFocus`, so a text without a
+     * part to go to passes the focus on.
      */
     fun onFocusChanged(hasFocus: Boolean, direction: Int) {
         if (!hasFocus) {
@@ -138,7 +143,22 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
             return
         }
         val isWhole = view.isClickable || view.textSelection.isShown || view.isInTouchMode
-        if (focused == null && !isWhole) isShowWaiting = move(stepInto(direction))
+        if (focused != null || isWhole) return
+        isShowWaiting = move(stepInto(direction))
+        if (focused == null) view.post(passOn)
+    }
+
+    /**
+     * Gives the focus to the next view outside such a group, unless the text has something to go to
+     * by now.
+     */
+    private fun passOnFocus() {
+        if (!view.isFocused || canTakeFocus(View.FOCUS_FORWARD)) return
+        val below = view.rootView.getFocusables(View.FOCUS_DOWN).dropWhile { it !== view }.drop(1)
+        val next = below.firstOrNull { other ->
+            generateSequence(other) { it.parent as? View }.none(View::isKeyboardNavigationCluster)
+        }
+        if (next?.requestFocus(View.FOCUS_DOWN) != true) view.clearFocus()
     }
 
     /** Forgets the part with the focus. */
@@ -149,6 +169,7 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
         isShowWaiting = false
         page = null
         view.removeCallbacks(show)
+        view.removeCallbacks(passOn)
         view.invalidate()
     }
 

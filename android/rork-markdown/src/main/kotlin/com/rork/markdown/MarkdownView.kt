@@ -167,7 +167,7 @@ public class MarkdownView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
     defStyleRes: Int = 0,
-) : View(context, attrs, defStyleAttr, defStyleRes) {
+) : ViewGroup(context, attrs, defStyleAttr, defStyleRes) {
     /** The settings of the reader that the sizes, the fonts and the colors depend on. */
     private var settings = Configuration(resources.configuration)
     private var sizes = DocumentStyle(resources, MarkdownStyle.DEFAULT, isRightToLeft = false)
@@ -185,6 +185,8 @@ public class MarkdownView @JvmOverloads constructor(
     init {
         MathFont.assets = context.assets
         if (focusable == FOCUSABLE_AUTO) focusable = FOCUSABLE
+        setWillNotDraw(false)
+        isTransitionGroup = true
     }
 
     private val scrollAnchor = ScrollAnchor(this)
@@ -810,6 +812,27 @@ public class MarkdownView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Throws an [UnsupportedOperationException], because the view decides itself what it shows.
+     *
+     * A layout file that has another view inside the tag of this one ends up here too.
+     */
+    override fun addView(child: View?, index: Int, params: LayoutParams?) {
+        throw UnsupportedOperationException(
+            "A MarkdownView takes no other views, also not from its tag in a layout file."
+        )
+    }
+
+    /** Throws an [UnsupportedOperationException], because the view takes no views from outside. */
+    override fun removeView(view: View?) {
+        throw UnsupportedOperationException("A MarkdownView has no views that an app can remove.")
+    }
+
+    /** Throws an [UnsupportedOperationException], because the view takes no views from outside. */
+    override fun removeViewAt(index: Int) {
+        throw UnsupportedOperationException("A MarkdownView has no views that an app can remove.")
+    }
+
     /** Shows what changed in the layout of the document, in the next frame. */
     internal fun onLayoutChanged() {
         val core = document?.core ?: return
@@ -1109,7 +1132,7 @@ public class MarkdownView @JvmOverloads constructor(
      * something else that reacts to a tap.
      */
     override fun hasFocusable(): Boolean =
-        super.hasFocusable() && keyboardFocus.canTakeFocus(FOCUS_FORWARD)
+        isEnabled && super.hasFocusable() && keyboardFocus.canTakeFocus(FOCUS_FORWARD)
 
     /**
      * Returns whether the view takes the focus as a whole.
@@ -1118,7 +1141,7 @@ public class MarkdownView @JvmOverloads constructor(
      * only [isFocusable] as one, although a tap never gives this view the focus.
      */
     override fun hasExplicitFocusable(): Boolean =
-        super.hasExplicitFocusable() && (isFocusableInTouchMode || isClickable)
+        isEnabled && super.hasExplicitFocusable() && (isFocusableInTouchMode || isClickable)
 
     /**
      * Offers the view to a keyboard unless its text has nothing in this direction to go to.
@@ -1212,6 +1235,12 @@ public class MarkdownView @JvmOverloads constructor(
     /** Tells a screen reader which text a finger is on that explores the screen. */
     override fun onHoverEvent(event: MotionEvent): Boolean =
         textNodes.onHoverEvent(event) || super.onHoverEvent(event)
+
+    /**
+     * Returns the name of a plain view, because a screen reader finds the text in the view and no
+     * other views.
+     */
+    override fun getAccessibilityClassName(): CharSequence = View::class.java.name
 
     /** Returns what tells a screen reader about the text, unless the app has a delegate for that. */
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? =
