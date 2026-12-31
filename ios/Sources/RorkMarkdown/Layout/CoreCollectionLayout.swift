@@ -64,6 +64,18 @@ final class CoreCollectionLayout {
         var isRightToLeft = false
     }
 
+    /// Where the content lies in the view at one moment, as distances from the top edge of the view.
+    struct PlaceInView {
+        var contentTop: CGFloat
+        var contentEnd: CGFloat
+
+        /// The text at the reader's place, or `nil` for a reader at the end.
+        var text: CGFloat?
+
+        /// Whether all of the content fits between the insets.
+        var showsAll: Bool
+    }
+
     /// Where an item lies in the content.
     struct Place: Equatable {
         var id: UInt64
@@ -112,6 +124,34 @@ final class CoreCollectionLayout {
         var offset = 0.0
         _ = rmd_collection_layout_offset(layout, &offset)
         return offset
+    }
+
+    /// Where the content and the reader's place lie in the view now.
+    var placeInView: PlaceInView {
+        var place = RmdPlaceInView()
+        _ = rmd_collection_layout_place_in_view(layout, &place)
+        return PlaceInView(
+            contentTop: place.content_top,
+            contentEnd: place.content_end,
+            text: place.has_text ? place.text : nil,
+            showsAll: place.shows_all
+        )
+    }
+
+    /// Returns how far down in the view the reader sees the content move since an earlier moment.
+    ///
+    /// The distance means nothing if the reader or the app scrolled in between.
+    func distanceMoved(since earlier: PlaceInView) -> CGFloat {
+        let earlier = RmdPlaceInView(
+            content_top: earlier.contentTop,
+            content_end: earlier.contentEnd,
+            text: earlier.text ?? 0,
+            has_text: earlier.text != nil,
+            shows_all: earlier.showsAll
+        )
+        var distance = 0.0
+        _ = rmd_collection_layout_distance_moved_since(layout, earlier, &distance)
+        return distance
     }
 
     /// Takes the sections with their items in their order.

@@ -137,6 +137,12 @@ package final class MarkdownScrollView: UIScrollView {
     /// Any other one comes from a scroll.
     private var knownOffset: CGFloat = 0
 
+    /// Whether the view gets another size at this moment.
+    private var isChangingSize = false
+
+    /// Whether the view moves the offset to the reader's place at this moment.
+    private var isMovingOffset = false
+
     /// Whether a finger holds the content or an end of the selection, so that a reader at the end does
     /// not follow it.
     private var isHeld = false
@@ -199,6 +205,32 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
+    package override var frame: CGRect {
+        get { super.frame }
+        set { resize(to: newValue.size) { super.frame = newValue } }
+    }
+
+    /// The size and the offset of the view.
+    ///
+    /// UIKit moves the offset by itself when the view or its insets get another size, up to the end of
+    /// the content as it was before (iOS 27.2, 2026-12-31). Nobody scrolled then, and the content has
+    /// other heights at the new size. So the offset stays until the layout moves it to the reader's
+    /// place.
+    package override var bounds: CGRect {
+        get { super.bounds }
+        set {
+            var bounds = newValue
+            if !isMovingOffset, isChangingSize || !hasLatestInsets {
+                if !isChangingSize {
+                    noteScroll()
+                    setNeedsLayout()
+                }
+                bounds.origin.y = super.bounds.minY
+            }
+            resize(to: bounds.size) { super.bounds = bounds }
+        }
+    }
+
     package override init(frame: CGRect) {
         super.init(frame: frame)
         alwaysBounceVertical = true
@@ -244,8 +276,8 @@ package final class MarkdownScrollView: UIScrollView {
     /// The items that the view has already keep their heights and their views. A section and an item
     /// whose id comes again are left out.
     package func apply(_ sections: [Section]) {
-        noteScroll()
         updateViewport()
+        noteScroll()
         let earlier = items
         if earlier.isEmpty {
             hasOpened = false
@@ -324,6 +356,8 @@ package final class MarkdownScrollView: UIScrollView {
         if document.scrollView === self {
             document.scrollView = nil
             document.storage?.layout.onChange = nil
+            document.storage?.layout.estimatesNewWidths = false
+            document.storage?.layout.selectedFragments = nil
         }
     }
 
@@ -388,8 +422,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// that follow from them.
     ///
     /// The layout asks for another layout of each item whose width changed. A document does that work
-    /// itself, and a view of the app that the scroll view has already measures itself when it gets
-    /// its frame.
+    /// itself, and the call measures the views of the app that the scroll view has already.
     ///
     /// - Parameter numbers: The items whose sizes the layout needs also if nothing changed them.
     private func updateDocuments(measuring numbers: Set<UInt64> = []) {
@@ -398,6 +431,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
         let traits = lookTraits
         var changes: [UInt64: CoreCollectionLayout.ContentChange] = [:]
+        var sizes: [(id: UInt64, size: CoreCollectionLayout.Size)] = []
         for number in numbers {
             changes[number] = .moved(0)
         }
@@ -405,14 +439,22 @@ package final class MarkdownScrollView: UIScrollView {
         for place in layout.items(in: -.infinity ..< .infinity) {
             let number = place.id
             guard case .document(let document, let configuration) = items[number]?.content else {
-                if contentViews[number] != nil {
+                if let view = contentViews[number] {
                     layout.setNeedsLayout(false, of: number)
+                    if view.measuredWidth != place.frame.width {
+                        let height = inPixels(view.measure(at: place.frame.width))
+                        sizes.append((number, .init(height: height, change: .scaled)))
+                    }
                 }
                 continue
             }
             guard document.scrollView === self else {
                 layout.setNeedsLayout(false, of: number)
                 continue
+            }
+            if let layout = document.storage?.layout {
+                layout.estimatesNewWidths = true
+                layout.selectedFragments = fragmentsWithEndsOfSelection(in: number)
             }
             document.width = place.contentFrame.width
             updateLook(of: document, number, to: configuration ?? self.configuration, in: traits)
@@ -431,8 +473,10 @@ package final class MarkdownScrollView: UIScrollView {
             changes[number] = .moved(shift)
         }
         collectedShifts = nil
-        let sizes = changes.compactMap { number, change in
-            items[number]?.content.document.map { (number, size(of: $0, number, after: change)) }
+        for (number, change) in changes {
+            if let document = items[number]?.content.document {
+                sizes.append((number, size(of: document, number, after: change)))
+            }
         }
         noteScroll()
         follow(layout.setSizes(sizes))
@@ -442,9 +486,23 @@ package final class MarkdownScrollView: UIScrollView {
         if opensAtEnd, !hasOpened {
             open()
             layout.scroll(to: .greatestFiniteMagnitude)
-            contentOffset.y = layout.offset
+            moveOffset(to: layout.offset)
             knownOffset = contentOffset.y
         }
+    }
+
+    /// Returns the first and the last fragment that hold an end of the selection in the document of an
+    /// item, or `nil` if neither end lies there.
+    ///
+    /// The selection needs the lines at its ends also until a document has its lines at a new width.
+    private func fragmentsWithEndsOfSelection(
+        in number: UInt64
+    ) -> (first: LayoutFragmentID, last: LayoutFragmentID)? {
+        let part = layout.selection(in: number)
+        guard let first = part?.start ?? part?.end, let last = part?.end ?? part?.start else {
+            return nil
+        }
+        return (first.fragment, last.fragment)
     }
 
     /// Follows the end from now on while the reader is there.
@@ -590,13 +648,19 @@ package final class MarkdownScrollView: UIScrollView {
         }
         placeViews()
         if contentOffset.y != offset, change.offsetShift != 0 || change.height != nil {
-            contentOffset.y = offset
+            moveOffset(to: offset)
         }
         knownOffset = contentOffset.y
         if isInBounce {
             layout.scroll(to: knownOffset)
         }
         setNeedsLayout()
+    }
+
+    private func moveOffset(to offset: CGFloat) {
+        isMovingOffset = true
+        contentOffset.y = offset
+        isMovingOffset = false
     }
 
     private func showLaterContentHeight() {
@@ -619,6 +683,29 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
+    /// Whether the layout knows the parts of the view that bars or the keyboard cover now.
+    private var hasLatestInsets: Bool {
+        let insets = adjustedContentInset
+        return insets.top == viewport.topInset && insets.bottom == viewport.bottomInset
+    }
+
+    /// Gives the view another size without a move of the offset.
+    private func resize(to size: CGSize, _ change: () -> Void) {
+        guard size != super.bounds.size, !isChangingSize else {
+            change()
+            return
+        }
+        noteScroll()
+        isChangingSize = true
+        change()
+        isChangingSize = false
+    }
+
+    /// Takes the size of the view and its insets.
+    ///
+    /// The app can scroll at the new size before the view lays out. The reader is then where the app
+    /// scrolled to. A reader at the top stays there, and follows the end from then on if all of the
+    /// content fits on the screen.
     private func updateViewport() {
         let insets = adjustedContentInset
         let latest = CoreCollectionLayout.Viewport(
@@ -632,33 +719,133 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         let hasNewWidth = latest.width != viewport.width
+        let isAtTop =
+            hasOpened && contentOffset.y == knownOffset && layout.offset <= -viewport.topInset
         viewport = latest
-        follow(layout.setViewport(latest))
+        let change = layout.setViewport(latest)
+        if contentOffset.y == knownOffset {
+            follow(change)
+        } else {
+            noteScroll()
+        }
         if hasNewWidth {
             contentSize.width = latest.width
             updateDocuments(measuring: huggedItems)
+            if isAtTop {
+                layout.scroll(to: -latest.topInset)
+                moveOffset(to: layout.offset)
+                knownOffset = contentOffset.y
+            }
         }
     }
 
     /// Keeps the reader's place when a bar or the keyboard covers another part of the view.
-    ///
-    /// UIKit has already moved the offset by as much as the top inset changed (iOS 27.2,
-    /// 2026-12-30). That is not a scroll of the reader, and at the end of the content it is not the
-    /// right distance either, so the layout moves the offset in its place.
     package override func adjustedContentInsetDidChange() {
         super.adjustedContentInsetDidChange()
-        let shift = viewport.topInset - adjustedContentInset.top
-        if shift != 0, abs(contentOffset.y - knownOffset - shift) < 1 / pixelScale {
-            contentOffset.y = knownOffset
-        }
-        noteScroll()
-        updateViewport()
+        moveContentAsOnePiece(updateViewport)
     }
 
     package override func layoutSubviews() {
         super.layoutSubviews()
-        noteScroll()
-        updateViewport()
+        let isAnimated = isAnimated
+        moveContentAsOnePiece { [self] in
+            updateViewport()
+            noteScroll()
+            let earlierViews = Set(contentViews.values)
+            showItems()
+            if isAnimated {
+                layoutViews(except: earlierViews)
+            }
+        }
+    }
+
+    /// Lays out the documents and the views of the app on the screen, except some.
+    ///
+    /// UIKit would do so after this layout pass and animate what changes in the views, also the text of
+    /// a view that has just come on the screen.
+    private func layoutViews(except others: Set<ContentItemView>) {
+        for view in documentViews.values {
+            view.layoutIfNeeded()
+        }
+        for view in contentViews.values where !others.contains(view) {
+            view.layoutIfNeeded()
+        }
+    }
+
+    /// Whether UIKit animates what the current call changes.
+    private var isAnimated: Bool {
+        UIView.areAnimationsEnabled && UIView.inheritedAnimationDuration > 0
+    }
+
+    /// Runs a change of the content, which then moves as one piece if the call is in an animation.
+    ///
+    /// UIKit would animate the offset and every view on its own. When the text above the screen gets
+    /// another height, the text on the screen would then start far from where the reader saw it. So
+    /// everything gets its new place at once, and the content slides there from its earlier place in
+    /// the view. A view that also moves to the side starts at its earlier left edge.
+    ///
+    /// In the animation of a turn, UIKit lays a view out as soon as it gets another frame (iOS 27.2,
+    /// 2026-12-31). A document would then look for the reader's place before the offset is there, so
+    /// the change runs without the options of that animation.
+    private func moveContentAsOnePiece(_ change: @escaping () -> Void) {
+        guard isAnimated else {
+            change()
+            return
+        }
+        let isAtKnownOffset = contentOffset.y == knownOffset
+        let place = layout.placeInView
+        let frames = Dictionary(uniqueKeysWithValues: shownViews.map { ($0, $0.frame) })
+        UIView.performWithoutAnimation {
+            UIView.animate(
+                withDuration: 0,
+                delay: 0,
+                options: .overrideInheritedOptions,
+                animations: change
+            )
+        }
+        for view in shownViews {
+            if let frame = frames[view] {
+                moveToTheSide(view, from: frame)
+            }
+        }
+        let distance = isAtKnownOffset ? layout.distanceMoved(since: place) : 0
+        if distance != 0 {
+            UIView.performWithoutAnimation {
+                layer.bounds.origin.y += distance
+            }
+            layer.bounds.origin.y -= distance
+        }
+    }
+
+    /// Animates a view that has its new frame already from the left edge of an earlier one.
+    ///
+    /// The background of a section also starts at the earlier width.
+    private func moveToTheSide(_ view: UIView, from earlier: CGRect) {
+        let frame = view.frame
+        let shift = earlier.minX - frame.minX
+        if view is SectionBackgroundView, shift != 0 || earlier.width != frame.width {
+            UIView.performWithoutAnimation {
+                view.frame.origin.x = earlier.minX
+                view.frame.size.width = earlier.width
+                view.layoutIfNeeded()
+            }
+            view.frame = frame
+            view.layoutIfNeeded()
+        } else if shift != 0 {
+            UIView.performWithoutAnimation {
+                view.center.x += shift
+            }
+            view.center.x -= shift
+        }
+    }
+
+    /// The views of the documents, the views of the app and the backgrounds that are shown now.
+    private var shownViews: [UIView] {
+        Array(documentViews.values) + Array(contentViews.values) + Array(backgroundViews.values)
+    }
+
+    /// Shows the items on the screen in views and puts the others away.
+    private func showItems() {
         var places = layout.items(in: bounds.minY..<bounds.maxY)
         for number in documentViews.keys where !places.contains(where: { $0.id == number }) {
             putAwayDocumentView(of: number)
@@ -681,7 +868,9 @@ package final class MarkdownScrollView: UIScrollView {
         if isWaiting {
             idleQueue.add(self)
         }
+        let place = layout.placeInView.text ?? viewport.topInset
         for view in documentViews.values {
+            view.placeInScrollView = place
             view.updateAfterMove()
         }
         updateSelectionDisplay()

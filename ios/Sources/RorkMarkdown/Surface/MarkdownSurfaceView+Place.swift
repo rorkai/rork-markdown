@@ -335,10 +335,10 @@ extension MarkdownSurfaceView {
     ///
     /// The distance is more than 0 only while the end of shorter content keeps the offset above
     /// the place. The anchor then stays on the text at the place, so that changes move the place
-    /// with that text. A scroll view that places the view itself has the place below its top inset.
+    /// with that text. A scroll view that places the view itself knows the distance.
     private func scrollAnchorBelowTop(of layout: DocumentLayout) -> CGFloat {
         guard watchesScrollView else {
-            return scrollView?.adjustedContentInset.top ?? 0
+            return placeInScrollView
         }
         guard movesOffset, let scrollView, let scrollAnchor else {
             return 0

@@ -132,6 +132,10 @@ package final class MarkdownSurfaceView: UIView {
     /// ``updateAfterMove()`` in each of its layout passes instead.
     var watchesScrollView = true
 
+    /// The distance from the top edge of a scroll view that places the view itself to the text at the
+    /// reader's place.
+    var placeInScrollView: CGFloat = 0
+
     /// Whether the view scrolls the enclosing scroll view after a change to the document, so that
     /// the reader keeps their place or keeps following the end.
     ///
