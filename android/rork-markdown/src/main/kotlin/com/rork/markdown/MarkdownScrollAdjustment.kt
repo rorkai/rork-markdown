@@ -4,7 +4,8 @@ package com.rork.markdown
  * How a [MarkdownView] moves the scrolling view around it when texts change.
  *
  * Give all Markdown views in a scrolling view the same value. An app that scrolls itself as a text
- * grows takes [SCROLL_POSITION].
+ * grows takes [SCROLL_POSITION]. The composable of this library takes the same values for the
+ * scrolling layout of Jetpack Compose around it.
  *
  * ```kotlin
  * markdownView.scrollAdjustment = MarkdownScrollAdjustment.SCROLL_POSITION

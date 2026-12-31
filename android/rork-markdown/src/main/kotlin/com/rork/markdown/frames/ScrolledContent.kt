@@ -3,16 +3,28 @@ package com.rork.markdown.frames
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownView
 import java.lang.ref.WeakReference
 import kotlin.math.max
 
-/** A text as a frame showed it, with its top in the scrolling view. */
-internal class ShownText(val reference: WeakReference<MarkdownDocument>, var top: Int) {
+/** A text as a frame showed it, with its top in the scrolling view and its height. */
+internal class ShownText(
+    val reference: WeakReference<MarkdownDocument>,
+    var top: Int,
+    var height: Int,
+) {
     /** The view that shows the text now, or `null` without any. */
     val view: MarkdownView?
         get() = reference.get()?.shownBy
+}
+
+/** The room that a scrolling view has for its content, whose height does not count the padding. */
+internal data class ContentSize(val width: Int, val height: Int, val top: Int, val bottom: Int) {
+    /** Returns whether the view got higher, and is otherwise the same as with an [earlier] size. */
+    fun isOnlyHigherThan(earlier: ContentSize): Boolean =
+        height > earlier.height && copy(height = earlier.height) == earlier
 }
 
 /**
@@ -22,14 +34,10 @@ internal class ShownText(val reference: WeakReference<MarkdownDocument>, var top
  * distances are in pixels.
  */
 internal abstract class ScrolledContent {
-    /** The view that shows the content. */
-    abstract val view: View
+    /** The view that shows the content, or `null` without any. */
+    abstract val view: View?
 
-    /** The height of what the reader sees, without the padding. */
-    abstract val height: Int
-
-    /** What the content has room for. It equals an earlier one while the size stays. */
-    abstract val size: Any
+    abstract val size: ContentSize
 
     /** How far the end is below what the reader sees, as [findEnd] found it. */
     abstract val distance: Int
@@ -46,6 +54,22 @@ internal abstract class ScrolledContent {
     /** Whether the content can scroll farther down. */
     abstract val canScrollDown: Boolean
 
+    /**
+     * Whether a finger scrolls the content or rests after it did.
+     *
+     * A view does not tell that.
+     */
+    open val isDragged: Boolean
+        get() = false
+
+    /**
+     * Whether the content can get its new heights while the window draws.
+     *
+     * Nothing before the drawing can see them then.
+     */
+    open val changesInDrawing: Boolean
+        get() = false
+
     /** Finds the end in the latest layout. */
     abstract fun findEnd()
 
@@ -61,11 +85,11 @@ internal abstract class ScrolledContent {
     abstract fun notePlace()
 
     /** Notes that a layout moved the content up by a distance. */
-    abstract fun noteMove(distance: Int)
+    open fun noteMove(distance: Int) {}
 
     /**
-     * Returns how far the content moved up since the latest [notePlace], or `null` if nothing is left
-     * of what the reader saw.
+     * Returns how far the reader or the app scrolled down since the latest [notePlace], or `null` if
+     * nothing is left of what the reader saw.
      *
      * @param texts The texts that the content shows now, with their places at that time.
      */
@@ -74,7 +98,7 @@ internal abstract class ScrolledContent {
     /**
      * Returns whether a move belongs to a fling, or to a scroll that the app animates.
      *
-     * @param isTouched Whether a finger is on a text.
+     * @param isTouched Whether a finger is on a text or scrolls the content.
      */
     abstract fun isFling(distance: Int, time: Long, isTouched: Boolean): Boolean
 
@@ -99,11 +123,11 @@ internal abstract class ScrolledContent {
 internal abstract class ViewContent(final override val view: ViewGroup) : ScrolledContent() {
     private val end = ContentEnd(view)
 
-    final override val height: Int
-        get() = max(view.height - view.paddingTop - view.paddingBottom, 0)
-
-    final override val size: Any
-        get() = Size(view.width, view.height, view.paddingTop, view.paddingBottom)
+    final override val size: ContentSize
+        get() {
+            val height = max(view.height - view.paddingTop - view.paddingBottom, 0)
+            return ContentSize(view.width, height, view.paddingTop, view.paddingBottom)
+        }
 
     final override val distance: Int
         get() = end.distance
@@ -122,8 +146,6 @@ internal abstract class ViewContent(final override val view: ViewGroup) : Scroll
         generateSequence<Any>(text.parent) { (it as? View)?.parent }.any { it === view }
 
     final override fun topOf(text: MarkdownView): Int = text.topIn(view) - view.paddingTop
-
-    private data class Size(val width: Int, val height: Int, val top: Int, val bottom: Int)
 
     companion object {
         fun of(view: ViewGroup): ViewContent =
@@ -235,6 +257,65 @@ private class ListContent(view: ViewGroup) : ViewContent(view) {
      *
      * A scroll up ends the following in any case.
      */
+    override fun isFling(distance: Int, time: Long, isTouched: Boolean): Boolean =
+        distance > 0 && !isTouched
+}
+
+/**
+ * The content of a layout of Compose, which has its own place for each text.
+ *
+ * Such a layout gives its content new heights while the window draws, and what it scrolls before
+ * shows in the same drawing.
+ */
+@OptIn(InternalMarkdownApi::class)
+internal class LayoutContent(private val layout: ScrolledLayout) : ScrolledContent() {
+    override val view: View?
+        get() = layout.view
+
+    override val size: ContentSize
+        get() =
+            ContentSize(layout.width, layout.height, layout.topPadding, layout.bottomPadding)
+
+    override var distance = 0
+        private set
+
+    override var isExact = true
+        private set
+
+    override val knowsEnd: Boolean
+        get() = layout.isWhole
+
+    override val keepsPlace: Boolean
+        get() = true
+
+    override val canScrollDown: Boolean
+        get() = layout.distanceToEnd > 0 || !layout.isDistanceExact
+
+    override val isDragged: Boolean
+        get() = layout.isDragged
+
+    override val changesInDrawing: Boolean
+        get() = true
+
+    override fun findEnd() {
+        distance = layout.distanceToEnd
+        isExact = layout.isDistanceExact
+    }
+
+    override fun scrollBy(distance: Int) = layout.scrollBy(distance)
+
+    override fun holds(text: MarkdownView): Boolean {
+        val place = text.scrollingLayout?.takeIf { text.isAttachedToWindow } ?: return false
+        return place.content === layout && place.isShown
+    }
+
+    override fun topOf(text: MarkdownView): Int = text.topInLayout()
+
+    override fun notePlace() = layout.notePlace()
+
+    override fun move(texts: List<ShownText>): Int = layout.scrolledDistance()
+
+    /** The app and a fling scroll in the same way, so all that no finger does counts. */
     override fun isFling(distance: Int, time: Long, isTouched: Boolean): Boolean =
         distance > 0 && !isTouched
 }

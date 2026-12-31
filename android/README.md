@@ -16,7 +16,7 @@ Inside the library, the package `com.rork.markdown` holds only what an app uses.
 - `core` calls the Rust core, which calls it back while it lays out text.
 - `text` finds the fonts, the line breaks and the word breaks of the system, opens the font of formulas, and reads the text settings of the reader. It also turns the style of the app into the typefaces and the sizes of a document's text.
 - `drawing` draws a document in the colors of the app's style and theme.
-- `frames` keeps the text of the reader in its place from one frame to the next.
+- `frames` keeps the text of the reader in its place from one frame to the next, and follows the end of a text that grows.
 - `touch` scrolls wide tables and formulas under a finger, finds the links and the boxes of tasks there, and moves the focus of a keyboard through them.
 - `selection` selects text under a finger or a mouse, with the handles and the toolbar, and copies it.
 - `images` loads the images near the window through the app and draws them.

@@ -2,8 +2,10 @@ package com.rork.markdown.frames
 
 import android.animation.ValueAnimator
 import android.view.Choreographer
+import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AnimationUtils
+import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownScrollAdjustment
 import com.rork.markdown.MarkdownView
@@ -14,17 +16,19 @@ import kotlin.math.max
 /**
  * Scrolls a view to the end of its content while the texts in it grow, for a reader who is there.
  *
- * All texts in the scrolling view share one, which stays with that view. An [EndFollower] decides
- * whether the reader follows the end. Android has no events for most of what it needs to know, so
- * this class compares each frame with the one before.
+ * All texts in the scrolling view share one, which stays with that view. So do all texts in a
+ * scrolling layout of Compose. An [EndFollower] decides whether the reader follows the end. Android
+ * has no events for most of what it needs to know, so this class compares each frame with the one
+ * before.
  *
  * The view scrolls at the start of a frame, as it does in a fling, so the rows that come in are
  * prepared like all others. Only the first step after a rest comes later, once a layout shows that
  * the content grew.
  */
-internal class EndScroller private constructor(private val content: ScrolledContent) :
-    Choreographer.FrameCallback {
-    private val follower = EndFollower(content.view.resources.displayMetrics.density)
+@OptIn(InternalMarkdownApi::class)
+internal class EndScroller private constructor(private val content: ScrolledContent, density: Float) :
+    Choreographer.FrameCallback, ScrolledLayout.Follower {
+    private val follower = EndFollower(density)
 
     /**
      * The texts that the window showed in the latest frame, or prepared so far in this one.
@@ -39,10 +43,24 @@ internal class EndScroller private constructor(private val content: ScrolledCont
 
     /** Whether nothing is known about the place of the content in the latest frame. */
     private var isPlaceUnknown = true
-    private var size = content.size
 
-    /** The number of texts with a finger on them. */
-    private var touchedTexts = 0
+    /**
+     * What the content had room for in the latest frame, or `null` before the first one.
+     *
+     * A view can ask for this while Compose measures it, which must not look at the state of a layout.
+     */
+    private var size: ContentSize? = null
+
+    /** The number of texts with a finger on them, and one more while a finger scrolls the content. */
+    private var touches = 0
+    private var isDragged = false
+
+    /**
+     * Whether another text takes the place of the one that the reader read, and the window has yet to
+     * prepare a frame with it, or to draw that frame.
+     */
+    private var isReplaced = false
+    private var isReplacedInDrawing = false
 
     /** Whether the reader selected text, or a screen reader reads a line. */
     private var isTextHeld = false
@@ -51,8 +69,14 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     var isWaiting = false
         private set
 
-    /** The times of the latest frame that the window prepared and in which the content scrolled. */
+    /** Whether the display calls this at the start of the next frame. */
+    private var isPosted = false
+
+    /** The times of the first and the latest frame that the window prepared. */
+    private var firstTime = 0L
     private var preparedTime = 0L
+
+    /** The time of the latest frame in which the content scrolled. */
     private var scrolledTime = 0L
 
     /**
@@ -65,10 +89,8 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     /** The time of the latest step, in nanoseconds. */
     private var stepTime = 0L
 
-    private val frameRate = FrameRate(content.view)
-
-    /** Whether the glide asks for its frames now. */
-    private var isRateAsked = false
+    /** What asks for the frames of the glide, or `null` while nothing moves. */
+    private var frameRate: FrameRate? = null
 
     /** The distance to the end after the latest move, and the moves in a row that left it so. */
     private var latestDistance = 0
@@ -78,9 +100,15 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     val followsEnd: Boolean
         get() = follower.followsEnd
 
-    /** Goes to the end in the first frame of the scrolling view, and does nothing after that. */
+    /**
+     * Goes to the end if the scrolling view shows its first frame, and does nothing after that.
+     *
+     * Another text can have prepared that frame already.
+     */
     fun returnToEnd() {
-        if (preparedTime == 0L) follower.returnToEnd()
+        if (preparedTime != firstTime) return
+        follower.returnToEnd()
+        waitForFrame()
     }
 
     /**
@@ -89,19 +117,35 @@ internal class EndScroller private constructor(private val content: ScrolledCont
      * Two fingers can be on two texts, and the last one to lift lets the content go.
      */
     fun handle(event: ScrollEvent) {
-        if (event == ScrollEvent.TOUCHED) touchedTexts++
-        if (event == ScrollEvent.LET_GO && --touchedTexts > 0) return
+        if (event == ScrollEvent.TOUCHED) touches++
+        if (event == ScrollEvent.LET_GO && --touches > 0) return
         follower.handle(event)
         waitForFrame()
     }
 
     /** Notes that another text takes the place of a document, which counts if the reader read it. */
     fun replace(document: MarkdownDocument) {
-        val read =
-            texts
-                .filter { it.top + (it.view?.height ?: 0) > 0 }
-                .minByOrNull { it.top }
-        if (read?.reference === document.reference) handle(ScrollEvent.DOCUMENT_REPLACED)
+        if (readText()?.reference === document.reference) replaceReadText()
+    }
+
+    /** Returns the text that the reader read in the latest frame, which is the topmost one. */
+    private fun readText(): ShownText? =
+        texts.filter { it.top + it.height > 0 }.minByOrNull { it.top }
+
+    private fun replaceReadText() {
+        isReplaced = content.changesInDrawing
+        handle(ScrollEvent.DOCUMENT_REPLACED)
+    }
+
+    /**
+     * Forgets once more what the reader followed before another text took its place.
+     *
+     * Content that changes while the window draws still has the end of the earlier text before that,
+     * where the reader can be.
+     */
+    private fun finishReplacing() {
+        if (isReplacedInDrawing) follower.handle(ScrollEvent.DOCUMENT_REPLACED)
+        isReplacedInDrawing = false
     }
 
     /**
@@ -116,6 +160,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     fun prepareFrame(text: MarkdownView) {
         val time = AnimationUtils.currentAnimationTimeMillis()
         if (time != preparedTime || text.document?.reference in documents) {
+            if (preparedTime == 0L) firstTime = time
             showsNewRows = preparedTime != 0L
             preparedTime = time
             val wasSeen = texts.any { content.viewOf(it) != null }
@@ -128,8 +173,11 @@ internal class EndScroller private constructor(private val content: ScrolledCont
             documents.clear()
             earlierDocuments = latest
             texts.clear()
+            if (isReplaced) isReplacedInDrawing = true
+            isReplaced = false
         }
         note(text)
+        if (content.changesInDrawing) lookAtNextFrame()
         followRate()
         text.frameRate.follow(Motion.GLIDE, isWaiting)
     }
@@ -145,6 +193,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         if (texts.isNotEmpty()) return
         follower.handle(ScrollEvent.DOCUMENT_REPLACED)
         Choreographer.getInstance().removeFrameCallback(this)
+        isPosted = false
         isWaiting = false
         followRate()
     }
@@ -156,9 +205,11 @@ internal class EndScroller private constructor(private val content: ScrolledCont
      * the app.
      */
     override fun doFrame(frameTimeNanos: Long) {
+        isPosted = false
         isWaiting = false
-        if (content.view.isAttachedToWindow) {
+        if (content.view?.isAttachedToWindow == true) {
             val time = frameTimeNanos / NANOSECONDS_PER_MILLISECOND
+            finishReplacing()
             content.letFling(time)
             noteChanges(time)
             step(frameTimeNanos)
@@ -169,9 +220,10 @@ internal class EndScroller private constructor(private val content: ScrolledCont
 
     /** Asks for the frames that a glide needs, for the scrolling view and for the texts in it. */
     private fun followRate() {
-        if (isRateAsked == isWaiting) return
-        isRateAsked = isWaiting
-        frameRate.follow(Motion.GLIDE, isWaiting)
+        if (isWaiting == (frameRate != null)) return
+        val rate = frameRate ?: FrameRate(content.view ?: return)
+        rate.follow(Motion.GLIDE, isWaiting)
+        frameRate = rate.takeIf { isWaiting }
         for (text in texts) text.view?.frameRate?.follow(Motion.GLIDE, isWaiting)
     }
 
@@ -202,19 +254,31 @@ internal class EndScroller private constructor(private val content: ScrolledCont
      * Tells the follower what the reader and the app did since the latest frame.
      *
      * A list that lays out its rows from another one at a new size did not scroll.
+     *
+     * A view that is as high as its content gets higher with each line, up to some height. The reader
+     * sees more then, so this is no other size that takes them to the end at once.
+     *
+     * A layout of Compose does not tell why it lets go of a text. If nobody scrolled, the text did not
+     * leave the screen, so the app shows something else in its place.
      */
     private fun noteChanges(time: Long) {
         val newSize = content.size
-        val hasNewSize = newSize != size
-        if (hasNewSize) {
-            size = newSize
-            follower.handle(ScrollEvent.RESIZED)
+        val earlierSize = size ?: newSize
+        val hasNewSize = newSize != earlierSize
+        if (hasNewSize && !newSize.isOnlyHigherThan(earlierSize)) follower.handle(ScrollEvent.RESIZED)
+        size = newSize
+        if (content.isDragged != isDragged) {
+            isDragged = !isDragged
+            handle(if (isDragged) ScrollEvent.TOUCHED else ScrollEvent.LET_GO)
         }
         val distance = if (hasNewSize && !content.keepsPlace) 0 else scrolledDistance()
         if (distance != 0) {
             scrolledTime = time
-            val isFling = content.isFling(distance, time, isTouched = touchedTexts > 0)
+            val isFling = content.isFling(distance, time, isTouched = touches > 0)
             follower.handle(if (isFling) ScrollEvent.FLUNG else ScrollEvent.SCROLLED, distance)
+        } else if (!hasNewSize && content.changesInDrawing) {
+            val read = readText()
+            if (read != null && content.viewOf(read) == null) replaceReadText()
         }
         val isHeld = texts.any { it.view?.isTextHeld == true }
         if (isHeld != isTextHeld) {
@@ -232,7 +296,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
      */
     private fun scrolledDistance(): Int {
         if (isPlaceUnknown) return 0
-        val move = content.move(texts) ?: -content.view.height
+        val move = content.move(texts) ?: -content.size.height
         return if (move < 0 && !content.canScrollDown) 0 else move
     }
 
@@ -250,7 +314,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         var seconds = if (stepTime == 0L) 0f else max(time - stepTime, 0) / NANOSECONDS_PER_SECOND
         stepTime = max(time, stepTime)
         follower.glides = ValueAnimator.areAnimatorsEnabled()
-        val height = content.height
+        val height = content.size.height
         content.findEnd()
         for (count in 1..MOST_STEPS) {
             val isKnown =
@@ -259,7 +323,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
             val distance = follower.step(content.distance, isExact, height, seconds)
             if (distance == 0) break
             content.scrollBy(distance)
-            frameRate.noteMove()
+            frameRate?.noteMove()
             val isTakenBack = takeBack(time / NANOSECONDS_PER_MILLISECOND)
             content.findEnd()
             blockedFrames = if (content.distance == latestDistance) blockedFrames + 1 else 0
@@ -288,7 +352,11 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         isPlaceUnknown = false
         content.notePlace()
         texts.removeAll { content.viewOf(it) == null }
-        for (text in texts) text.top = content.topOf(content.viewOf(text)!!)
+        for (text in texts) {
+            val view = content.viewOf(text)!!
+            text.top = content.topOf(view)
+            text.height = view.height
+        }
     }
 
     /**
@@ -299,7 +367,8 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     private fun note(text: MarkdownView) {
         val document = text.document ?: return
         if (text.scrollAdjustment != MarkdownScrollAdjustment.AUTOMATIC) return
-        texts += ShownText(document.reference, content.topOf(text))
+        if (!content.holds(text)) return
+        texts += ShownText(document.reference, content.topOf(text), text.height)
         documents += document.reference
         val isNew = showsNewRows && document.reference !in earlierDocuments
         if (!isNew || document.isFinished) return
@@ -317,8 +386,18 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     private fun waitForFrame() {
         if (isWaiting || blockedFrames > MOST_BLOCKED_FRAMES || !follower.needsFrame) return
         isWaiting = true
+        lookAtNextFrame()
+    }
+
+    /** Looks at the content once more at the start of the next frame, which need not draw anything. */
+    private fun lookAtNextFrame() {
+        if (isPosted) return
+        isPosted = true
         Choreographer.getInstance().postFrameCallback(this)
     }
+
+    /** Lets the content go on, for which no frame comes by itself. */
+    override fun onDragEnd() = lookAtNextFrame()
 
     companion object {
         /** The most screens by which a reader goes to the end of a list in one frame. */
@@ -335,8 +414,16 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         /** Returns the scroller that all texts in a scrolling view share. */
         fun sharedBy(parent: ViewGroup): EndScroller =
             of(parent)
-                ?: EndScroller(ViewContent.of(parent)).also {
+                ?: EndScroller(ViewContent.of(parent), parent.density).also {
                     parent.setTag(R.id.markdown_end_scroller, it)
                 }
+
+        /** Returns the scroller that all texts in a scrolling layout share, for one of these texts. */
+        fun sharedBy(layout: ScrolledLayout, text: MarkdownView): EndScroller =
+            layout.follower as? EndScroller
+                ?: EndScroller(LayoutContent(layout), text.density).also { layout.follower = it }
+
+        private val View.density: Float
+            get() = resources.displayMetrics.density
     }
 }
