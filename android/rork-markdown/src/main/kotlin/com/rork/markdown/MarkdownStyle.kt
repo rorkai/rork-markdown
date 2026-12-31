@@ -37,6 +37,12 @@ import com.rork.markdown.text.StyleValues
  * rules and fills then get stronger, and what has `android:textColorSecondary`, such as quotes and
  * bullets, comes closer to the color of the text.
  *
+ * A reader can also ask for outlines around letters, which the settings call "Outline text" on
+ * Android 16 and "High contrast text" before. From Android 16 on, the view then shows its text as a
+ * `TextView` does. Each line has a box behind it, and every color of text gets darker or lighter,
+ * also one of the style. On Android 10 and 11, Android itself adds the outlines. Android 12 to 15
+ * have no public way for an app to read the setting, so the text there stays as it is.
+ *
  * No number ends the app. A distance that is negative or not a number counts as 0. A text size or a
  * line height that is 0, negative or not a number counts as not set. The largest number is
  * 1,000,000, also for an infinite one, and a weight lies between 1 and 1000.
