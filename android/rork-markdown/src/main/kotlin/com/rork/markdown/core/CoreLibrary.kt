@@ -460,7 +460,7 @@ internal object CoreLibrary {
      */
     external fun documentHighlightCode(document: Long, isOn: Boolean)
 
-    /** Returns the address of a call for [HighlightCall], or 0 when no code needs one now. */
+    /** Returns the address of a call of the highlighter, or 0 when no code needs one now. */
     external fun documentTakeHighlight(document: Long): Long
 
     /** Gives a block the colors of a call, and returns whether it needs another layout. */

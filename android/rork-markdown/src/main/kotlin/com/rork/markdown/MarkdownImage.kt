@@ -26,6 +26,7 @@ public class MarkdownImage @JvmOverloads constructor(
     public val linkDestination: String? = null,
     public val isAlone: Boolean = true,
 ) {
+    /** @suppress */
     override fun equals(other: Any?): Boolean =
         other is MarkdownImage &&
             other.source == source &&
@@ -34,9 +35,11 @@ public class MarkdownImage @JvmOverloads constructor(
             other.linkDestination == linkDestination &&
             other.isAlone == isAlone
 
+    /** @suppress */
     override fun hashCode(): Int =
         Objects.hash(source, alternativeText, title, linkDestination, isAlone)
 
+    /** @suppress */
     override fun toString(): String =
         "MarkdownImage(source=$source, alternativeText=$alternativeText, title=$title, " +
             "linkDestination=$linkDestination, isAlone=$isAlone)"

@@ -66,7 +66,7 @@ Swift and Rust files contain no `//` or `/* */` comments, and `make lint` reject
 
 YAML files, shell scripts and the Makefile contain no `#` comments either, apart from the version after a pinned action SHA. No tool can tell a comment from data reliably in those languages, so reviewers check this rule. The Gradle wrapper scripts stay as Gradle generates them.
 
-Kotlin files and Gradle build scripts contain no `//` or `/* */` comments, and reviewers check that until a tool does. A public Kotlin declaration has a KDoc comment held to the same standard as DocC.
+Kotlin files and Gradle build scripts contain no `//` or `/* */` comments, and reviewers check that until a tool does. A public Kotlin declaration has a KDoc comment held to the same standard as DocC, and `make docs-android` fails without one.
 
 The rule is strict because a rule that allows good comments cannot be checked, and in practice it lets every comment through. Most comments restate the code, drift away from it, or excuse a workaround that should have been fixed. The reason behind the code still has a place.
 

@@ -60,7 +60,7 @@ dependencies {
 }
 ```
 
-Each artifact is an AAR with its Kotlin sources and a POM. The POM names the license, the repository and the tag of the version. `LICENSE` lies at the top of each AAR and in the `META-INF` folder of each archive of sources, where it does not reach the app. The app gets `LICENSE` and `NOTICE` once, from the assets of `rork-markdown`.
+Each artifact is an AAR with a POM, its Kotlin sources and its documentation. The POM names the license, the repository and the tag of the version. `LICENSE` lies at the top of each AAR and in the `META-INF` folder of the archives with the sources and the documentation, where it does not reach the app. The app gets `LICENSE` and `NOTICE` once, from the assets of `rork-markdown`.
 
 An app that uses the library has to compile against API level 34 or later. R8 stops when a class that the library names is missing from the SDK of the app, and the newest one that it names came with that level. The library itself compiles against a later one, which the Android Gradle Plugin would otherwise ask of every app (9.5.3, 2026-12-31). So `android/build.gradle.kts` sets `minCompileSdk`, and it has to go up with the first newer class.
 
@@ -74,7 +74,7 @@ To release, start the Release workflow from `main` with the version. It stops if
 
 `make check-release` tries a release without publishing anything. It tags `RELEASE_VERSION` in a copy of the repository and builds the empty app in `ios/Checks/ReleaseCheck`, which depends on exactly that version by the package's URL. A SwiftPM mirror sends the URL to the copy, and the zip already lies in the download cache. Both belong to a home folder in `.build/release/check`, so the check leaves your own SwiftPM caches and settings alone. The app has to build for a device and for the simulator, find `LICENSE` and `NOTICE` in the package and in the xcframework, and show a formula on the simulator that `SIMULATOR` names. A pull request that changes `Package.swift`, the scripts or the app runs the same check in CI.
 
-Once a release is published, its run builds the API documentation from the same commit and publishes it on GitHub Pages. The run passes even if that fails, because the release is already out. To publish the documentation by hand, start the Documentation workflow from `main`. The site then describes `main`, which can be ahead of the newest release, until the next release replaces it. `make docs-site` builds the same site on your Mac.
+Once a release is published, its run builds the documentation for iOS and Android from the same commit and publishes it on GitHub Pages. The run passes even if that fails, because the release is already out. To publish the documentation by hand, start the Documentation workflow from `main`. The site then describes `main`, which can be ahead of the newest release, until the next release replaces it. `make docs-site` builds the same site on your Mac.
 
 ### When a release fails
 

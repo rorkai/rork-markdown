@@ -7,8 +7,6 @@ import com.rork.markdown.InternalMarkdownApi
  * of its texts sees it.
  *
  * All calls come on the main thread. Heights and distances are in pixels.
- *
- * @suppress
  */
 @InternalMarkdownApi
 public interface ScrollingLayout {
