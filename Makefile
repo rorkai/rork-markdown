@@ -24,6 +24,7 @@ XTASK_MANIFEST ?= Cargo.toml
 XTASK = $(CARGO) run --quiet --locked --manifest-path "$(XTASK_MANIFEST)" --package xtask --
 CBINDGEN ?= mise exec -- cbindgen
 GRADLE := mise exec -- android/gradlew --project-dir android
+EMULATOR_ABI := $(if $(filter arm64,$(shell uname -m)),arm64-v8a,x86_64)
 ANDROID_RUST_TARGETS := aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ANDROID_AAR := android/rork-markdown/build/outputs/aar/rork-markdown-release.aar
 TYPOS := mise exec -- typos
@@ -399,11 +400,11 @@ benchmark-android: install-ndk
 
 test-android:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
-	$(GRADLE) $(if $(ANDROID_VERSION),android$(ANDROID_VERSION),emulators)GroupDebugAndroidTest --continue
+	$(GRADLE) $(if $(ANDROID_VERSION),android$(ANDROID_VERSION),emulators)GroupDebugAndroidTest -PcoreAbi=$(EMULATOR_ABI) --continue
 
 test-newest-compose:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
-	$(GRADLE) :demo:api36DebugAndroidTest
-	$(GRADLE) :rork-markdown-compose:api36DebugAndroidTest -PnewestCompose
+	$(GRADLE) :demo:api36DebugAndroidTest -PcoreAbi=$(EMULATOR_ABI)
+	$(GRADLE) :rork-markdown-compose:api36DebugAndroidTest -PcoreAbi=$(EMULATOR_ABI) -PnewestCompose
 
 check: lint check-rust test-layout-release check-header-import check-panics check-android test-android test-check-swift test check-abi check-link docs-site
