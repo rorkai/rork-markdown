@@ -804,7 +804,9 @@ A host that cannot see a finger rest on a view of the app reports the touch when
 
 A scroll view on iOS has no fixed target once a finger lifts, so only Android needs the two rows about flings. The module counts how far such a scroll moved the content, and not where its target is. `RecyclerView` and `ListView` keep the distance that is left when rows above the reader take other heights meanwhile, as UIKit does. A `ScrollView` keeps its offset and stops too early by as much as the rows grew (Android 10, 14 and 16 emulators, 2026-12-30). The scroll covers the same distance in each case, so the host reports nothing about the rows.
 
-Only iOS needs the exception for a document that gets another text. A table view there can take the real heights of the rows above only after that, and left the reader above the end. A list on Android lays out only the rows on the screen, and the views keep the reader's line while heights change. The reader therefore ends in the same place however late the new layouts come, also if a row comes in with the new text (Android 10 and 16 emulators, 2026-12-31).
+Only iOS needs the exception for a document that gets another text. A table view there can take the real heights of the rows above only after that, and left the reader above the end. A list on Android keeps no heights for rows far above the reader, so it has none to correct later, and the views keep the reader's line while heights change. The reader therefore ends in the same place however late the new layouts come, also if a row comes in with the new text (Android 10 and 16 emulators, 2026-12-31).
+
+On Android, the rule is about the topmost document on the screen, which is the one that the reader reads. A document below it that gets another text counts like one that grows.
 
 A `RecyclerView` chooses the target when it lays out the last row, up to one screen before that row shows. The text can grow until then, and the host learns of the end only once the row shows. If a text grew during such a scroll, it therefore counts even if it stops up to a quarter of a screen above the first end that the host knew.
 
