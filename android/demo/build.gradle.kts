@@ -49,7 +49,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.kotlin.test.junit4)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.compose.foundation.demo)
+    implementation(libs.androidx.compose.foundation.newest)
     implementation(project(":rork-markdown"))
     implementation(project(":rork-markdown-compose"))
 }

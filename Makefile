@@ -132,7 +132,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/document-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android test-demo-android check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk check-android test-android test-newest-compose check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -401,8 +401,9 @@ test-android:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
 	$(GRADLE) $(if $(ANDROID_VERSION),android$(ANDROID_VERSION),emulators)GroupDebugAndroidTest --continue
 
-test-demo-android:
+test-newest-compose:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
 	$(GRADLE) :demo:api36DebugAndroidTest
+	$(GRADLE) :rork-markdown-compose:api36DebugAndroidTest -PnewestCompose
 
 check: lint check-rust test-layout-release check-header-import check-panics check-android test-android test-check-swift test check-abi check-link docs-site

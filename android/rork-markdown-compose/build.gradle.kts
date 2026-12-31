@@ -50,4 +50,7 @@ dependencies {
     androidTestImplementation(libs.androidx.activity.compose)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.kotlin.test.junit4)
+    if (providers.gradleProperty("newestCompose").isPresent) {
+        androidTestImplementation(libs.androidx.compose.foundation.newest)
+    }
 }

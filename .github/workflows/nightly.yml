@@ -39,8 +39,8 @@ jobs:
           path: .build/fuzz/
           if-no-files-found: ignore
 
-  android-demo:
-    name: Demo app on Android 16
+  newest-compose:
+    name: Newest Compose on Android 16
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -63,8 +63,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Test the demo app with the newest Compose that it can use
-        run: make test-demo-android
+      - name: Test the composable and the demo app with the newest Compose that they can use
+        run: make test-newest-compose
 
   miri:
     name: Miri
