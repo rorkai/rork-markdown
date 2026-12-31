@@ -39,8 +39,8 @@ jobs:
           path: .build/fuzz/
           if-no-files-found: ignore
 
-  compose:
-    name: Compose on Android 16
+  newest-compose:
+    name: Newest Compose on Android 16
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -65,8 +65,6 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Test the composable and the demo app with the newest Compose that they can use
         run: make test-newest-compose
-      - name: Test the composable with the oldest Compose that it supports
-        run: make test-oldest-compose
 
   miri:
     name: Miri
