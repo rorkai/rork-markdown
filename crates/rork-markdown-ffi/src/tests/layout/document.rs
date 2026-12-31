@@ -54,7 +54,9 @@ const OPTIONS: RmdVisibleAreaOptions = RmdVisibleAreaOptions {
 pub(super) const EVERY_HEIGHT: Range<f64> = f64::NEG_INFINITY..f64::INFINITY;
 
 /// Returns the status and the output of an export.
-fn output<T>(call: impl FnOnce(Option<&mut MaybeUninit<T>>) -> RmdStatus) -> (RmdStatus, T) {
+pub(super) fn output<T>(
+    call: impl FnOnce(Option<&mut MaybeUninit<T>>) -> RmdStatus,
+) -> (RmdStatus, T) {
     let mut output = MaybeUninit::uninit();
     let status = call(Some(&mut output));
     // SAFETY: Every export writes its outputs before anything else.
@@ -63,7 +65,7 @@ fn output<T>(call: impl FnOnce(Option<&mut MaybeUninit<T>>) -> RmdStatus) -> (Rm
 
 /// Returns the output of an export that succeeds.
 #[track_caller]
-fn value<T>(call: impl FnOnce(Option<&mut MaybeUninit<T>>) -> RmdStatus) -> T {
+pub(super) fn value<T>(call: impl FnOnce(Option<&mut MaybeUninit<T>>) -> RmdStatus) -> T {
     let (status, value) = output(call);
     assert_eq!(status, RMD_OK);
     value
@@ -192,7 +194,7 @@ impl TestDocument {
         }
     }
 
-    fn get(&self) -> Option<&RmdDocumentLayout> {
+    pub(super) fn get(&self) -> Option<&RmdDocumentLayout> {
         // SAFETY: Only `drop` frees the document.
         unsafe { self.layout.as_ref() }
     }

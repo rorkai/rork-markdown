@@ -195,12 +195,33 @@ impl ImageSizes {
                 shape: BoxShape::App,
             });
         }
-        let largest_height = if image.is_alone {
+        self.box_of_unknown(&image.source, image.is_alone, request, point_length)
+    }
+
+    /// Returns the box of an image whose size the app does not know, or `None` to show its
+    /// alternative text because its picture failed.
+    ///
+    /// [`box_of`](Self::box_of) describes the box. `source` is the address of the image, and
+    /// `is_alone` tells whether it shares its line with no text.
+    #[must_use]
+    pub fn box_of_unknown(
+        &self,
+        source: &str,
+        is_alone: bool,
+        request: &ImageRequest,
+        point_length: f64,
+    ) -> Option<ImageBox> {
+        let address = self.addresses.get(source);
+        if address.is_some_and(|address| address.has_failed) {
+            return None;
+        }
+        let line_width = request.maximum_width.max(point_length);
+        let largest_height = if is_alone {
             line_width * HEIGHT_LIMIT
         } else {
             request.line_height
         };
-        self.box_in(image, (line_width, largest_height), point_length)
+        self.box_in(source, is_alone, (line_width, largest_height), point_length)
     }
 
     /// Returns whether a box has the shape of the latest picture with the address of its image, or
@@ -214,15 +235,24 @@ impl ImageSizes {
         match shown.shape {
             BoxShape::App => true,
             BoxShape::Assumed => false,
-            BoxShape::Picture => self.box_in(image, room, point_length) == Some(*shown),
+            BoxShape::Picture => {
+                let current = self.box_in(&image.source, image.is_alone, room, point_length);
+                current == Some(*shown)
+            }
         }
     }
 
     /// Returns the box of an image whose size the app does not know, for the largest width and
     /// height that it can get.
-    fn box_in(&self, image: &Image, room: (f64, f64), point_length: f64) -> Option<ImageBox> {
+    fn box_in(
+        &self,
+        source: &str,
+        is_alone: bool,
+        room: (f64, f64),
+        point_length: f64,
+    ) -> Option<ImageBox> {
         let (line_width, largest_height) = room;
-        let address = self.addresses.get(&image.source);
+        let address = self.addresses.get(source);
         let picture = address.and_then(|address| address.picture);
         let (width, height) = if let Some(picture) = picture {
             let scale = (line_width / picture.width).min(largest_height / picture.height);
@@ -232,7 +262,7 @@ impl ImageSizes {
                 scale.min(point_length)
             };
             (picture.width * scale, picture.height * scale)
-        } else if image.is_alone {
+        } else if is_alone {
             let widest = UNKNOWN_HEIGHT_LIMIT * point_length * UNKNOWN_ASPECT_RATIO;
             let width = line_width.min(widest);
             (width, width / UNKNOWN_ASPECT_RATIO)
@@ -307,6 +337,12 @@ impl ImageSizes {
             }
         }
         self.addresses = Arc::new(addresses);
+    }
+
+    /// Returns whether the document knows nothing about any picture.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.addresses.is_empty()
     }
 
     /// Forgets which pictures cannot be shown, so that their images get boxes again.

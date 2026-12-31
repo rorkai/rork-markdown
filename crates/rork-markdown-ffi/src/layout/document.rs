@@ -1317,6 +1317,15 @@ impl RmdDocumentLayout {
         self.catch(function, || work(&state))
     }
 
+    /// Runs work of another module that only reads the layout, as [`read`](Self::read) does.
+    pub(super) fn read_layout<T>(
+        &self,
+        function: Function,
+        work: impl FnOnce(&DocumentLayout<Fragment>) -> T,
+    ) -> Result<T, RmdStatus> {
+        self.read(function, |state| work(&state.layout))
+    }
+
     fn catch<T>(&self, function: Function, work: impl FnOnce() -> T) -> Result<T, RmdStatus> {
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
             panic_if_selected(function);

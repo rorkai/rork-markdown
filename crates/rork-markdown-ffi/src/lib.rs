@@ -152,7 +152,7 @@ pub use layout::{
     RmdFontTraits, RmdFormula, RmdFormulaDelimiters, RmdFormulaFonts, RmdFormulaFontsCallback,
     RmdFormulas, RmdFragmentId, RmdFragmentLine, RmdFragmentMetrics, RmdFragmentParagraph,
     RmdFragmentRectangle, RmdGlyphBounds, RmdGraphemeEdges, RmdHorizontalAlignment,
-    RmdImageSizeCallback, RmdItem, RmdItemPlace, RmdItemPositionKind, RmdItemSize,
+    RmdImageSizeCallback, RmdImageSizes, RmdItem, RmdItemPlace, RmdItemPositionKind, RmdItemSize,
     RmdKeptFragments, RmdLaidOutElement, RmdLayoutCallbacks, RmdLayoutFragment,
     RmdLayoutFragmentContents, RmdLayoutJob, RmdLayoutStyle, RmdLayoutStyleValues,
     RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart, RmdListMarker, RmdListMarkerKind,
@@ -216,10 +216,12 @@ pub use layout::{
     rmd_end_follower_step, rmd_fades_areas, rmd_fades_create, rmd_fades_forget, rmd_fades_free,
     rmd_fades_start, rmd_fades_update, rmd_font_state_add_font, rmd_font_state_create,
     rmd_font_state_free, rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
-    rmd_grapheme_cluster_ends, rmd_layout_fragment_contents, rmd_layout_fragment_decorations,
-    rmd_layout_fragment_free, rmd_layout_fragment_paragraph, rmd_layout_fragment_right_of_lines,
-    rmd_layout_job_free, rmd_layout_job_run, rmd_layout_style_create, rmd_layout_style_free,
-    rmd_recent_layouts_add, rmd_recent_layouts_create, rmd_recent_layouts_free,
+    rmd_grapheme_cluster_ends, rmd_image_sizes_box, rmd_image_sizes_free,
+    rmd_image_sizes_in_document, rmd_image_sizes_with_picture, rmd_layout_fragment_contents,
+    rmd_layout_fragment_decorations, rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
+    rmd_layout_fragment_right_of_lines, rmd_layout_job_free, rmd_layout_job_run,
+    rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
+    rmd_recent_layouts_create, rmd_recent_layouts_free,
 };
 
 pub use excerpt::{
@@ -301,7 +303,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 51_u32;
+pub const RMD_ABI_VERSION: u32 = 52_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -514,6 +516,10 @@ enum Function {
     EndFollowerFollowsEnd,
     EndFollowerStaysAtEnd,
     EndFollowerNeedsFrame,
+    ImageSizesBox,
+    ImageSizesWithPicture,
+    ImageSizesInDocument,
+    ImageSizesFree,
     CollectionLayoutOffset,
     CollectionLayoutOffsetOfItem,
     CollectionLayoutPlace,
@@ -1296,6 +1302,10 @@ impl Function {
             Self::EndFollowerFollowsEnd => "rmd_end_follower_follows_end",
             Self::EndFollowerStaysAtEnd => "rmd_end_follower_stays_at_end",
             Self::EndFollowerNeedsFrame => "rmd_end_follower_needs_frame",
+            Self::ImageSizesBox => "rmd_image_sizes_box",
+            Self::ImageSizesWithPicture => "rmd_image_sizes_with_picture",
+            Self::ImageSizesInDocument => "rmd_image_sizes_in_document",
+            Self::ImageSizesFree => "rmd_image_sizes_free",
             Self::CollectionLayoutOffset => "rmd_collection_layout_offset",
             Self::CollectionLayoutOffsetOfItem => "rmd_collection_layout_offset_of_item",
             Self::CollectionLayoutPlace => "rmd_collection_layout_place",

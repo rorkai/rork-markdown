@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 51u
+#define RMD_ABI_VERSION 52u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -230,6 +230,16 @@ typedef struct RmdFontState RmdFontState;
  * `rmd_formula_accessibility_free` frees.
  */
 typedef struct RmdFormulaAccessibility RmdFormulaAccessibility;
+
+/**
+ * What a document knows about the sizes of its pictures, by the addresses of their images.
+ *
+ * `rmd_image_sizes_with_picture` and `rmd_image_sizes_in_document` create one, and
+ * `rmd_image_sizes_free` frees it. It never changes, so a layout on another thread can go on with
+ * it while the document learns more, and any number of threads can use it at the same time. The host
+ * never reads its fields.
+ */
+typedef struct RmdImageSizes RmdImageSizes;
 
 /**
  * The paragraphs and the lines of a fragment and what they draw.
@@ -8370,6 +8380,107 @@ RmdStatus rmd_layout_fragment_decorations(const RmdLayoutFragment *fragment,
  * `rmd_layout_fragment_contents` is read once the call begins.
  */
 RmdStatus rmd_layout_fragment_free(RmdLayoutFragment **fragment);
+
+/**
+ * Gives the box of an image whose size the app does not know.
+ *
+ * `source` points to the `length` UTF-8 bytes of the address of the image. `is_alone` tells whether
+ * the image shares its line with no text. The line is `maximum_width` points wide, and a line of
+ * letters around the image is `line_height` points high. `sizes` is null when the document knows no
+ * size yet.
+ *
+ * Until the size of the picture is known, an image that is alone gets a box in the shape 3:2, as
+ * wide as its line but at most 480 points wide and 320 points high. One between words gets a square
+ * as high as the letters. After that, the box has the shape of the picture. An image that is alone
+ * is then at most as wide as its line and at most twice as high as that, and one between words at
+ * most as high as the letters. A smaller picture shows at its own size.
+ *
+ * On `RMD_OK`, `*out_width` and `*out_height` hold the size of the box in points. The call returns
+ * `RMD_INVALID_ARGUMENT` when an output is null, when `source` is null although `length` is not 0,
+ * when the bytes are not UTF-8 and when a number is not finite and larger than 0. Any other status
+ * than `RMD_OK` leaves both at 0.
+ *
+ * # Safety
+ *
+ * `sizes` is null or from `rmd_image_sizes_with_picture` or `rmd_image_sizes_in_document`, and
+ * nothing frees it during the call. `source` points to `length` readable bytes that stay unchanged
+ * during the call, unless `length` is 0. `out_width` and `out_height` are null or point to aligned
+ * storage for a number, which may be uninitialized. The two do not overlap, and nothing else uses
+ * them during the call.
+ */
+RmdStatus rmd_image_sizes_box(const RmdImageSizes *sizes,
+                              const uint8_t *source,
+                              size_t length,
+                              bool is_alone,
+                              double maximum_width,
+                              double line_height,
+                              double *out_width,
+                              double *out_height);
+
+/**
+ * Adds the size of the picture at an address to what a document knows.
+ *
+ * `source` points to the `length` UTF-8 bytes of the address. The picture is `width` points wide
+ * and `height` points high, which is its own size and not that of a copy for a smaller box. `sizes`
+ * is null when the document knows no size yet, and it stays as it is.
+ *
+ * The same address can be in several places, and the largest picture counts unless the address has a
+ * picture of another shape by now.
+ *
+ * On `RMD_OK`, `*out_sizes` holds what the document then knows, which the caller owns and frees with
+ * `rmd_image_sizes_free`. It is null when the size tells nothing new, so the document needs no other
+ * layout. A size that is not finite and larger than 0 tells nothing. The call returns
+ * `RMD_INVALID_ARGUMENT` when `out_sizes` is null, when `source` is null although `length` is not 0
+ * and when the bytes are not UTF-8. Any other status than `RMD_OK` leaves `*out_sizes` null.
+ *
+ * # Safety
+ *
+ * `sizes` and `source` are as for `rmd_image_sizes_box`. `out_sizes` is null or points to aligned
+ * storage for a pointer, which may be uninitialized and which nothing else uses during the call.
+ */
+RmdStatus rmd_image_sizes_with_picture(const RmdImageSizes *sizes,
+                                       const uint8_t *source,
+                                       size_t length,
+                                       double width,
+                                       double height,
+                                       RmdImageSizes **out_sizes);
+
+/**
+ * Gives what a document knows about the pictures that its text still has.
+ *
+ * A host calls it after another text took the place of the earlier one, because an address can hold
+ * a whole picture and the document would keep those of every text that it ever had. `sizes` stays as
+ * it is. The time that the call takes grows with the elements of the document, and with the text of
+ * those that hold images.
+ *
+ * On `RMD_OK`, `*out_sizes` holds sizes that the caller owns and frees with `rmd_image_sizes_free`,
+ * or null when the text has none of the pictures. The call returns `RMD_INVALID_ARGUMENT` when an
+ * argument is null, `RMD_RECURSIVE_CALL` during another call on the document and `RMD_POISONED`
+ * after a panic of the document. Any other status than `RMD_OK` leaves `*out_sizes` null.
+ *
+ * # Safety
+ *
+ * `sizes` is as for `rmd_image_sizes_box`. `layout` is null or a document from
+ * `rmd_document_layout_create` that no other thread uses. `out_sizes` is null or points to aligned
+ * storage for a pointer, which may be uninitialized and which nothing else uses during the call.
+ */
+RmdStatus rmd_image_sizes_in_document(const RmdImageSizes *sizes,
+                                      const RmdDocumentLayout *layout,
+                                      RmdImageSizes **out_sizes);
+
+/**
+ * Frees what a document knows about its pictures, and sets the caller's pointer to null.
+ *
+ * A null `sizes` returns `RMD_INVALID_ARGUMENT`, and a pointer to a null pointer does nothing and
+ * returns `RMD_OK`. If freeing it panics, the call returns `RMD_PANIC` and the pointer is null
+ * anyway.
+ *
+ * # Safety
+ *
+ * `sizes` is null or points to a null pointer or to sizes from `rmd_image_sizes_with_picture` or
+ * `rmd_image_sizes_in_document` that no other call uses and nothing else frees.
+ */
+RmdStatus rmd_image_sizes_free(RmdImageSizes **sizes);
 
 /**
  * Lays out the blocks of a job, until `should_continue` stops it.
