@@ -138,6 +138,10 @@ final class ScrollAnchor {
         let followsEnd: Bool
         let takesNextChange: Bool
         weak var viewWithText: MarkdownSurfaceView?
+
+        /// The frame that the row with the text had before the move, or `nil` if no row showed one.
+        let rowWithText: CGRect?
+
         let isTextBelowBar: Bool
         let anchor: CGFloat
         let rowCount: Int
@@ -1797,6 +1801,7 @@ final class ScrollAnchor {
             followsEnd: followsEnd,
             takesNextChange: takesNextChange,
             viewWithText: view,
+            rowWithText: view?.enclosingCell?.frame,
             isTextBelowBar: isTextBelowBar,
             anchor: view?.layout?.anchor ?? 0,
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount,
@@ -1949,10 +1954,13 @@ final class ScrollAnchor {
             let growth = list.contentSize.height - heightBeforeResize - recognizedGrowth
             let growthBelow = Self.changedRows(in: list)
                 .reduce(0) { $0 + ($1.cell.frame.minY > top ? $1.growth : 0) }
-            let isAtEnd = list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
+            let isAtEnd =
+                list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
+                && !wentUpWithNewRows(since: earlier, in: list)
             let growthAbove = growth - growthBelow
             let isMoveForRows =
                 abs(growthAbove) > 0.1 && abs(earlier.distance - growthAbove) < 1
+                && !isRowWithTextUnchanged(since: earlier, in: list)
             let isScrollOfApp = earlier.takesNextChange && earlier.distance > 1 && !isMoveForRows
             if isMoveForRows
                 || (earlier.followsEnd || earlier.takesNextChange) && isAtEnd && !isScrollOfApp
@@ -2004,6 +2012,41 @@ final class ScrollAnchor {
         } else {
             viewWithText = nil
         }
+    }
+
+    /// Returns whether the list moved up after the app added rows that a reader at the end does not
+    /// follow.
+    ///
+    /// After `reloadData`, a collection view first goes to its top and estimates every row. The content
+    /// can then fit on the screen, so its top is its end, but the reader was at the end of fewer rows.
+    private func wentUpWithNewRows(
+        since earlier: AnchorBeforeMove,
+        in list: UICollectionView
+    ) -> Bool {
+        guard earlier.distance < 0, !followsOtherContent, let rowsAtEnd = earlier.rowsAtEnd else {
+            return false
+        }
+        return rowsAtEnd.count < Self.numberOfRows(in: list)
+    }
+
+    /// Returns whether the row with the text that the reader saw before a move has the same place and
+    /// height in the content as it had then.
+    ///
+    /// New heights of rows above the reader move that row, or are its own height. If it stays as it
+    /// was, UIKit has moved the offset for another reason.
+    private func isRowWithTextUnchanged(
+        since earlier: AnchorBeforeMove,
+        in list: UICollectionView
+    ) -> Bool {
+        guard let earlierFrame = earlier.rowWithText,
+            let cell = earlier.viewWithText?.enclosingCell as? UICollectionViewCell,
+            let indexPath = list.indexPath(for: cell),
+            let frame = list.collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame
+        else {
+            return false
+        }
+        return abs(frame.minY - earlierFrame.minY) < 0.1
+            && abs(frame.height - earlierFrame.height) < 0.1
     }
 
     /// Scrolls to the end after other content changed its height, unless that height was only an

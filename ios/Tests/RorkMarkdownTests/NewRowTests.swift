@@ -54,6 +54,28 @@ func pageLeavesTheReaderInPlaceAfterAJumpBack(kind: ListKind, barHeight: CGFloat
 }
 
 @MainActor
+@Test("Finished documents leave a reader in place if the app reloads the list with them")
+func reloadWithFinishedDocumentsLeavesTheReaderInPlace() async throws {
+    let list = try await ListOfDocuments(kind: .collectionView)
+    let distance = list.distanceFromTop(ofRow: 7)
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, reloadsData: true)
+
+    #expect(abs(list.distanceFromTop(ofRow: 7) - distance) < 1)
+}
+
+@MainActor
+@Test("A reader of a grown text goes to the new end if the app reloads the list with a new row")
+func reloadAfterAGrowingTextTakesTheReaderAlong() async throws {
+    let list = try await ListOfDocuments(kind: .collectionView)
+    let document = MarkdownDocument(isComplete: false)
+    await list.addRows([document]) { $0.scrollToEnd() }
+    try await list.write(document)
+    await list.addRows([MarkdownDocument(paragraphs(2))], reloadsData: true)
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+@MainActor
 @Test(
     "Older documents above a reader at the end leave them there",
     arguments: ListKind.allCases
@@ -334,11 +356,13 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         view.contentSize.height + view.contentInset.bottom - view.bounds.height
     }
 
-    /// Adds rows below the others or above them, and lets the app scroll in the same moment.
+    /// Adds rows below the others or above them, as an update or with `reloadData`, and lets the app scroll in
+    /// the same moment.
     func addRows(
         _ added: [MarkdownDocument],
         aboveOthers: Bool = false,
         laysOutLater: Bool = false,
+        reloadsData: Bool = false,
         scroll: (UIScrollView) -> Void = { _ in }
     ) async {
         if laysOutLater {
@@ -351,8 +375,13 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         let first = aboveOthers ? 0 : documents.count
         let paths = added.indices.map { IndexPath(row: first + $0, section: 0) }
         documents.insert(contentsOf: added, at: first)
-        (view as? UITableView)?.insertRows(at: paths, with: .none)
-        (view as? UICollectionView)?.insertItems(at: paths)
+        if reloadsData {
+            (view as? UITableView)?.reloadData()
+            (view as? UICollectionView)?.reloadData()
+        } else {
+            (view as? UITableView)?.insertRows(at: paths, with: .none)
+            (view as? UICollectionView)?.insertItems(at: paths)
+        }
         scroll(view)
         await settle()
     }
