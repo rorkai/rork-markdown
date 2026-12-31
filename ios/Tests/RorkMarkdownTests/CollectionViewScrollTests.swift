@@ -1145,6 +1145,25 @@ func appGlidesToTheEndWhileADocumentAboveGrows(listMovesForTheRow: Bool) async t
     #expect(list.end - list.view.contentOffset.y < 20)
 }
 
+/// The view of the document first scrolls only to the end of the content, which does not have the new height
+/// of the row yet.
+@MainActor
+@Test("A line near the end stays in place at a new width if the layout never moves the offset")
+func lineNearTheEndStaysIfTheLayoutLeavesTheOffset() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(longParagraphs(6))
+    list.scrollToEnd(of: 2, showing: 420)
+    try #require(list.end - list.view.contentOffset.y > 20)
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.setWidth(200)
+    await list.layoutDocument { _ in }
+    list.resizeDocumentView()
+    list.grow([2: list.growthOfDocumentBeforeItsRow], andMoveOffsetBy: 0)
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+}
+
 /// A turn of the phone with the keyboard open gives a collection view two new widths.
 @MainActor
 @Test("A line below a bar stays there if a streamed document gets text between two new widths")
@@ -2222,6 +2241,11 @@ private final class ListWithRowsAroundADocument {
         surface.position(from: surface.beginningOfDocument, offset: offset).map {
             surface.convert(surface.caretRect(for: $0), to: view).minY - view.contentOffset.y
         }
+    }
+
+    /// The points that the row of the document still lacks.
+    var growthOfDocumentBeforeItsRow: CGFloat {
+        document.layout.height + heightAroundDocument - layout.heights[2]
     }
 
     /// Gives the collection view and the document another width and leaves the rows at their
