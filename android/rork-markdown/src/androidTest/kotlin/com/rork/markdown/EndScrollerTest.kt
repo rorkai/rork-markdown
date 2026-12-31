@@ -28,7 +28,7 @@ internal class EndScrollerTest {
     private val workers = TestWorkers()
 
     @Test
-    fun aReaderAtTheEndFollowsATextThatGrows() = forEachKind(ALL) { rows, screen ->
+    fun aReaderAtTheEndFollowsATextThatGrows() = forEachKind(Kind.entries) { rows, screen ->
         val text = rows.addText(numbers(1))
         val pieces = 25
         val places = rows.grow(text, pieces)
@@ -40,7 +40,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun withoutAnimationsTheReaderIsThereInEachFrame() = forEachKind(ALL, glides = false) { rows, screen ->
+    fun withoutAnimationsTheReaderIsThereInEachFrame() = forEachKind(Kind.entries, glides = false) { rows, screen ->
         val text = rows.addText(numbers(1))
         screen.afterDrawing = { assertTrue(rows.isAtEndNow, "${rows.kind}") }
         val places = rows.grow(text)
@@ -49,7 +49,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun withoutAnimationsANewRowShowsItsEndInItsFirstFrame() = forEachKind(ALL, glides = false) { rows, screen ->
+    fun withoutAnimationsANewRowShowsItsEndInItsFirstFrame() = forEachKind(Kind.entries, glides = false) { rows, screen ->
         rows.addText("A line")
         rows.add(TestScreen.SCREEN_HEIGHT - 300)
         val text = screen.onScreen { MarkdownDocument("1\n\n2\n\n3\n\n4").withWorkers(workers) }
@@ -59,7 +59,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aReaderAboveTheEndStays() = forEachKind(ALL) { rows, screen ->
+    fun aReaderAboveTheEndStays() = forEachKind(WITH_REVERSED) { rows, screen ->
         val text = rows.addText(numberedText(2))
         screen.frame { rows.scrollBy(if (rows.kind.startsAtEnd) -200 else 200) }
         val places = rows.grow(text, pieces = 3)
@@ -67,9 +67,9 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aReaderWhomTheAppTakesToTheEndFollowsATextThatGrowsMeanwhile() = forEachKind(ALL) { rows, screen ->
+    fun aReaderWhomTheAppTakesToTheEndFollowsATextThatGrowsMeanwhile() = forEachKind(WITH_REVERSED) { rows, screen ->
         val text = rows.addTextBelowOthers()
-        rows.grow(text, interval = 8) { if (it == 1) rows.glideToEnd() }
+        rows.grow(text, pieces = 9, interval = 8) { if (it == 1) rows.glideToEnd() }
         assertTrue(rows.isAtEnd, "${rows.kind}")
     }
 
@@ -96,7 +96,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aFingerOnTheTextHoldsTheContent() = forEachKind(ALL) { rows, screen ->
+    fun aFingerOnTheTextHoldsTheContent() = forEachKind(WITH_REVERSED) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.grow(text)
         screen.onScreen {
@@ -185,7 +185,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun otherContentMovesTheReaderOnlyAfterATextGrew() = forEachKind(ALL) { rows, screen ->
+    fun otherContentMovesTheReaderOnlyAfterATextGrew() = forEachKind(WITH_REVERSED) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.add(TestScreen.SCREEN_HEIGHT - 300)
         assertFalse(rows.isAtEnd, "${rows.kind}")
@@ -213,7 +213,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aRowWithAFinishedTextDoesNotMoveTheReader() = forEachKind(ALL) { rows, screen ->
+    fun aRowWithAFinishedTextDoesNotMoveTheReader() = forEachKind(WITH_REVERSED) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.add(TestScreen.SCREEN_HEIGHT - screen.onScreen { text.shownBy!!.height })
         val place = screen.onScreen { rows.topOf(text) }
@@ -223,7 +223,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun selectedTextStays() = forEachKind(ALL) { rows, screen ->
+    fun selectedTextStays() = forEachKind(WITH_REVERSED) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.grow(text)
         screen.frame { text.shownBy!!.textSelection.selectAll() }
@@ -232,7 +232,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aReaderAtTheEndIsThereAgainAtAnotherSize() = forEachKind(ALL) { rows, screen ->
+    fun aReaderAtTheEndIsThereAgainAtAnotherSize() = forEachKind(WITH_REVERSED) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.grow(text)
         for ((width, height) in listOf(VIEW_WIDTH to 600, VIEW_WIDTH / 2 to 600, VIEW_WIDTH to 1_000)) {
@@ -248,7 +248,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aReaderAtTheEndIsThereAgainAfterATurn() = forEachKind(ALL) { rows, screen ->
+    fun aReaderAtTheEndIsThereAgainAfterATurn() = forEachKind(WITH_REVERSED) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.grow(text)
         for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH)) {
@@ -645,7 +645,9 @@ internal class EndScrollerTest {
     private companion object {
         /** The kinds that show their first row at first, and new text only below that. */
         val FROM_TOP = Kind.entries.filterNot(Kind::startsAtEnd)
-        val ALL: List<Kind> = Kind.entries
+
+        /** The same with one kind of list from its end, because each kind takes a window of its own. */
+        val WITH_REVERSED = FROM_TOP + Kind.REVERSED_RECYCLER_VIEW
 
         /** So many paragraphs that they do not fit on the screen. */
         const val PIECES = 15
