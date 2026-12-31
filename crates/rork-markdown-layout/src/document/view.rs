@@ -375,10 +375,11 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// Brings the view of a block up to date after its elements changed from a record on.
     ///
     /// The text of a closed block does not change. After a change the block had therefore not
-    /// closed, and its view goes until the block closes again.
+    /// closed, so its view goes and it counts as open until it closes again.
     pub(super) fn view_code_changed(&mut self, index: usize, record: usize, host: &mut dyn Host) {
         let block = &mut self.blocks[index];
-        if let Some(view) = block.view.as_mut().filter(|view| view.is_live()) {
+        let is_open = !block.is_closed;
+        if let Some(view) = block.view.as_mut().filter(|view| is_open && view.is_live()) {
             let line = block.elements.code_line_holding(record);
             view.first_changed = view.first_changed.min(line / LINES_PER_ELEMENT);
             self.events.push(CodeEvent::CodeChanged {
@@ -404,10 +405,10 @@ impl<T: FragmentLines> DocumentLayout<T> {
         }
     }
 
-    /// Returns the code that the view of a closed block shows.
+    /// Returns the code of a closed block, or `None` while the block is open.
     pub(super) fn closed_code(block: &Block<T>) -> Option<CodeExcerpt> {
-        let view = block.view.as_ref().filter(|view| !view.is_live());
-        view.map(|_| CodeExcerpt::of_every_line(&block.elements))
+        let is_closed = block.is_closed;
+        is_closed.then(|| CodeExcerpt::of_every_line(&block.elements))
     }
 
     /// Records how many lines the latest call of the code highlighter for a block received, or

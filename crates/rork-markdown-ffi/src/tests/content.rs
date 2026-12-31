@@ -26,6 +26,17 @@ impl TestContent {
         change(|output| unsafe { rmd_document_content_update(content, host.parser(), output) })
     }
 
+    fn follow_growth(&mut self, host: &mut Host) -> (RmdStatus, Change, bool) {
+        let content = self.as_mut();
+        let mut stays = MaybeUninit::new(true);
+        // SAFETY: Both objects are valid, and the outputs are aligned storage.
+        let (status, change) = change(|output| unsafe {
+            rmd_document_content_follow_growth(content, host.parser(), output, Some(&mut stays))
+        });
+        // SAFETY: The call writes its outputs before anything else.
+        (status, change, unsafe { stays.assume_init() })
+    }
+
     fn show_plain_text(&mut self, text: &str) -> (RmdStatus, Change) {
         let content = self.as_mut();
         // SAFETY: `text` holds `text.len()` readable bytes, and `change` passes aligned storage.
@@ -274,6 +285,22 @@ fn a_change_names_the_elements_that_changed_and_the_parts_that_are_gone() {
 }
 
 #[test]
+fn content_follows_a_new_parser_of_a_longer_text() {
+    let mut content = TestContent::new();
+    for (text, is_longer) in [
+        ("One\n\nTwo", true),
+        ("One\n\nTwo\n\nThree", true),
+        ("# Other", false),
+    ] {
+        let mut host = Host::new();
+        take_patch(host.append(text.as_bytes()));
+        let (status, change, stays) = content.follow_growth(&mut host);
+        assert_eq!((status, stays), (RMD_OK, is_longer), "{text}");
+        assert_eq!(change.parts.is_empty(), !is_longer, "{text}");
+    }
+}
+
+#[test]
 fn a_null_or_wrong_argument_returns_invalid_and_empties_the_outputs() {
     let mut host = Host::new();
     let mut content = TestContent::new();
@@ -288,6 +315,13 @@ fn a_null_or_wrong_argument_returns_invalid_and_empties_the_outputs() {
         let borrowed = content.as_mut();
         assert_eq!(
             change(|output| rmd_document_content_update(borrowed, None, output)),
+            invalid
+        );
+        let borrowed = content.as_mut();
+        assert_eq!(
+            change(|output| {
+                rmd_document_content_follow_growth(borrowed, host.parser(), output, None)
+            }),
             invalid
         );
         let borrowed = content.as_mut();
@@ -354,6 +388,13 @@ fn an_injected_panic_empties_the_content_and_poisons_only_the_parser() {
         content.show_plain_text("text")
     });
     assert_eq!(outcome, failed);
+
+    let mut other = Host::new();
+    let (status, change, stays) = inject(Function::DocumentContentFollowGrowth, || {
+        content.follow_growth(&mut other)
+    });
+    assert_eq!((status, change), failed);
+    assert!(!stays);
 
     let outcome = inject(Function::DocumentContentUpdate, || {
         content.update(&mut host)

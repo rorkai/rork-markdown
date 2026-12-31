@@ -441,6 +441,24 @@ pub unsafe extern "C" fn rmd_document_layout_wait_for_edit(
     })
 }
 
+/// Tells the document that the next change comes from more text at the end, which the host reads
+/// together with all of the text before it.
+///
+/// The blocks stay until then, and the height counts as an estimate. The call returns the same
+/// statuses as `rmd_document_layout_wait_for_edit`.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_wait_for_edit`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_wait_for_growth(
+    layout: Option<&RmdDocumentLayout>,
+) -> RmdStatus {
+    record(Function::DocumentLayoutWaitForGrowth, layout, |state| {
+        state.layout.wait_for_growth();
+    })
+}
+
 /// Lays out the document again at a width in points and in a style.
 ///
 /// The blocks wait for a job. `kept` tells which fragments stay until then. At a new width, a

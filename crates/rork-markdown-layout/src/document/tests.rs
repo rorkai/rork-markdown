@@ -101,8 +101,8 @@ impl Host for App {
         self.view.is_some()
     }
 
-    fn code_view(&mut self, _: Option<&str>) -> Option<CodeViewKind> {
-        self.view
+    fn code_view(&mut self, language: Option<&str>) -> Option<CodeViewKind> {
+        self.view.filter(|_| language != Some("text"))
     }
 }
 
@@ -709,6 +709,56 @@ fn a_live_view_goes_when_the_language_of_its_code_changes() {
         events.last(),
         Some(CodeEvent::ViewAdded { serial: next, .. }) if *next != serial
     ));
+}
+
+/// An app may keep what it made from finished code, so more code needs another view.
+#[test]
+fn a_live_view_goes_when_finished_code_goes_on() {
+    for (more, stays) in [("\nb", false), ("\n```\n\nText", true)] {
+        let mut page = Page::new();
+        page.app.view = Some(CodeViewKind::Live);
+        page.push("```swift\na");
+        page.update(true);
+        let events = page.layout.take_events();
+        let [CodeEvent::ViewAdded { block, serial, .. }, closed] = events[..] else {
+            panic!("The end of the text closes the code: {events:?}");
+        };
+        assert_eq!(closed, CodeEvent::Closed { block });
+
+        page.layout.wait_for_growth();
+        page.replace(&format!("```swift\na{more}"));
+        let events = page.layout.take_events();
+        if stays {
+            assert_eq!(events, []);
+            continue;
+        }
+        let [removed, CodeEvent::ViewAdded { serial: next, .. }] = events[..] else {
+            panic!("The code that goes on is open again: {events:?}");
+        };
+        assert_eq!(removed, CodeEvent::ViewRemoved { block, serial });
+        assert_ne!(next, serial);
+    }
+}
+
+/// Finished code in `text`, which has no view here, can get another language from the letters that
+/// follow it.
+#[test]
+fn code_that_gets_a_view_after_its_end_is_open_again() {
+    for kind in [CodeViewKind::Live, CodeViewKind::WhenClosed] {
+        let mut page = Page::new();
+        page.app.view = Some(kind);
+        page.push("```text");
+        let _ = page.parser.finish();
+        page.update(true);
+        assert_eq!(page.blocks().len(), 1);
+        assert_eq!(page.layout.take_events(), []);
+
+        page.layout.wait_for_growth();
+        page.replace("```textile\na");
+        let events = page.layout.take_events();
+        let expected = usize::from(kind == CodeViewKind::Live);
+        assert_eq!(events.len(), expected, "{events:?}");
+    }
 }
 
 /// The tree of a screen reader starts at that block, and goes over nothing above it.
