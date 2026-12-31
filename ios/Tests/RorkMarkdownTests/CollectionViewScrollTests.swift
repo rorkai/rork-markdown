@@ -1019,6 +1019,20 @@ func readerFollowsAListThatPutsItsOffsetBack(rowMovesFirst: Bool) async throws {
     }
 }
 
+/// No Markdown view knows the growth of the row above, and no document has changed.
+@MainActor
+@Test("A reader stays at the end of a list that puts its offset back for a row at a new width")
+func readerStaysAtTheEndOfAListThatPutsItsOffsetBackAtANewWidth() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    list.setWidth(300)
+    list.putsOffsetBack = true
+    list.grow([1: 150, 2: 30])
+    try #require(list.undoneMoves == 1)
+
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 @MainActor
 @Test("A reader follows the end of a list that puts its offset back at the same height again")
 func readerFollowsAListThatPutsItsOffsetBackAgain() async throws {
@@ -1690,11 +1704,18 @@ func appScrollsPastTheOldEndToALongRow() async throws {
 
 /// The list moves to the end of its estimates, and then puts its rows back where they were on screen.
 @MainActor
-@Test("A reader at the end stays there when a list estimates a row and learns a larger height")
-func readerStaysAtTheEndWhenAListEstimatesARow() async throws {
+@Test(
+    "A reader at the end stays there when a list estimates a row and learns a larger height",
+    arguments: [false, true]
+)
+func readerStaysAtTheEndWhenAListEstimatesARow(turns: Bool) async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd()
-    await list.stream(titled(16))
+    if turns {
+        list.setWidth(300)
+    } else {
+        await list.stream(titled(16))
+    }
     let offset = list.view.contentOffset.y
     try #require(abs(offset - list.end) < 1)
     list.scrollToEndOfEstimates(losing: 40)
