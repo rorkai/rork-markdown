@@ -6,6 +6,7 @@ use rork_markdown_layout::accessibility::{AccessibilityElement, AccessibilityKin
 use rork_markdown_layout::document::{self, FragmentId, PlacedCard};
 use rork_markdown_layout::focus::{ArrowKey, next_part};
 
+use super::accessibility::Answer;
 use super::selection::ScrolledCards;
 use super::{Document, Shown, with_document};
 use crate::drawing::whole;
@@ -226,18 +227,20 @@ impl Document {
         } else {
             i32::from(target.is_box)
         };
-        let count = i32::try_from(frames.len()).unwrap_or(0);
-        let edges = frames
-            .iter()
-            .flat_map(|frame| [frame.left, frame.top, frame.right, frame.bottom].map(whole));
-        let numbers = [kind, whole(left), whole(right), count];
-        let numbers = numbers.into_iter().chain(edges);
-        let mut bytes: Vec<u8> = numbers.flat_map(i32::to_be_bytes).collect();
-        if is_button {
-            let FragmentId { block, version, .. } = stop.fragment;
-            bytes.extend([block, version].map(u64::to_be_bytes).concat());
+        let mut answer = Answer::default();
+        answer.number(kind);
+        answer.number(whole(left));
+        answer.number(whole(right));
+        answer.count(Some(frames.len()));
+        for frame in &frames {
+            for edge in [frame.left, frame.top, frame.right, frame.bottom] {
+                answer.number(whole(edge));
+            }
         }
-        bytes
+        if is_button {
+            answer.block(stop.fragment);
+        }
+        answer.0
     }
 }
 

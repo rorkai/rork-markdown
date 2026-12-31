@@ -146,7 +146,7 @@ impl PlacedImage {
     ) -> Box<[Self]> {
         let known = images;
         let images = known.all();
-        let mut placed = Vec::new();
+        let mut placed: Vec<Self> = Vec::new();
         if images.is_empty() {
             return Box::default();
         }
@@ -176,9 +176,11 @@ impl PlacedImage {
                     let top = (line.baseline - f64::from(inline_box.height)).round();
                     let width = f64::from(inline_box.right - inline_box.left);
                     let height = f64::from(inline_box.height + inline_box.depth);
-                    placed.push(Self {
+                    let text_offset = attachments[attachment].offset;
+                    let place = placed.partition_point(|image| image.text_offset < text_offset);
+                    let image = Self {
                         image: images[index].clone(),
-                        text_offset: attachments[attachment].offset,
+                        text_offset,
                         loader: known.loader,
                         laid_out,
                         frame: Frame {
@@ -187,11 +189,11 @@ impl PlacedImage {
                             right: left + width.round().max(1.0),
                             bottom: top + height.round().max(1.0),
                         },
-                    });
+                    };
+                    placed.insert(place, image);
                 }
             }
         }
-        placed.sort_by_key(|image| image.text_offset);
         placed.into()
     }
 

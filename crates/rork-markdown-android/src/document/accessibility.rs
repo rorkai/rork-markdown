@@ -77,7 +77,7 @@ impl Stops {
 /// Every number has 32 bits and starts with its highest byte. A text is UTF-8 after the number of
 /// its bytes.
 #[derive(Default)]
-struct Answer(Vec<u8>);
+pub(super) struct Answer(pub(super) Vec<u8>);
 
 impl Answer {
     /// Adds a number.
@@ -85,12 +85,12 @@ impl Answer {
     /// The compiler would otherwise repeat this code at every place that adds one, which takes more
     /// than 1 KB of the library.
     #[inline(never)]
-    fn number(&mut self, number: i32) {
+    pub(super) fn number(&mut self, number: i32) {
         self.0.extend(number.to_be_bytes());
     }
 
     /// Adds a number that Kotlin holds in 31 bits, or -1 for `None` and for one that needs more.
-    fn count(&mut self, count: Option<impl TryInto<i32>>) {
+    pub(super) fn count(&mut self, count: Option<impl TryInto<i32>>) {
         let count = count.and_then(|count| count.try_into().ok());
         self.number(count.unwrap_or(-1));
     }
@@ -98,6 +98,13 @@ impl Answer {
     fn text(&mut self, text: &str) {
         self.count(Some(text.len()));
         self.0.extend(text.as_bytes());
+    }
+
+    /// Adds the id and the version of the block of an element, in 64 bits each.
+    pub(super) fn block(&mut self, element: FragmentId) {
+        for number in [element.block, element.version] {
+            self.0.extend(number.to_be_bytes());
+        }
     }
 }
 
@@ -270,10 +277,7 @@ impl Document {
             }
         }
         if part.kind == AccessibilityKind::CopyButton {
-            let FragmentId { block, version, .. } = element.fragment;
-            answer
-                .0
-                .extend([block, version].map(u64::to_be_bytes).concat());
+            answer.block(element.fragment);
         }
         answer.0
     }
