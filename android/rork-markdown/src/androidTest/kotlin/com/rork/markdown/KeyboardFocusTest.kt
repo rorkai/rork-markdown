@@ -132,12 +132,15 @@ internal class KeyboardFocusTest {
         }
     }
 
-    /** Only a view can tell whether it takes the focus, and one far from the screen does not exist. */
+    /**
+     * Only a view can tell whether it takes the focus, and one far from the screen does not exist. The
+     * tall one moves the last link below the place where the text ended before.
+     */
     @Test
     fun aKeyFindsTheViewsOfTheAppFarFromTheScreen() {
         fun block(name: String) = "```$name\ncode\n```\n\n"
         val gap = "Text\n\n".repeat(200)
-        val view = view("[one](/1)\n\n$gap${block("none")}${block("a")}$gap[two](/2)")
+        val view = view("[one](/1)\n\n$gap${block("none")}${block("a")}$gap${block("tall")}[two](/2)")
         onMainThread { view.codeBlockRenderers = listOf(Buttons) }
         keyboardScreen(view).use { screen ->
             val stops = listOf("one", "a 1", "a 2", "two")
@@ -170,8 +173,8 @@ internal class KeyboardFocusTest {
 
         override fun onBindView(view: LinearLayout, code: MarkdownCode) {
             view.removeAllViews()
-            view.minimumHeight = 50
-            if (code.language == "none") return
+            view.minimumHeight = if (code.language == "tall") 5000 else 50
+            if (code.language == "none" || code.language == "tall") return
             for (number in 1..2) {
                 view.addView(Button(view.context).apply { text = "${code.language} $number" })
             }

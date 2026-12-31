@@ -389,8 +389,8 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
     /**
      * Returns the part that a step goes to, or `null` without one.
      *
-     * A view without a layout has no height yet, so nothing counts as below its edge. A step passes
-     * over the views of the app that take no focus.
+     * What lies below the edge of a view that the app made lower than its text does not count. A step
+     * passes over the views of the app that take no focus.
      *
      * @param makesViews Whether a block of code that never had a view gets one if the step comes to
      *   it. Otherwise the step passes over the block too.
@@ -404,7 +404,7 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
         view.textNodes.follow()
         val (tasks, images) = (taps.taskListener != null) to (taps.imageListener != null)
         val height = view.textY(view.height.toFloat()).toInt()
-        val bottom = if (view.isLaidOut) height else Int.MAX_VALUE
+        val bottom = if (view.isLaidOut && height < core.height) height else Int.MAX_VALUE
         val cards = view.scrolledCards()
         val isComing = isComing && from == focused
         val views = view.textNodes.codeViews
