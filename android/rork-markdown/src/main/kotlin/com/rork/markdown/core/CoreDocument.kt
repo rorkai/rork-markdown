@@ -109,6 +109,9 @@ internal class CoreDocument(
     /** Whether the renderers that need a window have one. */
     private var hasWindow = true
 
+    /** The font state of the layout, which keeps the typefaces that the core asks for by number. */
+    private var fonts: FontState? = null
+
     /** The images that the core sent last. It does not send those of them again that stay. */
     private var sentImages: Map<PlacedImage.Id, MarkdownImage> = emptyMap()
 
@@ -398,15 +401,15 @@ internal class CoreDocument(
      * of the text.
      */
     fun prepare(fonts: FontState, style: DocumentStyle, width: Int) {
-        call { document ->
-            fonts.call { CoreLibrary.documentPrepare(document, it, style.numbers, width) }
+        callWith(fonts) { document, state ->
+            CoreLibrary.documentPrepare(document, state, style.numbers, width)
         }
     }
 
     /** Lays out all of the text, and returns its height. */
     fun layout(fonts: FontState, style: DocumentStyle, width: Int): Int =
-        call { document ->
-            fonts.call { CoreLibrary.documentLayout(document, it, style.numbers, width) }
+        callWith(fonts) { document, state ->
+            CoreLibrary.documentLayout(document, state, style.numbers, width)
         }
 
     /**
@@ -418,11 +421,13 @@ internal class CoreDocument(
      *   what it does not reach is estimated.
      */
     fun measure(fonts: FontState, style: DocumentStyle, width: Int, nanoseconds: Long): Int =
-        call { document ->
-            fonts.call {
-                CoreLibrary.documentMeasure(document, it, style.numbers, width, nanoseconds)
-            }
+        callWith(fonts) { document, state ->
+            CoreLibrary.documentMeasure(document, state, style.numbers, width, nanoseconds)
         }
+
+    /** Calls the core with a font state, in which the document is laid out from then on. */
+    private inline fun <T> callWith(fonts: FontState, work: (Long, Long) -> T): T =
+        call { document -> fonts.call { work(document, it) } }.also { this.fonts = fonts }
 
     /** Drops the layout for one at another width, unless the document has that width. */
     fun setWidth(width: Int) {
@@ -743,7 +748,12 @@ internal class CoreDocument(
         val document = WeakReference(this)
         val workers = workers
         val loader = imageLoader
-        workers.run({ ImageSizes.use(loader, job::run) }) {
+        val fonts = fonts
+        val work = {
+            ImageSizes.use(loader, job::run)
+            Reference.reachabilityFence(fonts)
+        }
+        workers.run(work) {
             try {
                 document.get()?.takeIf { it.isOpen }?.let { followUp(it, job) }
             } finally {
@@ -780,6 +790,7 @@ internal class CoreDocument(
         highlighting.stop()
         firstText = null
         document.close()
+        fonts = null
         sentImages = emptyMap()
     }
 

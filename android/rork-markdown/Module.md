@@ -154,6 +154,8 @@ markdownView.style = MarkdownStyle {
 }
 ```
 
+On Android 10 and 11, a font of your app needs a typeface from [createTypeface][com.rork.markdown.MarkdownStyle.Companion.createTypeface]. On later versions, any typeface works.
+
 To color code by its syntax, write a [MarkdownCodeHighlighter][com.rork.markdown.MarkdownCodeHighlighter]. The library brings none of its own.
 
 ## Show code in a view of your own

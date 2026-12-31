@@ -19,12 +19,19 @@ const FIRST_CHARACTER: u32 = 0xF_0000;
 const CHARACTERS_LENGTH: usize = 40;
 
 /// Returns the functions that `CoreLibrary` declares for the fonts whose glyphs have characters.
-pub fn functions() -> [NativeMethod; 1] {
-    [NativeMethod::new(
-        c"glyphFont",
-        c"([BI)Ljava/nio/ByteBuffer;",
-        glyph_font as *const _,
-    )]
+pub fn functions() -> [NativeMethod; 2] {
+    [
+        NativeMethod::new(
+            c"glyphFont",
+            c"([BI)Ljava/nio/ByteBuffer;",
+            glyph_font as *const _,
+        ),
+        NativeMethod::new(
+            c"nameGlyphs",
+            c"(Ljava/nio/ByteBuffer;I)Z",
+            name_glyphs_of_app as *const _,
+        ),
+    ]
 }
 
 /// Gives each glyph of a font its character, in place of the characters that the font has.
@@ -109,7 +116,7 @@ unsafe extern "system" fn glyph_font(
         call(environment, |environment| {
             let path = environment.all_bytes(path)?;
             let file = if path.is_empty() {
-                callbacks::math_font().map(|font| font.to_vec().leak())
+                callbacks::math_font().map(|font| font.as_ref().to_vec().leak())
             } else {
                 font_file::changeable(Path::new(OsStr::from_bytes(&path)))
             };
@@ -120,6 +127,27 @@ unsafe extern "system" fn glyph_font(
             font.map_or(Ok(Reference::default()), |font| {
                 environment.direct_buffer(font)
             })
+        })
+    }
+}
+
+/// Gives each glyph of a font in a direct buffer its character, and returns whether that worked.
+///
+/// The buffer is a copy of a font of the app, which nothing else uses yet.
+unsafe extern "system" fn name_glyphs_of_app(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    file: Reference,
+    index: i32,
+) -> bool {
+    // SAFETY: The virtual machine passes the environment of the thread, and Kotlin a buffer that
+    // nothing else uses.
+    unsafe {
+        call(environment, |environment| {
+            let file = environment.changeable_buffer(file);
+            Ok(file
+                .and_then(|file| name_glyphs(file, index.cast_unsigned()))
+                .is_some())
         })
     }
 }

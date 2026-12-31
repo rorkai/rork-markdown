@@ -12,6 +12,7 @@ use read_fonts::tables::os2::{Os2, SelectionFlags};
 use read_fonts::{FontRef, TableProvider, types::Tag};
 use rork_markdown_layout::font::{Font, TableData};
 
+use crate::jni::KeptBuffer;
 use crate::ndk;
 
 /// Returns the font at `index` in a file, or `None` when the file holds no such font.
@@ -91,15 +92,15 @@ impl AsRef<[u8]> for Table {
 pub enum FontFile {
     /// A file of the system.
     Mapped(MappedFile),
-    /// Bytes that Kotlin keeps until the process ends.
-    Kept(&'static [u8]),
+    /// The bytes of a font that Kotlin has in memory.
+    Kept(KeptBuffer),
 }
 
 impl AsRef<[u8]> for FontFile {
     fn as_ref(&self) -> &[u8] {
         match self {
             Self::Mapped(file) => file.as_ref(),
-            Self::Kept(bytes) => bytes,
+            Self::Kept(buffer) => buffer.as_ref(),
         }
     }
 }
