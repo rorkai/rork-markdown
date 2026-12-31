@@ -147,192 +147,199 @@ private struct PressedText {
     }
 }
 
+/// The tests of views with a finger on their text.
+///
+/// They run one at a time, because each has a text field with the focus, and the windows of all
+/// tests are in one scene. A press would wait for the text field of another test.
+@Suite(.serialized)
 @MainActor
-@Test(
-    "A press selects the word that the finger landed on, wherever the text moves after that",
-    arguments: TextView.allCases
-)
-private func pressSelectsTheWordOfTheFinger(in view: TextView) async throws {
-    let table = "| a | b |\n| --- | --- |\n| c | rain gauge |"
-    let pressed = try await PressedText(table, word: "rain", in: view)
-    #expect(try pressed.word() == "rain")
-    #expect(try pressed.word(movedBy: 40) == "gauge")
+struct TextTouchTests {
+    @Test(
+        "A press selects the word that the finger landed on, wherever the text moves after that",
+        arguments: TextView.allCases
+    )
+    private func pressSelectsTheWordOfTheFinger(in view: TextView) async throws {
+        let table = "| a | b |\n| --- | --- |\n| c | rain gauge |"
+        let pressed = try await PressedText(table, word: "rain", in: view)
+        #expect(try pressed.word() == "rain")
+        #expect(try pressed.word(movedBy: 40) == "gauge")
 
-    pressed.scrollView.contentOffset.y += 90
-    #expect(try pressed.word() == "rain")
-    #expect(try pressed.word(movedBy: 40) == "gauge")
+        pressed.scrollView.contentOffset.y += 90
+        #expect(try pressed.word() == "rain")
+        #expect(try pressed.word(movedBy: 40) == "gauge")
 
-    pressed.scrollView.transform = CGAffineTransform(scaleX: 2, y: 2)
-    #expect(try pressed.word(movedBy: 40) == "rain")
-    #expect(try pressed.word(movedBy: 80) == "gauge")
-    pressed.scrollView.transform = .identity
+        pressed.scrollView.transform = CGAffineTransform(scaleX: 2, y: 2)
+        #expect(try pressed.word(movedBy: 40) == "rain")
+        #expect(try pressed.word(movedBy: 80) == "gauge")
+        pressed.scrollView.transform = .identity
 
-    let earlier = try pressed.place(of: "rain")
-    await pressed.change(table, to: table + "\n| a longer first cell | d |")
-    #expect(try pressed.place(of: "rain").x > earlier.x + 60)
-    #expect(try pressed.word() == "rain")
-    #expect(try pressed.word(movedBy: 40) == "gauge")
-}
+        let earlier = try pressed.place(of: "rain")
+        await pressed.change(table, to: table + "\n| a longer first cell | d |")
+        #expect(try pressed.place(of: "rain").x > earlier.x + 60)
+        #expect(try pressed.word() == "rain")
+        #expect(try pressed.word(movedBy: 40) == "gauge")
+    }
 
-@MainActor
-@Test("A press on text begins although a link moved below the finger", arguments: TextView.allCases)
-private func pressOnTextBeginsAboveALink(in view: TextView) async throws {
-    let text = "rain gauge\n\n[Link](https://example.com)"
-    let pressed = try await PressedText(text, word: "rain", in: view)
-    let link = try pressed.place(of: "Link")
-    pressed.scrollView.contentOffset.y += link.y - pressed.finger.place.y
-    #expect(pressed.canBeginSelecting)
-    pressed.land()
-    #expect(!pressed.canBeginSelecting)
-}
+    @Test(
+        "A press on text begins although a link moved below the finger",
+        arguments: TextView.allCases
+    )
+    private func pressOnTextBeginsAboveALink(in view: TextView) async throws {
+        let text = "rain gauge\n\n[Link](https://example.com)"
+        let pressed = try await PressedText(text, word: "rain", in: view)
+        let link = try pressed.place(of: "Link")
+        pressed.scrollView.contentOffset.y += link.y - pressed.finger.place.y
+        #expect(pressed.canBeginSelecting)
+        pressed.land()
+        #expect(!pressed.canBeginSelecting)
+    }
 
-@MainActor
-@Test("The second tap of a double tap selects the word of the first one, and a new touch its own")
-func doubleTapSelectsTheWordOfTheFirstTap() async throws {
-    let pressed = try await PressedText("One\n\ntwo\n\nthree\n\nfour\n\nfive", word: "four")
-    pressed.scrollView.contentOffset.y -= 30
-    pressed.finger.taps = 2
-    pressed.land()
-    #expect(try pressed.word() == "four")
-    pressed.finger.taps = 1
-    pressed.land()
-    #expect(try pressed.word() != "four")
-}
+    @Test(
+        "The second tap of a double tap selects the word of the first one, and a new touch its own"
+    )
+    func doubleTapSelectsTheWordOfTheFirstTap() async throws {
+        let pressed = try await PressedText("One\n\ntwo\n\nthree\n\nfour\n\nfive", word: "four")
+        pressed.scrollView.contentOffset.y -= 30
+        pressed.finger.taps = 2
+        pressed.land()
+        #expect(try pressed.word() == "four")
+        pressed.finger.taps = 1
+        pressed.land()
+        #expect(try pressed.word() != "four")
+    }
 
-@MainActor
-@Test(
-    "A press selects the text below the finger once the text that it landed on is another one",
-    arguments: TextView.allCases
-)
-private func pressOnChangedTextSelectsTheTextBelow(in view: TextView) async throws {
-    let pressed = try await PressedText("One b&am", word: "b&am", character: 3, in: view)
-    pressed.scrollView.contentOffset.y -= 60
-    #expect(try !pressed.findsTheTextBelow)
-    await pressed.change("One b&am", to: "One b&amp; c")
-    #expect(try pressed.findsTheTextBelow)
-}
+    @Test(
+        "A press selects the text below the finger once the text that it landed on is another one",
+        arguments: TextView.allCases
+    )
+    private func pressOnChangedTextSelectsTheTextBelow(in view: TextView) async throws {
+        let pressed = try await PressedText("One b&am", word: "b&am", character: 3, in: view)
+        pressed.scrollView.contentOffset.y -= 60
+        #expect(try !pressed.findsTheTextBelow)
+        await pressed.change("One b&am", to: "One b&amp; c")
+        #expect(try pressed.findsTheTextBelow)
+    }
 
-@MainActor
-@Test("A press selects the text below the finger once its item shows another document")
-func pressOnReplacedDocumentSelectsTheTextBelow() async throws {
-    let pressed = try await PressedText("One two", word: "two")
-    let list = try #require(pressed.view as? MarkdownScrollView)
-    let texts = [ListScreen.text(0), "Six ten", ListScreen.text(2)]
-    list.apply(texts.enumerated().map { .init(id: $0, document: MarkdownDocument($1)) })
-    pressed.window.layoutIfNeeded()
-    pressed.scrollView.contentOffset.y -= 60
-    #expect(try pressed.findsTheTextBelow)
-}
+    @Test("A press selects the text below the finger once its item shows another document")
+    func pressOnReplacedDocumentSelectsTheTextBelow() async throws {
+        let pressed = try await PressedText("One two", word: "two")
+        let list = try #require(pressed.view as? MarkdownScrollView)
+        let texts = [ListScreen.text(0), "Six ten", ListScreen.text(2)]
+        list.apply(texts.enumerated().map { .init(id: $0, document: MarkdownDocument($1)) })
+        pressed.window.layoutIfNeeded()
+        pressed.scrollView.contentOffset.y -= 60
+        #expect(try pressed.findsTheTextBelow)
+    }
 
-@MainActor
-@Test("A finger on a handle of the selection means the text below it")
-func handleMovesToTheTextBelow() async throws {
-    let pressed = try await PressedText("One two", word: "two", in: .markdownView)
-    try pressed.selectWord()
-    pressed.land()
-    pressed.scrollView.contentOffset.y -= 60
-    #expect(try pressed.findsTheTextBelow)
-}
+    @Test("A finger on a handle of the selection means the text below it")
+    func handleMovesToTheTextBelow() async throws {
+        let pressed = try await PressedText("One two", word: "two", in: .markdownView)
+        try pressed.selectWord()
+        pressed.land()
+        pressed.scrollView.contentOffset.y -= 60
+        #expect(try pressed.findsTheTextBelow)
+    }
 
-@MainActor
-@Test(
-    "A text field keeps the keyboard until the gesture ends that selects text",
-    arguments: TextView.allCases
-)
-private func fieldKeepsTheKeyboardDuringAPress(in view: TextView) async throws {
-    let pressed = try await PressedText("One two", word: "two", in: view)
-    pressed.beginSelecting()
-    #expect(pressed.view.isFirstResponder)
-    try pressed.selectWord()
-    #expect(pressed.field.isFirstResponder)
-    pressed.endSelecting()
-    #expect(pressed.field.isFirstResponder)
-    #expect(pressed.view.isFirstResponder)
-    try pressed.selectWord()
-    #expect(!pressed.field.isFirstResponder)
-    #expect(pressed.view.isFirstResponder)
-    #expect(pressed.selectedText == "two")
-}
+    @Test(
+        "A text field keeps the keyboard until the gesture ends that selects text",
+        arguments: TextView.allCases
+    )
+    private func fieldKeepsTheKeyboardDuringAPress(in view: TextView) async throws {
+        let pressed = try await PressedText("One two", word: "two", in: view)
+        pressed.beginSelecting()
+        #expect(pressed.view.isFirstResponder)
+        try pressed.selectWord()
+        #expect(pressed.field.isFirstResponder)
+        pressed.endSelecting()
+        #expect(pressed.field.isFirstResponder)
+        #expect(pressed.view.isFirstResponder)
+        try pressed.selectWord()
+        #expect(!pressed.field.isFirstResponder)
+        #expect(pressed.view.isFirstResponder)
+        #expect(pressed.selectedText == "two")
+    }
 
-@MainActor
-@Test("A press makes a view the first responder at once if none or only another of the library is")
-func pressTakesTheFocusAtOnce() async throws {
-    let pressed = try await PressedText("One two", word: "two")
-    pressed.field.resignFirstResponder()
-    pressed.beginSelecting()
-    #expect(pressed.view.isFirstResponder)
-    #expect(pressed.touch?.waitsForFirstResponder == false)
+    @Test(
+        "A press makes a view the first responder at once if none or only another of the library is"
+    )
+    func pressTakesTheFocusAtOnce() async throws {
+        let pressed = try await PressedText("One two", word: "two")
+        pressed.field.resignFirstResponder()
+        pressed.beginSelecting()
+        #expect(pressed.view.isFirstResponder)
+        #expect(pressed.touch?.waitsForFirstResponder == false)
 
-    let other = MarkdownScrollView(frame: pressed.view.frame)
-    other.isSelectable = true
-    pressed.window.addSubview(other)
-    other.interactionWillBegin(UITextInteraction(for: .nonEditable))
-    #expect(!pressed.view.isFirstResponder)
-    #expect(other.textTouch?.waitsForFirstResponder == false)
-}
+        let other = MarkdownScrollView(frame: pressed.view.frame)
+        other.isSelectable = true
+        pressed.window.addSubview(other)
+        other.interactionWillBegin(UITextInteraction(for: .nonEditable))
+        #expect(!pressed.view.isFirstResponder)
+        #expect(other.textTouch?.waitsForFirstResponder == false)
+    }
 
-@MainActor
-@Test(
-    "A view says that it is the first responder only while it is or a press goes on",
-    arguments: TextView.allCases
-)
-private func viewTellsWhetherItIsTheFirstResponder(in view: TextView) async throws {
-    let canceled = try await PressedText("One two", word: "two", in: view)
-    canceled.beginSelecting()
-    canceled.endSelecting()
-    await Task.yield()
-    #expect(!canceled.view.isFirstResponder)
-    #expect(canceled.field.isFirstResponder)
-    canceled.beginSelecting()
-    let start = canceled.view.beginningOfDocument
-    canceled.view.selectedTextRange = canceled.view.textRange(from: start, to: start)
-    canceled.endSelecting()
-    await Task.yield()
-    #expect(canceled.field.isFirstResponder)
-    canceled.beginSelecting()
-    try canceled.selectWord()
-    canceled.endSelecting()
-    await Task.yield()
-    #expect(canceled.view.isFirstResponder)
-    #expect(!canceled.field.isFirstResponder)
+    @Test(
+        "A view says that it is the first responder only while it is or a press goes on",
+        arguments: TextView.allCases
+    )
+    private func viewTellsWhetherItIsTheFirstResponder(in view: TextView) async throws {
+        let canceled = try await PressedText("One two", word: "two", in: view)
+        canceled.beginSelecting()
+        canceled.endSelecting()
+        await Task.yield()
+        #expect(!canceled.view.isFirstResponder)
+        #expect(canceled.field.isFirstResponder)
+        canceled.beginSelecting()
+        let start = canceled.view.beginningOfDocument
+        canceled.view.selectedTextRange = canceled.view.textRange(from: start, to: start)
+        canceled.endSelecting()
+        await Task.yield()
+        #expect(canceled.field.isFirstResponder)
+        canceled.beginSelecting()
+        try canceled.selectWord()
+        canceled.endSelecting()
+        await Task.yield()
+        #expect(canceled.view.isFirstResponder)
+        #expect(!canceled.field.isFirstResponder)
 
-    let removed = try await PressedText("One two", word: "two", in: view)
-    removed.beginSelecting()
-    try removed.selectWord()
-    let superview = removed.view.superview
-    removed.view.removeFromSuperview()
-    #expect(!removed.view.isFirstResponder)
-    superview?.addSubview(removed.view)
-    #expect(!removed.view.isFirstResponder)
-    #expect(removed.view.selectedTextRange == nil)
-    #expect(removed.field.isFirstResponder)
+        let removed = try await PressedText("One two", word: "two", in: view)
+        removed.beginSelecting()
+        try removed.selectWord()
+        let superview = removed.view.superview
+        removed.view.removeFromSuperview()
+        #expect(!removed.view.isFirstResponder)
+        superview?.addSubview(removed.view)
+        #expect(!removed.view.isFirstResponder)
+        #expect(removed.view.selectedTextRange == nil)
+        #expect(removed.field.isFirstResponder)
 
-    let unselectable = try await PressedText("One two", word: "two", in: view)
-    unselectable.beginSelecting()
-    unselectable.turnSelectionOff()
-    #expect(!unselectable.view.isFirstResponder)
-    #expect(unselectable.field.isFirstResponder)
+        let unselectable = try await PressedText("One two", word: "two", in: view)
+        unselectable.beginSelecting()
+        unselectable.turnSelectionOff()
+        #expect(!unselectable.view.isFirstResponder)
+        #expect(unselectable.field.isFirstResponder)
 
-    let resigned = try await PressedText("One two", word: "two", in: view)
-    resigned.beginSelecting()
-    resigned.window.endEditing(true)
-    #expect(!resigned.view.isFirstResponder)
-    #expect(!resigned.field.isFirstResponder)
-}
+        let resigned = try await PressedText("One two", word: "two", in: view)
+        resigned.beginSelecting()
+        resigned.window.endEditing(true)
+        #expect(!resigned.view.isFirstResponder)
+        #expect(!resigned.field.isFirstResponder)
+    }
 
-@MainActor
-@Test(
-    "A finger that lands leaves the gestures of links, boxes, cards and the scroll as they are",
-    arguments: TextView.allCases
-)
-private func touchLeavesOtherGesturesAlone(in view: TextView) async throws {
-    let text = "[Link](https://example.com)\n\n- [ ] Task\n\n```\ncode\n```"
-    let pressed = try await PressedText(text, word: "Link", in: view)
-    let touch = try #require(pressed.touch)
-    #expect(!touch.cancelsTouchesInView && !touch.delaysTouchesBegan && !touch.delaysTouchesEnded)
-    let views = [pressed.scrollView, pressed.view] + pressed.view.subviews
-    let others = views.flatMap { $0.gestureRecognizers ?? [] }.filter { $0 !== touch }
-    #expect(others.contains { $0 is UITapGestureRecognizer })
-    #expect(others.contains(pressed.scrollView.panGestureRecognizer))
-    #expect(others.allSatisfy { !touch.canPrevent($0) && !touch.canBePrevented(by: $0) })
+    @Test(
+        "A finger that lands leaves the gestures of links, boxes, cards and the scroll as they are",
+        arguments: TextView.allCases
+    )
+    private func touchLeavesOtherGesturesAlone(in view: TextView) async throws {
+        let text = "[Link](https://example.com)\n\n- [ ] Task\n\n```\ncode\n```"
+        let pressed = try await PressedText(text, word: "Link", in: view)
+        let touch = try #require(pressed.touch)
+        #expect(
+            !touch.cancelsTouchesInView && !touch.delaysTouchesBegan && !touch.delaysTouchesEnded
+        )
+        let views = [pressed.scrollView, pressed.view] + pressed.view.subviews
+        let others = views.flatMap { $0.gestureRecognizers ?? [] }.filter { $0 !== touch }
+        #expect(others.contains { $0 is UITapGestureRecognizer })
+        #expect(others.contains(pressed.scrollView.panGestureRecognizer))
+        #expect(others.allSatisfy { !touch.canPrevent($0) && !touch.canBePrevented(by: $0) })
+    }
 }
