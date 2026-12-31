@@ -3245,11 +3245,13 @@ final class ScrollAnchor {
 
     /// Stops UIKit's scroll back to the end or to the top before the views scroll to a target.
     ///
-    /// If the target is above the end, a scroll that has made a step since it began goes on. An animated
-    /// scroll of the app can have taken the place of UIKit's by then.
+    /// If the target is above the end, only a scroll that a turn has just started ends. An animated scroll of
+    /// the app can have taken the place of any other. Under a finger, no scroll ends.
     private func endReturnOfUIKit(in scrollView: UIScrollView, before target: CGFloat) {
         noteAnimation(of: scrollView)
-        if isNewReturnOfUIKit == true || target >= Self.end(of: scrollView, growth: 0) {
+        let hasJustStarted = isInTurn && isNewReturnOfUIKit == true
+        let isAtEnd = target >= Self.end(of: scrollView, growth: 0)
+        if !isTouched(scrollView), hasJustStarted || isAtEnd {
             endReturnOfUIKit(in: scrollView)
         }
     }

@@ -1883,20 +1883,20 @@ func readerStaysIfUIKitStartsToReturnToTheEnd() async throws {
     #expect(!list.view.isScrollAnimating)
 }
 
-/// The document gets shorter below the reader by more than their distance from the top, and the list moves
+/// The document gets shorter in a turn by more than the reader's distance from the top, and the list moves
 /// the offset by that height, so to above the content.
 @MainActor
 @Test("A reader stays in place if UIKit starts to return to the top of shorter content")
 func readerStaysIfUIKitStartsToReturnToTheTop() async throws {
     let list = try await ListWithRowsAroundADocument()
-    list.grow([:], addingBelow: 2_000)
-    await list.stream(paragraphs(80))
+    await list.stream(longParagraphs(60))
     list.scrollToTop(of: 2)
     list.view.contentOffset.y += 112
     let text = try #require(list.firstTextOnScreen)
     let distance = try #require(list.distanceFromTop(ofText: text))
 
-    await list.layoutDocument { $0.update(text: paragraphs(20), isComplete: false) }
+    list.setWidth(480)
+    await list.layoutDocument { _ in }
     try #require(-list.growthOfDocumentBeforeItsRow > list.view.contentOffset.y)
     list.resizeDocument()
     #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
@@ -1919,7 +1919,6 @@ func appScrollGoesOnIfTheContentGetsShorter(firstStep: CGFloat) async throws {
     #expect(list.view.isScrollAnimating)
 }
 
-/// The views do not scroll under a finger in a turn.
 @MainActor
 @Test("A list stays under the finger if the content gets shorter during a drag")
 func dragGoesOnIfTheContentGetsShorter() async throws {
@@ -1929,11 +1928,8 @@ func dragGoesOnIfTheContentGetsShorter() async throws {
     list.view.contentOffset.y -= 10
     let offset = list.view.contentOffset.y
     list.resizeDocumentRowInPlace()
+    #expect(list.view.stopCount == 0)
     #expect(abs(list.view.contentOffset.y - offset) < 1)
-
-    list.view.contentOffset.y += 6
-    list.view.layoutIfNeeded()
-    #expect(abs(list.view.contentOffset.y - offset - 6) < 1)
 }
 
 @MainActor
@@ -2023,12 +2019,7 @@ private func longParagraphs(_ count: Int) -> String {
 
 /// Returns text with a title and a number of short paragraphs.
 private func titled(_ count: Int) -> String {
-    "# Title\n\n" + paragraphs(count)
-}
-
-/// Returns text with a number of short paragraphs.
-private func paragraphs(_ count: Int) -> String {
-    (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
+    "# Title\n\n" + (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
 }
 
 /// A collection view whose only row holds a streaming document and gets the document's height after
@@ -2866,6 +2857,14 @@ private final class TouchedCollectionView: UICollectionView {
 
     /// How often the collection view has gone back to ``heldOffset``, which it does up to 100 times.
     private(set) var holdCount = 0
+
+    /// How often a view has stopped a scroll of the collection view.
+    private(set) var stopCount = 0
+
+    override func stopScrollingAndZooming() {
+        stopCount += 1
+        super.stopScrollingAndZooming()
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
