@@ -68,10 +68,11 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// # The line of the reader
     ///
     /// A reader reads on from the first line that starts at the [anchor](Self::anchor) or below it.
-    /// Once a view has drawn the document, this line keeps its distance from the anchor in the new
-    /// layout, unless `kept` is [`All`](KeptFragments::All). If every line of the element at the
-    /// anchor starts above it, the end of the element keeps its distance. Until the new layout is
-    /// there, the anchor stays at the same part of the estimated height.
+    /// Once a view has drawn the document, this line keeps its distance from the anchor in the layout
+    /// of a new width. It also does in that of a new style, unless `kept` is
+    /// [`All`](KeptFragments::All). If every line of the element at the anchor starts above it, the
+    /// end of the element keeps its distance. Until the new layout is there, the anchor stays at the
+    /// same part of the estimated height, or where it is if the element keeps its fragment.
     ///
     /// The document follows this text until the host moves the anchor by 1 or more in all. Until
     /// then, another new width keeps the same text in place, even if it is now in the middle of a
@@ -105,10 +106,15 @@ impl<T: FragmentLines> DocumentLayout<T> {
         };
         let estimates =
             (drops_fragments && has_been_drawn).then(|| self.next_estimates(&next, host));
-        let anchor = if estimates.is_none() {
-            self.locate_anchor(None)
+        let line = if estimates.is_none() && is_new_width && has_been_drawn {
+            self.locate_line_at_anchor()
         } else {
+            None
+        };
+        let anchor = if estimates.is_some() {
             self.locate_anchor_by_text()
+        } else {
+            line.or_else(|| self.locate_anchor(None))
         };
         self.width = width;
         self.style = style;
@@ -124,8 +130,11 @@ impl<T: FragmentLines> DocumentLayout<T> {
             self.drop_earlier_fragments(kept, estimates.as_deref(), host);
             first_moved = 0;
         }
-        if is_new_style || drops_fragments || first_moved < self.blocks.len() {
+        let has_moved = is_new_style || drops_fragments || first_moved < self.blocks.len();
+        if has_moved {
             self.restack(first_moved);
+        }
+        if has_moved || line.is_some() {
             self.report(anchor, host);
         }
         if is_new_width {

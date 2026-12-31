@@ -340,6 +340,13 @@ impl<T: FragmentLines> DocumentLayout<T> {
             .map_or(place, |place| Some(AnchorPlace::InElement(place)))
     }
 
+    /// Returns the place of the line that the reader reads on from, or `None` when no element with
+    /// lines holds or follows the anchor.
+    pub(super) fn locate_line_at_anchor(&self) -> Option<AnchorPlace> {
+        self.locate_anchor_by_text()
+            .filter(|place| matches!(place, AnchorPlace::InElement(place) if place.text.is_some()))
+    }
+
     /// Returns the place of an anchor in or above an element, or `None` when the element has no
     /// fragment or the latest text of the block does not have it.
     ///
