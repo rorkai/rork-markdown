@@ -2436,18 +2436,25 @@ final class ScrollAnchor {
     /// (iOS 27.2 simulator, 2026-12-27).
     ///
     /// A layout of the app can also move the offset once for each row, and a view can scroll back between
-    /// two of these moves. The moves of the list in the pass then add up to the growth of the rows. A scroll
-    /// by the app that is only as long as a later row grows does not.
+    /// two of these moves. The rows can therefore also start at the first one for which the list has not
+    /// moved in this pass. A scroll by the app that is only as long as a later row grows still counts.
     private func isGrowth(
         _ distance: CGFloat,
         ofRowsAbove top: CGFloat,
         among resizedRows: [ChangedRow]
     ) -> Bool {
-        let total = distanceMovedInPass + distance
-        var growth: CGFloat = 0
-        return resizedRows.prefix { $0.earlierTop <= top }.contains { row in
-            growth += row.growth
-            return abs(growth - distance) < 1 || abs(growth - total) < 1
+        let rows = resizedRows.prefix { $0.earlierTop <= top }
+        var growthBefore: CGFloat = 0
+        return rows.indices.contains { first in
+            defer { growthBefore += rows[first].growth }
+            guard first == rows.startIndex || abs(growthBefore - distanceMovedInPass) < 1 else {
+                return false
+            }
+            var growth: CGFloat = 0
+            return rows[first...].contains { row in
+                growth += row.growth
+                return abs(growth - distance) < 1
+            }
         }
     }
 
