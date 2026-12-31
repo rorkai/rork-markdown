@@ -793,12 +793,18 @@ The `end_follower` module of the core decides who follows the end of a scrolling
 | A finger comes down | The content stops in the same frame and stays until the finger lifts. |
 | The reader or the app scrolls up | The reader no longer follows the end. |
 | The reader or the app scrolls down, but not to the end | The reader still follows the end, unless they were above new rows that did not move them. |
+| The app scrolls to the end with an animation, or on Android a fling goes there, and a text grows meanwhile | The reader follows the end once they are where it was when the scroll began. If only finished rows came in, the reader stays above them. |
+| On Android, a fling goes past the end while a text grows, and settles back | It is no scroll up while the content stays at or past the end that it had when the fling began. |
 | The app and the module scroll in the same frame | The scroll of the app wins. |
 | The reader selects text, or a screen reader reads a line | The reader no longer follows the end, and the text stays where it is. |
 | Another document takes the place of the one on the screen | The reader no longer follows the end. |
 | The view gets another size, for example when the phone turns or a keyboard comes up | A reader who follows the end is there again in the same frame. Any other reader keeps their text, and so does one whose content only fit on the screen while nobody scrolled and no text grew. |
 
 A host that cannot see a finger rest on a view of the app reports the touch when that finger first moves. The content then stops in that frame, without a jump.
+
+A scroll view on iOS has no fixed target once a finger lifts, so only Android needs the two rows about flings. The module counts how far such a scroll moved the content, and not where its target is. `RecyclerView` and `ListView` keep the distance that is left when rows above the reader take other heights meanwhile, as UIKit does. A `ScrollView` keeps its offset and stops too early by as much as the rows grew (Android 10, 14 and 16 emulators, 2026-12-30). The scroll covers the same distance in each case, so the host reports nothing about the rows.
+
+A `RecyclerView` chooses the target when it lays out the last row, up to one screen before that row shows. The text can grow until then, and the host learns of the end only once the row shows. If a text grew during such a scroll, it therefore counts even if it stops up to a quarter of a screen above the first end that the host knew.
 
 The content moves like a critically damped spring, which never goes past the end. A text arrives in lines, and a spring that aims at the end would slow down before each new one. While a text grows, the module therefore measures the speed of the end and aims ahead of it, so the content trails a fast text by about one line at a steady speed. Once the text ends, the spring gets shorter and the content comes to rest. If the end is more than two screens away, or the reader has turned animations off, the content goes there at once.
 

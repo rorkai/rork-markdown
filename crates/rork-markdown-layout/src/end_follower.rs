@@ -63,6 +63,22 @@ const TRAILING_DISTANCE: f64 = 30.0;
 /// to rest softly.
 const LANDING_RATE: f64 = 20.0;
 
+/// The longest time for which a fling can stand still and go on, in seconds, as it does where it
+/// turns around.
+const LONGEST_PAUSE: f64 = 0.2;
+
+/// The longest time between two frames of one fling, in seconds.
+///
+/// A busy device can draw a frame late. After a longer time, the content rested in between.
+const LONGEST_FRAME: f64 = 1.0;
+
+/// The most by which a text counts as grown between the start of a fling and the first frame that
+/// shows the last row, as a part of the height of the scrolling view.
+///
+/// A list chooses the target of an animated scroll when it lays out the last row, which can be one
+/// screen above it. The host learns of the end only once the row shows.
+const MOST_UNSEEN_GROWTH: f64 = 0.25;
+
 /// The longest time that one step covers, in seconds.
 ///
 /// A late frame then delays the motion. A step for all of its time would show as a jump.
@@ -119,6 +135,9 @@ pub enum ScrollEvent {
     /// The reader or the app scrolled down by this distance, or up by a negative one. A scroll that
     /// the follower asked for does not count.
     Scrolled(f64),
+    /// The scrolling view moved on by itself by this distance, as in the fling and the bounce after a
+    /// drag, or in a scroll that the app animates.
+    Flung(f64),
     /// A text in the scrolling view grew, or a new row shows a text that is still open.
     TextGrew,
     /// A text that had grown is finished.
@@ -141,6 +160,7 @@ pub struct EndFollower {
     hold: Hold,
     activity: Activity,
     changes: Changes,
+    fling: Option<Fling>,
     /// Whether the reader goes to the end at once, however many steps that takes.
     goes_at_once: bool,
     /// The height that the scrolling view showed in the latest step.
@@ -149,6 +169,9 @@ pub struct EndFollower {
     ///
     /// It is negative after a scroll to content that came in below the earlier end.
     distance: Option<EndDistance>,
+    /// Whether a text grew before the latest step, and how far it moved the end away.
+    had_text: bool,
+    growth: f64,
     motion: Motion,
 }
 
@@ -180,6 +203,80 @@ enum Activity {
 struct Hold {
     is_touched: bool,
     is_selected: bool,
+}
+
+/// A move of the scrolling view that goes on by itself.
+///
+/// A fling can aim at the end that the content had when it began. While a text grows, it stops there,
+/// above the new end, or it goes past it first and then settles back.
+#[derive(Clone, Copy, Debug)]
+struct Fling {
+    /// How far the content is past the end that it had when the fling began, or a negative distance
+    /// before it.
+    ///
+    /// The distance is infinite until the end is known. It counts only the moves of the fling, so it
+    /// stays right when rows above the reader take other heights.
+    past_end: f64,
+    /// How far the end can have moved away before it was known.
+    unseen_growth: f64,
+    /// Whether a text grew since the fling began.
+    has_text: bool,
+    /// The time since the latest move, in seconds.
+    pause: f64,
+    /// Whether the fling began after the latest step.
+    is_new: bool,
+}
+
+impl Fling {
+    /// Creates a fling that begins now, and has not moved yet.
+    ///
+    /// It moves for the first time in the frame after it chose its target. So `growth` is how far a
+    /// text moved the end away in the latest step, and `has_text` counts that step too.
+    fn new(end: Option<EndDistance>, growth: f64, has_text: bool) -> Self {
+        Self {
+            past_end: end.map_or(f64::NEG_INFINITY, |end| -end.height),
+            unseen_growth: end.map_or(0.0, |end| growth.min(end.height).max(0.0)),
+            has_text,
+            pause: 0.0,
+            is_new: true,
+        }
+    }
+
+    /// Returns the fling after the time since the latest step, or `None` once it is over.
+    fn wait(
+        mut self,
+        seconds: f64,
+        changes: Changes,
+        end: EndDistance,
+        height: f64,
+    ) -> Option<Self> {
+        if !self.is_new && seconds > LONGEST_FRAME {
+            return None;
+        }
+        if self.is_new && seconds > LONGEST_PAUSE {
+            self.unseen_growth = 0.0;
+            self.has_text = changes.has_text;
+        }
+        self.is_new = false;
+        if !changes.has_scrolled {
+            self.pause += seconds;
+        }
+        if self.past_end == f64::NEG_INFINITY && end.is_exact {
+            self.past_end = -end.height;
+            self.unseen_growth = MOST_UNSEEN_GROWTH * height;
+        }
+        (self.pause <= LONGEST_PAUSE).then_some(self)
+    }
+
+    /// Returns whether the content is at the end that it had when the fling began, or past it.
+    fn is_past_end(&self, units: Units) -> bool {
+        let growth = if self.has_text {
+            self.unseen_growth
+        } else {
+            0.0
+        };
+        self.past_end + growth >= -END_TOLERANCE * units.point
+    }
 }
 
 /// What happened to the scrolling view since the latest step.
@@ -287,9 +384,12 @@ impl EndFollower {
             hold: Hold::default(),
             activity: Activity::Nothing,
             changes: Changes::default(),
+            fling: None,
             goes_at_once: false,
             height: f64::INFINITY,
             distance: None,
+            had_text: false,
+            growth: 0.0,
             motion: Motion::REST,
         }
     }
@@ -330,20 +430,30 @@ impl EndFollower {
         match event {
             ScrollEvent::Touched => {
                 self.hold.is_touched = true;
+                self.fling = None;
                 if self.activity == Activity::TextSinceTouch {
                     self.activity = Activity::Something;
                 }
                 self.motion.stop();
             }
             ScrollEvent::LetGo => self.hold.is_touched = false,
-            ScrollEvent::Scrolled(distance) => self.scrolled(distance),
+            ScrollEvent::Scrolled(distance) if distance != 0.0 => {
+                self.fling = None;
+                self.scrolled(distance, distance < 0.0);
+            }
+            ScrollEvent::Flung(distance) if distance != 0.0 => self.flung(distance),
+            ScrollEvent::Scrolled(_) | ScrollEvent::Flung(_) => {}
             ScrollEvent::TextGrew | ScrollEvent::TextFinished => {
                 self.motion.is_growing = event == ScrollEvent::TextGrew;
                 self.activity = Activity::TextSinceTouch;
                 self.changes.has_text = true;
+                if let Some(fling) = &mut self.fling {
+                    fling.has_text = true;
+                }
             }
             ScrollEvent::TextSelected(is_selected) => {
                 self.hold.is_selected = is_selected;
+                self.fling = None;
                 self.place = Place::Above;
                 self.motion.stop();
                 if let Some(end) = self.distance {
@@ -386,6 +496,9 @@ impl EndFollower {
         let seconds = seconds.max(0.0);
         let earlier = self.distance.unwrap_or(end);
         self.note_end(earlier);
+        self.fling = self
+            .fling
+            .and_then(|fling| fling.wait(seconds, self.changes, end, height));
         let Changes {
             has_text,
             has_scrolled,
@@ -408,7 +521,20 @@ impl EndFollower {
                 Place::AtEarlierEnd
             };
         }
+        if self.place == Place::Above && !self.hold.is_selected && self.is_past_earlier_end() {
+            self.place = if follows_all {
+                Place::AtEnd
+            } else {
+                Place::AtEarlierEnd
+            };
+        }
         self.distance = Some(end);
+        self.had_text = has_text;
+        self.growth = if has_text && earlier.is_exact && end.is_exact {
+            growth.max(0.0)
+        } else {
+            0.0
+        };
         let is_far = end.height > FARTHEST_GLIDE * height;
         self.goes_at_once = self.place == Place::AtEnd
             && Self::is_away(end)
@@ -434,6 +560,9 @@ impl EndFollower {
             height: (end.height - distance).max(0.0),
             ..end
         });
+        if let Some(fling) = &mut self.fling {
+            fling.past_end += distance;
+        }
         distance
     }
 
@@ -475,16 +604,34 @@ impl EndFollower {
         }
     }
 
-    fn scrolled(&mut self, distance: f64) {
-        if distance == 0.0 {
-            return;
+    fn flung(&mut self, distance: f64) {
+        let end = self.distance.filter(|end| end.is_exact);
+        let mut fling = self.fling.unwrap_or_else(|| {
+            Fling::new(end, self.growth, self.changes.has_text || self.had_text)
+        });
+        fling.past_end += distance;
+        fling.pause = 0.0;
+        self.fling = Some(fling);
+        let is_up = distance < 0.0 && !self.is_past_earlier_end();
+        self.scrolled(distance, is_up);
+        if is_up {
+            self.fling = None;
         }
+    }
+
+    /// Returns whether a fling got to the end that the content had when it began, or past it.
+    fn is_past_earlier_end(&self) -> bool {
+        self.fling
+            .is_some_and(|fling| fling.is_past_end(self.units))
+    }
+
+    fn scrolled(&mut self, distance: f64, is_up: bool) {
         self.changes.has_scrolled = true;
         if self.activity == Activity::Nothing {
             self.activity = Activity::Something;
         }
         self.motion.stop();
-        if distance < 0.0 || self.place == Place::AtEarlierEnd {
+        if is_up || distance > 0.0 && self.place == Place::AtEarlierEnd {
             self.place = Place::Above;
         }
         self.distance = self
