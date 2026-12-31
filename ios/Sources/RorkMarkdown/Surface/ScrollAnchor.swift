@@ -198,6 +198,9 @@ final class ScrollAnchor {
     /// reader end the wait, because the views then no longer scroll to the end.
     var scrollsAfterContentGrows = false
 
+    /// Whether the views were asked to scroll to the end and none of them has done it yet.
+    private var isReturnToEndPending = false
+
     /// Whether a list or a table view has taken a new width and the main actor has not finished
     /// that work.
     ///
@@ -608,12 +611,18 @@ final class ScrollAnchor {
     /// Adds a Markdown view in `scrollView`, which then moves its anchor when the reader takes
     /// hold of the scroll view.
     ///
+    /// UIKit can replace all cells before the views in them have scrolled to the end, so the new view does
+    /// that too if no view has done it yet.
+    ///
     /// - Parameters:
     ///   - view: The Markdown view.
     ///   - scrollView: The scroll view that encloses `view`, which tells the place from then on
     ///     when a touch lands in it.
     func add(_ view: MarkdownSurfaceView, in scrollView: UIScrollView) {
         views.add(view)
+        if isReturnToEndPending, followsEnd {
+            view.returnToScrollAnchor()
+        }
         let recognizers = scrollView.gestureRecognizers ?? []
         let recognizer =
             recognizers.lazy.compactMap({ $0 as? TouchDownRecognizer }).first
@@ -701,6 +710,7 @@ final class ScrollAnchor {
         guard followsEnd else {
             return
         }
+        isReturnToEndPending = true
         returnToPlace()
     }
 
@@ -3199,6 +3209,7 @@ final class ScrollAnchor {
     ///   - shift: The distance that the changes moved the text at the anchor.
     ///   - hasSelection: Whether the reader has selected text, which ends following the end.
     func scroll(_ scrollView: UIScrollView, by shift: CGFloat, hasSelection: Bool) {
+        isReturnToEndPending = false
         takeUnobservedScroll(in: scrollView)
         followsEnd = followsEnd && !hasSelection
         guard movesOffset(of: scrollView, hasSelection: hasSelection) else {
