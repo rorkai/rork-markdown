@@ -73,14 +73,14 @@ pub fn module(sources: &Sources<'_>) -> Result<String, String> {
         module,
         "\n/// The full case folding of each character that does not fold to itself, in order of the\n\
          /// character.\n\
-         pub(super) static CASE_FOLDING: [(char, &str); {}] = [\n",
+         pub(super) static CASE_FOLDING: [(&str, &str); {}] = [\n",
         case_folding.len()
     );
     for (character, folding) in &case_folding {
         let _ = writeln!(
             module,
             "    ({}, {}),",
-            character_literal(*character),
+            string_literal(&character.to_string()),
             string_literal(folding)
         );
     }
