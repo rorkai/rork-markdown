@@ -249,7 +249,6 @@ pub(super) fn free(mut text: *mut RmdAttributedText) {
 
 #[test]
 fn a_block_of_code_gives_its_text_and_styles() {
-    let _exclusive = exclusive();
     let block = Block::new("```\nab\n\ta\n```\n");
     let mut requests: Vec<(&str, u32, u32)> = Vec::new();
     let (status, text) = block.text(&RmdAttributedTextOptions {
@@ -281,7 +280,6 @@ fn a_block_of_code_gives_its_text_and_styles() {
 
 #[test]
 fn a_row_gives_the_places_of_its_cells() {
-    let _exclusive = exclusive();
     let table = Block::new("| ab | |\n| --- | :-: |\n");
     let (status, text) = table.text(&OPTIONS);
     assert_eq!(status, RMD_OK);
@@ -303,7 +301,6 @@ fn a_row_gives_the_places_of_its_cells() {
 
 #[test]
 fn a_thematic_break_comes_with_the_shape_that_keeps_room_for_it() {
-    let _exclusive = exclusive();
     let block = Block::new("---\n");
     let (status, text) = block.text(&OPTIONS);
     assert_eq!(status, RMD_OK);
@@ -330,7 +327,6 @@ fn a_thematic_break_comes_with_the_shape_that_keeps_room_for_it() {
 
 #[test]
 fn a_heading_gives_its_links_formulas_and_images() {
-    let _exclusive = exclusive();
     let block = Block::new("## **a** [b](c) \\(x\\) ![d](e)\n");
     let mut requests: Vec<(&str, u32, u32)> = Vec::new();
     let (status, text) = block.text(&RmdAttributedTextOptions {
@@ -394,7 +390,6 @@ fn a_heading_gives_its_links_formulas_and_images() {
 
 #[test]
 fn without_callbacks_a_formula_keeps_its_characters_and_an_image_its_alternative_text() {
-    let _exclusive = exclusive();
     let block = Block::new("$x$ ![d](e)\n");
     let (status, text) = block.text(&OPTIONS);
     assert_eq!(status, RMD_OK);
@@ -414,7 +409,6 @@ fn without_callbacks_a_formula_keeps_its_characters_and_an_image_its_alternative
 
 #[test]
 fn a_list_gives_its_markers_with_the_shapes_that_keep_room_for_them() {
-    let _exclusive = exclusive();
     let block = Block::new("- > a\n");
     let mut requests: Vec<(&str, u32, u32)> = Vec::new();
     let options = RmdAttributedTextOptions {
@@ -473,7 +467,6 @@ fn a_list_gives_its_markers_with_the_shapes_that_keep_room_for_them() {
 
 #[test]
 fn a_wrong_argument_gives_no_text() {
-    let _exclusive = exclusive();
     let invalid = (RMD_INVALID_ARGUMENT, ptr::null_mut());
     let block = Block::new("```\nab\n```\n");
     let refused = RmdAttributedTextOptions {
@@ -520,7 +513,6 @@ fn a_wrong_argument_gives_no_text() {
 
 #[test]
 fn a_style_with_an_unknown_line_height_rule_is_refused() {
-    let _exclusive = exclusive();
     let mut values = VALUES;
     values.thematic_break.line_height_rule = 4;
     let invalid = (RMD_INVALID_ARGUMENT, ptr::null_mut());
@@ -540,7 +532,6 @@ fn a_style_with_an_unknown_line_height_rule_is_refused() {
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_in_a_text_export_empties_its_outputs() {
-    let _exclusive = exclusive();
     let block = Block::new("```\nab\n```\n");
     let outcome = inject(Function::LayoutStyleCreate, || create_style(Some(&VALUES)));
     assert_eq!(outcome, (RMD_PANIC, ptr::null_mut()));

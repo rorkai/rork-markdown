@@ -352,7 +352,6 @@ fn paragraph(count: usize) -> String {
 
 #[test]
 fn a_document_gives_the_places_of_what_a_view_shows() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::empty();
     let change = document.append("# a\n\nbc\n\nde\n");
     assert_eq!(change.earlier_height.to_bits(), 0.0_f64.to_bits());
@@ -401,7 +400,6 @@ fn a_document_tells_how_far_its_text_reaches() {
 
 #[test]
 fn a_fragment_leads_to_its_neighbors() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("a\n\nb\n");
     assert_eq!(document.layout_visible(0.0..30.0).0, RMD_OK);
     let ids: Vec<_> = document.fragments(EVERY_HEIGHT, true);
@@ -428,7 +426,6 @@ fn a_fragment_leads_to_its_neighbors() {
 
 #[test]
 fn a_job_lays_out_the_blocks_that_wait() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::new(&paragraph(30).repeat(2));
     document.host().steps = 0;
     assert_eq!(document.layout_visible(0.0..50.0).0, RMD_OK);
@@ -452,7 +449,6 @@ fn a_job_lays_out_the_blocks_that_wait() {
 
 #[test]
 fn the_first_screen_of_a_document_that_waited_for_its_blocks_has_a_job() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::empty();
     let counts = RmdTextCounts {
         half_ems: 40,
@@ -490,7 +486,6 @@ fn the_first_screen_of_a_document_that_waited_for_its_blocks_has_a_job() {
 
 #[test]
 fn a_new_style_keeps_the_earlier_one_for_the_blocks_that_show_it() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::new("a\n\nb\n");
     assert_eq!(document.layout_visible(0.0..30.0).0, RMD_OK);
     let earlier = document.blocks(EVERY_HEIGHT)[0].style;
@@ -521,7 +516,6 @@ fn a_new_style_keeps_the_earlier_one_for_the_blocks_that_show_it() {
 
 #[test]
 fn fragments_are_current_again_in_the_style_that_they_have() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("a\n");
     let styles = [
         TestStyle::new(&Arc::default()),
@@ -546,7 +540,6 @@ fn fragments_are_current_again_in_the_style_that_they_have() {
 
 #[test]
 fn documents_that_shared_a_style_release_it() {
-    let _exclusive = exclusive();
     let documents = [TestDocument::new("a\n"), TestDocument::new("a\n")];
     let released = Arc::default();
     let (shared, latest) = (TestStyle::new(&released), TestStyle::new(&Arc::default()));
@@ -603,7 +596,6 @@ fn release_all(mut dropped: *mut RmdDroppedLayouts, mut after_each: impl FnMut()
 
 #[test]
 fn dropped_blocks_go_back_one_by_one() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::new("- a\n- b\n\nc\n");
     assert_eq!(document.layout_visible(0.0..60.0).0, RMD_OK);
     assert_eq!(take_dropped(&document), (ptr::null_mut(), 0));
@@ -621,7 +613,6 @@ fn dropped_blocks_go_back_one_by_one() {
 
 #[test]
 fn dropped_elements_without_a_fragment_count_their_text() {
-    let _exclusive = exclusive();
     let [short, long] = ["More", "More text"].map(|hidden| {
         let mut document = TestDocument::new(&format!("Some text\n\n{hidden}\n"));
         document.host().steps = 0;
@@ -637,7 +628,6 @@ fn dropped_elements_without_a_fragment_count_their_text() {
 
 #[test]
 fn what_a_document_dropped_is_freed_at_once_too() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("a\n\nb\n");
     assert_eq!(document.layout_visible(0.0..30.0).0, RMD_OK);
     // SAFETY: The document is valid, and nothing else uses what it dropped.
@@ -658,7 +648,6 @@ fn what_a_document_dropped_is_freed_at_once_too() {
 
 #[test]
 fn a_document_gives_back_the_objects_of_the_lines_that_it_discards() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::new("a\n\nb\n");
     assert_eq!(document.layout_visible(0.0..30.0).0, RMD_OK);
     let shown = document.fragments(EVERY_HEIGHT, false);
@@ -691,7 +680,6 @@ fn a_document_gives_back_the_objects_of_the_lines_that_it_discards() {
 
 #[test]
 fn documents_with_the_same_text_share_what_one_of_them_laid_out() {
-    let _exclusive = exclusive();
     let first = TestDocument::new("a\n\nb\n");
     assert_eq!(first.layout_visible(0.0..30.0).0, RMD_OK);
     let mut second = TestDocument::new("a\n\nb\n");
@@ -723,7 +711,6 @@ fn documents_with_the_same_text_share_what_one_of_them_laid_out() {
 
 #[test]
 fn a_view_of_the_app_shows_a_code_block() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("```a\nb\n```\n\n```c\nd\n```\n\ne\n");
     assert_eq!(document.events(4), []);
     // SAFETY: The document is valid.
@@ -779,7 +766,6 @@ fn a_view_of_the_app_shows_a_code_block() {
 
 #[test]
 fn a_code_block_loses_its_colors_only_when_a_highlighted_line_changes() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::new("```\na\nb\nc");
     assert_eq!(document.layout_visible(0.0..300.0).0, RMD_OK);
     let id = document.blocks(EVERY_HEIGHT)[0].id;
@@ -819,7 +805,6 @@ fn text_of(document: &TestDocument, block: u64) -> Vec<u16> {
 
 #[test]
 fn a_document_gives_the_code_of_its_code_blocks() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("a\n\n> ```\n> b\n>\n> c\n> ```\n");
     let blocks = document.blocks(EVERY_HEIGHT);
     let code = |id, capacity| {
@@ -838,7 +823,6 @@ fn a_document_gives_the_code_of_its_code_blocks() {
 
 #[test]
 fn an_element_of_a_document_outlives_it() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("ab\n");
     let blocks = document.blocks(EVERY_HEIGHT);
     let element = |block: u64, index: usize| {
@@ -860,7 +844,6 @@ fn an_element_of_a_document_outlives_it() {
 
 #[test]
 fn an_update_outlives_its_content() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::empty();
     take_patch(document.parser.append(b"a\n"));
     assert_eq!(document.content.update(&mut document.parser).0, RMD_OK);
@@ -880,7 +863,6 @@ fn an_update_outlives_its_content() {
 
 #[test]
 fn a_card_in_a_quote_tells_where_it_lies() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("> ```\n> a\n> ```\n");
     let blocks = document.blocks(EVERY_HEIGHT);
     assert_eq!(blocks[0].card, RMD_CARD_CODE);
@@ -905,7 +887,6 @@ fn a_card_in_a_quote_tells_where_it_lies() {
 
 #[test]
 fn a_call_from_a_callback_leaves_the_document_as_it_is() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::new("a\n\n> ```\n> b\n> ```\n");
     let layout = document.layout;
     document.host().document = layout;
@@ -941,7 +922,6 @@ fn a_call_from_a_callback_leaves_the_document_as_it_is() {
 
 #[test]
 fn the_document_exports_need_their_arguments() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("a\n");
     let layout = document.get();
     let nan = f64::NAN;
@@ -1011,7 +991,6 @@ fn the_document_exports_need_their_arguments() {
 #[cfg(feature = "panic-injection")]
 #[test]
 fn a_panic_poisons_a_document() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::new("a\n");
     let change = inject(Function::DocumentLayoutLayoutVisible, || {
         document.layout_visible(0.0..30.0)

@@ -305,7 +305,6 @@ fn display(text: &str, identity: u32) -> RmdFormula {
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
 fn an_inline_formula_lays_out_as_pieces_and_asks_for_each_size_once() {
-    let _exclusive = exclusive();
     let host = MathHost::new();
     let text = "a \u{2066}x^2+y\u{2069} b";
     let list = [inline(2..text.len() - 2, 40, true)];
@@ -351,7 +350,6 @@ fn an_inline_formula_lays_out_as_pieces_and_asks_for_each_size_once() {
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
 fn the_text_of_a_formula_takes_the_letter_forms_of_each_paragraphs_language() {
-    let _exclusive = exclusive();
     let host = MathHost::new();
     let text = r"\text{ş}";
     let list = [display(text, 40)];
@@ -376,7 +374,6 @@ fn the_text_of_a_formula_takes_the_letter_forms_of_each_paragraphs_language() {
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
 fn a_display_formula_after_other_text_shares_its_line_or_takes_the_next() {
-    let _exclusive = exclusive();
     let host = MathHost::new();
     let sum = r"\sum_{k=1}^{n} k = \frac{n(n+1)}{2}";
     let tab_stops = [RmdTabStop {
@@ -431,7 +428,6 @@ fn a_display_formula_after_other_text_shares_its_line_or_takes_the_next() {
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
 fn attachments_lie_around_a_formula_and_never_inside_it() {
-    let _exclusive = exclusive();
     let host = MathHost::new();
     let text = "\u{FFFC}\u{2066}x\u{FFFC}\u{2069}\u{FFFC}";
     let attachment = |start, identity| RmdAttachment {
@@ -478,7 +474,6 @@ fn attachments_lie_around_a_formula_and_never_inside_it() {
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
 fn a_tag_typesets_except_on_a_row_of_a_matrix() {
-    let _exclusive = exclusive();
     let host = MathHost::new();
     let wide = RmdParagraphStyle {
         width: 300.0,
@@ -529,7 +524,6 @@ fn a_tag_typesets_except_on_a_row_of_a_matrix() {
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
 fn a_formula_whose_size_the_host_does_not_give_shows_its_source() {
-    let _exclusive = exclusive();
     let host = MathHost::new();
     let text = "\u{2066}x^2\u{2069} \u{2066}y\u{2069}";
     let list = [inline(0..9, 0, true), inline(10..text.len(), 20, true)];
@@ -555,7 +549,6 @@ fn a_formula_whose_size_the_host_does_not_give_shows_its_source() {
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
 fn a_streaming_formula_that_the_host_marks_keeps_showing_its_source() {
-    let _exclusive = exclusive();
     let host = MathHost::new();
     let open = |text: &str| RmdFormula {
         closed: false,
@@ -592,7 +585,6 @@ fn a_streaming_formula_that_the_host_marks_keeps_showing_its_source() {
     ignore = "reads STIX Two from the disk, which Miri's isolation forbids"
 )]
 fn formulas_that_do_not_match_their_text_or_fonts_are_rejected() {
-    let _exclusive = exclusive();
     let host = MathHost::new();
     let text = "a \u{2066}x\u{2069}\u{2066}y\u{2069}";
     let first = inline(2..9, 2, true);

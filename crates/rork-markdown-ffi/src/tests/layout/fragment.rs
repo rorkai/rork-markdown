@@ -95,7 +95,6 @@ fn decorations(
 
 #[test]
 fn a_layout_fragment_outlives_its_font_state() {
-    let _exclusive = exclusive();
     let document = laid_out();
     let mut fragment = document.made()[0].fragment.replace(ptr::null_mut());
     drop(document);
@@ -141,7 +140,6 @@ fn a_layout_fragment_outlives_its_font_state() {
 
 #[test]
 fn the_fragment_exports_reject_an_invalid_argument_and_empty_their_outputs() {
-    let _exclusive = exclusive();
     let document = laid_out();
     let fragment = first(&document);
     let (status, empty) = contents(ptr::null_mut());
@@ -190,7 +188,6 @@ fn the_fragment_exports_reject_an_invalid_argument_and_empty_their_outputs() {
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_in_a_fragment_export_empties_its_outputs() {
-    let _exclusive = exclusive();
     let document = laid_out();
     let fragment = first(&document);
     let (status, empty) = inject(Function::LayoutFragmentContents, || contents(fragment));
@@ -215,7 +212,6 @@ fn an_injected_panic_in_a_fragment_export_empties_its_outputs() {
 
 #[test]
 fn a_source_gives_the_outlines_that_the_tables_lack() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let host = TestHost::with_source(&RmdFontSource {
         copy_outline: Some(copy_outline),

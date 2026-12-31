@@ -38,7 +38,6 @@ fn with_element(text: &str, body: impl FnOnce(*const RmdTextElement)) {
 
 #[test]
 fn a_selection_becomes_markdown_and_html() {
-    let _exclusive = exclusive();
     with_element("Some **bold text** here.\n\n", |element| {
         let written = |range, format| {
             let (status, buffer) = export(&[element], range, format);
@@ -58,7 +57,6 @@ fn a_selection_becomes_markdown_and_html() {
 
 #[test]
 fn a_part_of_code_keeps_its_line_break_in_html() {
-    let _exclusive = exclusive();
     with_element("~~~\none\ntwo\n~~~\n\n", |element| {
         let (status, buffer) = export(&[element], (4, 8), RMD_EXPORT_HTML);
         assert_eq!(status, RMD_OK);
@@ -68,7 +66,6 @@ fn a_part_of_code_keeps_its_line_break_in_html() {
 
 #[test]
 fn an_empty_range_inside_a_formula_selects_nothing() {
-    let _exclusive = exclusive();
     with_element("**The \\(x\\) value**\n\n", |element| {
         for format in [RMD_EXPORT_MARKDOWN, RMD_EXPORT_HTML] {
             let (status, buffer) = export(&[element], (8, 8), format);
@@ -80,7 +77,6 @@ fn an_empty_range_inside_a_formula_selects_nothing() {
 
 #[test]
 fn an_export_refuses_arguments_that_name_no_selection() {
-    let _exclusive = exclusive();
     let refused = (RMD_INVALID_ARGUMENT, ptr::null_mut());
     with_element("Some text.\n\n", |element| {
         assert_eq!(export(&[element], (4, 3), RMD_EXPORT_MARKDOWN), refused);
@@ -104,7 +100,6 @@ fn an_export_refuses_arguments_that_name_no_selection() {
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_leaves_no_buffer() {
-    let _exclusive = exclusive();
     with_element("Some text.\n\n", |element| {
         let outcome = inject(Function::TextElementsExport, || {
             export(&[element], (0, 4), RMD_EXPORT_MARKDOWN)

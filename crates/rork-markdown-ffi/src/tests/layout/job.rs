@@ -254,7 +254,6 @@ fn laid_out(host: TestHost, markdown: &str) -> TestDocument {
 
 #[test]
 fn a_job_gives_each_element_to_the_host_and_releases_the_objects() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::new("ab\n\ncd $$a\n");
     let mut job = document.take_job(false);
     let callbacks = document.callbacks();
@@ -285,7 +284,6 @@ fn a_job_gives_each_element_to_the_host_and_releases_the_objects() {
 
 #[test]
 fn an_element_takes_the_first_style_that_the_host_has() {
-    let _exclusive = exclusive();
     for missing_styles in 0..=3 {
         let mut host = TestHost::new();
         host.missing_styles = missing_styles;
@@ -301,7 +299,6 @@ fn an_element_takes_the_first_style_that_the_host_has() {
 
 #[test]
 fn an_image_shows_its_alternative_text_once_the_host_draws_no_images() {
-    let _exclusive = exclusive();
     let image = |shows_images| {
         let mut host = TestHost::new();
         host.shows_images = shows_images;
@@ -316,7 +313,6 @@ fn an_image_shows_its_alternative_text_once_the_host_draws_no_images() {
 
 #[test]
 fn a_row_comes_with_the_columns_of_its_table() {
-    let _exclusive = exclusive();
     let document = laid_out(TestHost::new(), "|ab|c|\n|-|-|\n|a|abc|\n|a|b|\n");
     let rows = document.made().into_iter();
     let rows: Vec<_> = rows.map(|row| (row.place.1, row.columns)).collect();
@@ -326,7 +322,6 @@ fn a_row_comes_with_the_columns_of_its_table() {
 
 #[test]
 fn a_job_stops_when_the_host_stops_it() {
-    let _exclusive = exclusive();
     let mut document = TestDocument::new("- a\n- b\n- c\n- d\n- e\n\nf\n");
     document.host().steps = 3;
     let job = document.take_job(false);
@@ -337,7 +332,6 @@ fn a_job_stops_when_the_host_stops_it() {
 
 #[test]
 fn the_job_exports_need_their_arguments() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("a\n");
     let mut job = document.take_job(false);
     let callbacks = document.callbacks();
@@ -362,7 +356,6 @@ fn the_job_exports_need_their_arguments() {
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_in_a_job_export_leaves_no_results() {
-    let _exclusive = exclusive();
     let document = TestDocument::new("|a|\n|-|\n|b|\n");
     let mut job = document.take_job(false);
     let callbacks = document.callbacks();
