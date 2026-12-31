@@ -11,6 +11,9 @@ package final class MarkdownScrollView: UIScrollView {
     /// How many screens above and below the visible one documents keep their lines.
     private static let screensWithLines: CGFloat = 2
 
+    /// The space between a text field with the focus and the edge that the view scrolls it to.
+    private static let spaceBesideFocus: CGFloat = 8
+
     /// The most views of the app that wait for another item.
     ///
     /// A view can refuse the configurations of all other items, and it would then wait for good.
@@ -142,6 +145,10 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Whether the view moves the offset to the reader's place at this moment.
     private var isMovingOffset = false
+
+    /// Whether the next layout pass scrolls to the text field with the focus, which the reader saw
+    /// before the change that needs the pass.
+    private var keepsFocusVisible = false
 
     /// Whether a finger holds the content or an end of the selection, so that a reader at the end does
     /// not follow it.
@@ -766,6 +773,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
         let hasNewWidth = latest.width != viewport.width
         let isAtTop = hasOpened && isReaderAtTop
+        keepsFocusVisible = keepsFocusVisible || isFocusVisible
         viewport = latest
         let change = layout.setViewport(latest)
         if contentOffset.y == knownOffset {
@@ -806,6 +814,59 @@ package final class MarkdownScrollView: UIScrollView {
                 layoutViews(except: earlierViews)
             }
         }
+        if keepsFocusVisible {
+            keepsFocusVisible = false
+            showFocus()
+        }
+    }
+
+    /// The view of the app with the text field that has the focus, and the frame of the part of that
+    /// field in the content that has to stay on the screen.
+    private var focus: (item: ContentItemView, frame: CGRect)? {
+        let space = viewport.height - viewport.topInset - viewport.bottomInset
+        let height = space - 2 * Self.spaceBesideFocus
+        for view in contentViews.values {
+            if let frame = view.frameOfFocusedField(in: self, fitting: height) {
+                return (view, frame)
+            }
+        }
+        return nil
+    }
+
+    /// The heights of the content that no bar and no keyboard covers, as far as the layout knows.
+    private var visibleHeights: Range<CGFloat> {
+        let start = knownOffset + viewport.topInset
+        return start..<max(start, knownOffset + viewport.height - viewport.bottomInset)
+    }
+
+    private var isFocusVisible: Bool {
+        guard let frame = focus?.frame else {
+            return false
+        }
+        return visibleHeights.overlaps(frame.minY..<max(frame.maxY, frame.minY + 1))
+    }
+
+    /// Scrolls as little as it takes to show the text field with the focus.
+    ///
+    /// UIKit does that too, but only when the field gets the focus, and only after the keyboard has
+    /// moved (iOS 27.2, 2026-12-31).
+    private func showFocus() {
+        focus?.item.layoutIfNeeded()
+        guard !isTracking, !isDecelerating, let frame = focus?.frame else {
+            return
+        }
+        let visible = visibleHeights
+        let below = frame.maxY + Self.spaceBesideFocus - visible.upperBound
+        let above = min(0, frame.minY - Self.spaceBesideFocus - visible.lowerBound)
+        let distance = below > 0 ? below : above
+        guard distance != 0 else {
+            return
+        }
+        UIView.performWithoutAnimation {
+            moveOffset(to: contentOffset.y + distance)
+            noteScroll()
+        }
+        slideContent(by: -distance)
     }
 
     /// Lays out the documents on the screen, and the views of the app that some items did not have
@@ -858,13 +919,20 @@ package final class MarkdownScrollView: UIScrollView {
                 moveToTheSide(shown.view, from: earlier.frame, to: shown.frame)
             }
         }
-        let distance = isAtKnownOffset ? layout.distanceMoved(since: place) : 0
-        if distance != 0 {
-            UIView.performWithoutAnimation {
-                layer.bounds.origin.y += distance
-            }
-            layer.bounds.origin.y -= distance
+        if isAtKnownOffset {
+            slideContent(by: layout.distanceMoved(since: place))
         }
+    }
+
+    /// Animates the content, which has its new place already, down by a distance to that place.
+    private func slideContent(by distance: CGFloat) {
+        guard isAnimated, distance != 0 else {
+            return
+        }
+        UIView.performWithoutAnimation {
+            layer.bounds.origin.y += distance
+        }
+        layer.bounds.origin.y -= distance
     }
 
     /// Animates a view, which has its new place already, from its earlier place at the side.
@@ -936,7 +1004,7 @@ package final class MarkdownScrollView: UIScrollView {
         where !places.contains(where: { $0.id == place.id }) {
             if let document = items[place.id]?.content.document {
                 discardLines(of: document, at: place)
-            } else {
+            } else if contentViews[place.id]?.hasFocus != true {
                 putAwayContentView(of: place.id)
             }
         }
@@ -1212,6 +1280,9 @@ package final class MarkdownScrollView: UIScrollView {
     }
 
     private func setHeight(ofViewIn number: UInt64, to height: CGFloat) {
+        if contentViews[number]?.hasFocus == true, isFocusVisible {
+            keepsFocusVisible = true
+        }
         setSize(.init(height: inPixels(height), change: .scaled), of: number)
     }
 

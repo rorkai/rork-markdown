@@ -70,7 +70,9 @@ final class TurningList {
 
     /// Waits until every item near the screen has its exact height.
     func settle() async {
+        var rounds = 0
         repeat {
+            rounds += 1
             window.layoutIfNeeded()
             let shown = list.documentViews.values.compactMap(\.layout)
             for layout in documents.compactMap({ $0.storage?.layout }) + shown {
@@ -80,7 +82,8 @@ final class TurningList {
             window.layoutIfNeeded()
             idleQueue.startTurn()
             idleQueue.doWaitingWork()
-        } while list.isWaiting
+        } while list.isWaiting && rounds < 500
+        #expect(!list.isWaiting)
         window.layoutIfNeeded()
     }
 
@@ -244,6 +247,11 @@ extension MarkdownScrollView {
         }
     }
 
+    /// The offset where the animations start.
+    var offsetAtStart: CGFloat {
+        visibleHeightsAtStart.lowerBound
+    }
+
     /// The heights of the content that the list shows where the animations start.
     fileprivate var visibleHeightsAtStart: ClosedRange<CGFloat> {
         let shift = layer.startOfAnimations(of: "bounds.origin", \.cgPointValue.y)
@@ -277,5 +285,17 @@ extension MarkdownScrollView {
             return edge + layer.position[keyPath: coordinate] + shift
                 - (layer.bounds.size[keyPath: length] + growth) * part
         }
+    }
+}
+
+extension Keyboard {
+    /// Covers more of a list, or less with a negative height.
+    @MainActor
+    func cover(_ height: CGFloat, of screen: TurningList) {
+        switch self {
+        case .height: screen.list.frame.size.height -= height
+        case .inset: screen.list.contentInset.bottom += height
+        }
+        screen.window.layoutIfNeeded()
     }
 }

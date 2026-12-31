@@ -84,6 +84,41 @@ final class ContentItemView: UIView {
         measuredSize?.width
     }
 
+    /// Whether the content has the focus, such as a text field or text that someone has selected.
+    var hasFocus: Bool {
+        focusedView != nil
+    }
+
+    private var focusedView: UIView? {
+        func focusedView(in view: UIView) -> UIView? {
+            view.isFirstResponder ? view : view.subviews.lazy.compactMap(focusedView).first
+        }
+        return focusedView(in: content)
+    }
+
+    /// Returns the frame of the text field with the focus.
+    ///
+    /// Text that someone can only select is no text field.
+    ///
+    /// - Parameters:
+    ///   - view: The view for the coordinates of the frame.
+    ///   - height: The space for the field.
+    /// - Returns: The frame, or that of the caret if the field is taller than the space, or `nil`
+    ///   without such a field.
+    func frameOfFocusedField(in view: UIView, fitting height: CGFloat) -> CGRect? {
+        guard let field = focusedView, field.takesTypedText else {
+            return nil
+        }
+        let frame = field.convert(field.bounds, to: view)
+        guard frame.height > height, let input = field as? any UITextInput,
+            let caret = input.selectedTextRange.map({ input.caretRect(for: $0.end) }),
+            !caret.isInfinite, !caret.isNull
+        else {
+            return frame
+        }
+        return field.convert(caret, to: view)
+    }
+
     /// Returns the height that the content needs at a width.
     func measure(at width: CGFloat) -> CGFloat {
         let size = content.systemLayoutSizeFitting(
@@ -114,6 +149,18 @@ final class ContentItemView: UIView {
         let height = measure(at: bounds.width)
         if height != earlier?.height {
             onHeightChange?(height)
+        }
+    }
+}
+
+extension UIView {
+    /// Whether a keyboard types into the view while it has the focus.
+    fileprivate var takesTypedText: Bool {
+        if let textView = self as? UITextView {
+            return textView.isEditable
+        }
+        return !interactions.contains {
+            ($0 as? UITextInteraction)?.textInteractionMode == .nonEditable
         }
     }
 }

@@ -443,15 +443,3 @@ struct ScrollViewTurnTests {
         #expect(abs(screen.list.leftAtStart(of: view) + view.bounds.width - right) < 1)
     }
 }
-
-extension Keyboard {
-    /// Covers more of a list, or less with a negative height.
-    @MainActor
-    fileprivate func cover(_ height: CGFloat, of screen: TurningList) {
-        switch self {
-        case .height: screen.list.frame.size.height -= height
-        case .inset: screen.list.contentInset.bottom += height
-        }
-        screen.window.layoutIfNeeded()
-    }
-}
