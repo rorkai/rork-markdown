@@ -299,7 +299,6 @@ const FORMULAS: [(&str, bool); 12] = [
 
 #[test]
 fn every_formula_reads_back_as_the_math_crate_gives_it() {
-    let _exclusive = exclusive();
     let mut node_kinds = BTreeSet::new();
     let mut token_kinds = BTreeSet::new();
     for (source, display) in FORMULAS {
@@ -321,7 +320,6 @@ fn every_formula_reads_back_as_the_math_crate_gives_it() {
 
 #[test]
 fn the_nodes_of_a_binomial_and_a_root_come_in_preorder() {
-    let _exclusive = exclusive();
     let accessibility = Accessibility::new(r"\binom{n}{k}\sqrt{x}", false, true);
     let nodes: Vec<_> = accessibility
         .nodes()
@@ -356,7 +354,6 @@ fn the_nodes_of_a_binomial_and_a_root_come_in_preorder() {
 
 #[test]
 fn an_open_formula_reads_as_it_streams_and_one_past_a_limit_reads_as_its_source() {
-    let _exclusive = exclusive();
     let open = Formula::parse_open(r"\frac{a}{", Mode::Inline).unwrap();
     let accessibility = Accessibility::new(r"\frac{a}{", false, false);
     assert_eq!(accessibility.expression(), open.expression());
@@ -374,7 +371,6 @@ fn an_open_formula_reads_as_it_streams_and_one_past_a_limit_reads_as_its_source(
 
 #[test]
 fn a_null_or_malformed_argument_returns_invalid_and_empties_the_outputs() {
-    let _exclusive = exclusive();
     let invalid = [0xFF_u8];
     // SAFETY: Each call gets null where it may check for null, and valid pointers elsewhere.
     unsafe {
@@ -429,7 +425,6 @@ fn a_null_or_malformed_argument_returns_invalid_and_empties_the_outputs() {
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_empties_the_outputs_and_leaves_the_object_readable() {
-    let _exclusive = exclusive();
     let mut out = MaybeUninit::new(ptr::dangling_mut());
     let status = inject(Function::FormulaAccessibilityCreate, || {
         // SAFETY: The source points to its bytes, and `out` is aligned storage for a pointer.

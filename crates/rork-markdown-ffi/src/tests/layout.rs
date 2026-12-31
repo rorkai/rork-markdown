@@ -4,6 +4,7 @@
 use std::ffi::c_void;
 use std::ops::Range;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use rork_markdown_layout::display_list::{HEADER_LENGTH, LINE_LENGTH, RUN_LENGTH};
 
@@ -566,7 +567,6 @@ fn field(line_group: &[u8], offset: usize) -> u32 {
 
 #[test]
 fn a_paragraph_becomes_a_display_list_that_outlives_its_fonts() {
-    let _exclusive = exclusive();
     let sources = [TestSource::new(tables()), TestSource::new(tables())];
     let fonts = Fonts::new();
     let weight = RmdVariation {
@@ -600,7 +600,6 @@ fn a_paragraph_becomes_a_display_list_that_outlives_its_fonts() {
 
 #[test]
 fn a_font_state_lays_out_on_several_threads_at_once() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -626,7 +625,6 @@ fn a_font_state_lays_out_on_several_threads_at_once() {
 
 #[test]
 fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     let mut released = 0;
@@ -728,7 +726,6 @@ fn a_font_that_cannot_be_added_releases_its_context_before_the_call_returns() {
 
 #[test]
 fn a_matrix_or_a_feature_value_that_shaping_does_not_support_is_rejected() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     let mut released = 0;
@@ -799,7 +796,6 @@ fn a_matrix_or_a_feature_value_that_shaping_does_not_support_is_rejected() {
 
 #[test]
 fn line_metrics_that_are_not_finite_are_rejected() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     let metrics = RmdFontMetrics {
@@ -858,7 +854,6 @@ fn line_metrics_that_are_not_finite_are_rejected() {
 
 #[test]
 fn a_layout_with_an_invalid_argument_returns_no_display_list() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -938,7 +933,6 @@ fn a_layout_with_an_invalid_argument_returns_no_display_list() {
 
 #[test]
 fn a_layout_with_an_invalid_style_returns_no_display_list() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -1010,7 +1004,6 @@ fn a_layout_with_an_invalid_style_returns_no_display_list() {
 
 #[test]
 fn the_other_layout_exports_reject_a_null_argument_and_empty_their_outputs() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -1238,7 +1231,6 @@ fn cluster_ends(text: &[u8], capacity: usize) -> (RmdStatus, Vec<u32>, usize) {
 
 #[test]
 fn grapheme_cluster_ends_count_utf16_code_units_and_fill_only_the_room_given() {
-    let _exclusive = exclusive();
     let text = "a\u{1B13}\u{1B44}\u{1B31}\u{1F469}\u{200D}\u{1F4BB}\r\n\u{301}";
     let ends = vec![1, 4, 9, 11, 12];
     assert_eq!(cluster_ends(text.as_bytes(), 8), (RMD_OK, ends, 5));
@@ -1252,7 +1244,6 @@ fn grapheme_cluster_ends_count_utf16_code_units_and_fill_only_the_room_given() {
 
 #[test]
 fn a_display_list_finds_its_carets_and_the_rectangles_of_its_text() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -1351,7 +1342,6 @@ fn a_display_list_finds_its_carets_and_the_rectangles_of_its_text() {
 
 #[test]
 fn a_paragraph_style_gives_the_layout_its_indents_and_tab_stops() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -1380,7 +1370,6 @@ fn a_paragraph_style_gives_the_layout_its_indents_and_tab_stops() {
 
 #[test]
 fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -1466,7 +1455,6 @@ fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
 
 #[test]
 fn a_fallback_provider_is_released_once_when_it_is_replaced_cleared_or_freed() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let providers = [
         TestProvider::new(),
@@ -1606,7 +1594,6 @@ fn line_starts(fonts: &Fonts, text: &str, width: f64) -> Vec<u32> {
 
 #[test]
 fn a_break_iterator_breaks_the_paragraphs_with_dictionary_scripts() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -1626,7 +1613,6 @@ fn a_break_iterator_breaks_the_paragraphs_with_dictionary_scripts() {
 
 #[test]
 fn a_break_iterator_without_a_callback_breaks_no_line_otherwise() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
@@ -1643,7 +1629,6 @@ fn a_break_iterator_without_a_callback_breaks_no_line_otherwise() {
 
 #[test]
 fn a_break_iterator_is_released_once_when_it_is_replaced_cleared_or_freed() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let iterators: [Arc<TestBreakIterator>; 3] = Default::default();
     let released = || {
@@ -1704,7 +1689,6 @@ fn run_fonts(display_list: *mut RmdDisplayList) -> Vec<u32> {
 
 #[test]
 fn a_fallback_provider_can_add_the_font_it_picks_while_the_layout_that_asks_waits() {
-    let _exclusive = exclusive();
     let latin = TestSource::new(tables());
     let greek = tables_mapping(&[[0x3A9, 0x3A9, 1]]);
     let fonts = Fonts::new();
@@ -1742,7 +1726,6 @@ fn a_fallback_provider_can_add_the_font_it_picks_while_the_layout_that_asks_wait
 
 #[test]
 fn a_cluster_that_the_picked_font_cannot_show_takes_a_font_that_the_cascade_list_adds() {
-    let _exclusive = exclusive();
     let latin = TestSource::new(tables());
     let greek = tables_mapping(&[[0x3A9, 0x3A9, 1]]);
     let fonts = Fonts::new();
@@ -1760,7 +1743,6 @@ fn a_cluster_that_the_picked_font_cannot_show_takes_a_font_that_the_cascade_list
 
 #[test]
 fn a_character_that_a_font_maps_outside_its_character_set_takes_a_fallback_font() {
-    let _exclusive = exclusive();
     let latin = TestSource::new(tables());
     let fonts = Fonts::new();
     let first_half = [RmdCodePointRange {
@@ -1805,7 +1787,6 @@ fn a_character_that_a_font_maps_outside_its_character_set_takes_a_fallback_font(
 
 #[test]
 fn a_font_matrix_scales_the_advances_of_a_paragraph_with_a_language() {
-    let _exclusive = exclusive();
     let source = TestSource::new(tables());
     let fonts = Fonts::new();
     let features = [RmdFeature {
@@ -1868,7 +1849,6 @@ fn assert_injected_panics_empty_geometry(display_list: *mut RmdDisplayList) {
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_in_a_layout_export_empties_its_outputs_and_frees_what_it_interrupts() {
-    let _exclusive = exclusive();
     let mut state = MaybeUninit::new(ptr::dangling_mut());
     // SAFETY: `state` is aligned storage for a pointer.
     let status = inject(Function::FontStateCreate, || unsafe {

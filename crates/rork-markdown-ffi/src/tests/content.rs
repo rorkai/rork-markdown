@@ -159,7 +159,6 @@ pub(super) fn take_patch((status, buffer): (RmdStatus, *mut RmdBuffer)) {
 
 #[test]
 fn an_element_outlives_its_document_content_and_gives_what_it_holds() {
-    let _exclusive = exclusive();
     let mut host = Host::new();
     let mut content = TestContent::new();
     take_patch(host.append(b"1. [a](b)\n2. ```\n   code\n   ```\n"));
@@ -239,7 +238,6 @@ fn an_element_outlives_its_document_content_and_gives_what_it_holds() {
 
 #[test]
 fn a_change_names_the_elements_that_changed_and_the_parts_that_are_gone() {
-    let _exclusive = exclusive();
     let mut host = Host::with_flags(RMD_PARSER_MATH_ALL);
     let mut content = TestContent::new();
     take_patch(host.append(b"```\none\ntw"));
@@ -277,7 +275,6 @@ fn a_change_names_the_elements_that_changed_and_the_parts_that_are_gone() {
 
 #[test]
 fn a_null_or_wrong_argument_returns_invalid_and_empties_the_outputs() {
-    let _exclusive = exclusive();
     let mut host = Host::new();
     let mut content = TestContent::new();
     let invalid = (RMD_INVALID_ARGUMENT, NO_CHANGE);
@@ -325,7 +322,6 @@ fn a_null_or_wrong_argument_returns_invalid_and_empties_the_outputs() {
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_empties_the_content_and_poisons_only_the_parser() {
-    let _exclusive = exclusive();
     let mut host = Host::new();
     let mut content = TestContent::new();
     take_patch(host.append(b"text\n\nmore\n\n"));

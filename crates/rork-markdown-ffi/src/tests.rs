@@ -1,7 +1,6 @@
 //! Tests that call the exports the way a C host does, through raw pointers, so that `make miri`
 //! can check the unsafe code behind each export.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use super::*;
@@ -12,16 +11,6 @@ mod code_highlights;
 mod content;
 mod excerpt;
 mod layout;
-
-/// Keeps the tests from running at the same time.
-///
-/// With the panic-injection feature, every export reads the environment and one test changes it,
-/// so no other test may run then.
-static EXCLUSIVE: Mutex<()> = Mutex::new(());
-
-fn exclusive() -> MutexGuard<'static, ()> {
-    EXCLUSIVE.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// A parser from `rmd_parser_create`, which is freed when the host is dropped.
 struct Host {
@@ -147,7 +136,6 @@ fn take(mut buffer: *mut RmdBuffer) -> Option<Vec<u8>> {
 
 #[test]
 fn the_exports_return_the_patches_of_the_core_parser() {
-    let _exclusive = exclusive();
     let mut host = Host::new();
     let mut core = Parser::new();
     let chunks: [&[u8]; 6] = [
@@ -189,7 +177,6 @@ fn the_exports_return_the_patches_of_the_core_parser() {
 
 #[test]
 fn each_math_option_turns_on_its_delimiter_and_an_unknown_bit_is_unsupported() {
-    let _exclusive = exclusive();
     let text = b"$x$ and \\(y\\)\n\n$$\nz\n$$\n\n\\[w\\]\n\n```math\nv\n```\n";
     let options = [
         (0, MathDelimiters::default()),
@@ -219,7 +206,6 @@ fn each_math_option_turns_on_its_delimiter_and_an_unknown_bit_is_unsupported() {
 
 #[test]
 fn a_buffer_keeps_its_parser_busy_and_outlives_it() {
-    let _exclusive = exclusive();
     let mut host = Host::new();
     let (status, first) = host.append(b"one\n\n");
     assert_eq!(status, RMD_OK);
@@ -240,7 +226,6 @@ fn a_buffer_keeps_its_parser_busy_and_outlives_it() {
 
 #[test]
 fn both_free_functions_clear_the_pointer_and_accept_a_cleared_one() {
-    let _exclusive = exclusive();
     let mut buffer: *mut RmdBuffer = ptr::null_mut();
     let mut parser: *mut RmdParser = ptr::null_mut();
     // SAFETY: Each slot is null or holds a null pointer.
@@ -267,7 +252,6 @@ fn both_free_functions_clear_the_pointer_and_accept_a_cleared_one() {
 
 #[test]
 fn last_error_writes_the_message_only_when_all_of_it_fits() {
-    let _exclusive = exclusive();
     let mut host = Host::new();
     assert_eq!(host.error_len(ptr::null_mut(), 0), 0);
     assert_eq!(host.reset(1, b""), (RMD_INVALID_ARGUMENT, ptr::null_mut()));
@@ -291,7 +275,6 @@ fn last_error_writes_the_message_only_when_all_of_it_fits() {
 
 #[test]
 fn a_null_argument_returns_invalid_and_empties_the_outputs() {
-    let _exclusive = exclusive();
     let mut host = Host::new();
     // SAFETY: Each call gets null where it may check for null, and valid pointers elsewhere.
     unsafe {
@@ -342,7 +325,6 @@ fn a_null_argument_returns_invalid_and_empties_the_outputs() {
 
 #[test]
 fn a_panic_in_an_export_body_returns_the_fallback() {
-    let _exclusive = exclusive();
     assert_eq!(
         guarded(RMD_PANIC, || -> RmdStatus { panic!("body panicked") }),
         RMD_PANIC
@@ -363,28 +345,24 @@ fn a_payload_that_panics_when_dropped_does_not_escape() {
         }
     }
 
-    let _exclusive = exclusive();
     let status = guarded(RMD_PANIC, || -> RmdStatus {
         panic::panic_any(PanicsOnDrop)
     });
     assert_eq!(status, RMD_PANIC);
 }
 
-/// Makes the export that `function` names panic during `call`.
+/// Makes the export that `function` names panic during `call`, on this thread alone.
 #[cfg(feature = "panic-injection")]
 fn inject<T>(function: Function, call: impl FnOnce() -> T) -> T {
-    // SAFETY: Every test holds `EXCLUSIVE`, so no other thread reads the environment meanwhile.
-    unsafe { std::env::set_var("RMD_INJECT_PANIC", function.name()) };
+    injection::SELECTED.set(Some(function));
     let result = call();
-    // SAFETY: As above.
-    unsafe { std::env::remove_var("RMD_INJECT_PANIC") };
+    injection::SELECTED.set(None);
     result
 }
 
 #[cfg(feature = "panic-injection")]
 #[test]
 fn an_injected_panic_poisons_the_parser_and_frees_what_it_interrupts() {
-    let _exclusive = exclusive();
     for function in [
         Function::Append,
         Function::Finish,
