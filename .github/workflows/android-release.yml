@@ -1,0 +1,104 @@
+name: Android release
+
+on:
+  pull_request:
+    paths:
+      - .github/actions/android-emulator/**
+      - .github/workflows/android-release.yml
+      - Makefile
+      - android/*.gradle.kts
+      - android/checks/**
+      - android/gradle/**
+      - android/rork-markdown/*
+      - android/rork-markdown/src/main/**
+      - android/rork-markdown-compose/*
+      - android/rork-markdown-compose/src/main/**
+      - android/scripts/build-core.sh
+      - android/scripts/check-release.sh
+      - crates/rork-markdown-android/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARCHIVE: .build/release/rork-markdown-android.zip
+  VERSION: 0.1.0
+
+jobs:
+  build:
+    name: Build the Android libraries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      checksum: ${{ steps.checksum.outputs.checksum }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Install the tools that mise.toml pins
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.11.14
+      - name: Validate the Gradle wrapper and cache Gradle's downloads
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+      - name: Build both libraries as Maven artifacts and check them
+        run: make check-android android-release-archive RELEASE_VERSION="$VERSION"
+      - name: Name the checksum of the archive
+        id: checksum
+        run: echo "checksum=$(shasum -a 256 "$ARCHIVE" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Keep the archive for the next jobs
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ARCHIVE }}
+          key: android-release-${{ github.run_id }}-${{ steps.checksum.outputs.checksum }}
+
+  check:
+    name: Run an empty app on Android ${{ matrix.version }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "10"
+            image: system-images;android-29;default;x86_64
+          - version: "16"
+            image: system-images;android-36;default;x86_64
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tools that mise.toml pins
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.11.14
+      - name: Validate the Gradle wrapper and cache Gradle's downloads
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+      - name: Fetch the archive
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ARCHIVE }}
+          key: android-release-${{ github.run_id }}-${{ needs.build.outputs.checksum }}
+          fail-on-cache-miss: true
+      - name: Start the emulator
+        uses: ./.github/actions/android-emulator
+        with:
+          image: ${{ matrix.image }}
+      - name: Build and run empty apps that take the libraries from the archive
+        run: make -o android-release-archive check-android-release RELEASE_VERSION="$VERSION"
+      - name: Show the log of the emulator
+        if: failure()
+        run: cat "$RUNNER_TEMP/emulator.txt"

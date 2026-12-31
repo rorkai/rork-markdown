@@ -29,6 +29,7 @@ ANDROID_RUST_TARGETS := aarch64-linux-android armv7-linux-androideabi x86_64-lin
 ANDROID_AAR := android/rork-markdown/build/outputs/aar/rork-markdown-release.aar
 ANDROID_DOCS := android/build/dokka/html
 MAVEN_REPOSITORY := .build/release/maven
+ANDROID_ARCHIVE := .build/release/rork-markdown-android.zip
 TYPOS := mise exec -- typos
 FFI_CRATE := rork-markdown-ffi
 HEADER := crates/$(FFI_CRATE)/include/rork_markdown.h
@@ -135,7 +136,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/document-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-android docs-site-ios docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk maven-repository check-android test-android test-newest-compose check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-android docs-site-ios docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk maven-repository android-release-archive check-android-release check-android test-android test-newest-compose check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -396,6 +397,13 @@ install-ndk:
 maven-repository: install-ndk
 	rm -rf $(MAVEN_REPOSITORY)
 	$(GRADLE) publish -Pversion=$(RELEASE_VERSION)
+
+android-release-archive: maven-repository
+	rm -f $(ANDROID_ARCHIVE)
+	cd $(MAVEN_REPOSITORY) && zip -q -r -X $(CURDIR)/$(ANDROID_ARCHIVE) . -x '*/maven-metadata.xml*'
+
+check-android-release: android-release-archive
+	mise exec -- android/scripts/check-release.sh "$(RELEASE_VERSION)" $(ANDROID_ARCHIVE)
 
 check-android: maven-repository
 	$(CARGO) build -p $(FFI_CRATE) --locked $(addprefix --target ,$(ANDROID_RUST_TARGETS))
