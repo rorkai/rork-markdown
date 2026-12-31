@@ -145,5 +145,19 @@ func cards(of surface: MarkdownSurfaceView) -> [UIView] {
 /// Returns the first view of Markdown text in a view's hierarchy.
 @MainActor
 func markdownSurface(in view: UIView) -> MarkdownSurfaceView? {
-    (view as? MarkdownSurfaceView) ?? view.subviews.lazy.compactMap(markdownSurface).first
+    firstView(MarkdownSurfaceView.self, in: view)
+}
+
+/// Returns the first view of a type among a view and the views in it.
+@MainActor
+func firstView<View: UIView>(_ type: View.Type, in view: UIView) -> View? {
+    if let view = view as? View {
+        return view
+    }
+    for subview in view.subviews {
+        if let found = firstView(type, in: subview) {
+            return found
+        }
+    }
+    return nil
 }
