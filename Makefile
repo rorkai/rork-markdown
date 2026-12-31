@@ -398,9 +398,11 @@ benchmark-android: install-ndk
 	$(GRADLE) :benchmark:assembleRelease
 	android/scripts/benchmark.sh $(BENCHMARK_ARGUMENTS)
 
+test-android: DEVICES = $(if $(ANDROID_VERSION),android$(ANDROID_VERSION),emulators)
+test-android: SHARD_ARGUMENTS = $(if $(SHARD),-Pandroid.testInstrumentationRunnerArguments.shardIndex=$$(($(word 1,$(subst /, ,$(SHARD))) - 1)) -Pandroid.testInstrumentationRunnerArguments.numShards=$(word 2,$(subst /, ,$(SHARD))))
 test-android:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
-	$(GRADLE) $(if $(ANDROID_VERSION),android$(ANDROID_VERSION),emulators)GroupDebugAndroidTest -PcoreAbi=$(EMULATOR_ABI) --continue
+	$(GRADLE) $(if $(ANDROID_MODULE),:$(ANDROID_MODULE):)$(DEVICES)GroupDebugAndroidTest -PcoreAbi=$(EMULATOR_ABI) $(SHARD_ARGUMENTS) --continue
 
 test-newest-compose:
 	mise exec -- android/scripts/install-sdk-packages.sh ndk emulator
