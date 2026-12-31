@@ -821,13 +821,14 @@ package final class MarkdownSurfaceView: UIView {
             setNeedsLayout()
         }
         if keepsVisibleContentInPlace, let scrollView, let scrollAnchor {
+            let showsOpenDocument = showsNewDocument && layout?.isComplete == false
             scrollAnchor.changeDidArrive(
                 in: scrollView,
                 startsOver: startsOver && !scrollAnchor.movesWithTextOfOtherView(than: self),
                 hasSelection: hasSelection(in: scrollView),
                 isUpdate: isUpdate,
                 replacesText: replacesText,
-                showsOpenDocument: showsNewDocument && layout?.isComplete == false,
+                showsOpenDocument: showsOpenDocument,
                 waitsForRow: isInCellWithoutRow && !isInHeaderOrFooter
             )
             showsNewDocument = false
@@ -839,7 +840,10 @@ package final class MarkdownSurfaceView: UIView {
             if let cell = enclosingCell {
                 scrollAnchor.noteAnchorsBeforeGrowth(in: cell)
             }
-            pendingShift = (pendingShift ?? 0) + (isInCellWithoutRow ? 0 : anchorShift)
+            let hasNewContent = isUpdate || startsOver || showsOpenDocument || !hasDocumentHeight
+            if hasNewContent || anchorShift != 0 || scrollView.isListOrTable {
+                pendingShift = (pendingShift ?? 0) + (isInCellWithoutRow ? 0 : anchorShift)
+            }
         }
         unreportedAnchorShift += anchorShift
         hasChangeToShow = true
