@@ -714,6 +714,7 @@ package final class MarkdownScrollView: UIScrollView {
             updateFollowsEnd()
         }
         if contentOffset.y != knownOffset {
+            keepsFocusVisible = false
             if staysAtTop {
                 staysAtTop = false
                 updateFollowsEnd()
@@ -779,7 +780,6 @@ package final class MarkdownScrollView: UIScrollView {
         if contentOffset.y == knownOffset {
             follow(change)
         } else {
-            keepsFocusVisible = false
             noteScroll()
         }
         if hasNewWidth {
@@ -810,7 +810,11 @@ package final class MarkdownScrollView: UIScrollView {
         showItemsAsOnePiece()
         if keepsFocusVisible {
             keepsFocusVisible = false
-            if scrollToFocus() {
+            if let offset = offsetThatShowsFocus() {
+                moveContentAsOnePiece(by: contentOffset.y - offset) { [self] in
+                    moveOffset(to: offset)
+                    noteScroll()
+                }
                 showItemsAsOnePiece()
             }
         }
@@ -854,20 +858,18 @@ package final class MarkdownScrollView: UIScrollView {
         return visibleHeights.overlaps(frame.minY..<max(frame.maxY, frame.minY + 1))
     }
 
-    /// Scrolls as little as it takes to show the text field with the focus.
+    /// Returns the closest offset that shows the text field with the focus, or `nil` if the field shows
+    /// or if the reader holds the content.
     ///
-    /// UIKit does that too, but only when the field gets the focus, and only after the keyboard has
+    /// UIKit scrolls there too, but only when the field gets the focus, and only after the keyboard has
     /// moved (iOS 27.2, 2026-12-31).
-    ///
-    /// - Returns: Whether the view scrolled.
-    private func scrollToFocus() -> Bool {
+    private func offsetThatShowsFocus() -> CGFloat? {
         focus?.item.layoutIfNeeded()
-        guard !isHeld, !isDecelerating, let frame = focus?.frame else {
-            return false
-        }
         let visible = visibleHeights
-        guard frame.minY < visible.lowerBound || frame.maxY > visible.upperBound else {
-            return false
+        guard !isHeld, !isDecelerating, let frame = focus?.frame,
+            frame.minY < visible.lowerBound || frame.maxY > visible.upperBound
+        else {
+            return nil
         }
         let below = frame.maxY + Self.spaceBesideFocus - visible.upperBound
         let above = min(0, frame.minY - Self.spaceBesideFocus - visible.lowerBound)
@@ -875,16 +877,7 @@ package final class MarkdownScrollView: UIScrollView {
         let height = laterContentHeight ?? contentSize.height
         let end = max(start, height - viewport.height + viewport.bottomInset)
         let offset = min(max(start, contentOffset.y + (below > 0 ? below : above)), end)
-        let distance = offset - contentOffset.y
-        guard distance != 0 else {
-            return false
-        }
-        UIView.performWithoutAnimation {
-            moveOffset(to: offset)
-            noteScroll()
-        }
-        slideContent(by: -distance)
-        return true
+        return offset == contentOffset.y ? nil : offset
     }
 
     /// Lays out the documents on the screen, and the views of the app that some items did not have
@@ -916,7 +909,15 @@ package final class MarkdownScrollView: UIScrollView {
     /// In the animation of a turn, UIKit lays a view out as soon as it gets another frame (iOS 27.2,
     /// 2026-12-31). A document would then look for the reader's place before the offset is there, so
     /// the change runs without the options of that animation.
-    private func moveContentAsOnePiece(_ change: @escaping () -> Void) {
+    ///
+    /// - Parameters:
+    ///   - distance: How far the content moves down on the screen, or `nil` for the distance that keeps
+    ///     the reader's place.
+    ///   - change: Gives everything its new place.
+    private func moveContentAsOnePiece(
+        by distance: CGFloat? = nil,
+        _ change: @escaping () -> Void
+    ) {
         guard isAnimated else {
             change()
             return
@@ -924,6 +925,8 @@ package final class MarkdownScrollView: UIScrollView {
         let isAtKnownOffset = contentOffset.y == knownOffset
         let place = layout.placeInView
         let earlierViews = shownViews
+        let earlierOffset = contentOffset.y
+        let otherViews = viewsOfUIKit.map { ($0, $0.frame.offsetBy(dx: 0, dy: -earlierOffset)) }
         UIView.performWithoutAnimation {
             UIView.animate(
                 withDuration: 0,
@@ -937,20 +940,41 @@ package final class MarkdownScrollView: UIScrollView {
                 moveToTheSide(shown.view, from: earlier.frame, to: shown.frame)
             }
         }
-        if isAtKnownOffset {
-            slideContent(by: layout.distanceMoved(since: place))
-        }
-    }
-
-    /// Animates the content, which has its new place already, down by a distance to that place.
-    private func slideContent(by distance: CGFloat) {
-        guard isAnimated, distance != 0 else {
+        let distance = distance ?? (isAtKnownOffset ? layout.distanceMoved(since: place) : 0)
+        guard distance != 0 else {
             return
         }
         UIView.performWithoutAnimation {
             layer.bounds.origin.y += distance
         }
         layer.bounds.origin.y -= distance
+        for (view, earlier) in otherViews {
+            let moved = view.frame.minY - contentOffset.y - earlier.minY
+            if abs(moved) < abs(moved - distance) {
+                move(view, from: earlier.offsetBy(dx: 0, dy: contentOffset.y + distance))
+            }
+        }
+    }
+
+    /// The views beside the items and their backgrounds.
+    ///
+    /// Some of them stay in place while the content scrolls, such as the blur below a bar. UIKit gives
+    /// them a new place in the content for each offset, so they would slide with it.
+    private var viewsOfUIKit: [UIView] {
+        subviews.filter {
+            !($0 is MarkdownSurfaceView || $0 is ContentItemView || $0 === backgroundContainer)
+        }
+    }
+
+    /// Animates a view, which has its new place already, from an earlier frame.
+    private func move(_ view: UIView, from earlier: CGRect) {
+        let frame = view.frame
+        UIView.performWithoutAnimation {
+            view.frame = earlier
+            view.layoutIfNeeded()
+        }
+        view.frame = frame
+        view.layoutIfNeeded()
     }
 
     /// Animates a view, which has its new place already, from its earlier place at the side.
@@ -962,13 +986,10 @@ package final class MarkdownScrollView: UIScrollView {
             guard earlier.minX != frame.minX || earlier.width != frame.width else {
                 return
             }
-            UIView.performWithoutAnimation {
-                view.frame.origin.x = earlier.minX
-                view.frame.size.width = earlier.width
-                view.layoutIfNeeded()
-            }
-            view.frame = frame
-            view.layoutIfNeeded()
+            var start = frame
+            start.origin.x = earlier.minX
+            start.size.width = earlier.width
+            move(view, from: start)
             return
         }
         let startsAtRight = viewport.isRightToLeft && view is MarkdownSurfaceView
@@ -1003,6 +1024,9 @@ package final class MarkdownScrollView: UIScrollView {
     /// sees the content where it was before, until the animation has moved it there. Animations that
     /// overlap can move in opposite directions, each at its own speed, so they do not make up for each
     /// other here.
+    ///
+    /// Heights far away do not count, as in a long scroll that the app animates. The view would have to
+    /// show everything on the way.
     private var shownHeights: Range<CGFloat> {
         var (above, below) = (CGFloat(0), CGFloat(0))
         for animation in layer.additiveAnimations(of: "bounds.origin") {
@@ -1012,6 +1036,9 @@ package final class MarkdownScrollView: UIScrollView {
         }
         for animation in layer.additiveAnimations(of: "bounds.size") {
             below += max(0, (animation.fromValue as? NSValue)?.cgSizeValue.height ?? 0)
+        }
+        guard max(above, below) <= 2 * bounds.height else {
+            return bounds.minY..<bounds.maxY
         }
         return bounds.minY - above..<bounds.maxY + below
     }

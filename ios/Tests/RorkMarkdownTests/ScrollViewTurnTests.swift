@@ -293,6 +293,26 @@ struct ScrollViewTurnTests {
         #expect(screen.list.documentViews.count < 13)
     }
 
+    @Test(
+        "A view that stays in place as the content scrolls also does so as the content slides",
+        arguments: Keyboard.allCases
+    )
+    func viewStaysAsTheContentSlides(keyboard: Keyboard) async throws {
+        let screen = try await TurningList(rows: 20)
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 50))
+        screen.list.addSubview(view)
+        let observation = screen.list.observe(\.contentOffset, options: .initial) { list, _ in
+            MainActor.assumeIsolated { view.frame.origin.y = list.contentOffset.y }
+        }
+        await screen.scrollToEnd()
+        screen.startAnimation { keyboard.cover(336, of: screen) }
+        let list = screen.list
+        #expect(abs(list.offsetAtStart - list.contentOffset.y + 336) < 1)
+        #expect(abs(list.topAtStart(of: view) - list.offsetAtStart) < 1)
+        #expect(view.frame.minY == list.contentOffset.y)
+        observation.invalidate()
+    }
+
     @Test("Text stays on the screen when a keyboard comes back before it has left")
     func textStaysWhenAKeyboardComesBack() async throws {
         let screen = try await TurningList(rows: 40, isShort: true)
