@@ -46,25 +46,15 @@ The script also sets `LLD_VERSION`. The linker otherwise writes its own version 
 
 ### The Maven artifacts
 
-`make maven-repository` builds the library and the composable as the Maven artifacts `com.rork:rork-markdown` and `com.rork:rork-markdown-compose`. It writes them into the folder `.build/release/maven`, with `RELEASE_VERSION` as their version. No public repository has them yet. An app on the same computer can name the folder as a repository.
-
-```kotlin
-repositories {
-    google()
-    mavenCentral()
-    maven { url = uri("/path/to/rork-markdown/.build/release/maven") }
-}
-
-dependencies {
-    implementation("com.rork:rork-markdown-compose:0.1.0")
-}
-```
+`make maven-repository` builds the library and the composable as the Maven artifacts `com.rork:rork-markdown` and `com.rork:rork-markdown-compose`. It writes them into the folder `.build/release/maven`, with `RELEASE_VERSION` as their version. No public repository has them yet. The guides for [views](../android/rork-markdown/Module.md#add-the-library) and for [Jetpack Compose](../android/rork-markdown-compose/Module.md#add-the-library) show how an app on the same computer takes them from there.
 
 Each artifact is an AAR with a POM, its Kotlin sources and its documentation. The POM names the license, the repository and the tag of the version. `LICENSE` lies at the top of each AAR and in the `META-INF` folder of the archives with the sources and the documentation, where it does not reach the app. The app gets `LICENSE` and `NOTICE` once, from the assets of `rork-markdown`.
 
 An app that uses the library has to compile against API level 34 or later. R8 stops when a class that the library names is missing from the SDK of the app, and the newest one that it names came with that level. The library itself compiles against a later one, which the Android Gradle Plugin would otherwise ask of every app (9.5.3, 2026-12-31). So `android/build.gradle.kts` sets `minCompileSdk`, and it has to go up with the first newer class.
 
 In an empty app that R8 shrinks, the library adds 4.6 MB to the APK for arm64, and 2.7 MB to what a phone downloads. The core takes 3.6 MB of that and the font of formulas 0.6 MB (Android Gradle Plugin 9.5.3, 2026-12-31).
+
+`make check-android-release` tries the artifacts as an app would get them. It packs the repository into one archive and builds the two empty apps in `android/checks` with R8 against it. They get the group `com.rork` only from the archive. One app has just the view and no AndroidX library, and the other one the composable. Each of them has to hold `LICENSE` and `NOTICE`, and to show a text that arrives in pieces on the phone or emulator that `ANDROID_SERIAL` names. The script reads the screen as TalkBack does, so it also finds the formula in words. A pull request that changes the libraries or how they are built runs the same check in CI, on Android 10 and 16.
 
 ## Releasing
 

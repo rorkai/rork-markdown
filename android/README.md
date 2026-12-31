@@ -10,7 +10,8 @@ This folder holds the Gradle project of the library. The Rust core that parses M
 | `rork-markdown-compose/` | The composable for Jetpack Compose, which is an AAR of its own |
 | `demo/` | An app that shows Markdown in the view of the library and in two lists of Jetpack Compose, one of which starts at its end and gets new text there |
 | `benchmark/` | An app that measures the library on a phone |
-| `scripts/` | The shell scripts that build the core, install packages of the Android SDK and run the benchmark app |
+| `checks/` | Two empty apps, a Gradle project of their own, that take the libraries from a Maven repository as an app outside this one does |
+| `scripts/` | The shell scripts that build the core, install packages of the Android SDK, and run the benchmark app and the empty apps |
 | `gradle/` | The Gradle wrapper and the versions of all tools and dependencies |
 
 The guide for the users of each library is its `Module.md`. `make docs-android` makes it the first page of the library in the documentation.
@@ -34,6 +35,7 @@ Run these commands from the root of the repository.
 | `make check-android` | Builds and lints the library, runs its unit tests and checks the AAR |
 | `make docs-android` | Builds the documentation from the guides and the KDoc into `android/build/dokka/html` |
 | `make maven-repository` | Builds both libraries into a Maven repository in `.build/release/maven` |
+| `make check-android-release` | Builds the empty apps with the libraries from the Maven repository, runs them on a connected device or emulator, and removes them afterwards |
 | `make demo-android` | Builds the demo app and installs it on a connected device or emulator |
 | `make benchmark-android` | Runs the benchmark app on a connected device or emulator, and removes it afterwards |
 | `make test-android` | Runs the tests on emulators, which it installs first |
