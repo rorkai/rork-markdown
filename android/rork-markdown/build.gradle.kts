@@ -101,7 +101,8 @@ val coreFiles =
     )
 val testCoreBuild = layout.buildDirectory.dir("core/test")
 val emulatorVersions = mapOf(36 to 16, 34 to 14, 29 to 10)
-val emulatorLevels = emulatorVersions.keys.toList()
+val nightlyVersions = mapOf(33 to 13, 31 to 12, 30 to 11)
+val emulatorLevels = (emulatorVersions + nightlyVersions).keys.toList()
 
 val buildTestCore = tasks.register<Exec>("buildTestCore") {
     inputs.files(coreFiles).withPathSensitivity(PathSensitivity.RELATIVE)
@@ -133,7 +134,8 @@ android {
     testOptions {
         animationsDisabled = true
         managedDevices {
-            for ((level, version) in emulatorVersions) {
+            val emulators = groups.create("emulators")
+            for ((level, version) in emulatorVersions + nightlyVersions) {
                 val emulator =
                     localDevices.create("api$level") {
                         device = "Pixel 4"
@@ -142,9 +144,7 @@ android {
                         require64Bit = true
                     }
                 groups.create("android$version") { targetDevices.add(emulator) }
-            }
-            groups.create("emulators") {
-                targetDevices.addAll(localDevices)
+                if (level in emulatorVersions) emulators.targetDevices.add(emulator)
             }
         }
         unitTests.all {
