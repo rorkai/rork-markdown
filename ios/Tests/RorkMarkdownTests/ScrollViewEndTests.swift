@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import UIKit
 
@@ -132,6 +133,55 @@ struct ScrollViewEndTests {
         #expect(abs(screen.restBelow) < 0.5)
     }
 
+    @Test("A scroll to the end shows all of a last row that is higher than its estimate")
+    func scrollToAnEstimatedEnd() async throws {
+        let screen = try await makeScreen()
+        screen.scroll(to: 0)
+        let row = UIHostingConfiguration { Color.orange.frame(height: 240) }.margins(.all, 0)
+        let last = MarkdownScrollView.Item(id: 9, view: row, estimatedHeight: 40)
+        screen.list.apply((1...8).map { screen.item($0) } + [last])
+        await screen.settle()
+        screen.scroll(to: screen.list.contentSize.height - 600)
+        #expect(screen.list.heights.last == 240)
+        #expect(abs(screen.restBelow) < 0.5)
+    }
+
+    @Test(
+        "A scroll of the app wins over the way to the end in its frame",
+        arguments: [false, true]
+    )
+    func appScrollsOnTheWayToTheEnd(reducesMotion: Bool) async throws {
+        let screen = try await makeScreen()
+        try await screen.append(5, to: 8)
+        screen.list.reducesMotion = { reducesMotion }
+        let offset = screen.list.contentOffset.y + 40
+        screen.scroll(to: offset)
+        #expect(screen.list.contentOffset.y == offset)
+        screen.frames.showAll()
+        #expect(abs(screen.restBelow) < 0.5)
+    }
+
+    @Test("An open row without text moves the reader, also after a touch")
+    func emptyRowComesIn() async throws {
+        let screen = try await makeScreen(isComplete: true)
+        let margins = NSDirectionalEdgeInsets(top: 60, leading: 0, bottom: 60, trailing: 0)
+        let row = screen.item(9, text: "", margins: margins)
+        screen.list.apply((1...8).map { screen.item($0) } + [row])
+        await screen.settle()
+        #expect(abs(screen.restBelow) < 0.5)
+    }
+
+    @Test("A list that follows the end asks for no frames at a width of zero")
+    func collapsedListIsIdle() async throws {
+        let screen = try await makeScreen()
+        screen.list.frame.size.width = 0
+        screen.window.layoutIfNeeded()
+        screen.frames.showAll()
+        screen.list.frame.size.width = 360
+        await screen.settle()
+        #expect(abs(screen.restBelow) < 0.5)
+    }
+
     @Test("Selected text stays in place, and the reader follows the end again after a scroll there")
     func selectionHoldsTheText() async throws {
         let screen = try await makeScreen()
@@ -175,15 +225,16 @@ struct ScrollViewEndTests {
 
     @Test(
         "Another text in a document ends the following only if the reader reads that document",
-        arguments: [false, true]
+        arguments: [false, true],
+        [false, true]
     )
-    func anotherTextComesIn(atTheTop: Bool) async throws {
-        let screen = try await makeScreen()
+    func anotherTextComesIn(atTheTop: Bool, isComplete: Bool) async throws {
+        let screen = try await makeScreen(isComplete: isComplete)
         let items = screen.list.visibleItems.compactMap { $0.id.base as? Int }
         try #require(items.count > 1)
         let id = try #require(atTheTop ? items.first : items.last)
         let text = ListScreen.text(80, paragraphs: 30)
-        screen.documents[id]?.update(text: text, isComplete: false)
+        screen.documents[id]?.update(text: text, isComplete: isComplete)
         await screen.settle()
         #expect((screen.restBelow > 100) == atTheTop)
     }

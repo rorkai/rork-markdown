@@ -8118,6 +8118,20 @@ RmdStatus rmd_end_follower_follows_end(const RmdEndFollower *follower,
                                        bool *out_follows_end);
 
 /**
+ * Gives whether the reader stays at the end while rows take other heights in the same frame, as after
+ * a step to an end that was not exact.
+ *
+ * The host then scrolls to the new end once more before it draws the frame. The call returns the same
+ * statuses as `rmd_end_follower_follows_end`, and leaves `*out_stays_at_end` false in the same cases.
+ *
+ * # Safety
+ *
+ * As for `rmd_end_follower_follows_end`.
+ */
+RmdStatus rmd_end_follower_stays_at_end(const RmdEndFollower *follower,
+                                        bool *out_stays_at_end);
+
+/**
  * Gives whether the host has to draw another frame, because the content still moves or a text grew
  * since the latest step.
  *

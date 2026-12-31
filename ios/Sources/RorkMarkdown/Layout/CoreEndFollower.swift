@@ -69,6 +69,14 @@ final class CoreEndFollower {
         return followsEnd
     }
 
+    /// Whether the reader stays at the end while rows take other heights in the same frame, as after a
+    /// step to an end that was not exact.
+    var staysAtEnd: Bool {
+        var staysAtEnd = false
+        _ = rmd_end_follower_stays_at_end(follower, &staysAtEnd)
+        return staysAtEnd
+    }
+
     /// Whether the content still moves, or a text grew since the latest step.
     var needsFrame: Bool {
         var needsFrame = false

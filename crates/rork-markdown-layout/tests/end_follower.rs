@@ -970,6 +970,53 @@ fn a_reader_at_the_end_only_because_of_the_size_is_back_at_the_earlier_one() {
 }
 
 #[test]
+fn a_new_size_in_a_fling_keeps_the_text_that_grew_before() {
+    check(&[(
+        "a fling to the end that the content had before a text",
+        300.0,
+        &[
+            Fling(100.0),
+            Frame,
+            Text(24.0),
+            Frame,
+            Event(Resized),
+            Frame,
+            Fling(200.0),
+            Rest,
+        ],
+        0.0,
+    )]);
+}
+
+#[test]
+fn a_reader_stays_at_an_end_that_is_not_exact_unless_the_app_scrolls() {
+    let mut screen = Screen::new(0.0);
+    screen.is_exact = false;
+    screen.play(Event(Resized));
+    screen.follower.return_to_end();
+    let end = EndDistance {
+        height: 0.0,
+        is_exact: false,
+    };
+    assert!(screen.follower.step(end, HEIGHT, FRAME) > 0.0);
+    assert!(screen.follower.stays_at_end());
+
+    screen.play(Event(Scrolled(4.0)));
+    assert_eq!(screen.follower.step(end, HEIGHT, FRAME), 0.0);
+    assert!(!screen.follower.stays_at_end());
+
+    screen.play(Event(Scrolled(4.0)));
+    screen.follower.return_to_end();
+    assert!(screen.follower.step(end, HEIGHT, FRAME) > 0.0);
+    let end = EndDistance {
+        height: 0.0,
+        is_exact: true,
+    };
+    let _distance = screen.follower.step(end, HEIGHT, FRAME);
+    assert!(!screen.follower.stays_at_end());
+}
+
+#[test]
 fn a_new_size_can_bring_the_reader_to_the_end() {
     let mut screen = Screen::new(100.0);
     screen.play(Event(Resized));

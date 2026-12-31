@@ -350,7 +350,6 @@ package final class MarkdownScrollView: UIScrollView {
         if !earlier.keys.contains(where: { items[$0] != nil }) {
             follower.handle(.documentReplaced)
         }
-        noteVersions()
         follow(layout.setSections(placed))
         for (number, item) in earlier where item.content.document != nil {
             if case .view(_, let estimatedHeight, _) = items[number]?.content {
@@ -359,6 +358,7 @@ package final class MarkdownScrollView: UIScrollView {
             }
         }
         updateDocuments(measuring: huggedItems.subtracting(earlierHuggedItems))
+        noteVersions()
         if hadSelection {
             inputDelegate?.selectionWillChange(self)
             selectionDidChange()
@@ -746,6 +746,10 @@ package final class MarkdownScrollView: UIScrollView {
         showLaterContentHeight()
         knownOffset = contentOffset.y
         layout.scroll(to: knownOffset)
+        let end = layout.distanceToEnd(from: knownOffset)
+        if distance > 0, !end.isExact, end.height < 1 {
+            follower.returnToEnd()
+        }
     }
 
     /// Tells the follower whether text is selected, which keeps the text where it is.
@@ -769,13 +773,10 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Tells the follower what happened to the text of a document.
     private func noteVersion(of document: MarkdownDocument, _ number: UInt64) {
-        guard let layout = document.storage?.layout else {
-            return
-        }
         let version = DocumentVersion(
             document: ObjectIdentifier(document),
-            updates: layout.updateCount,
-            resets: layout.resets
+            updates: document.storage?.layout.updateCount ?? 0,
+            resets: document.storage?.layout.resets ?? 0
         )
         guard let known = knownVersions.updateValue(version, forKey: number),
             known.document == version.document
@@ -785,10 +786,12 @@ package final class MarkdownScrollView: UIScrollView {
             }
             return
         }
-        if known.resets != version.resets, self.layout.placeInView.text?.item == number {
+        let hasOtherText = version.resets > known.resets
+        let isRead = layout.placeInView.text?.item == number
+        if hasOtherText, isRead {
             follower.handle(.documentReplaced)
         }
-        if known.updates != version.updates {
+        if version.updates > known.updates || hasOtherText && !isRead {
             follower.handle(document.isComplete ? .textFinished : .textGrew)
         }
     }
@@ -797,10 +800,7 @@ package final class MarkdownScrollView: UIScrollView {
     ///
     /// The content moves by the times of the frames. A layout pass between two of them, as for new text,
     /// shows in the same frame as the one before it, so it takes no time.
-    ///
-    /// - Returns: Whether the content moved.
-    @discardableResult
-    private func followEnd() -> Bool {
+    private func followEnd() {
         let timeBetweenFrames = waitsForFrame ? latestStep : nil
         let now = max(frameTime ?? timeBetweenFrames ?? currentTime(), latestStep ?? 0)
         frameTime = nil
@@ -813,15 +813,10 @@ package final class MarkdownScrollView: UIScrollView {
         )
         latestStep = now
         let moved = min(distance, end.height)
-        if moved > 0 {
-            showLaterContentHeight()
-            moveOffset(to: contentOffset.y + moved)
-            knownOffset = contentOffset.y
-        }
         if moved > 0 || end.height == 0 && follower.followsEnd {
-            layout.scroll(to: knownOffset)
+            moveDown(by: moved)
         }
-        if follower.needsFrame, !waitsForFrame, window != nil {
+        if moved < end.height, follower.needsFrame, !waitsForFrame, window != nil {
             waitsForFrame = true
             nextFrame { [weak self] time in
                 self?.waitsForFrame = false
@@ -829,7 +824,28 @@ package final class MarkdownScrollView: UIScrollView {
                 self?.setNeedsLayout()
             }
         }
-        return moved > 0
+    }
+
+    /// Goes on to the end if the rows on the screen took other heights and the reader stays there.
+    ///
+    /// - Returns: Whether the content moved.
+    private func stayAtEnd() -> Bool {
+        guard follower.staysAtEnd else {
+            return false
+        }
+        let distance = layout.distanceToEnd(from: contentOffset.y).height
+        moveDown(by: distance)
+        return distance > 0
+    }
+
+    /// Scrolls down for the follower, and takes the text at the top of the screen as the reader's place.
+    private func moveDown(by distance: CGFloat) {
+        if distance > 0 {
+            showLaterContentHeight()
+            moveOffset(to: contentOffset.y + distance)
+            knownOffset = contentOffset.y
+        }
+        layout.scroll(to: knownOffset)
     }
 
     /// The size of the view and its insets now, which the layout learns in the next pass.
@@ -923,14 +939,12 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Shows the items on the screen, and goes on to the end if they took other heights than expected.
-    ///
-    /// Only a reader who goes to the end at once moves twice in a frame.
+    /// Shows the items on the screen, also after they took other heights there than expected.
     private func showItemsAsOnePiece(withEnd movesWithEnd: Bool = false) {
         let isAnimated = isAnimated
         moveContentAsOnePiece(withEnd: movesWithEnd) { [self] in
             showItems(laysOut: isAnimated)
-            if followEnd() {
+            if stayAtEnd() {
                 showItems(laysOut: isAnimated)
             }
         }

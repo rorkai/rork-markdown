@@ -161,8 +161,7 @@ pub struct EndFollower {
     activity: Activity,
     changes: Changes,
     fling: Option<Fling>,
-    /// Whether the reader goes to the end at once, however many steps that takes.
-    goes_at_once: bool,
+    way: Way,
     /// The height that the scrolling view showed in the latest step.
     height: f64,
     /// The distance after the latest step, less all that the reader or the app scrolled since.
@@ -185,6 +184,18 @@ enum Place {
     /// Where the end was before other content or another size put it below the reader, who follows
     /// only the next text.
     AtEarlierEnd,
+}
+
+/// How the reader gets to the end from where they are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// The content glides, unless the reader turned animations off.
+    Glide,
+    /// They go there at once, however many steps that takes.
+    AtOnce,
+    /// They go there at once in the next step, because the latest one left its frame to a scroll of
+    /// the reader or the app.
+    AtOnceAfterScroll,
 }
 
 /// What happened in the scrolling view so far.
@@ -386,7 +397,7 @@ impl EndFollower {
             activity: Activity::Nothing,
             changes: Changes::default(),
             fling: None,
-            goes_at_once: false,
+            way: Way::Glide,
             height: f64::INFINITY,
             distance: None,
             had_text: false,
@@ -412,7 +423,8 @@ impl EndFollower {
         if self.activity == Activity::Nothing {
             self.activity = Activity::Something;
         }
-        self.goes_at_once = true;
+        self.way = Way::AtOnce;
+        self.changes.has_scrolled = false;
     }
 
     /// Returns whether the reader follows the end, so that they are there again in a view of another
@@ -420,6 +432,16 @@ impl EndFollower {
     #[must_use]
     pub fn follows_end(&self) -> bool {
         self.place == Place::AtEnd && self.activity != Activity::Nothing
+    }
+
+    /// Returns whether the reader stays at the end while rows take other heights in the same frame.
+    ///
+    /// They do from a step that took them to an end that is not exact until a step finds an exact one.
+    /// A host that learns the heights only as it shows the rows then scrolls to the new end once more
+    /// before it draws the frame.
+    #[must_use]
+    pub fn stays_at_end(&self) -> bool {
+        self.way == Way::AtOnce && self.follows()
     }
 
     /// Notes what happened in the scrolling view.
@@ -511,7 +533,8 @@ impl EndFollower {
         if is_resized && self.place == Place::AtEnd && self.activity == Activity::Nothing {
             self.place = Place::AtEarlierEnd;
         }
-        if is_resized && self.place == Place::Above && !has_text && !has_scrolled {
+        let has_news = has_text || has_scrolled || self.fling.is_some();
+        if is_resized && self.place == Place::Above && !has_news {
             self.activity = Activity::Nothing;
         }
         let growth = end.height - earlier.height;
@@ -540,9 +563,14 @@ impl EndFollower {
             0.0
         };
         let is_far = end.height > FARTHEST_GLIDE * height;
-        self.goes_at_once = self.place == Place::AtEnd
+        let goes_at_once = self.place == Place::AtEnd
             && Self::is_away(end)
-            && (self.goes_at_once || is_resized || is_far);
+            && (self.way != Way::Glide || is_resized || is_far);
+        self.way = match (goes_at_once, has_scrolled) {
+            (true, false) => Way::AtOnce,
+            (true, true) => Way::AtOnceAfterScroll,
+            (false, _) => Way::Glide,
+        };
         let is_measured = self.follows() && !is_resized;
         self.motion
             .measure(if is_measured { growth } else { 0.0 }, seconds);
@@ -551,10 +579,14 @@ impl EndFollower {
             self.note_end(end);
             return 0.0;
         }
-        let distance = if self.goes_at_once || !self.glides {
+        let distance = if goes_at_once || !self.glides {
             self.motion.stop();
             self.motion.end_speed = 0.0;
-            self.goes_at_once = !end.is_exact;
+            self.way = if end.is_exact {
+                Way::Glide
+            } else {
+                Way::AtOnce
+            };
             end.height + if end.is_exact { 0.0 } else { height }
         } else {
             let seconds = seconds.min(LONGEST_STEP);

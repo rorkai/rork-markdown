@@ -129,7 +129,7 @@ pub use end_follower::{
     RMD_SCROLL_EVENT_TOUCHED, RmdEndDistance, RmdEndFollower, RmdScrollEvent,
     rmd_end_follower_create, rmd_end_follower_follows_end, rmd_end_follower_free,
     rmd_end_follower_handle, rmd_end_follower_needs_frame, rmd_end_follower_return_to_end,
-    rmd_end_follower_set_glides, rmd_end_follower_step,
+    rmd_end_follower_set_glides, rmd_end_follower_stays_at_end, rmd_end_follower_step,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub(crate) use fragment::pointer;
