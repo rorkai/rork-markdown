@@ -878,15 +878,20 @@ An update with an animation opens each new item of a section that keeps another 
 
 | What happens | What stays where it is |
 | --- | --- |
-| The app names a title on the screen | The title, until a scroll takes it off the screen. A reader at the end whose end goes off the screen stays with the row until they are at the end again. |
+| The app names a title on the screen | The title, until a scroll takes it off the screen, also if a text above it grows meanwhile. A reader at the end whose end goes off the screen stays with the row until they are at the end again. |
 | The app names nothing, and the reader follows the end | The last item, so the rows above it move up. If the row itself is the last one, its body is new content at the end, as in [Following the end](#following-the-end). |
 | The app names nothing, and the reader is anywhere else | The text at the top of the screen. |
+| A view of the app on the screen gets another height | The last item, if the reader is at the end and a text still grows or has grown since the last touch. Otherwise the text at the top of the screen, so a button that a person taps in the view stays where it is. If the view begins above the screen and gets lower, the row below it stays, and so does a button at its lower end. |
 | A body closes around the reader | Nothing. The reader ends with its title at the top of the screen. |
 | A selection ends in a body that closes | The rest of the selection. |
 
 The core keeps which part of an item shows. It moves this part on by the time of each frame and places everything below it. So a row goes on while the phone turns, a keyboard comes up or a text grows, and a second tap turns it around at the speed that it has. An animation of UIKit has a fixed target, and each of these changes would need another animation on top.
 
 The part follows a critically damped spring of 0.35 seconds. It counts what the screen can show of the item and not the whole height, so a body with 300 lines opens as fast as a short one. After a late frame, the row goes on by at most a thirtieth of a second. It is late then, but it does not jump. The view of an item keeps its full height all the time and shows its upper part through a mask, because SwiftUI would squeeze its content into a lower view. If the reader has turned animations off, everything is at its new place at once and the body fades in.
+
+A view of the app can also change its own height, for example when a person taps "More" in it. The view gets its full height at once, and the rows below follow it with the same spring. SwiftUI does not tell whether it animates such a change. A hosted view that changed in `withAnimation` asked for its final height at once, outside of any animation of UIKit (iOS 27.2 simulator, 2026-12-31). So the rows follow in any case, except without motion, in `performWithoutAnimation` and while a person types into the view. In an animation of UIKit, they move with that one. What fades out in a view that gets lower shows only above the next row.
+
+A `UIHostingConfiguration` keeps its content in the middle of the view, and SwiftUI animates the content from its place in the earlier height. So the content of a view that gets 120 points higher starts 60 points too low. The content of such a cell in a collection view also leaves its place by up to 60 points (iOS 27.2 simulator, 2026-12-31). The view learns the new height only from the layout pass that starts this animation. The content stays at the top if its outermost view has `.frame(minHeight: 0, maxHeight: .infinity, alignment: .top)`.
 
 ### Sizing rows
 

@@ -66,9 +66,9 @@ pub use collection::{
     RMD_HORIZONTAL_ALIGNMENT_TRAILING, RMD_ITEM_POSITION_END, RMD_ITEM_POSITION_START,
     RMD_ITEM_POSITION_TEXT, RMD_SCROLL_POSITION_BOTTOM, RMD_SCROLL_POSITION_CENTER,
     RMD_SCROLL_POSITION_TOP, RmdCollectionLayout, RmdCollectionLayoutChange, RmdCollectionPosition,
-    RmdCollectionSelection, RmdCopiedItems, RmdDocumentPosition, RmdDocumentSelection,
-    RmdHorizontalAlignment, RmdItem, RmdItemPlace, RmdItemPositionKind, RmdItemSize, RmdMargins,
-    RmdPlaceInView, RmdScrollPosition, RmdSection, RmdSectionPlace, RmdSectionsUpdate,
+    RmdCollectionSelection, RmdCollectionUpdate, RmdCopiedItems, RmdDocumentPosition,
+    RmdDocumentSelection, RmdHorizontalAlignment, RmdItem, RmdItemPlace, RmdItemPositionKind,
+    RmdItemSize, RmdMargins, RmdPlaceInView, RmdScrollPosition, RmdSection, RmdSectionPlace,
     RmdSelectedItem, RmdViewport, rmd_collection_layout_advance_heights,
     rmd_collection_layout_closed_items, rmd_collection_layout_create,
     rmd_collection_layout_distance_moved_since, rmd_collection_layout_distance_to_end,
@@ -130,9 +130,10 @@ pub use end_follower::{
     RMD_SCROLL_EVENT_RESIZED, RMD_SCROLL_EVENT_ROW_OPENED, RMD_SCROLL_EVENT_SCROLLED,
     RMD_SCROLL_EVENT_SELECTION_ENDED, RMD_SCROLL_EVENT_TEXT_FINISHED, RMD_SCROLL_EVENT_TEXT_GREW,
     RMD_SCROLL_EVENT_TEXT_SELECTED, RMD_SCROLL_EVENT_TOUCHED, RmdEndDistance, RmdEndFollower,
-    RmdScrollEvent, rmd_end_follower_create, rmd_end_follower_follows_end, rmd_end_follower_free,
-    rmd_end_follower_handle, rmd_end_follower_needs_frame, rmd_end_follower_return_to_end,
-    rmd_end_follower_set_glides, rmd_end_follower_stays_at_end, rmd_end_follower_step,
+    RmdScrollEvent, rmd_end_follower_create, rmd_end_follower_follows_end,
+    rmd_end_follower_follows_other_content, rmd_end_follower_free, rmd_end_follower_handle,
+    rmd_end_follower_needs_frame, rmd_end_follower_return_to_end, rmd_end_follower_set_glides,
+    rmd_end_follower_stays_at_end, rmd_end_follower_step,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub(crate) use fragment::pointer;
