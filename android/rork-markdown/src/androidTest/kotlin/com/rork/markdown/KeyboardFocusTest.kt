@@ -519,7 +519,11 @@ internal class KeyboardFocusTest {
         return automation.rootInActiveWindow.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
     }
 
-    /** Returns the name of what has the focus, or `null` for the whole view and without a focus. */
+    /**
+     * Returns the name of what has the focus, or `null` for the whole view and without a focus.
+     *
+     * Android 10 has the state of a part after its words, such as "Copied".
+     */
     private fun TestScreen<*>.focus(view: MarkdownView): String? = onScreen {
         when (val focused = scrollView.rootView.findFocus()) {
             is Button -> focused.text.toString()
@@ -528,7 +532,7 @@ internal class KeyboardFocusTest {
                 val nodes = view.accessibilityNodeProvider!!
                 val node = nodes.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 assertTrue(node?.isFocused != false)
-                (node?.text ?: node?.contentDescription)?.toString()
+                (node?.text ?: node?.contentDescription)?.toString()?.substringBefore(", ")
             }
             else -> focused?.javaClass?.simpleName
         }
