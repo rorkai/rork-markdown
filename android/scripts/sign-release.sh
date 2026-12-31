@@ -2,7 +2,8 @@
 set -eu
 
 archive=$1
-output=$(CDPATH='' cd -- "$(dirname "$2")" && pwd)/$(basename "$2")
+folder=$(CDPATH='' cd -- "$(dirname "$2")" && pwd)
+output=$folder/$(basename "$2")
 if [ -z "${SIGNING_KEY-}" ] || [ -z "${SIGNING_PASSPHRASE-}" ]; then
     echo "SIGNING_KEY has to hold a private PGP key as text, and SIGNING_PASSPHRASE its passphrase." >&2
     exit 1
