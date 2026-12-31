@@ -72,8 +72,9 @@ final class TurningList {
     func settle() async {
         repeat {
             window.layoutIfNeeded()
-            for document in documents {
-                await document.storage?.layout.waitForLayout()
+            let shown = list.documentViews.values.compactMap(\.layout)
+            for layout in documents.compactMap({ $0.storage?.layout }) + shown {
+                await layout.waitForLayout()
             }
             await mainRunLoopSleeps(times: 1)
             window.layoutIfNeeded()

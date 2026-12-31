@@ -168,6 +168,23 @@ struct ScrollViewTurnTests {
         #expect(abs(screen.distanceFromEnd) < 1)
     }
 
+    @Test("A long paragraph stays at its top when it gets its new lines after a turn")
+    func turnKeepsTheTopOfALongParagraph() async throws {
+        let paragraph = String(repeating: "The gauge was clean at the visit. ", count: 120)
+        let item = MarkdownScrollView.Item(
+            id: 0,
+            document: MarkdownDocument(paragraph),
+            margins: TurningList.margins
+        )
+        let screen = try await TurningList(isWide: true, rows: 0, others: [item])
+        try #require(screen.end > 0)
+        await screen.animate {
+            screen.list.frame.size = CGSize(width: 320, height: 1_400)
+        }
+        #expect(screen.end > 100)
+        #expect(screen.list.contentOffset.y == 0)
+    }
+
     @Test(
         "A line near the end is back at its place once a keyboard has left and come back in a turn",
         arguments: Keyboard.allCases,

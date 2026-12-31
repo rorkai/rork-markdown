@@ -152,6 +152,13 @@ package final class MarkdownScrollView: UIScrollView {
     /// Until then all of them can fit on the screen, where the reader would count as one at the end.
     private var hasOpened = false
 
+    /// Whether the reader stays at the top until the documents on the screen have their heights at a
+    /// new width.
+    ///
+    /// All of the content can fit on the screen before that, where the reader would count as one at
+    /// the end.
+    private var staysAtTop = false
+
     private var textInteraction: UITextInteraction?
     private var handleDrag: HandleDrag?
     private(set) var textTouch: TextTouch?
@@ -513,7 +520,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// Follows the end from now on while the reader is there.
     private func open() {
         hasOpened = true
-        layout.setFollowsEnd(!isHeld)
+        updateFollowsEnd()
     }
 
     /// Gives a document and its view the look of a configuration, unless they have it.
@@ -560,6 +567,7 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         setSize(size(of: document, number, after: .moved(shift)), of: number)
+        leaveTopIfPossible()
         if documentViews[number] == nil, document.isComplete {
             setNeedsLayout()
         }
@@ -674,14 +682,35 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
+    /// Tells the layout whether a reader at the end follows it now.
+    private func updateFollowsEnd() {
+        layout.setFollowsEnd(hasOpened && !isHeld && !staysAtTop)
+    }
+
+    /// Lets a reader at the top follow the end once the documents on the screen have their heights,
+    /// if all of the content fits there then.
+    private func leaveTopIfPossible() {
+        guard staysAtTop,
+            !documentViews.values.contains(where: { $0.layout?.awaitsHeightsForWidth == true })
+        else {
+            return
+        }
+        staysAtTop = false
+        updateFollowsEnd()
+    }
+
     /// Tells the layout where a scroll went since the last call.
     private func noteScroll() {
         let isHeldNow = isTracking || isInTextInteraction || handleDrag?.isActive == true
         if isHeld != isHeldNow {
             isHeld = isHeldNow
-            layout.setFollowsEnd(hasOpened && !isHeld)
+            updateFollowsEnd()
         }
         if contentOffset.y != knownOffset {
+            if staysAtTop {
+                staysAtTop = false
+                updateFollowsEnd()
+            }
             showLaterContentHeight()
             knownOffset = contentOffset.y
             layout.scroll(to: knownOffset)
@@ -722,8 +751,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// Takes the size of the view and its insets.
     ///
     /// The app can scroll at the new size before the view lays out. The reader is then where the app
-    /// scrolled to. A reader at the top stays there, and follows the end from then on if all of the
-    /// content fits on the screen.
+    /// scrolled to. A reader at the top stays there at a new width.
     private func updateViewport() {
         let insets = adjustedContentInset
         let latest = CoreCollectionLayout.Viewport(
@@ -749,6 +777,8 @@ package final class MarkdownScrollView: UIScrollView {
             contentSize.width = latest.width
             updateDocuments(measuring: huggedItems)
             if isAtTop {
+                staysAtTop = true
+                updateFollowsEnd()
                 layout.scroll(to: -latest.topInset)
                 moveOffset(to: layout.offset)
                 knownOffset = contentOffset.y
@@ -899,6 +929,7 @@ package final class MarkdownScrollView: UIScrollView {
         if !hasOpened, !places.isEmpty, viewport.width > 0 {
             open()
         }
+        leaveTopIfPossible()
         showBackgrounds()
         if isWaiting {
             idleQueue.add(self)
