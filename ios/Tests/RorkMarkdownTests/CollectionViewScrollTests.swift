@@ -1178,13 +1178,12 @@ func lineNearTheEndStaysIfTheLayoutLeavesTheOffset() async throws {
     #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
 
-/// A layout of the app can move the offset once for each row.
+/// The list moves for the first row before the view takes the new width, and the view then scrolls back.
 ///
-/// If a view scrolls back between two of these moves, only the growth of the second row is left. That row
-/// grows by other content too, so the document does not tell the distance.
+/// The second row grows by other content too, so the document does not tell the distance.
 @MainActor
-@Test("A line stays in place in a turn if a list moves only for the second of two rows above it")
-func lineStaysIfAListMovesOnlyForTheSecondRowInATurn() async throws {
+@Test("A line stays in place in a turn if a list moves once for each of two rows above it")
+func lineStaysIfAListMovesOnceForEachRowInATurn() async throws {
     let list = try await ListWithRowsAroundADocument()
     list.view.contentInset.top = 80
     await list.stream(longParagraphs(6))
@@ -1192,47 +1191,30 @@ func lineStaysIfAListMovesOnlyForTheSecondRowInATurn() async throws {
     let text = try #require(list.firstTextOnScreen)
     let distance = try #require(list.distanceFromTop(ofText: text))
 
+    list.layoutSynchronously()
+    list.setWidth(240, afterRowAboveGrowsBy: 300)
+    list.resizeDocumentView()
+    try #require(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+    let growth = list.growthOfDocumentBeforeItsRow + 44
+    list.grow([2: growth], andMoveOffsetBy: growth)
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+}
+
+/// The list has the new heights of both rows by then.
+@MainActor
+@Test("A scroll by the app counts in a turn if it is as long as the second of two rows above grows")
+func scrollByTheGrowthOfTheSecondRowCountsInATurn() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.view.contentInset.top = 80
+    await list.stream(longParagraphs(6))
+    list.scrollToEnd(of: 1, showing: 40)
     list.setWidth(240)
     await list.layoutDocument { _ in }
     list.resizeDocumentView()
     let growth = list.growthOfDocumentBeforeItsRow + 44
+    let offset = list.view.contentOffset.y
     list.grow([1: 300, 2: growth], andMoveOffsetBy: growth)
-    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
-}
-
-/// The rows grow by other content than their documents.
-@MainActor
-@Test("A scroll by the app counts outside a turn if it is as long as the second of two rows grows")
-func scrollByTheGrowthOfTheSecondRowCounts() async throws {
-    let list = try await ListWithRowsAroundADocument()
-    list.view.contentInset.top = 80
-    await list.stream(longParagraphs(6))
-    list.scrollToEnd(of: 1, showing: 40)
-    await list.stream(longParagraphs(7))
-    let text = try #require(list.firstTextOnScreen)
-    let distance = try #require(list.distanceFromTop(ofText: text))
-
-    list.grow([1: 300, 2: 200], andMoveOffsetBy: 200)
-    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance - 100) < 1)
-}
-
-@MainActor
-@Test("A scroll by the app counts in a turn if it comes before a row above grows by as much")
-func scrollInATurnCountsBeforeARowGrowsByAsMuch() async throws {
-    let list = try await ListWithRowsAroundADocument()
-    list.view.contentInset.top = 80
-    await list.stream(longParagraphs(6))
-    list.scrollToEnd(of: 1, showing: 60)
-    list.setWidth(240)
-    await list.layoutDocument { _ in }
-    list.resizeDocumentView()
-    let growth = list.growthOfDocumentBeforeItsRow
-    list.view.contentOffset.y += growth
-    let text = try #require(list.firstTextOnScreen)
-    let distance = try #require(list.distanceFromTop(ofText: text))
-
-    list.grow([1: 300, 2: growth])
-    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+    #expect(abs(list.view.contentOffset.y - offset - growth) < 1)
 }
 
 /// A turn of the phone with the keyboard open gives a collection view two new widths.
@@ -2332,6 +2314,18 @@ private final class ListWithRowsAroundADocument {
         setSize(CGSize(width: width, height: view.frame.height))
     }
 
+    /// Gives the collection view and the document another width after the list has moved its offset for the
+    /// new height of the row above.
+    ///
+    /// The cells keep their frames until the next update of the layout.
+    func setWidth(_ width: CGFloat, afterRowAboveGrowsBy growth: CGFloat) {
+        view.frame.size.width = width
+        layout.heights[1] += growth
+        view.contentOffset.y += growth
+        surface.frame.size.width = width
+        window.layoutIfNeeded()
+    }
+
     /// Leaves a gap between the rows.
     func separateRows(by spacing: CGFloat) {
         layout.spacing = spacing
@@ -2499,6 +2493,11 @@ private final class ListWithRowsAroundADocument {
     /// Makes the document wait for an edit, so that its height counts as open until its text changes.
     func waitForEditOfTheDocument() {
         document.layout.waitForEdit()
+    }
+
+    /// Lets the document finish every later layout in the layout pass of its view.
+    func layoutSynchronously() {
+        document.layout.synchronousBudget = .seconds(10)
     }
 
     /// Changes the text of the document and does not wait for its layout.
