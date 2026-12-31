@@ -4,7 +4,7 @@
 
 <p><strong>Streaming Markdown on one Rust core.</strong></p>
 
-Renders text, tables, code and math as they arrive. Runs on iOS today. Android, web and desktop are planned.
+Renders text, tables, code and math as they arrive. Runs on iOS today. Android is not released yet, and web and desktop are planned.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/rorkai/rork-markdown/ci.yml?branch=main&label=CI&style=flat)](https://github.com/rorkai/rork-markdown/actions/workflows/ci.yml)
 [![iOS](https://img.shields.io/badge/iOS-26%2B-000000?style=flat)](#installation)
@@ -95,6 +95,8 @@ You need iOS 26 and Xcode 26 or later. Add the package in `Package.swift`, or by
 
 The API can still change before 0.1.0, so pin the exact version.
 
+The Android library is not released yet. [Its README](android/README.md) explains how to build it from this repository.
+
 ## Usage
 
 ```swift
@@ -140,7 +142,7 @@ The [documentation](https://rorkai.github.io/rork-markdown/) describes the newes
 
 ## How it works
 
-Text passes through three layers. The parser keeps it as blocks and reports the ones that a new piece changed. The layout turns their paragraphs into glyphs and lines at exact positions. The platform draws them, and it answers selection and VoiceOver from the same positions. The first two layers are the Rust core, so another platform can reuse them. Only iOS has the third one today.
+Text passes through three layers. The parser keeps it as blocks and reports the ones that a new piece changed. The layout turns their paragraphs into glyphs and lines at exact positions. The platform draws them, and it answers selection and VoiceOver from the same positions. The first two layers are the Rust core, which every platform shares. Only the third one is written for each platform, and so far for iOS and Android.
 
 [Engineering.md](docs/Engineering.md) describes the design and its rules, and [CONTRIBUTING.md](CONTRIBUTING.md) helps you to make a change. Report a security problem as [SECURITY.md](SECURITY.md) explains.
 

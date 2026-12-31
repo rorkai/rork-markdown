@@ -1,6 +1,8 @@
 # The Android library
 
-This folder holds the Gradle project of the Android library. The Rust core that parses Markdown and lays out its text is in `crates/`, and the build compiles it for each processor.
+The Android library is not released yet. Until it is, `make maven-repository` builds it into a local Maven repository, and the guides for [views](rork-markdown/Module.md#add-the-library) and for [Jetpack Compose](rork-markdown-compose/Module.md#add-the-library) add it to an app from there.
+
+This folder holds the Gradle project of the library. The Rust core that parses Markdown and lays out its text is in `crates/`, and the build compiles it for each processor.
 
 | Place | What lies there |
 | --- | --- |

@@ -1,12 +1,12 @@
 # Module rork-markdown
 
-Shows Markdown in an Android view, whether the text is finished or still being written.
+Shows Markdown in an Android view, whether the text is finished or still being written. The library is not released yet, so for now you build it from [its repository](https://github.com/rorkai/rork-markdown).
 
 A [MarkdownView][com.rork.markdown.MarkdownView] shows the text of a [MarkdownDocument][com.rork.markdown.MarkdownDocument]. It reads CommonMark with the tables and the task lists of GitHub, and TeX math. The reader can select and copy all of it. An app with Jetpack Compose adds the artifact `rork-markdown-compose` instead, which has a guide of its own.
 
 ## Add the library
 
-You need Android 10 or later, and an app that compiles against API level 34 or later. No public Maven repository has the library yet. Until then, build it yourself. Clone [its repository](https://github.com/rorkai/rork-markdown), install the tools that its [setup](https://github.com/rorkai/rork-markdown/blob/main/CONTRIBUTING.md#set-up) names, and run `make maven-repository` there. Then add the output folder to the `settings.gradle.kts` of your project.
+You need Android 10 or later, and an app that compiles against API level 34 or later. Until the first release, build the library yourself. Clone [its repository](https://github.com/rorkai/rork-markdown), install the tools that its [setup](https://github.com/rorkai/rork-markdown/blob/main/CONTRIBUTING.md#set-up) names, and run `make maven-repository` there. Then add the output folder to the `settings.gradle.kts` of your project.
 
 ```kotlin
 dependencyResolutionManagement {
