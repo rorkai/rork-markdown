@@ -2470,8 +2470,8 @@ final class ScrollAnchor {
     /// first one for which the list has not moved in this pass.
     ///
     /// A layout of the app can move the offset once for each row, and a view can scroll back between two of
-    /// these moves. A scroll by the app that is only as long as a later row grows still counts, unless just
-    /// the document of that row grew.
+    /// these moves. A scroll by the app that is only as long as a later row grows still counts, unless
+    /// neighboring documents grew by as much.
     private static func isGrowth(
         _ distance: CGFloat,
         of rows: ArraySlice<ChangedRow>,
