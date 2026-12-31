@@ -85,6 +85,25 @@ func reloadAfterAGrowingTextTakesTheReaderAlong(rowCount: Int, isAtRest: Bool) a
 
 @MainActor
 @Test(
+    "A reader of a grown text stays at the end if the app reloads the list without the last rows",
+    arguments: [1, 2],
+    [false, true]
+)
+func reloadWithoutTheLastRowsLeavesTheReaderAtTheEnd(rowCount: Int, isAtRest: Bool) async throws {
+    let list = try await ListOfDocuments(kind: .collectionView)
+    let document = MarkdownDocument(isComplete: false)
+    await list.addRows([document]) { $0.scrollToEnd() }
+    try await list.write(document)
+    if isAtRest {
+        try await list.finishAnimations()
+    }
+    await list.removeLastRows(rowCount)
+
+    #expect(list.end > 0 && abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+@MainActor
+@Test(
     "Older documents above a reader at the end leave them there",
     arguments: ListKind.allCases
 )
@@ -408,6 +427,14 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
             (view as? UICollectionView)?.insertItems(at: paths)
         }
         scroll(view)
+        await settle()
+    }
+
+    /// Removes rows with `reloadData`.
+    func removeLastRows(_ count: Int) async {
+        documents.removeLast(count)
+        (view as? UITableView)?.reloadData()
+        (view as? UICollectionView)?.reloadData()
         await settle()
     }
 

@@ -2027,6 +2027,9 @@ final class ScrollAnchor {
                 noteEnd(of: scrollView)
             }
             noteRowsAtEndAgain(of: scrollView)
+            if heightBeforeResize == nil {
+                noteRemovedRow(of: scrollView)
+            }
             if staysAboveNewRows(in: scrollView) {
                 scrollsAfterContentGrows = false
             }
@@ -2364,12 +2367,20 @@ final class ScrollAnchor {
     /// estimates. Once it knows the heights, it puts the rows back where they were on screen, and that is
     /// above the end if a row has grown (iOS 27.2 simulator, 2026-12-30). If the app has scrolled, the rows
     /// are somewhere else.
+    ///
+    /// If the app has removed the row, UIKit can go to the end of the other rows and start a scroll to the top
+    /// (iOS 27.2 simulator, 2026-12-31). The place takes that end like any other, which stops the scroll.
     private func movedWithEstimates(_ scrollView: UIScrollView) -> Bool {
         let earlierRow = rowBeforeEstimates
         rowBeforeEstimates = nil
         guard followsEnd, let list = scrollView as? UICollectionView, let observedOffset,
             !isTouched(list), !list.isDecelerating
         else {
+            return false
+        }
+        if let earlierRow, !Self.hasRow(at: earlierRow.indexPath, in: list) {
+            let isAtEnd = abs(list.contentOffset.y - Self.end(of: list, growth: 0)) < 1
+            rowBeforeEstimates = isAtEnd ? earlierRow : nil
             return false
         }
         if let earlierRow, Self.isInPlace(earlierRow, in: list) {
@@ -2406,6 +2417,22 @@ final class ScrollAnchor {
             return last.flatMap { Self.isInPlace($0, in: list) ? $0 : nil }
         }
         return Self.firstRow(below: offset, in: list) ?? last
+    }
+
+    /// Notes the last row that a reader at the end saw, if the app has removed it with `reloadData`.
+    ///
+    /// UIKit has no row to put back then and leaves the offset past the end of the estimates (iOS 27.2 simulator,
+    /// 2026-12-31). The views scroll to the end, where the cells get the documents of other rows.
+    private func noteRemovedRow(of scrollView: UIScrollView) {
+        guard rowBeforeEstimates == nil, followsEnd, followsOtherContent, let observedOffset,
+            let list = scrollView as? UICollectionView,
+            let row = lastRow(below: observedOffset, in: list),
+            !Self.hasRow(at: row.indexPath, in: list)
+        else {
+            return
+        }
+        rowBeforeEstimates = row
+        forgetAfterNextFrame(row)
     }
 
     /// Returns the first row that a collection view showed at a content offset, or `nil` if the row has
