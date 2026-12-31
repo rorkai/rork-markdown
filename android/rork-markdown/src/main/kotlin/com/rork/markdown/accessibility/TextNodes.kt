@@ -111,6 +111,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         taps.codeButtons.onChange = ::onChanged
     }
 
+    /** Whether the screen reader reads a part of the text. */
+    val hasFocus: Boolean
+        get() = focused != null
+
     /** Forgets the nodes, because the view shows another document from now on. */
     fun leave() {
         firstId += lastNumber + 1

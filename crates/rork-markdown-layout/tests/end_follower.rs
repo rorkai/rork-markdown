@@ -4,7 +4,8 @@
 use rork_markdown_layout::end_follower::{EndDistance, EndFollower, ScrollEvent, Units};
 
 use ScrollEvent::{
-    DocumentReplaced, LetGo, Resized, Scrolled, TextFinished, TextGrew, TextSelected, Touched,
+    DocumentReplaced, Flung, LetGo, Resized, Scrolled, TextFinished, TextGrew, TextSelected,
+    Touched,
 };
 
 const HEIGHT: f64 = 800.0;
@@ -25,13 +26,15 @@ enum Step {
     Content(f64),
     /// The reader or the app scrolls down, or up by a negative distance.
     Scroll(f64),
+    /// The view scrolls on by itself by such a distance.
+    Fling(f64),
     /// The window draws one frame.
     Frame,
     /// The window draws frames until nothing moves.
     Rest,
 }
 
-use Step::{Content, Event, Frame, Rest, Scroll, Text};
+use Step::{Content, Event, Fling, Frame, Rest, Scroll, Text};
 
 /// A scrolling view, for which only the distance to its end counts.
 struct Screen {
@@ -74,6 +77,10 @@ impl Screen {
             Content(height) => self.distance += height,
             Scroll(distance) => {
                 self.follower.handle(Scrolled(distance));
+                self.distance = (self.distance - distance).max(0.0);
+            }
+            Fling(distance) => {
+                self.follower.handle(Flung(distance));
                 self.distance = (self.distance - distance).max(0.0);
             }
             Frame => self.show_frame(FRAME),
@@ -205,6 +212,12 @@ fn the_reader_can_hold_the_text() {
             &[Text(24.0), Event(Touched), Rest, Event(LetGo), Rest],
             0.0,
         ),
+    ]);
+}
+
+#[test]
+fn a_scroll_up_ends_the_following() {
+    check(&[
         (
             "a scroll up",
             0.0,
@@ -231,6 +244,32 @@ fn the_reader_can_hold_the_text() {
             124.0,
         ),
         (
+            "a scroll up that the app animates",
+            0.0,
+            &[Text(24.0), Rest, Fling(-30.0), Frame, Text(24.0), Rest],
+            54.0,
+        ),
+        (
+            "such a scroll up right after a text that was too long for a glide",
+            0.0,
+            &[Text(5_000.0), Frame, Fling(-30.0), Frame, Text(24.0), Rest],
+            54.0,
+        ),
+        (
+            "a fling to the end, and later such a scroll up",
+            300.0,
+            &[
+                Fling(300.0),
+                Text(100.0),
+                Rest,
+                Fling(-30.0),
+                Frame,
+                Text(24.0),
+                Rest,
+            ],
+            54.0,
+        ),
+        (
             "a scroll to the end as a text grows",
             100.0,
             &[Text(24.0), Scroll(100.0), Rest],
@@ -242,6 +281,12 @@ fn the_reader_can_hold_the_text() {
             &[Text(200.0), Scroll(150.0), Rest],
             150.0,
         ),
+    ]);
+}
+
+#[test]
+fn selected_text_ends_the_following() {
+    check(&[
         (
             "a selection",
             0.0,
@@ -274,6 +319,331 @@ fn the_reader_can_hold_the_text() {
             0.0,
         ),
     ]);
+}
+
+#[test]
+fn a_fling_to_the_earlier_end_is_a_scroll_to_the_end() {
+    let grow = [Fling(100.0), Text(24.0), Frame];
+    let grow_twice = [grow, grow].concat();
+    let add_rows = [Fling(100.0), Frame, Content(1_000.0), Fling(100.0), Frame];
+    check(&[
+        (
+            "a text that grows meanwhile",
+            300.0,
+            &[&grow_twice[..], &[Fling(100.0), Rest]].concat(),
+            0.0,
+        ),
+        (
+            "a text that grows after it",
+            200.0,
+            &[Fling(100.0), Frame, Fling(100.0), Text(24.0), Rest],
+            0.0,
+        ),
+        (
+            "a text that grows in the frame before it",
+            300.0,
+            &[Text(24.0), Frame, Fling(300.0), Rest],
+            0.0,
+        ),
+        (
+            "a stop above the earlier end",
+            300.0,
+            &[&grow_twice[..], &[Fling(90.0), Rest]].concat(),
+            58.0,
+        ),
+        (
+            "a finger that scrolls on to the earlier end",
+            300.0,
+            &[&grow_twice[..], &[Scroll(100.0), Rest]].concat(),
+            48.0,
+        ),
+        (
+            "finished rows that come in meanwhile",
+            200.0,
+            &[&add_rows[..], &[Rest]].concat(),
+            1_000.0,
+        ),
+        (
+            "a text that grows after such rows",
+            200.0,
+            &[&add_rows[..], &[Rest, Text(24.0), Rest]].concat(),
+            0.0,
+        ),
+        (
+            "a text that the reader selects meanwhile",
+            200.0,
+            &[
+                &grow[..],
+                &[Event(TextSelected(true)), Fling(100.0), Rest],
+                &[Event(TextSelected(false)), Rest],
+            ]
+            .concat(),
+            24.0,
+        ),
+    ]);
+}
+
+#[test]
+fn a_fling_to_another_place_leaves_the_reader_there() {
+    let grow = [Fling(100.0), Text(24.0), Frame];
+    let pause = [Frame; 13];
+    check(&[
+        (
+            "a stop above the earlier end, and a later fling past it",
+            300.0,
+            &[&grow[..], &pause, &[Fling(210.0), Frame, Rest]].concat(),
+            14.0,
+        ),
+        (
+            "a finger that lands, and a later fling past the earlier end",
+            300.0,
+            &[
+                &grow[..],
+                &[Frame, Event(Touched), Event(LetGo), Fling(210.0), Frame],
+                &[Text(24.0), Rest],
+            ]
+            .concat(),
+            38.0,
+        ),
+        (
+            "a second fling, up, before the first one has ended",
+            300.0,
+            &[&grow[..], &[Fling(-50.0), Text(24.0), Frame, Rest]].concat(),
+            298.0,
+        ),
+        (
+            "a second fling, up, after the first one got to the earlier end",
+            100.0,
+            &[
+                &grow[..],
+                &[Fling(-50.0), Frame, Fling(-50.0), Text(24.0), Rest],
+            ]
+            .concat(),
+            148.0,
+        ),
+        (
+            "a fling within finished rows that came in the frame before",
+            0.0,
+            &[
+                Content(1_900.0),
+                Frame,
+                Fling(500.0),
+                Frame,
+                Text(24.0),
+                Rest,
+            ],
+            1_424.0,
+        ),
+        (
+            "a third fling, down again, that stops above the end",
+            300.0,
+            &[&grow[..], &[Fling(-50.0), Frame, Fling(260.0), Rest]].concat(),
+            14.0,
+        ),
+        (
+            "a second fling to the new end before the first one has ended",
+            300.0,
+            &[
+                &grow[..],
+                &[Fling(200.0), Text(24.0), Frame, Fling(24.0), Rest],
+            ]
+            .concat(),
+            0.0,
+        ),
+    ]);
+}
+
+#[test]
+fn a_fling_to_a_last_row_that_had_no_layout_can_stop_above_it() {
+    let far = HEIGHT / 4.0 + 10.0;
+    let text_later = [&[Fling(150.0)][..], &[Frame; 13], &[Text(24.0)]].concat();
+    for (rule, steps, expected) in [
+        (
+            "a text that grows",
+            &[Text(24.0), Frame, Fling(150.0)][..],
+            0.0,
+        ),
+        ("a text that grows later", &[Fling(150.0), Text(24.0)], 0.0),
+        (
+            "a stop far above",
+            &[Text(24.0), Frame, Fling(300.0 - far)],
+            24.0 + far,
+        ),
+        ("a text that grows long after it", &text_later, 174.0),
+    ] {
+        let mut screen = Screen::new(1_000.0);
+        screen.is_exact = false;
+        for step in [Frame, Fling(500.0), Frame] {
+            screen.play(step);
+        }
+        screen.is_exact = true;
+        for step in [Fling(200.0), Frame]
+            .iter()
+            .chain(steps)
+            .chain(&[Frame, Rest])
+        {
+            screen.play(*step);
+        }
+        assert_eq!(screen.distance, expected, "{rule}");
+    }
+}
+
+#[test]
+fn a_fling_can_begin_after_a_long_time_without_a_frame() {
+    let mut screen = Screen::new(200.0);
+    screen.play(Fling(50.0));
+    screen.play(Text(24.0));
+    screen.show_frame(2.0);
+    for step in [Text(24.0), Frame, Fling(150.0), Rest] {
+        screen.play(step);
+    }
+    assert_eq!(screen.distance, 0.0);
+}
+
+#[test]
+fn a_fling_does_not_go_on_after_a_rest_without_a_frame() {
+    let mut screen = Screen::new(300.0);
+    for step in [Fling(100.0), Text(24.0), Frame, Fling(210.0)] {
+        screen.play(step);
+    }
+    screen.show_frame(2.0);
+    screen.play(Text(24.0));
+    screen.play(Rest);
+    assert_eq!(screen.distance, 38.0);
+}
+
+#[test]
+fn a_fling_after_a_rest_begins_at_the_new_end() {
+    let mut screen = Screen::new(100.0);
+    screen.play(Text(200.0));
+    screen.play(Frame);
+    screen.play(Fling(100.0));
+    screen.show_frame(2.0);
+    screen.play(Text(24.0));
+    screen.play(Rest);
+    assert_eq!(screen.distance, 224.0);
+}
+
+#[test]
+fn a_text_can_grow_right_before_a_fling() {
+    for steps in [
+        &[Text(24.0), Fling(500.0)][..],
+        &[Fling(500.0), Text(24.0)],
+        &[Text(24.0), Frame, Fling(500.0)],
+    ] {
+        let mut screen = Screen::new(1_000.0);
+        screen.is_exact = false;
+        for step in [Frame].iter().chain(steps).chain(&[Frame]) {
+            screen.play(*step);
+        }
+        screen.is_exact = true;
+        for step in [Fling(200.0), Frame, Fling(200.0), Rest] {
+            screen.play(step);
+        }
+        assert_eq!(screen.distance, 0.0, "{steps:?}");
+    }
+}
+
+#[test]
+fn a_text_that_grew_long_before_a_fling_does_not_count() {
+    let mut screen = Screen::new(1_000.0);
+    screen.is_exact = false;
+    for step in [Frame, Text(24.0), Frame, Fling(500.0)] {
+        screen.play(step);
+    }
+    screen.show_frame(2.0);
+    screen.is_exact = true;
+    for step in [Fling(200.0), Frame, Fling(200.0), Rest] {
+        screen.play(step);
+    }
+    assert_eq!(screen.distance, 124.0);
+}
+
+#[test]
+fn a_fling_does_not_end_a_selection() {
+    let mut screen = Screen::new(100.0);
+    for step in [Event(TextSelected(true)), Fling(50.0), Text(24.0), Frame] {
+        screen.play(step);
+    }
+    screen.play(Fling(50.0));
+    screen.play(Frame);
+    assert!(!screen.follower.follows_end());
+}
+
+/// The moves of a `ScrollView` on Android 16 in each frame of a fling to the end, with the growth of
+/// the text in it. The end is 46 below the screen when the fling begins. The view goes past it by 64
+/// and settles back there.
+const FLING_PAST_THE_END: [(f64, f64); 31] = [
+    (23.0, 0.0),
+    (20.0, 0.0),
+    (16.0, 13.0),
+    (8.0, 53.0),
+    (7.0, 0.0),
+    (5.0, 0.0),
+    (6.0, 0.0),
+    (5.0, 0.0),
+    (5.0, 0.0),
+    (3.0, 0.0),
+    (4.0, 0.0),
+    (3.0, 0.0),
+    (2.0, 0.0),
+    (2.0, 0.0),
+    (1.0, 0.0),
+    (0.0, 0.0),
+    (0.0, 66.0),
+    (-3.0, 0.0),
+    (-3.0, 0.0),
+    (-4.0, 0.0),
+    (-5.0, 0.0),
+    (-5.0, 0.0),
+    (-7.0, 0.0),
+    (-6.0, 0.0),
+    (-6.0, 0.0),
+    (-6.0, 0.0),
+    (-6.0, 0.0),
+    (-5.0, 0.0),
+    (-4.0, 66.0),
+    (-3.0, 0.0),
+    (-2.0, 0.0),
+];
+
+#[test]
+fn a_fling_that_settles_back_is_no_scroll_up_but_a_finger_is() {
+    for is_finger in [false, true] {
+        let mut screen = Screen::new(0.0);
+        screen.play(Text(46.0));
+        screen.play(Frame);
+        for (distance, growth) in FLING_PAST_THE_END {
+            if growth > 0.0 {
+                screen.play(Text(growth));
+            }
+            screen.play(if is_finger {
+                Scroll(distance)
+            } else {
+                Fling(distance)
+            });
+            screen.play(Frame);
+        }
+        screen.play(Rest);
+        assert_eq!(screen.distance == 0.0, !is_finger, "{}", screen.distance);
+    }
+}
+
+#[test]
+fn a_fling_can_take_the_glide_back() {
+    let mut screen = Screen::new(0.0);
+    for step in [Text(40.0), Frame, Fling(60.0), Frame, Text(100.0)] {
+        screen.play(step);
+    }
+    let frames = screen.moves.len();
+    for _ in 0..10 {
+        screen.play(Frame);
+    }
+    let glided: f64 = screen.moves[frames..].iter().sum();
+    assert!(glided > 2.0);
+    screen.play(Fling(-20.0 - glided));
+    screen.play(Rest);
+    assert_eq!(screen.distance, 0.0);
 }
 
 #[test]

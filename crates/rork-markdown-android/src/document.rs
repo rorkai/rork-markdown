@@ -50,7 +50,7 @@ use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 32] {
+pub fn functions() -> [NativeMethod; 33] {
     [
         NativeMethod::new(c"documentCreate", c"(I)J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -103,6 +103,7 @@ pub fn functions() -> [NativeMethod; 32] {
             reading::take_reading as *const _,
         ),
         NativeMethod::new(c"documentReadNow", c"(J)Z", reading::read_now as *const _),
+        NativeMethod::new(c"documentUpdateCount", c"(J)J", update_count as *const _),
         NativeMethod::new(c"documentTakeJob", c"(J)J", take_job as *const _),
         NativeMethod::new(c"documentInstall", c"(JJ)Z", install as *const _),
         NativeMethod::new(c"documentPlaces", c"(JII)[B", places as *const _),
@@ -1306,6 +1307,20 @@ unsafe extern "system" fn revision(
     unsafe {
         ask(environment, document, |shown| {
             shown.layout.revision().cast_signed()
+        })
+    }
+}
+
+/// Returns how often the document got more text or ended.
+unsafe extern "system" fn update_count(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> i64 {
+    // SAFETY: As in `append`.
+    unsafe {
+        ask(environment, document, |shown| {
+            shown.layout.update_count().cast_signed()
         })
     }
 }

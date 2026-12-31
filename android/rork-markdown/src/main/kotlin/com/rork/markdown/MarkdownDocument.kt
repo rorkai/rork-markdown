@@ -69,6 +69,12 @@ public class MarkdownDocument @JvmOverloads constructor(
     internal var wasAtEnd = false
 
     /**
+     * Whether the reader followed the end of each scrolling view around the view, from the innermost
+     * one on, in an activity that the system replaces.
+     */
+    internal var followedEnds = emptyList<Boolean>()
+
+    /**
      * The height that keeps the next view in a layout of Compose until that scrolls to the line of
      * the reader, or 0.
      *
@@ -76,6 +82,13 @@ public class MarkdownDocument @JvmOverloads constructor(
      * first pass.
      */
     internal var heightToKeep = 0
+
+    /** What a scrolling view knows the document by, without keeping it in memory. */
+    internal val reference = WeakReference(this)
+
+    /** The view that shows the document, or `null` without any. */
+    internal val shownBy: MarkdownView?
+        get() = view.get()?.takeIf { it.document === this }
 
     /** How far the reader scrolled the cards sideways, also for the next view of the document. */
     internal val cardOffsets = CardOffsets()

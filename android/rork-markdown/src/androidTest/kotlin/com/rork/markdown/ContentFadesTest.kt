@@ -1,7 +1,5 @@
 package com.rork.markdown
 
-import android.animation.ValueAnimator
-import android.annotation.TargetApi
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
@@ -209,19 +207,6 @@ internal class ContentFadesTest {
         return List(columns * rows) {
             val (x, y) = left + it % columns * width to top + it / columns * height
             Rect(x, y, x + width, y + height)
-        }
-    }
-
-    /** Runs a test with or without the animations of Android, which Gradle turns off. */
-    @TargetApi(Build.VERSION_CODES.TIRAMISU)
-    private fun withAnimations(isOn: Boolean = true, test: () -> Unit) {
-        val setScale = ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java)
-        val scale = ValueAnimator.getDurationScale()
-        onMainThread { setScale.invoke(null, if (isOn) 1f else 0f) }
-        try {
-            test()
-        } finally {
-            onMainThread { setScale.invoke(null, scale) }
         }
     }
 

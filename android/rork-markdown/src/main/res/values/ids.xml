@@ -5,6 +5,7 @@
     <item name="markdown_copy_link" type="id" />
     <item name="markdown_share_link" type="id" />
     <item name="markdown_select_link" type="id" />
+    <item name="markdown_end_scroller" type="id" />
     <item name="markdown_action_1" type="id" />
     <item name="markdown_action_2" type="id" />
     <item name="markdown_action_3" type="id" />

@@ -37,6 +37,13 @@ internal class ScrollAnchor(private val view: View) {
     var shift = 0
         private set
 
+    /** Whether the reader stays at their line when the text above them gets another height. */
+    var keepsReader = true
+        set(value) {
+            field = value
+            if (!value) dropShift()
+        }
+
     private val nextFrame = Runnable(::onFrame)
     private var isWaiting = false
     private var restingFrames = 0
@@ -168,6 +175,7 @@ internal class ScrollAnchor(private val view: View) {
         if (!view.isAttachedToWindow) return
         val growth = height - (knownHeight ?: height)
         noteHeight(height)
+        if (!keepsReader) return
         if (isInLayout) {
             val below = if (keepsLowerEdge) growth - distance else 0
             shift += distance
@@ -393,7 +401,9 @@ internal class ScrollAnchor(private val view: View) {
      * That is so for a text that did not show, and at the edge where the [layout] starts.
      */
     fun startInLayout(): Int? =
-        latestStart()?.takeIf { it + view.height > 0 && layout?.isAtStart == false }
+        latestStart()?.takeIf {
+            keepsReader && it + view.height > 0 && layout?.isAtStart == false
+        }
 
     /**
      * Asks the [layout] to scroll until a height of the view is where the reader reads from, for the
@@ -445,12 +455,9 @@ internal class ScrollAnchor(private val view: View) {
     fun finishScroll() {
         for (parent in parents()) {
             val start = parent.scrollY
-            for (call in 1..MOST_SCROLL_CALLS) {
-                val before = parent.scrollY
-                parent.computeScroll()
-                if (parent.scrollY == before) break
-            }
+            letMove(parent)
             Flings.note(parent, parent.scrollY != start)
+            EndScroller.of(parent)?.noteFling(parent.scrollY - start)
         }
     }
 
@@ -599,7 +606,7 @@ internal class ScrollAnchor(private val view: View) {
      * This is the place that the layout gave it. The item animator of a list can show the row at its
      * earlier place at first, so that it slides to the new one.
      */
-    private fun topIn(parent: ViewGroup?): Int =
+    fun topIn(parent: ViewGroup?): Int =
         generateSequence(view) { it.parent as? View }
             .takeWhile { it !== parent }
             .sumOf { it.top - ((it.parent as? View)?.scrollY ?: 0) }
@@ -646,11 +653,15 @@ internal class ScrollAnchor(private val view: View) {
                 (canScroll(it, 1) || canScroll(it, -1))
         }
 
+    /** Returns the views around the text that scroll, or could with more content. */
+    fun scrollingViews(): Sequence<ViewGroup> =
+        parents().filter { it.shouldDelayChildPressedState() }
+
     /**
      * Returns the nearest view around the text that delays the pressed state of its children, such
      * as a list that does not know yet whether it can scroll, or `null` without any.
      */
-    fun container(): ViewGroup? = parents().firstOrNull { it.shouldDelayChildPressedState() }
+    fun container(): ViewGroup? = scrollingViews().firstOrNull()
 
     private fun parents(): Sequence<ViewGroup> =
         generateSequence(view.parent as? ViewGroup) { it.parent as? ViewGroup }
@@ -680,7 +691,9 @@ internal class ScrollAnchor(private val view: View) {
          * its end because the texts became shorter.
          */
         fun takeHeights(parent: ViewGroup?, anchors: List<ScrollAnchor>) {
-            val moved = anchors.filter { it.hasNewHeight }
+            val (keeping, others) = anchors.partition { it.keepsReader }
+            for (anchor in others) anchor.finishLayout()
+            val moved = keeping.filter { it.hasNewHeight }
             val topmost = moved.minByOrNull { it.top() } ?: return
             val movedDown = topmost.topIn(parent) - topmost.before!!.top
             val growth = moved.sumOf { it.view.height - it.before!!.height }
@@ -693,6 +706,7 @@ internal class ScrollAnchor(private val view: View) {
             val cameToStart = isList && movedDown in 1..-growth && !canScroll(parent, -1)
             val cameToEnd = movedDown > 0 && distance < 0 && isAtEnd
             if (movedDown != 0 && !keptEnd && !cameToStart && !cameToEnd) return
+            EndScroller.of(parent)?.noteMove(-movedDown)
             scroll(parent, distance)
             if (isList) stopSlides(parent, distance)
         }
@@ -711,12 +725,23 @@ internal class ScrollAnchor(private val view: View) {
         }
 
         /**
+         * Moves a scrolling view by a distance for a text in it, which is no scroll of the reader.
+         */
+        fun scroll(parent: ViewGroup, distance: Int) {
+            val scroller = EndScroller.of(parent) ?: return move(parent, distance)
+            scroller.scroll { move(parent, distance) }
+        }
+
+        /**
          * Moves a scrolling view by a distance, of which a list takes less than its height at once.
+         *
+         * This counts as a scroll of the reader, such as one with a key, and a move up ends the
+         * following of the end. A text that keeps the reader in place uses [scroll].
          *
          * A move alone asks for a drawing only in the next frame, so the scrolling view is also told
          * to draw in this one.
          */
-        fun scroll(parent: ViewGroup, distance: Int) {
+        fun move(parent: ViewGroup, distance: Int) {
             if (parent is AbsListView) {
                 val most = max(parent.height - parent.paddingTop - parent.paddingBottom - 1, 1)
                 var rest = distance
@@ -729,6 +754,15 @@ internal class ScrollAnchor(private val view: View) {
                 parent.scrollBy(0, distance)
             }
             parent.invalidate()
+        }
+
+        /** Lets a view that moves itself, as in a fling, get to its place for this frame. */
+        fun letMove(parent: ViewGroup) {
+            for (call in 1..MOST_SCROLL_CALLS) {
+                val before = parent.scrollY
+                parent.computeScroll()
+                if (parent.scrollY == before) break
+            }
         }
 
         /**

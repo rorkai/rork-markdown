@@ -1,6 +1,5 @@
 package com.rork.markdown
 
-import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
@@ -547,18 +546,6 @@ internal class TableCardsTest {
             }
             assertNotEquals(Color.WHITE, border)
             assertEquals(border, colors.minBy(Color::red))
-        }
-    }
-
-    /** Runs a test with the animations that a stretch needs, although Gradle turns them off. */
-    private fun withAnimations(test: () -> Unit) {
-        val setScale = ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java)
-        val wereEnabled = ValueAnimator.areAnimatorsEnabled()
-        if (!wereEnabled) onMainThread { setScale.invoke(null, 1f) }
-        try {
-            test()
-        } finally {
-            if (!wereEnabled) onMainThread { setScale.invoke(null, 0f) }
         }
     }
 

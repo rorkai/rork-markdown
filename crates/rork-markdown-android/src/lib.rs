@@ -24,6 +24,8 @@ mod drawing;
 #[cfg(target_os = "android")]
 mod elements;
 #[cfg(target_os = "android")]
+mod end_follower;
+#[cfg(target_os = "android")]
 mod font_file;
 #[cfg(target_os = "android")]
 mod font_state;
@@ -92,6 +94,7 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
             environment.register(CORE_LIBRARY, &document::selection::functions())?;
             environment.register(CORE_LIBRARY, &job::functions())?;
             environment.register(CORE_LIBRARY, &link_address::functions())?;
+            environment.register(CORE_LIBRARY, &end_follower::functions())?;
             // SAFETY: The environment belongs to `machine`.
             unsafe { callbacks::Callbacks::register(machine, &environment) }?;
         }

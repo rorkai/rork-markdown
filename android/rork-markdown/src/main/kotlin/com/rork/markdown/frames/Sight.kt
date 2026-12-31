@@ -25,9 +25,9 @@ internal fun MarkdownView.bringIntoSight(frame: Rect) {
     val above = place.top - parent.paddingTop
     val below = place.bottom - (parent.height - parent.paddingBottom)
     if (above < 0) {
-        ScrollAnchor.scroll(parent, above)
+        ScrollAnchor.move(parent, above)
     } else if (below > 0) {
-        ScrollAnchor.scroll(parent, min(below, above))
+        ScrollAnchor.move(parent, min(below, above))
     }
 }
 
