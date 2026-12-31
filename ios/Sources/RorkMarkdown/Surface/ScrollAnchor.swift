@@ -1349,9 +1349,11 @@ final class ScrollAnchor {
     ///
     /// SwiftUI gives the content its new width first. Then it changes the insets, and UIKit moves the
     /// offset by the change of the top inset. A `LazyVStack` also moves the offset by itself, because it
-    /// estimates its rows again. A reader who follows the end leaves it by none of these moves. The content
-    /// can also get another width without a turn, as a text grows. The next layout pass then finds the
-    /// scroll view at its earlier width, and ``takeNewWidth(of:)`` takes the place from it.
+    /// estimates its rows again. A reader who follows the end leaves it by none of these moves.
+    ///
+    /// The content can also get another width without a turn, as a text grows. A drag then counts at once.
+    /// After any other move, the next layout pass finds the scroll view at its earlier width, and
+    /// ``takeNewWidth(of:)`` takes the place from it.
     ///
     /// When the phone turns back, the scroll view gets taller before the documents do. UIKit then moves the
     /// offset up to the end that the content has at that moment (iOS 26.5 and 27.2 simulators,
@@ -1364,15 +1366,17 @@ final class ScrollAnchor {
         guard !scrollView.isListOrTable, let width, let observedOffset else {
             return false
         }
-        let hasNewWidth = width != scrollView.bounds.width
-        guard hasNewWidth || contentWidth != scrollView.contentSize.width else {
+        let isMovedByReader = isTouched(scrollView) || scrollView.isDecelerating
+        guard
+            width != scrollView.bounds.width
+                || contentWidth != scrollView.contentSize.width && !isMovedByReader
+        else {
             return false
         }
         let end = Self.end(of: scrollView, growth: 0)
         isAboveEndBeforeNewWidth = followsEnd && scrollView.contentOffset.y < end - 1
         let isMoveToEnd = observedOffset > end && abs(scrollView.contentOffset.y - end) < 0.5
-        return followsEnd || scrollView.contentOffset.y == observedOffset
-            || hasNewWidth && isMoveToEnd
+        return followsEnd || scrollView.contentOffset.y == observedOffset || isMoveToEnd
     }
 
     /// Returns whether UIKit has moved the offset for a new height of a collection view in a turn, and
