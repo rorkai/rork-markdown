@@ -689,6 +689,24 @@ func scrollByTheAppStaysWhenADocumentGrowsByItsDistance() async throws {
     #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
+/// After the animation of a turn, the views ask for heights that they kept until then.
+@MainActor
+@Test("A reader keeps their text when its cell and the next one grow before the list moves")
+func readerKeepsTheirTextWhenCellsGrowBeforeTheList() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToTop(of: 2)
+    await list.stream(titled(40))
+    list.scrollToEnd(of: 2, showing: 450)
+    try #require(list.view.contentOffset.y < list.end && list.distanceFromTop(ofRow: 3) < 480)
+    let distance = list.distanceOfDocumentFromTop
+
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    await list.layoutDocument { $0.layout.setStyle(style) }
+    list.takeLateHeights(growthBelow: 30)
+    #expect(abs(list.distanceOfDocumentFromTop - distance + 40) < 1)
+}
+
 /// UIKit scrolls back to the reader's row in steps after `reloadData`.
 ///
 /// One of them can be as long as the rows below grow in the same moment (iOS 26.5 simulator, 2026-12-31).
@@ -2432,6 +2450,22 @@ private final class ListWithRowsAroundADocument {
         view.cellForItem(at: IndexPath(item: 2, section: 0))?.frame.size.height += growth
         surface.frame.origin.y = topOfDocument
         grow([2: growth], andMoveOffsetBy: 0)
+    }
+
+    /// Lets the view ask for the new height of the document, and gives the rows their heights as UIKit does
+    /// then.
+    ///
+    /// The cells grow around their centers first. The collection view then moves its offset by the growth of
+    /// the document's row and puts the cells in their places.
+    func takeLateHeights(growthBelow: CGFloat) {
+        surface.updateHeightsOffScreen()
+        let growth = [2: document.layout.height - layout.heights[2], 3: growthBelow]
+        for (row, points) in growth {
+            view.cellForItem(at: IndexPath(item: row, section: 0))?.bounds.size.height += points
+        }
+        grow(growth, andMoveOffsetBy: growth[2] ?? 0)
+        resizeDocumentView()
+        window.layoutIfNeeded()
     }
 
     /// Gives the view of the document no height, as a cell does before its first layout pass.
