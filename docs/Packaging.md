@@ -46,25 +46,15 @@ The script also sets `LLD_VERSION`. The linker otherwise writes its own version 
 
 ### The Maven artifacts
 
-`make maven-repository` builds the library and the composable as the Maven artifacts `com.rork:rork-markdown` and `com.rork:rork-markdown-compose`. It writes them into the folder `.build/release/maven`, with `RELEASE_VERSION` as their version. No public repository has them yet. An app on the same computer can name the folder as a repository.
-
-```kotlin
-repositories {
-    google()
-    mavenCentral()
-    maven { url = uri("/path/to/rork-markdown/.build/release/maven") }
-}
-
-dependencies {
-    implementation("com.rork:rork-markdown-compose:0.1.0")
-}
-```
+`make maven-repository` builds the library and the composable as the Maven artifacts `com.rork:rork-markdown` and `com.rork:rork-markdown-compose`. It writes them into the folder `.build/release/maven`, with `RELEASE_VERSION` as their version. No public repository has them yet. The guides for [views](../android/rork-markdown/Module.md#add-the-library) and for [Jetpack Compose](../android/rork-markdown-compose/Module.md#add-the-library) show how an app on the same computer takes them from there.
 
 Each artifact is an AAR with a POM, its Kotlin sources and its documentation. The POM names the license, the repository and the tag of the version. `LICENSE` lies at the top of each AAR and in the `META-INF` folder of the archives with the sources and the documentation, where it does not reach the app. The app gets `LICENSE` and `NOTICE` once, from the assets of `rork-markdown`.
 
 An app that uses the library has to compile against API level 34 or later. R8 stops when a class that the library names is missing from the SDK of the app, and the newest one that it names came with that level. The library itself compiles against a later one, which the Android Gradle Plugin would otherwise ask of every app (9.5.3, 2026-12-31). So `android/build.gradle.kts` sets `minCompileSdk`, and it has to go up with the first newer class.
 
 In an empty app that R8 shrinks, the library adds 4.6 MB to the APK for arm64, and 2.7 MB to what a phone downloads. The core takes 3.6 MB of that and the font of formulas 0.6 MB (Android Gradle Plugin 9.5.3, 2026-12-31).
+
+`make check-android-release` tries the artifacts as an app would get them. It packs the repository into one archive and builds the two empty apps in `android/checks` with R8 against it. They get the group `com.rork` only from the archive. One app has just the view and no AndroidX library, and the other one the composable. Each of them has to hold `LICENSE` and `NOTICE`, and to show a text that arrives in pieces on the phone or emulator that `ANDROID_SERIAL` names. The script reads the screen as TalkBack does, so it also finds the formula in words. A pull request that changes the Kotlin code of the libraries or how they are built runs the same check in CI, on Android 10 and 16. A change to the core alone does not, because the tests on the emulators already run the core.
 
 ## Releasing
 
@@ -75,6 +65,14 @@ To release, start the Release workflow from `main` with the version. It stops if
 `make check-release` tries a release without publishing anything. It tags `RELEASE_VERSION` in a copy of the repository and builds the empty app in `ios/Checks/ReleaseCheck`, which depends on exactly that version by the package's URL. A SwiftPM mirror sends the URL to the copy, and the zip already lies in the download cache. Both belong to a home folder in `.build/release/check`, so the check leaves your own SwiftPM caches and settings alone. The app has to build for a device and for the simulator, find `LICENSE` and `NOTICE` in the package and in the xcframework, and show a formula on the simulator that `SIMULATOR` names. A pull request that changes `Package.swift`, the scripts or the app runs the same check in CI.
 
 Once a release is published, its run builds the documentation for iOS and Android from the same commit and publishes it on GitHub Pages. The run passes even if that fails, because the release is already out. To publish the documentation by hand, start the Documentation workflow from `main`. The site then describes `main`, which can be ahead of the newest release, until the next release replaces it. `make docs-site` builds the same site on your Mac.
+
+### The Android libraries
+
+The Release workflow has a box for Android, which is off at first. With it, the run also builds both libraries with the version of the release, checks them, and runs the empty apps on Android 10 and 16. The job "Sign the Android libraries" then signs each file of the archive that those apps were built from. Nothing uploads the signed files yet, because the libraries have no place in a public Maven repository. Until they have one, the release for iOS neither waits for these jobs nor fails with them.
+
+`android/scripts/sign-release.sh` signs with GnuPG after the Gradle build, so no plugin of the build ever sees the key. The job runs in the `release` environment and takes the key from its secrets `MAVEN_SIGNING_KEY` and `MAVEN_SIGNING_PASSPHRASE`. Without them, it stops and says what is missing. The key signs as the primary one, because Maven Central accepts no signature of a subkey (2026-12-31).
+
+`make check-android-signing` tries the script with a key that it makes for this and deletes afterwards. It then checks each signature with nothing but the public half of the key.
 
 ### When a release fails
 

@@ -544,6 +544,21 @@ fn a_text_can_grow_right_before_a_fling() {
     }
 }
 
+/// The follower learns of a scroll in a list only when a text comes into view, and the next frame can
+/// be late.
+#[test]
+fn a_late_frame_is_no_rest_before_a_fling() {
+    let mut screen = Screen::new(140.0);
+    screen.is_exact = false;
+    screen.play(Text(24.0));
+    screen.play(Frame);
+    screen.is_exact = true;
+    screen.play(Fling(140.0));
+    screen.show_frame(0.9);
+    screen.play(Rest);
+    assert_eq!(screen.distance, 0.0);
+}
+
 #[test]
 fn a_text_that_grew_long_before_a_fling_does_not_count() {
     let mut screen = Screen::new(1_000.0);

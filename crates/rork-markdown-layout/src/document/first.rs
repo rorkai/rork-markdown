@@ -404,7 +404,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
     #[must_use]
     pub fn is_text_height_estimated(&self) -> bool {
         self.text.awaited.is_some()
-            || self.text.awaits_edit
+            || self.text.awaited_change.is_some()
             || self.waits_for_first_screen()
             || self.blocks.iter().any(|block| {
                 let is_hosted = block.view.as_ref().is_some_and(CodeView::is_hosted);

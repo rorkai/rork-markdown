@@ -23,18 +23,25 @@ internal class ChartRenderer : MarkdownCodeBlockRenderer<ChartView> {
     override fun onCreateView(context: Context): ChartView = ChartView(context)
 
     override fun onBindView(view: ChartView, code: MarkdownCode) {
-        val isArabic = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(code.text, 0, code.text.length)
         view.layoutDirection =
-            if (isArabic) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LOCALE
+            if (code.isRightToLeft) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LOCALE
         view.show(readBars(code.text), isOpen = code in opened) { opened += code }
     }
-
-    private fun readBars(text: String): List<ChartBar> =
-        text.lines().mapNotNull { line ->
-            val value = line.substringAfterLast(':').trim().toFloatOrNull() ?: return@mapNotNull null
-            ChartBar(line.substringBeforeLast(':').trim(), value)
-        }
 }
+
+/** Whether the first letter of some code is one of a script from right to left. */
+internal val MarkdownCode.isRightToLeft: Boolean
+    get() = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+
+/** Reads the bars of a chart, of which each line has one. */
+internal fun readBars(text: String): List<ChartBar> =
+    text.lines().mapNotNull { line ->
+        val value = line.substringAfterLast(':').trim().toFloatOrNull() ?: return@mapNotNull null
+        ChartBar(line.substringBeforeLast(':').trim(), value)
+    }
+
+/** How many bars a chart shows at first. */
+internal const val FIRST_BARS = 4
 
 /** A bar of a chart. */
 internal class ChartBar(val name: String, val value: Float) {
@@ -66,10 +73,6 @@ internal class ChartView(context: Context) : LinearLayout(context) {
             onOpen()
             show(all, isOpen = true, onOpen)
         }
-    }
-
-    private companion object {
-        const val FIRST_BARS = 4
     }
 }
 

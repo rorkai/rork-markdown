@@ -214,6 +214,10 @@ public class MarkdownDocument @JvmOverloads constructor(
      *
      * - If that one was open and the new one starts with it, only what is new is read and laid out.
      *   The call still copies the whole text, so [append] suits pieces that arrive better.
+     * - If that one was finished and the new one starts with it, the whole text is read again,
+     *   because its end can mean something else now. The blocks above its last one keep their
+     *   layout unless more text changes them, as the address of a link can. The reader keeps their
+     *   place.
      * - If the new one only checks or unchecks tasks, such as `- [ ] Milk` that becomes
      *   `- [x] Milk`, all other blocks keep their layout, and the reader keeps their place. If the
      *   text was finished, its end still counts as final until more text follows. Any `[ ]`, `[x]`
@@ -223,8 +227,8 @@ public class MarkdownDocument @JvmOverloads constructor(
      *   not exact in a long text, whose height is an estimate at first. A table, code or a formula
      *   that scrolled sideways starts at its beginning again.
      *
-     * Another thread reads a text of 40 KB or more from its start. If only tasks changed, the text
-     * from before stays on the screen until then.
+     * Another thread reads a text of 40 KB or more from its start. If only tasks changed, or if the
+     * new text starts with the one from before, that one stays on the screen until then.
      *
      * The same text changes only [isFinished].
      *

@@ -658,6 +658,7 @@ func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatu
     var statuses: [RmdStatus] = [
         rmd_document_content_create(&content),
         rmd_document_content_update(content, parser, &change),
+        rmd_document_content_follow_growth(content, parser, &change, &isEqual),
         rmd_document_content_show_waiting_text(content, &change),
         rmd_document_content_show_plain_text(content, text, text.count, &change),
     ]
@@ -837,6 +838,7 @@ private func changeEveryPart(
         rmd_document_layout_wait_for_blocks(layout, counts, &change),
         rmd_document_layout_apply(layout, update, true, false, &change),
         rmd_document_layout_wait_for_edit(layout),
+        rmd_document_layout_wait_for_growth(layout),
         rmd_document_layout_set_visible_area(layout, &area),
         rmd_document_layout_height_at_width(layout, 320, kept[0], &height),
         rmd_document_layout_keep_heights_off_screen(layout),

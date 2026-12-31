@@ -18,7 +18,10 @@ val documentationFooter = "rork-markdown is available under the Apache License 2
 dokka {
     moduleName = "rork-markdown for Android"
     dokkaPublications.configureEach { failOnWarning = true }
-    pluginsConfiguration.html { footerMessage = documentationFooter }
+    pluginsConfiguration.html {
+        customStyleSheets.from("documentation.css")
+        footerMessage = documentationFooter
+    }
 }
 
 dependencies {
@@ -102,6 +105,7 @@ subprojects {
                 suppressAnnotatedWith.add("com.rork.markdown.InternalMarkdownApi")
             }
             pluginsConfiguration.named<DokkaHtmlPluginParameters>("html") {
+                customStyleSheets.from(rootDir.resolve("documentation.css"))
                 footerMessage = documentationFooter
             }
         }

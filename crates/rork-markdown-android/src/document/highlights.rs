@@ -140,13 +140,20 @@ impl Document {
     }
 
     /// Notes which code a change of the text touched, and drops the colors that no longer fit.
-    pub(super) fn note_changed_code(&mut self, change: &DocumentContentChange, starts_over: bool) {
+    ///
+    /// `events` are those of the layout after the change.
+    pub(super) fn note_changed_code(
+        &mut self,
+        change: &DocumentContentChange,
+        events: &[CodeEvent],
+        starts_over: bool,
+    ) {
         let is_complete = self.parser.is_finished();
         let (Some(shown), highlights) = (&mut self.shown, &mut self.highlights) else {
             return;
         };
-        for event in shown.layout.take_events() {
-            if let CodeEvent::ColorsDropped { block } = event
+        for event in events {
+            if let CodeEvent::ColorsDropped { block } = *event
                 && let Some(place) = shown.layout.block(block)
             {
                 let block = (block, place.version);

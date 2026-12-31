@@ -219,6 +219,18 @@ internal enum class Sample(val text: String) {
         سيرًا على الأقدام: 17
         ```
 
+        A log shows each line as it arrives.
+
+        ```log
+        09:41:00 Read 4 files
+        09:41:02 Found 1,204 answers
+        09:41:03 Left out 17 without a town
+        09:41:05 Counted the trains
+        09:41:06 Counted the buses
+        09:41:08 Drew 4 charts
+        09:41:09 Done
+        ```
+
         Any other code stays as it is.
 
         ```kotlin

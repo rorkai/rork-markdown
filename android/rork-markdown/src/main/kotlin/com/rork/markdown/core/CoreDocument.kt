@@ -32,6 +32,7 @@ import com.rork.markdown.touch.FocusTarget
 import com.rork.markdown.touch.TouchedLink
 import com.rork.markdown.views.CodeViewPlace
 import com.rork.markdown.views.DrawnCode
+import com.rork.markdown.views.NewCode
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
@@ -104,6 +105,9 @@ internal class CoreDocument(
 
     /** Whether the app draws some of the code. */
     private var hasCodeViews = false
+
+    /** Whether the renderers that need a window have one. */
+    private var hasWindow = true
 
     /** The images that the core sent last. It does not send those of them again that stay. */
     private var sentImages: Map<PlacedImage.Id, MarkdownImage> = emptyMap()
@@ -203,8 +207,9 @@ internal class CoreDocument(
     /**
      * Shows a whole text in place of the one so far.
      *
-     * The blocks keep their layout if the text only grew or only checks tasks. The workers read any
-     * other long text, and [onTextRead] follows. Until then, the document has an estimated height.
+     * The blocks keep their layout if the text only grew or only checks tasks. The workers read a
+     * long text unless it goes on from an open one, and [onTextRead] follows. Until then, the
+     * document shows the blocks that stay, or it has an estimated height.
      *
      * A shorter text can end above a reader who was in the one before. They would then count as
      * below the document, and all that is added in the same frame would push them on. The document
@@ -289,12 +294,19 @@ internal class CoreDocument(
      *
      * The views keep their heights if the renderers equal those from before.
      *
+     * @param hasWindow Whether the renderers that need a window have one. The built-in blocks show
+     *   their code without it.
      * @return Whether the text needs another layout.
      */
-    fun setCodeBlockRenderers(renderers: List<MarkdownCodeBlockRenderer<*>>): Boolean {
+    fun setCodeBlockRenderers(
+        renderers: List<MarkdownCodeBlockRenderer<*>>,
+        hasWindow: Boolean = true,
+    ): Boolean {
         val isSame =
-            if (renderers.isEmpty()) !hasCodeViews else renderers == codeBlockRenderers.get()
+            if (renderers.isEmpty()) !hasCodeViews
+            else renderers == codeBlockRenderers.get() && hasWindow == this.hasWindow
         codeBlockRenderers = WeakReference(renderers)
+        this.hasWindow = hasWindow
         if (isSame) return false
         hasCodeViews = renderers.isNotEmpty()
         call { CoreLibrary.documentSetCodeViews(it, hasCodeViews) }
@@ -318,6 +330,15 @@ internal class CoreDocument(
     /** Returns the word that names the language of a block, or `null` without one. */
     fun codeLanguage(block: Long): String? =
         call { CoreLibrary.documentCodeLanguage(it, block) }.ifNotEmpty(ByteArray::decodeToString)
+
+    /**
+     * Returns the code that a view of a block lacks while the block still arrives, or `null` when the
+     * view has all of it.
+     *
+     * @param isNewView Whether the view has no code yet.
+     */
+    fun newCode(block: Long, isNewView: Boolean): NewCode? =
+        call { CoreLibrary.documentNewCode(it, block, isNewView) }.ifNotEmpty(::NewCode)
 
     /**
      * Shows the views of some blocks at their heights in pixels, by the ids of the blocks.
@@ -768,7 +789,7 @@ internal class CoreDocument(
         try {
             val address = document.requireAddress()
             return ImageSizes.use(imageLoader) {
-                DrawnCode.use(codeBlockRenderers.get()) { work(address) }
+                DrawnCode.use(codeBlockRenderers.get(), hasWindow) { work(address) }
             }
         } finally {
             Reference.reachabilityFence(this)

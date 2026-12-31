@@ -705,6 +705,18 @@ package final class DocumentLayout {
         core.record(rmd_document_layout_wait_for_edit)
     }
 
+    /// Announces that the next change comes from more text at the end, which is parsed again
+    /// together with all of the text before it.
+    ///
+    /// The document keeps its blocks until ``apply(_:startsOver:isComplete:)`` brings that text.
+    /// ``waitForLayout()`` waits for the change too, and the height counts as estimated until then.
+    package func waitForGrowth() {
+        guard !putsAside({ $0.waitForGrowth() }) else {
+            return
+        }
+        core.record(rmd_document_layout_wait_for_growth)
+    }
+
     /// Returns once every change applied so far is laid out, with the colors of every
     /// highlighter call that started before then, or once the task is canceled.
     ///

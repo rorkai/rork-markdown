@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -23,10 +24,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import com.rork.markdown.MarkdownCode
 import com.rork.markdown.MarkdownContentTransition
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownStyle
 import com.rork.markdown.compose.Markdown
+import com.rork.markdown.compose.composableCodeBlock
 import kotlinx.coroutines.delay
 
 /**
@@ -44,9 +47,9 @@ class ComposeActivity : ComponentActivity() {
         setContent {
             if (isFromEnd) {
                 LaunchedEffect(samples) { samples.addPieces() }
-                DocumentList(samples.documents + samples.arriving, isFromEnd = true)
+                DocumentList(samples, samples.documents + samples.arriving, isFromEnd = true)
             } else {
-                DocumentList(samples.documents, isFromEnd = false)
+                DocumentList(samples, samples.documents, isFromEnd = false)
             }
         }
     }
@@ -59,8 +62,11 @@ internal class SampleDocuments : ViewModel() {
     /** The text that arrives in pieces at the end of a list that starts there. */
     val arriving = MarkdownDocument()
 
+    /** The long charts that the reader opened, which stay open when they come back to the screen. */
+    val openedCharts = mutableStateListOf<Pair<MarkdownDocument, MarkdownCode>>()
+
     /** The part of that text that has not arrived yet. */
-    private var rest = Sample.ENGLISH.text
+    private var rest = Sample.CHARTS.text
 
     /** Adds piece after piece, and goes on where it stopped when another activity calls it. */
     suspend fun addPieces() {
@@ -76,7 +82,11 @@ internal class SampleDocuments : ViewModel() {
 }
 
 @Composable
-private fun DocumentList(documents: List<MarkdownDocument>, isFromEnd: Boolean) {
+private fun DocumentList(
+    samples: SampleDocuments,
+    documents: List<MarkdownDocument>,
+    isFromEnd: Boolean,
+) {
     val context = LocalContext.current
     val textColor = colorResource(R.color.ink).toArgb()
     val linkColor = colorResource(R.color.accent).toArgb()
@@ -88,6 +98,8 @@ private fun DocumentList(documents: List<MarkdownDocument>, isFromEnd: Boolean) 
     }
     val images = remember(context) { DemoImages(context.resources) }
     val state = rememberLazyListState()
+    val opened = samples.openedCharts
+    val logs = composableCodeBlock("log", isStreaming = true) { code -> LogCard(code) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = state,
@@ -96,12 +108,17 @@ private fun DocumentList(documents: List<MarkdownDocument>, isFromEnd: Boolean) 
         verticalArrangement = Arrangement.spacedBy(48.dp),
     ) {
         items(if (isFromEnd) documents.asReversed() else documents) { document ->
+            val charts = composableCodeBlock("chart") { code ->
+                val chart = document to code
+                ChartCard(code, isOpen = chart in opened) { opened += chart }
+            }
             Markdown(
                 document = document,
                 modifier = Modifier.padding(horizontal = 16.dp),
                 style = style,
                 scrollState = state,
                 imageLoader = images,
+                codeBlockRenderers = listOf(charts, logs),
                 contentTransition = MarkdownContentTransition.FADE_IN,
                 onTaskClick = { task ->
                     val isFinished = document.isFinished

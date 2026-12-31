@@ -116,9 +116,10 @@ pub use document::{
     rmd_document_layout_state, rmd_document_layout_take_dropped, rmd_document_layout_take_events,
     rmd_document_layout_take_job, rmd_document_layout_update_heights_off_screen,
     rmd_document_layout_view_is_ready, rmd_document_layout_wait_for_blocks,
-    rmd_document_layout_wait_for_edit, rmd_dropped_layouts_free, rmd_dropped_layouts_release_next,
-    rmd_fades_areas, rmd_fades_create, rmd_fades_forget, rmd_fades_free, rmd_fades_start,
-    rmd_fades_update, rmd_recent_layouts_add, rmd_recent_layouts_create, rmd_recent_layouts_free,
+    rmd_document_layout_wait_for_edit, rmd_document_layout_wait_for_growth,
+    rmd_dropped_layouts_free, rmd_dropped_layouts_release_next, rmd_fades_areas, rmd_fades_create,
+    rmd_fades_forget, rmd_fades_free, rmd_fades_start, rmd_fades_update, rmd_recent_layouts_add,
+    rmd_recent_layouts_create, rmd_recent_layouts_free,
 };
 pub use document_style::{
     RmdBlockStyle, RmdDocumentStyle, RmdDocumentStyleValues, rmd_document_style_create,

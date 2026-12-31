@@ -1,0 +1,20 @@
+:root code.block {
+    white-space: pre;
+    word-break: normal;
+}
+
+:root code:not(.block) {
+    display: inline;
+}
+
+:root code:not(.block) .token {
+    color: inherit;
+}
+
+:root.theme-dark .brief-comment p {
+    color: rgba(255, 255, 255, 0.7);
+}
+
+:root .library-name--link::before {
+    content: none;
+}
