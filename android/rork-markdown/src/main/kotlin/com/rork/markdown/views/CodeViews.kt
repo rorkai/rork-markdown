@@ -37,6 +37,16 @@ internal class CodeViews(private val view: MarkdownView) {
          */
         var reported: Pair<Int, Int>? = null
 
+        /** How often the view was laid out since the last call of [measureAgain]. */
+        var layoutCount = 0
+
+        /** Whether the core got another height from the view since then. */
+        var hasMoved = false
+
+        /** Whether the view asked for a layout, unless that has to wait for the next frame. */
+        val needsLayout: Boolean
+            get() = view.isLayoutRequested && layoutCount < MOST_LAYOUTS
+
         val block: Long
             get() = place.id.block
 
@@ -59,6 +69,8 @@ internal class CodeViews(private val view: MarkdownView) {
      * the serial numbers of the blocks.
      */
     private val focusables = HashMap<Long, Boolean>()
+
+    private val layoutAgain = Runnable(view::requestLayout)
 
     private val isUsed: Boolean
         get() = view.codeBlockRenderers.isNotEmpty() || hosts.isNotEmpty()
@@ -113,7 +125,8 @@ internal class CodeViews(private val view: MarkdownView) {
      * Gives the blocks on the screen their views, whatever that takes, and returns whether the text
      * moved because of their heights.
      *
-     * Another block can be on the screen then.
+     * Another block can be on the screen then. A caller can repeat this until nothing moves, because
+     * a view that goes on asking for layouts waits for the next frame after its second one.
      */
     fun showOnScreen(core: CoreDocument): Boolean =
         isUsed && show(core, core.codeViewsOnScreen())
@@ -153,8 +166,14 @@ internal class CodeViews(private val view: MarkdownView) {
     /**
      * Measures the views that asked for another layout, and returns whether the text moved because
      * one of them has another height.
+     *
+     * This starts a layout of the text, in which each view can ask again.
      */
     fun measureAgain(core: CoreDocument): Boolean {
+        for (host in hosts.values) {
+            host.layoutCount = 0
+            host.hasMoved = false
+        }
         if (hosts.values.none { it.view.isLayoutRequested }) return false
         view.beforeLayoutChange()
         followBlocks(core)
@@ -229,10 +248,13 @@ internal class CodeViews(private val view: MarkdownView) {
         for (place in places) {
             val host = CodeViewTime.spend { host(core, place) } ?: continue
             val size = host.width to host.view.measuredHeight
-            if (!place.needsHeight && host.reported == size) continue
-            host.reported = size
-            heights += host.block to size.second
+            if (place.needsHeight || host.reported != size) {
+                host.reported = size
+                host.hasMoved = true
+                heights += host.block to size.second
+            }
         }
+        if (hosts.values.any { it.view.isLayoutRequested && it.hasMoved }) layoutInNextFrame()
         if (heights.isEmpty()) return false
         core.setViewHeights(heights)
         return true
@@ -246,12 +268,19 @@ internal class CodeViews(private val view: MarkdownView) {
         if (!host.isMeasured(place)) {
             host.width = place.frame.width()
             view.layoutCodeView(host.view, host.width)
+            host.layoutCount++
         }
         return host
     }
 
+    /** Goes on with the layouts in the next frame, for a view whose height still changes. */
+    private fun layoutInNextFrame() {
+        view.removeCallbacks(layoutAgain)
+        view.postOnAnimation(layoutAgain)
+    }
+
     private fun Host.isMeasured(place: CodeViewPlace): Boolean =
-        width == place.frame.width() && !view.isLayoutRequested
+        width == place.frame.width() && !needsLayout
 
     /**
      * Gives a block a view, which is the one that showed the same code before, if there is one.
@@ -303,6 +332,13 @@ internal class CodeViews(private val view: MarkdownView) {
     private companion object {
         /** The most views of a renderer that wait for a block, as many as in a `RecyclerView`. */
         const val MOST_SPARES = 5
+
+        /**
+         * After how many layouts a view that asks for another one waits for the next frame.
+         *
+         * Android gives a view that asks during its layout a second one in the same frame too.
+         */
+        const val MOST_LAYOUTS = 2
 
         /** Returns how far a block is above or below some heights, or 0 when it is in them. */
         fun Heights.distanceTo(place: CodeViewPlace): Int =

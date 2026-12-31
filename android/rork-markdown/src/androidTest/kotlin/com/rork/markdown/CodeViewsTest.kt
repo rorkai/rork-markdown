@@ -230,6 +230,60 @@ internal class CodeViewsTest {
         }
     }
 
+    /**
+     * Each view has another height after each layout, and then asks the next one for a layout, or
+     * itself when it is alone. Once they keep their heights, the window comes to rest although they
+     * go on asking.
+     */
+    @Test
+    fun viewsThatNeverSettleLeaveTheMainThreadItsTime() {
+        for (count in 1..2) {
+            val views = ArrayList<Restless>()
+            val renderer =
+                object : MarkdownCodeBlockRenderer<Restless> {
+                    override fun onCreateView(context: Context): Restless =
+                        Restless(context, views).also { views += it }
+
+                    override fun onBindView(view: Restless, code: MarkdownCode) = Unit
+                }
+            val view = view("Above\n\n" + "```\ncode\n```\n\nBelow\n\n".repeat(count), Charts())
+            onMainThread { view.codeBlockRenderers = listOf(renderer) }
+            TestScreen(view).use { screen ->
+                fun layouts() = views.sumOf(Restless::layoutCount) / count
+                val earlier = screen.onScreen { layouts() to screen.preparedFrames }
+                repeat(10) { screen.idleFrame() }
+                val (layouts, frames) =
+                    screen.onScreen {
+                        layouts() - earlier.first to screen.preparedFrames - earlier.second
+                    }
+                assertTrue(frames >= 5, "$frames")
+                assertTrue(layouts in frames..3 * frames, "$layouts in $frames")
+                screen.onScreen { for (restless in views) restless.isRestless = false }
+                screen.rest()
+                screen.onScreen {
+                    val places = view.document!!.core.codeViews(0, view.height)
+                    assertEquals(views.map(View::getHeight), places.map { it.frame.height() })
+                }
+            }
+        }
+    }
+
+    private class Restless(context: Context, val views: List<Restless>) : View(context) {
+        var layoutCount = 0
+        var isRestless = true
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            setMeasuredDimension(width, 100 + layoutCount % 50)
+        }
+
+        override fun layout(left: Int, top: Int, right: Int, bottom: Int) {
+            super.layout(left, top, right, bottom)
+            if (isRestless) layoutCount++
+            views[(views.indexOf(this) + 1) % views.size].requestLayout()
+        }
+    }
+
     @Test
     fun aTextWithoutAWindowIsAsHighAsItsViews() = onMainThread {
         val charts = Charts()
