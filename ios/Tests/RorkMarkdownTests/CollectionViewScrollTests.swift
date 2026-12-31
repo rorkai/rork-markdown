@@ -1098,6 +1098,26 @@ func appGlidesToTheEndWhileADocumentAboveGrows(listMovesForTheRow: Bool) async t
     #expect(list.end - list.view.contentOffset.y < 20)
 }
 
+/// Some layouts set the size of the content in every pass, also if it is the same.
+@MainActor
+@Test("An app can glide to the end in steps of less than a point")
+func appGlidesToTheEndInSmallSteps() async throws {
+    let list = try await ListWithRowsAroundADocument(leavesEndToHost: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 10
+    let start = list.view.contentOffset.y
+
+    for step in 1...15 {
+        let offset = start + CGFloat(step) * 2 / 3
+        list.view.contentOffset.y = offset
+        list.view.contentSize = list.view.contentSize
+        await mainRunLoopSleeps(times: 1)
+        #expect(abs(list.view.contentOffset.y - offset) < 0.5)
+    }
+    #expect(abs(list.view.contentOffset.y - list.end) < 0.5)
+}
+
 /// UIKit moves the offset by the growth of a row that begins above the screen, so an app that glides
 /// to the end undoes that first, at once or in the next frame.
 @MainActor

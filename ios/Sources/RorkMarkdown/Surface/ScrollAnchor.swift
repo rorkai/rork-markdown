@@ -1950,7 +1950,9 @@ final class ScrollAnchor {
             let growthBelow = Self.changedRows(in: list)
                 .reduce(0) { $0 + ($1.cell.frame.minY > top ? $1.growth : 0) }
             let isAtEnd = list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
-            let isMoveForRows = abs(earlier.distance - growth + growthBelow) < 1
+            let growthAbove = growth - growthBelow
+            let isMoveForRows =
+                abs(growthAbove) > 0.1 && abs(earlier.distance - growthAbove) < 1
             let isScrollOfApp = earlier.takesNextChange && earlier.distance > 1 && !isMoveForRows
             if isMoveForRows
                 || (earlier.followsEnd || earlier.takesNextChange) && isAtEnd && !isScrollOfApp
