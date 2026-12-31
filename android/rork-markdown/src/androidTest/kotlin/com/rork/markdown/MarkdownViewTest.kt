@@ -3,9 +3,12 @@ package com.rork.markdown
 import android.graphics.Color
 import android.os.Build
 import android.os.LocaleList
+import android.view.View
+import android.view.ViewGroup
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -28,6 +31,40 @@ internal class MarkdownViewTest {
         val wide = view.layoutAt().height
         assertTrue(wide > line)
         assertTrue(view.layoutAt(VIEW_WIDTH / 2).height > wide)
+    }
+
+    @Test
+    fun theViewTakesNoOtherViews() = onMainThread {
+        val view = brightView()
+        val other = View(view.context)
+        val size = ViewGroup.LayoutParams.MATCH_PARENT
+        assertFailsWith<UnsupportedOperationException> { view.addView(other) }
+        assertFailsWith<UnsupportedOperationException> { view.addView(other, 0) }
+        assertFailsWith<UnsupportedOperationException> { view.addView(other, size, size) }
+        assertFailsWith<UnsupportedOperationException> { view.removeView(other) }
+        assertFailsWith<UnsupportedOperationException> { view.removeViewAt(0) }
+        assertEquals(0, view.childCount)
+    }
+
+    /**
+     * Android fades the views of a window in and out that hold no others, and only those groups as a
+     * whole that say so.
+     */
+    @Test
+    fun aTransitionBetweenActivitiesTakesTheTextAlong() = onMainThread {
+        assertTrue(brightView().isTransitionGroup)
+    }
+
+    @Test
+    fun aViewThatIsNotEnabledTakesNoFocus() = onMainThread {
+        val view = brightView()
+        view.document = MarkdownDocument("[Link](https://example.com)")
+        view.isClickable = true
+        view.layoutAt()
+        assertTrue(view.hasFocusable() && view.hasExplicitFocusable())
+
+        view.isEnabled = false
+        assertFalse(view.hasFocusable() || view.hasExplicitFocusable())
     }
 
     @Test

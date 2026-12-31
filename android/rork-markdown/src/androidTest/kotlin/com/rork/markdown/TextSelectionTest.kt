@@ -107,7 +107,6 @@ internal class TextSelectionTest {
                     view.touch(MotionEvent.ACTION_MOVE, x, view.visiblePart()!!.bottom - 4)
                 }
                 screen.waitFor { !screen.scrollView.canScrollVertically(1) }
-                screen.frame(view::requestLayout)
                 val selected = screen.onScreen { view.selectedText!! }
                 assertTrue(selected.startsWith("Paragraph 3\n\nParagraph 4\n\n"))
                 assertTrue(selected.length > text.length * 9 / 10)
@@ -119,6 +118,8 @@ internal class TextSelectionTest {
                 val first = screen.onScreen { view.selectedText?.take(26) }
                 assertEquals("Paragraph 1\n\nParagraph 2\n\n", first)
                 screen.onScreen { view.touch(MotionEvent.ACTION_UP, x, 4) }
+                screen.frame(view::requestLayout)
+                assertEquals(first, screen.onScreen { view.selectedText?.take(26) })
             }
         }
     }
