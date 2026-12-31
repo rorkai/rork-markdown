@@ -142,7 +142,7 @@ extension MarkdownScrollView: TouchedTextView, UITextInteractionDelegate {
         {
             return CollectionTextPosition(.init(item: position.item, position: .text(moved)))
         }
-        guard let index = layout.place(of: position.item)?.index else {
+        guard let index = index(of: position.item) else {
             return nil
         }
         let next = index + (isForward ? 1 : -1)
@@ -329,7 +329,7 @@ extension MarkdownScrollView: TouchedTextView, UITextInteractionDelegate {
     ) -> Bool {
         let point = textTouch?.point(movedWithText: point) ?? point
         return documentViews.contains { number, view in
-            layout.place(of: number)?.frame.contains(point) == true
+            layout.place(of: number)?.shownFrame.contains(point) == true
                 && view.interactionShouldBegin(interaction, at: convert(point, to: view))
         }
     }

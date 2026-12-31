@@ -801,8 +801,10 @@ package final class MarkdownSurfaceView: UIView {
     /// Returns whether the view takes a touch at a point, which can lie beside the view where the
     /// touch area of a task's box reaches past its edge.
     package override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        super.point(inside: point, with: event)
-            || (bounds.minY..<bounds.maxY).contains(point.y) && reactingTaskBox(at: point) != nil
+        shows(point)
+            && (super.point(inside: point, with: event)
+                || (bounds.minY..<bounds.maxY).contains(point.y)
+                    && reactingTaskBox(at: point) != nil)
     }
 
     /// Returns the view for a touch, and adds the menu of links for the first touch or click that

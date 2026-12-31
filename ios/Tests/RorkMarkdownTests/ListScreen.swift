@@ -26,14 +26,15 @@ final class ListFrames {
     /// Whether the list waits for a frame.
     var isWaiting: Bool { !actions.isEmpty }
 
-    /// Shows a frame.
-    func show() {
+    /// Shows a frame, with a change that the app makes before the list lays out.
+    func show(after change: () -> Void = {}) {
         time += 1.0 / 60
         let actions = actions
         self.actions = []
         for action in actions {
             action(time)
         }
+        change()
         list?.window?.layoutIfNeeded()
     }
 

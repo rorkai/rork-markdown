@@ -134,9 +134,10 @@ extension MarkdownScrollView {
     /// Returns the item that lies closest to a point.
     func item(nearestTo point: CGPoint) -> CoreCollectionLayout.Place? {
         func distance(_ place: CoreCollectionLayout.Place) -> CGFloat {
-            max(place.frame.minY - point.y, point.y - place.frame.maxY, 0)
+            max(place.shownFrame.minY - point.y, point.y - place.shownFrame.maxY, 0)
         }
         let near = layout.items(in: point.y - bounds.height..<point.y + bounds.height)
+            .filter { !closingItems.contains($0.id) }
         return near.min { distance($0) < distance($1) }
             ?? (point.y < 0 ? order.first : order.last).flatMap(layout.place)
     }
@@ -462,8 +463,8 @@ extension MarkdownScrollView {
 
     /// Returns the text of all items in any range.
     func copiedItems(in selection: CoreCollectionLayout.Selection) -> CopiedItems {
-        guard let first = layout.place(of: selection.start.item)?.index,
-            let last = layout.place(of: selection.end.item)?.index, first <= last
+        guard let first = index(of: selection.start.item),
+            let last = index(of: selection.end.item), first <= last
         else {
             return CopiedItems()
         }

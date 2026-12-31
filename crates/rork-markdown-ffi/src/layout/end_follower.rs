@@ -73,6 +73,9 @@ pub const RMD_SCROLL_EVENT_DOCUMENT_REPLACED: RmdScrollEvent = 8_u8;
 /// The scroll view got another size, or its rows took new heights for it.
 pub const RMD_SCROLL_EVENT_RESIZED: RmdScrollEvent = 9_u8;
 
+/// The reader opened a row that stays in place, and what it shows takes the end off the screen.
+pub const RMD_SCROLL_EVENT_ROW_OPENED: RmdScrollEvent = 10_u8;
+
 /// Creates a follower for a scroll view that nobody has seen yet.
 ///
 /// All lengths of the follower are in points. `pixel` is the shortest length by which the scroll view
@@ -325,6 +328,7 @@ fn event_of(event: RmdScrollEvent, distance: f64) -> Option<ScrollEvent> {
         RMD_SCROLL_EVENT_SELECTION_ENDED => ScrollEvent::TextSelected(false),
         RMD_SCROLL_EVENT_DOCUMENT_REPLACED => ScrollEvent::DocumentReplaced,
         RMD_SCROLL_EVENT_RESIZED => ScrollEvent::Resized,
+        RMD_SCROLL_EVENT_ROW_OPENED => ScrollEvent::RowOpened,
         _ => return None,
     })
 }

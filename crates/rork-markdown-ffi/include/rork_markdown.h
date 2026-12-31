@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 49u
+#define RMD_ABI_VERSION 50u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -2654,6 +2654,30 @@ typedef struct {
 } RmdItem;
 
 /**
+ * How a collection takes other sections.
+ */
+typedef struct {
+  /**
+   * The id of the item that stays where the reader sees it, such as the title of a row that opens.
+   */
+  uint64_t anchor;
+  /**
+   * Whether the update names an item that stays. Otherwise, the item of an earlier update stays as
+   * long as items open and close. If there is none, or if the collection does not have the item
+   * before and after, the text at the reader's place stays.
+   */
+  bool has_anchor;
+  /**
+   * Whether items open and close over some frames.
+   *
+   * A new item opens if its section was there before with one of the items that it has now. An item
+   * that is gone closes if its section is still there with another one. All others come and go at
+   * once. Items that open or close already go on in any case.
+   */
+  bool is_animated;
+} RmdSectionsUpdate;
+
+/**
  * What a call changed for the scroll view, which has to follow the content in the same frame.
  */
 typedef struct {
@@ -2843,6 +2867,10 @@ typedef struct {
    * The height.
    */
   double height;
+  /**
+   * The height from the top that shows, which is less than `height` while the item opens or closes.
+   */
+  double shown_height;
   /**
    * The distance of the content from the left edge of the view.
    *
@@ -5031,6 +5059,11 @@ typedef struct {
 #define RMD_SCROLL_EVENT_RESIZED 9
 
 /**
+ * The reader opened a row that stays in place, and what it shows takes the end off the screen.
+ */
+#define RMD_SCROLL_EVENT_ROW_OPENED 10
+
+/**
  * The rectangle is a background behind text.
  */
 #define RMD_RECTANGLE_BACKGROUND 1u
@@ -6461,6 +6494,11 @@ RmdStatus rmd_collection_layout_free(RmdCollectionLayout **layout);
  * comes again. If the item at the reader's place is gone, the reader goes on with the next one that
  * is still there, or at the end of the content without one.
  *
+ * If `update` is animated, some items open and others close. An item that closes keeps its place below
+ * the item that was above it until it is closed, and opens again from where it is if it comes back
+ * meanwhile. The host then calls `rmd_collection_layout_advance_heights` in each frame until
+ * `rmd_collection_layout_has_moving_heights` gives false.
+ *
  * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is null, when `sections` or
  * `items` is null with a nonzero count, when the sections together have another number of items than
  * `item_count`, and when an alignment is not an `RmdHorizontalAlignment`. It returns `RMD_POISONED`
@@ -6478,7 +6516,56 @@ RmdStatus rmd_collection_layout_set_sections(const RmdCollectionLayout *layout,
                                              size_t section_count,
                                              const RmdItem *items,
                                              size_t item_count,
+                                             RmdSectionsUpdate update,
                                              RmdCollectionLayoutChange *out_change);
+
+/**
+ * Gives whether an item opens or closes, so that the host has to advance the heights in the next
+ * frame.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_has_moving_heights` is null and
+ * `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves `*out_has_moving_heights` false.
+ *
+ * # Safety
+ *
+ * `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+ * `out_has_moving_heights` is null or points to storage for a `bool`, which may be uninitialized.
+ */
+RmdStatus rmd_collection_layout_has_moving_heights(const RmdCollectionLayout *layout,
+                                                   bool *out_has_moving_heights);
+
+/**
+ * Moves on the items that open or close, and gives what that changed.
+ *
+ * The item that the latest `rmd_collection_layout_set_sections` named stays where the reader sees it,
+ * or else the text at the reader's place. If the item at that place closes, the reader ends at the item
+ * above it. `seconds` is the time since the frame of the previous call.
+ *
+ * The call returns the same statuses as `rmd_collection_layout_set_viewport`, and also
+ * `RMD_INVALID_ARGUMENT` when `seconds` is not a number.
+ *
+ * # Safety
+ *
+ * As for `rmd_collection_layout_set_viewport`.
+ */
+RmdStatus rmd_collection_layout_advance_heights(const RmdCollectionLayout *layout,
+                                                double seconds,
+                                                RmdCollectionLayoutChange *out_change);
+
+/**
+ * Gives the ids of the items that closed in the latest `rmd_collection_layout_advance_heights`, whose
+ * content the host can free.
+ *
+ * The call writes its ids and returns its statuses as `rmd_collection_layout_items_in` does.
+ *
+ * # Safety
+ *
+ * As for `rmd_collection_layout_items_in`, with `out_ids` in place of `out_places`.
+ */
+RmdStatus rmd_collection_layout_closed_items(const RmdCollectionLayout *layout,
+                                             uint64_t *out_ids,
+                                             size_t capacity,
+                                             size_t *out_count);
 
 /**
  * Gives items other sizes.

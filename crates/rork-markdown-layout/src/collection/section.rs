@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use super::opening::Opening;
 use super::{ContentChange, ItemSize, Viewport, is_length, length};
 use crate::geometry::Extent;
 
@@ -269,6 +270,8 @@ pub(super) struct PlacedItem {
     pub(super) needs_layout: bool,
     /// Whether the height can still change without new content.
     pub(super) is_estimated: bool,
+    /// How much of the item shows, or `None` for all of it.
+    pub(super) opening: Option<Opening>,
 }
 
 impl PlacedItem {
@@ -284,27 +287,70 @@ impl PlacedItem {
             kept_width: 0.0,
             needs_layout: true,
             is_estimated: true,
+            opening: None,
         }
     }
 
     /// Returns the item with the size that it had before, in the section and with the margins that
     /// it has now.
-    pub(super) fn with_size_of(self, earlier: &Self) -> Self {
+    ///
+    /// An item that closed opens again over some frames if `is_animated`, and is open otherwise.
+    pub(super) fn with_size_of(self, earlier: &Self, is_animated: bool) -> Self {
         Self {
             id: self.id,
             section: self.section,
             margins: self.margins,
+            opening: earlier
+                .opening
+                .filter(|opening| is_animated || !opening.closes)
+                .map(Opening::reopened),
             ..*earlier
         }
     }
 
-    pub(super) fn bottom(&self) -> f64 {
-        self.top + self.height
+    /// Returns a new item, which opens over some frames if `is_animated`.
+    pub(super) fn opened_if(self, is_animated: bool) -> Self {
+        Self {
+            opening: is_animated.then_some(Opening::CLOSED),
+            ..self
+        }
     }
 
-    /// Returns the heights of the item with its margins.
+    pub(super) fn closes(&self) -> bool {
+        self.opening.is_some_and(|opening| opening.closes)
+    }
+
+    /// Returns the height of the whole item with its margins.
+    pub(super) fn rest_height(&self) -> f64 {
+        self.margins.top + self.height + self.margins.bottom
+    }
+
+    /// Returns the height with the margins that shows.
+    pub(super) fn shown_outer_height(&self) -> f64 {
+        let height = self.rest_height();
+        self.opening.map_or(height, |opening| opening.shown(height))
+    }
+
+    /// Returns the height without the margins that shows.
+    pub(super) fn shown_height(&self) -> f64 {
+        if self.opening.is_none() {
+            return self.height;
+        }
+        (self.shown_outer_height() - self.margins.top)
+            .min(self.height)
+            .max(0.0)
+    }
+
+    /// Returns the lower edge of what shows.
+    pub(super) fn bottom(&self) -> f64 {
+        self.top + self.shown_height()
+    }
+
+    /// Returns the heights of the item with its margins, as far as they show.
     pub(super) fn outer_heights(&self) -> Range<f64> {
-        self.top - self.margins.top..self.bottom() + self.margins.bottom
+        let height = self.shown_outer_height();
+        let start = self.top - self.margins.top.min(height);
+        start..start + height
     }
 
     /// Returns how far the item lies outside some heights.
