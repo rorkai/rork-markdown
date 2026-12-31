@@ -1217,6 +1217,27 @@ func scrollByTheGrowthOfTheSecondRowCountsInATurn() async throws {
     #expect(abs(list.view.contentOffset.y - offset - growth) < 1)
 }
 
+@MainActor
+@Test("A scroll by the app counts in a turn if it comes before a row above grows by as much")
+func scrollInATurnCountsBeforeARowGrowsByAsMuch() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.view.contentInset.top = 80
+    await list.stream(longParagraphs(6))
+    list.scrollToEnd(of: 1, showing: 60)
+    list.setWidth(240)
+    await list.layoutDocument { _ in }
+    list.resizeDocumentView()
+    let growth = list.growthOfDocumentBeforeItsRow
+    let offset = list.view.contentOffset.y + growth
+    list.view.contentOffset.y = offset
+    #expect(list.view.contentOffset.y == offset)
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.grow([1: 300, 2: growth])
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+}
+
 /// A turn of the phone with the keyboard open gives a collection view two new widths.
 @MainActor
 @Test("A line below a bar stays there if a streamed document gets text between two new widths")
