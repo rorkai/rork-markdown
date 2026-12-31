@@ -58,6 +58,7 @@ internal class PreparedTextTest {
         }
     }
 
+    /** Each caller hears in a run of its own on the main thread, so the test waits for two. */
     @Test
     fun eachCallHearsOnceThatTheTextIsReady() {
         val document = document("One")
@@ -66,6 +67,7 @@ internal class PreparedTextTest {
             assertEquals(0, calls)
         }
         runJobs()
+        waitForMainThread()
         assertEquals(2, calls)
         onMainThread {
             document.prepare()
