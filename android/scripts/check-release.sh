@@ -59,7 +59,9 @@ for module in views compose; do
     deadline=$(($(date +%s) + 60))
     until shows_text; do
         if [ "$(date +%s)" -ge "$deadline" ]; then
-            echo "The app with $module did not show the formula and the last line of its text. Any text that it showed follows, and then its crashes." >&2
+            echo "The app with $module did not show the formula and the last line of its text. The window in front, any text of the app and its crashes follow." >&2
+            "$adb" shell dumpsys window | grep mCurrentFocus >&2 || true
+            grep '^ERROR' "$work/screen.xml" >&2 || true
             tr '>' '\n' < "$work/screen.xml" | grep -F "package=\"$app\"" | sed -n 's/.* text="\([^"][^"]*\)".*/\1/p' >&2
             "$adb" logcat -d -b crash -v threadtime -T "$started" |
                 awk -v app="$app" '
