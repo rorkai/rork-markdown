@@ -36,10 +36,6 @@ internal class DocumentStyle(
     private val density = resources.displayMetrics.density
     private val typefacesOfApp = LinkedHashSet<TextTypeface>()
 
-    /** The typefaces that are not of the system, for the [FontState] of the texts in this style. */
-    val typefaces: Set<TextTypeface>
-        get() = typefacesOfApp
-
     private val body = text(parts.text, Text(Typefaces.SANS_SERIF, 16f, REGULAR, 1.5f))
     private val scale = settings.pixels(body.size) / body.size
     private val blockSpacing = grown(parts.blockSpacing ?: 12f)
@@ -64,6 +60,14 @@ internal class DocumentStyle(
             blockSpacing +
             density +
             flag(isRightToLeft)
+
+    /**
+     * The fonts of the texts in this style, whose typefaces [numbers] found.
+     *
+     * The style of the app keeps them as well. An app that closes its last text and opens another one
+     * would otherwise wait until all fonts are read again.
+     */
+    val fonts = SharedFonts.of(typefacesOfApp).also { style.fonts = it }
 
     private fun headings(): FloatArray {
         val defaults =

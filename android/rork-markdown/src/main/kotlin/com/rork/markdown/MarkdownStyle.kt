@@ -3,6 +3,7 @@ package com.rork.markdown
 import android.graphics.Typeface
 import android.graphics.fonts.FontFamily
 import com.rork.markdown.text.StyleValues
+import com.rork.markdown.text.SharedFonts
 import com.rork.markdown.text.Typefaces
 
 /**
@@ -50,8 +51,9 @@ import com.rork.markdown.text.Typefaces
  * 1,000,000, also for an infinite one, and a weight lies between 1 and 1000.
  *
  * Texts share a font of the app only when they have the same typeface, so an app loads one once and
- * not for each view. The library lets go of the font after the last document and view with text in
- * it, once the app makes another one. From Android 12 on, Android itself keeps the fonts of a
+ * not for each view. It also keeps its style, because the style keeps the fonts in memory between two
+ * texts. The library lets go of them after the last style, document and view with the typeface, once
+ * the app makes another document or view. From Android 12 on, Android itself keeps the fonts of a
  * typeface that [createTypeface] did not make until the process ends.
  *
  * The library keeps the fonts of the system in every text size until then, or until it has about a
@@ -62,6 +64,13 @@ import com.rork.markdown.text.Typefaces
  * In Kotlin, the function [MarkdownStyle] makes a style. In Java, [Builder] does.
  */
 public class MarkdownStyle private constructor(internal val parts: Builder) {
+    /**
+     * The fonts of the texts in this style, which stay in memory for as long as the style.
+     *
+     * Any thread may set them, and each of them sets the same ones.
+     */
+    @Volatile internal var fonts: SharedFonts? = null
+
     /** @suppress */
     override fun equals(other: Any?): Boolean =
         this === other || (other is MarkdownStyle && other.parts.values == parts.values)

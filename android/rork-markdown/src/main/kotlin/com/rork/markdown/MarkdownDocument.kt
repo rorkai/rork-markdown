@@ -9,7 +9,6 @@ import com.rork.markdown.core.LayoutState
 import com.rork.markdown.core.checkMainThread
 import com.rork.markdown.drawing.CardOffsets
 import com.rork.markdown.text.DocumentStyle
-import com.rork.markdown.text.FontState
 import com.rork.markdown.text.MathFont
 import java.lang.ref.WeakReference
 
@@ -353,7 +352,7 @@ public class MarkdownDocument @JvmOverloads constructor(
             val configuration = context.resources.configuration
             val isRightToLeft = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
             val sizes = DocumentStyle(context.resources, style, isRightToLeft)
-            core.prepare(FontState.shared(configuration.locales, sizes.typefaces), sizes, width)
+            core.prepare(sizes.fonts.state(configuration.locales), sizes, width)
             shownBy?.onTextChanged()
         }
         val callbacks = preparation?.callbacks ?: ArrayDeque()

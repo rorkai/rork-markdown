@@ -185,8 +185,8 @@ public class MarkdownView @JvmOverloads constructor(
     /**
      * The fonts that the text is laid out in, which the renderer needs to find its glyphs.
      *
-     * The view keeps them, because [FontState.shared] forgets them once another view asks for the
-     * fonts of other languages, or once there are too many. It never keeps those of the app.
+     * The view keeps them, because the [SharedFonts][com.rork.markdown.text.SharedFonts] forget them
+     * once another view asks for the fonts of other languages, or once there are too many.
      */
     private var fonts: FontState? = null
 
@@ -1594,7 +1594,7 @@ public class MarkdownView @JvmOverloads constructor(
             renderer = null
             invalidate()
         } else {
-            if (fonts?.isFull == true || fonts?.typefaces != sizes.typefaces) fonts = null
+            if (fonts?.isFull == true || fonts?.shared !== sizes.fonts) fonts = null
             measureAgain()
         }
     }
@@ -2170,7 +2170,7 @@ public class MarkdownView @JvmOverloads constructor(
 
     private fun fonts(): FontState =
         fonts
-            ?: FontState.shared(settings.locales, sizes.typefaces).also { fonts = it }
+            ?: sizes.fonts.state(settings.locales).also { fonts = it }
 
     private companion object {
         /** A distance in pixels beyond any text, which leaves room to add others to it. */
