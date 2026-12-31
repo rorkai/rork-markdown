@@ -54,7 +54,7 @@ internal abstract class TextInLayout(
      * the layouts then. So this does not look at them.
      */
     override val content: ScrolledLayout?
-        get() = shared.takeIf { isInContent && !it.startsAtEnd }
+        get() = shared.takeIf { isInContent && !it.isReversed }
 
     override val isPlaced: Boolean
         get() = coordinates?.isAttached == true
@@ -83,7 +83,7 @@ internal abstract class TextInLayout(
         moves.endPass()
         Snapshot.withoutReadObservation {
             val isReversed = isReversed()
-            shared.startsAtEnd = isReversed || keepsLowerEdge
+            shared.isReversed = isReversed
             if (isReversed) viewport = null else parents().find(::shows)?.let(::notePlace)
             isInContent = viewport != null
         }

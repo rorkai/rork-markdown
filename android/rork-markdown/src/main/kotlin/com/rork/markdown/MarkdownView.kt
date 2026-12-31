@@ -92,8 +92,8 @@ import kotlin.math.min
  *
  * A `RecyclerView` does not tell the view of a row that begins below the screen. An app that adds a
  * long row and one with an open text below it therefore scrolls to them, and the view then follows
- * that text. In a list with `stackFromEnd` or `reverseLayout`, a reader at the end sees new text
- * arrive without a glide.
+ * that text. In a list with `stackFromEnd` or `reverseLayout`, the glide begins once the rows no
+ * longer fit on the screen. Until then, nothing can scroll, and the rows go up line by line.
  *
  * The view follows its document by itself, so an app does not tell the adapter of a list that the
  * text changed. A `RecyclerView` would then show the row in another view and fade to it, and the text

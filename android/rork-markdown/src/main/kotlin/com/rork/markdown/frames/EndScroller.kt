@@ -65,6 +65,19 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     /** Whether the reader selected text, or a screen reader reads a line. */
     private var isTextHeld = false
 
+    /** Whether a text grew since the last touch. */
+    private var hasGrown = false
+
+    /**
+     * Whether a list that keeps its end by itself moves back for a text that grew there.
+     *
+     * The content then glides to the new end, or stays if the reader holds the text. Without a text
+     * that grew, nothing takes the reader to the end again, for example when an estimated height
+     * becomes exact.
+     */
+    val decidesAtEnd: Boolean
+        get() = hasGrown || isTextHeld || touches > 0
+
     /** Whether the content moves on at the start of the next frame. */
     var isWaiting = false
         private set
@@ -119,8 +132,21 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     fun handle(event: ScrollEvent) {
         if (event == ScrollEvent.TOUCHED) touches++
         if (event == ScrollEvent.LET_GO && --touches > 0) return
+        when (event) {
+            ScrollEvent.TEXT_GREW,
+            ScrollEvent.TEXT_FINISHED -> hasGrown = true
+            ScrollEvent.TOUCHED,
+            ScrollEvent.DOCUMENT_REPLACED -> hasGrown = false
+            else -> {}
+        }
         follower.handle(event)
         waitForFrame()
+    }
+
+    /** Forgets what the reader followed. */
+    private fun forget() {
+        hasGrown = false
+        follower.handle(ScrollEvent.DOCUMENT_REPLACED)
     }
 
     /** Notes that another text takes the place of a document, which counts if the reader read it. */
@@ -144,7 +170,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
      * where the reader can be.
      */
     private fun finishReplacing() {
-        if (isReplacedInDrawing) follower.handle(ScrollEvent.DOCUMENT_REPLACED)
+        if (isReplacedInDrawing) forget()
         isReplacedInDrawing = false
     }
 
@@ -191,7 +217,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         texts.removeAll { it.view === text }
         text.frameRate.follow(Motion.GLIDE, isMoving = false)
         if (texts.isNotEmpty()) return
-        follower.handle(ScrollEvent.DOCUMENT_REPLACED)
+        forget()
         Choreographer.getInstance().removeFrameCallback(this)
         isPosted = false
         isWaiting = false
@@ -411,6 +437,9 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         fun of(parent: ViewGroup): EndScroller? =
             parent.getTag(R.id.markdown_end_scroller) as? EndScroller
 
+        /** Returns the scroller of a scrolling layout, or `null` before a text in it needed one. */
+        fun of(layout: ScrolledLayout): EndScroller? = layout.follower as? EndScroller
+
         /** Returns the scroller that all texts in a scrolling view share. */
         fun sharedBy(parent: ViewGroup): EndScroller =
             of(parent)
@@ -420,7 +449,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
 
         /** Returns the scroller that all texts in a scrolling layout share, for one of these texts. */
         fun sharedBy(layout: ScrolledLayout, text: MarkdownView): EndScroller =
-            layout.follower as? EndScroller
+            of(layout)
                 ?: EndScroller(LayoutContent(layout), text.density).also { layout.follower = it }
 
         private val View.density: Float

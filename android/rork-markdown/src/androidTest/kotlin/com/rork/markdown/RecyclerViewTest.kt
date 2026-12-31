@@ -123,12 +123,14 @@ internal class RecyclerViewTest {
             screen.onScreen { while (workers.runJob()) Unit }
             screen.rest()
             screen.afterDrawing = { assertFalse(list.view.canScrollVertically(1), "$start") }
-            screen.frames { step ->
-                list.documents[1].append("\n\n$step ${"WWW MMM ".repeat(30)}")
-                workers.runJob()
-                step < 20
+            withAnimations(isOn = false) {
+                screen.frames { step ->
+                    list.documents[1].append("\n\n$step ${"WWW MMM ".repeat(30)}")
+                    workers.runJob()
+                    step < 20
+                }
+                screen.rest()
             }
-            screen.rest()
         }
     }
 
@@ -177,8 +179,10 @@ internal class RecyclerViewTest {
                     assertTrue(presses++ < 40, "$start, no key reaches the end.")
                 }
                 screen.afterDrawing = { assertTrue(follows(), "$start, back at the end") }
-                stream()
-                screen.rest()
+                withAnimations(isOn = false) {
+                    stream()
+                    screen.rest()
+                }
             }
         } finally {
             instrumentation.setInTouchMode(true)

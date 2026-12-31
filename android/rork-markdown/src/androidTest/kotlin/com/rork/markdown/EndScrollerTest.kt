@@ -23,12 +23,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 
-/** Shows texts that grow at the end of each kind of scrolling view that starts at its top. */
+/** Shows texts that grow at the end of each kind of scrolling view. */
 internal class EndScrollerTest {
     private val workers = TestWorkers()
 
     @Test
-    fun aReaderAtTheEndFollowsATextThatGrows() = forEachKind { rows, screen ->
+    fun aReaderAtTheEndFollowsATextThatGrows() = forEachKind(ALL) { rows, screen ->
         val text = rows.addText(numbers(1))
         val pieces = 25
         val places = rows.grow(text, pieces)
@@ -40,7 +40,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun withoutAnimationsTheReaderIsThereInEachFrame() = forEachKind(glides = false) { rows, screen ->
+    fun withoutAnimationsTheReaderIsThereInEachFrame() = forEachKind(ALL, glides = false) { rows, screen ->
         val text = rows.addText(numbers(1))
         screen.afterDrawing = { assertTrue(rows.isAtEndNow, "${rows.kind}") }
         val places = rows.grow(text)
@@ -49,7 +49,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun withoutAnimationsANewRowShowsItsEndInItsFirstFrame() = forEachKind(glides = false) { rows, screen ->
+    fun withoutAnimationsANewRowShowsItsEndInItsFirstFrame() = forEachKind(ALL, glides = false) { rows, screen ->
         rows.addText("A line")
         rows.add(TestScreen.SCREEN_HEIGHT - 300)
         val text = screen.onScreen { MarkdownDocument("1\n\n2\n\n3\n\n4").withWorkers(workers) }
@@ -59,15 +59,15 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aReaderAboveTheEndStays() = forEachKind { rows, screen ->
-        val text = rows.addText(numberedText(20))
-        screen.frame { rows.scrollBy(200) }
+    fun aReaderAboveTheEndStays() = forEachKind(ALL) { rows, screen ->
+        val text = rows.addText(numberedText(2))
+        screen.frame { rows.scrollBy(if (rows.kind.startsAtEnd) -200 else 200) }
         val places = rows.grow(text, pieces = 3)
         assertEquals(1, places.toSet().size, "${rows.kind}: $places")
     }
 
     @Test
-    fun aReaderWhomTheAppTakesToTheEndFollowsATextThatGrowsMeanwhile() = forEachKind { rows, screen ->
+    fun aReaderWhomTheAppTakesToTheEndFollowsATextThatGrowsMeanwhile() = forEachKind(ALL) { rows, screen ->
         val text = rows.addTextBelowOthers()
         rows.grow(text, interval = 8) { if (it == 1) rows.glideToEnd() }
         assertTrue(rows.isAtEnd, "${rows.kind}")
@@ -96,7 +96,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aFingerOnTheTextHoldsTheContent() = forEachKind { rows, screen ->
+    fun aFingerOnTheTextHoldsTheContent() = forEachKind(ALL) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.grow(text)
         screen.onScreen {
@@ -114,7 +114,7 @@ internal class EndScrollerTest {
     fun theLastOfTwoFingersLetsTheContentGo() = forEachKind { rows, screen ->
         val earlier = rows.addText("A line")
         val text = rows.addText("A line")
-        rows.grow(text, pieces = 8)
+        rows.grow(text, pieces = 9)
         val (first, second) = screen.onScreen { earlier.shownBy!! to text.shownBy!! }
         screen.onScreen {
             for (view in listOf(first, second)) view.setOnLongClickListener { true }
@@ -185,7 +185,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun otherContentMovesTheReaderOnlyAfterATextGrew() = forEachKind { rows, screen ->
+    fun otherContentMovesTheReaderOnlyAfterATextGrew() = forEachKind(ALL) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.add(TestScreen.SCREEN_HEIGHT - 300)
         assertFalse(rows.isAtEnd, "${rows.kind}")
@@ -213,7 +213,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aRowWithAFinishedTextDoesNotMoveTheReader() = forEachKind { rows, screen ->
+    fun aRowWithAFinishedTextDoesNotMoveTheReader() = forEachKind(ALL) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.add(TestScreen.SCREEN_HEIGHT - screen.onScreen { text.shownBy!!.height })
         val place = screen.onScreen { rows.topOf(text) }
@@ -223,7 +223,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun selectedTextStays() = forEachKind { rows, screen ->
+    fun selectedTextStays() = forEachKind(ALL) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.grow(text)
         screen.frame { text.shownBy!!.textSelection.selectAll() }
@@ -232,7 +232,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aReaderAtTheEndIsThereAgainAtAnotherSize() = forEachKind { rows, screen ->
+    fun aReaderAtTheEndIsThereAgainAtAnotherSize() = forEachKind(ALL) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.grow(text)
         for ((width, height) in listOf(VIEW_WIDTH to 600, VIEW_WIDTH / 2 to 600, VIEW_WIDTH to 1_000)) {
@@ -248,7 +248,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun aReaderAtTheEndIsThereAgainAfterATurn() = forEachKind { rows, screen ->
+    fun aReaderAtTheEndIsThereAgainAfterATurn() = forEachKind(ALL) { rows, screen ->
         val text = rows.addText(numbers(1))
         rows.grow(text)
         for (width in listOf(VIEW_WIDTH / 2, VIEW_WIDTH)) {
@@ -299,6 +299,21 @@ internal class EndScrollerTest {
         screen.onScreen { text.shownBy!!.scrollAdjustment = scrollAdjustment }
         val places = rows.grow(text)
         assertEquals(1, places.toSet().size, "${rows.kind}: $places")
+    }
+
+    /** Such a list keeps its lower edge, so the text goes up by its lines. */
+    @Test
+    fun anAppThatFollowsTheEndSeesTheMovesOfAListFromItsEnd() {
+        val kinds = listOf(Kind.RECYCLER_VIEW_FROM_END, Kind.REVERSED_RECYCLER_VIEW)
+        forEachKind(kinds = kinds) { rows, screen ->
+            val text = rows.addText(numbers(2))
+            val scrollAdjustment = MarkdownScrollAdjustment.SCROLL_POSITION
+            screen.onScreen { text.shownBy!!.scrollAdjustment = scrollAdjustment }
+            val pieces = 3
+            val moves = rows.grow(text, pieces).zipWithNext { earlier, later -> earlier - later }
+            assertEquals(pieces, moves.count { it != 0 }, "${rows.kind}: $moves")
+            assertTrue(rows.isAtEnd, "${rows.kind}")
+        }
     }
 
     @Test
@@ -370,12 +385,16 @@ internal class EndScrollerTest {
      *
      * The first window of a process takes over whether Android shows animations, so the test turns
      * them on or off only after that.
+     *
+     * @param kinds The kinds that the test is for. A list from its end differs from the others only in
+     *   how it shows new text.
      */
     private fun forEachKind(
+        kinds: List<Kind> = FROM_TOP,
         glides: Boolean = true,
         test: (Rows, TestScreen<ViewGroup>) -> Unit,
     ) {
-        for (kind in Kind.entries) {
+        for (kind in kinds) {
             val rows = Rows(kind)
             TestScreen<ViewGroup> { rows.create(it) }.use { screen ->
                 rows.screen = screen
@@ -384,10 +403,13 @@ internal class EndScrollerTest {
         }
     }
 
-    private enum class Kind {
+    private enum class Kind(val startsAtEnd: Boolean = false) {
         SCROLL_VIEW,
         RECYCLER_VIEW,
+        RECYCLER_VIEW_FROM_END(startsAtEnd = true),
+        REVERSED_RECYCLER_VIEW(startsAtEnd = true),
         LIST_VIEW,
+        LIST_VIEW_FROM_END(startsAtEnd = true),
     }
 
     /** Documents and views of the app below each other. */
@@ -397,6 +419,12 @@ internal class EndScrollerTest {
 
         /** A document for each text, and a height for each other view. */
         private val rows = ArrayList<Any>()
+
+        /** Whether the first row that a list counts is the lowest one. */
+        private val isReversed = kind == Kind.REVERSED_RECYCLER_VIEW
+
+        /** Returns the place of a row in the list, which is its own inverse. */
+        private fun positionOf(row: Int): Int = if (isReversed) rows.lastIndex - row else row
 
         /** What the views of new rows get. */
         var scrollAdjustment = MarkdownScrollAdjustment.AUTOMATIC
@@ -415,10 +443,21 @@ internal class EndScrollerTest {
                 when (kind) {
                     Kind.SCROLL_VIEW ->
                         context.scrollViewOf(*rows.map { viewOf(context, it) }.toTypedArray())
-                    Kind.LIST_VIEW -> ListView(context).also { it.adapter = ListRows() }
-                    Kind.RECYCLER_VIEW ->
+                    Kind.LIST_VIEW,
+                    Kind.LIST_VIEW_FROM_END ->
+                        ListView(context).also {
+                            it.isStackFromBottom = kind == Kind.LIST_VIEW_FROM_END
+                            it.adapter = ListRows()
+                        }
+                    Kind.RECYCLER_VIEW,
+                    Kind.RECYCLER_VIEW_FROM_END,
+                    Kind.REVERSED_RECYCLER_VIEW ->
                         RecyclerView(context).also {
-                            it.layoutManager = LinearLayoutManager(context)
+                            it.layoutManager =
+                                LinearLayoutManager(context).apply {
+                                    stackFromEnd = kind == Kind.RECYCLER_VIEW_FROM_END
+                                    reverseLayout = isReversed
+                                }
                             it.adapter = RecyclerRows()
                         }
                 }
@@ -456,7 +495,7 @@ internal class EndScrollerTest {
                         val content = view.getChildAt(0) as LinearLayout
                         content.addView(viewOf(content.context, row), MATCH_PARENT, WRAP_CONTENT)
                     }
-                    is RecyclerView -> view.adapter!!.notifyItemInserted(rows.lastIndex)
+                    is RecyclerView -> view.adapter!!.notifyItemInserted(positionOf(rows.lastIndex))
                     is ListView -> (view.adapter as BaseAdapter).notifyDataSetChanged()
                 }
             }
@@ -478,7 +517,7 @@ internal class EndScrollerTest {
         fun glideToEnd() {
             when (val view = view) {
                 is ScrollView -> view.smoothScrollTo(0, view.getChildAt(0).height)
-                is RecyclerView -> view.smoothScrollToPosition(rows.lastIndex)
+                is RecyclerView -> view.smoothScrollToPosition(positionOf(rows.lastIndex))
                 is ListView -> view.smoothScrollToPosition(rows.lastIndex)
             }
         }
@@ -494,7 +533,8 @@ internal class EndScrollerTest {
 
         /** Returns where the first row is in the scrolling view, if a layout shows it. */
         fun topOfFirst(): Int =
-            (view as? ScrollView)?.let { -it.scrollY } ?: view.getChildAt(0).top
+            (view as? ScrollView)?.let { -it.scrollY }
+                ?: (0 until view.childCount).minOf { view.getChildAt(it).top }
 
         /**
          * Adds paragraphs to a text, and returns where its top was in each frame until nothing moves any
@@ -540,7 +580,7 @@ internal class EndScrollerTest {
         private inner class RecyclerRows : RecyclerView.Adapter<Row>() {
             override fun getItemCount(): Int = rows.size
 
-            override fun getItemViewType(position: Int): Int = position
+            override fun getItemViewType(position: Int): Int = positionOf(position)
 
             override fun onCreateViewHolder(parent: ViewGroup, type: Int): Row {
                 val view = viewOf(parent.context, rows[type])
@@ -603,6 +643,10 @@ internal class EndScrollerTest {
     private class Row(view: View) : RecyclerView.ViewHolder(view)
 
     private companion object {
+        /** The kinds that show their first row at first, and new text only below that. */
+        val FROM_TOP = Kind.entries.filterNot(Kind::startsAtEnd)
+        val ALL: List<Kind> = Kind.entries
+
         /** So many paragraphs that they do not fit on the screen. */
         const val PIECES = 15
     }

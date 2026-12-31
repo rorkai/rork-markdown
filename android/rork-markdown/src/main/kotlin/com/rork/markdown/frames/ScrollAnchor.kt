@@ -374,8 +374,9 @@ internal class ScrollAnchor(private val view: View) {
         val below = growthBelow - addedBelow
         if (above != 0 || below != 0) {
             val distance = if (keepsLowerEdge) below else above
-            val staysThere =
-                keepsLowerEdge && layout.isAtStart || isMovedAway && layout.isAtExactPlace
+            val decidesAtEnd = layout.content?.let(EndScroller::of)?.decidesAtEnd == true
+            val staysAtEnd = keepsLowerEdge && layout.isAtStart && !decidesAtEnd
+            val staysThere = staysAtEnd || isMovedAway && layout.isAtExactPlace
             val part = if (staysThere) distance else layout.roomFor(distance)
             addedHeight += if (keepsLowerEdge) above else part
             addedBelow += if (keepsLowerEdge) part else below
@@ -686,8 +687,8 @@ internal class ScrollAnchor(private val view: View) {
          *
          * A `RecyclerView` can start at its end. It then keeps the lower edge of its rows, and all
          * that grows below the reader moves them up. What gets shorter there moves them down, but not
-         * past the top of the list. Such a list moves back, unless the reader is at its end, where it
-         * follows the text.
+         * past the top of the list. Such a list moves back. At its end it does so only if
+         * [EndScroller.decidesAtEnd] is `true`, and stays there otherwise.
          *
          * If the scrolling view moved in any other way during that layout, the app moved it and
          * knows the new heights, so its place counts. The exception is a scrolling view that came to
@@ -705,7 +706,9 @@ internal class ScrollAnchor(private val view: View) {
             if (parent == null || distance == 0) return
             val isList = parent !is FrameLayout
             val isAtEnd = !canScroll(parent, 1)
-            val keptEnd = isList && movedDown == -growth && !isAtEnd
+            val decidesAtEnd = EndScroller.of(parent)?.decidesAtEnd == true
+            val staysAtEnd = isAtEnd && (!decidesAtEnd || anchors.any { it.hasNewListWidth })
+            val keptEnd = isList && movedDown == -growth && !staysAtEnd
             val cameToStart = isList && movedDown in 1..-growth && !canScroll(parent, -1)
             val cameToEnd = movedDown > 0 && distance < 0 && isAtEnd
             if (movedDown != 0 && !keptEnd && !cameToStart && !cameToEnd) return

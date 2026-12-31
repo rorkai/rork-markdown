@@ -137,7 +137,7 @@ internal class MarkdownTest {
 
                 assertTrue(screen.onScreen { view.requestFocus(View.FOCUS_BACKWARD) })
                 stream()
-                assertTrue(screen.onScreen(::follows))
+                screen.waitUntil("The reader does not follow the text.") { follows() }
 
                 screen.onScreen { view.press(KeyEvent.KEYCODE_DPAD_UP) }
                 stream()
@@ -155,7 +155,7 @@ internal class MarkdownTest {
                     follows()
                 }
                 stream()
-                assertTrue(screen.onScreen(::follows))
+                screen.waitUntil("The reader does not follow the text again.") { follows() }
             }
         }
     }

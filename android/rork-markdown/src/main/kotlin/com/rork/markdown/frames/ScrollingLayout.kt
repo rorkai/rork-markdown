@@ -19,7 +19,7 @@ public interface ScrollingLayout {
     /**
      * What the layout shows, whose end a reader can follow.
      *
-     * The result is `null` before the text has a place, and for a layout that starts at its end.
+     * The result is `null` before the text has a place, and for a layout that cannot scroll to it.
      */
     @get:JvmSynthetic
     public val content: ScrolledLayout?

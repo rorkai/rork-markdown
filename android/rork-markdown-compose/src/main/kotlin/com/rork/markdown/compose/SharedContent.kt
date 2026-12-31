@@ -35,17 +35,17 @@ internal abstract class SharedContent<State : ScrollableState>(state: State) : S
 
     /** The view that draws the layout, or `null` for one that no follower can scroll. */
     final override var view: View?
-        get() = viewReference.get()?.takeIf { stateReference.get() != null && !startsAtEnd }
+        get() = viewReference.get()?.takeIf { stateReference.get() != null && !isReversed }
         set(value) {
             if (viewReference.get() !== value) viewReference = WeakReference(value)
         }
 
     /**
-     * Whether the layout starts at its end, where its own content keeps the reader.
+     * Whether the layout is a column that counts from its end, which no text can scroll yet.
      *
-     * A column does not tell that before its content is higher than the layout.
+     * It does not tell that before its content is higher than the layout.
      */
-    var startsAtEnd = false
+    var isReversed = false
 
     /** What the texts asked the layout to scroll. */
     val moves = OwnMoves()
@@ -84,8 +84,12 @@ internal abstract class SharedContent<State : ScrollableState>(state: State) : S
         }
     }
 
+    /** The direction in which the state counts, which is 1 for down and -1 for up. */
+    protected open val direction: Int
+        get() = 1
+
     final override fun scrollBy(distance: Int) = moveNow {
-        val moved = state.dispatchRawDelta(distance.toFloat()).roundToInt()
+        val moved = state.dispatchRawDelta((direction * distance).toFloat()).roundToInt()
         moves.add(moved, state.isScrollInProgress)
     }
 
@@ -111,7 +115,11 @@ internal fun moveNow(change: () -> Unit) {
     Snapshot.sendApplyNotifications()
 }
 
-/** The items of a `LazyColumn`, which lays out only those on the screen. */
+/**
+ * The items of a `LazyColumn`, which lays out only those on the screen.
+ *
+ * With `reverseLayout`, the list counts its items and all distances from its lower edge upward.
+ */
 @OptIn(InternalMarkdownApi::class)
 internal class LazyListContent(state: LazyListState) : SharedContent<LazyListState>(state) {
     /** Which item of the list it was, and how far below the start of the list it began. */
@@ -132,6 +140,9 @@ internal class LazyListContent(state: LazyListState) : SharedContent<LazyListSta
     private val layout: LazyListLayoutInfo
         get() = state.layoutInfo
 
+    override val direction: Int
+        get() = if (layout.reverseLayout) -1 else 1
+
     override val interactions: InteractionSource
         get() = state.interactionSource
 
@@ -142,13 +153,14 @@ internal class LazyListContent(state: LazyListState) : SharedContent<LazyListSta
         get() = max(layout.viewportSize.height - topPadding - bottomPadding, 0)
 
     override val topPadding: Int
-        get() = layout.beforeContentPadding
+        get() = layout.run { if (reverseLayout) afterContentPadding else beforeContentPadding }
 
     override val bottomPadding: Int
-        get() = layout.afterContentPadding
+        get() = layout.run { if (reverseLayout) beforeContentPadding else afterContentPadding }
 
     override val distanceToEnd: Int
         get() {
+            if (layout.reverseLayout) return state.firstVisibleItemScrollOffset
             val last = layout.visibleItemsInfo.maxByOrNull { it.index } ?: return 0
             if (!state.canScrollForward) return 0
             val lowerEdge = layout.viewportEndOffset - bottomPadding
@@ -157,6 +169,7 @@ internal class LazyListContent(state: LazyListState) : SharedContent<LazyListSta
 
     override val isDistanceExact: Boolean
         get() {
+            if (layout.reverseLayout) return state.firstVisibleItemIndex == 0
             if (!state.canScrollForward) return true
             val last = layout.visibleItemsInfo.maxOfOrNull { it.index }
             return last == layout.totalItemsCount - 1 && distanceToEnd > 0
@@ -195,8 +208,10 @@ internal class LazyListContent(state: LazyListState) : SharedContent<LazyListSta
         notedMoves = moves.total
     }
 
+    override fun scrolledDistance(): Int = direction * scrolledForward()
+
     /**
-     * Returns how far the list scrolled down.
+     * Returns how far the list scrolled away from the edge where it starts.
      *
      * A list keeps the first visible item in its place while others change their heights, so that one
      * tells it. The app can also show another item in its place, above others that stay.
@@ -204,7 +219,7 @@ internal class LazyListContent(state: LazyListState) : SharedContent<LazyListSta
      * If the list begins with another item now, a text above it can have grown in the same frame. The
      * order of the two then gives the direction.
      */
-    override fun scrolledDistance(): Int {
+    private fun scrolledForward(): Int {
         val item = firstItem() ?: return 0
         val own = moves.total - notedMoves
         if (item.key == firstKey || isInPlaceOfFirst(item)) return first.top - firstTop - own
