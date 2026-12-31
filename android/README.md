@@ -11,6 +11,8 @@ This folder holds the Gradle project of the Android library. The Rust core that 
 | `scripts/` | The shell scripts that build the core, install packages of the Android SDK and run the benchmark app |
 | `gradle/` | The Gradle wrapper and the versions of all tools and dependencies |
 
+The guide for the users of each library is its `Module.md`. `make docs-android` makes it the first page of the library in the documentation.
+
 Inside the library, the package `com.rork.markdown` holds only what an app uses. The packages below it are internal.
 
 - `core` calls the Rust core, which calls it back while it lays out text.
@@ -28,6 +30,7 @@ Run these commands from the root of the repository.
 | Command | What it does |
 | --- | --- |
 | `make check-android` | Builds and lints the library, runs its unit tests and checks the AAR |
+| `make docs-android` | Builds the documentation from the guides and the KDoc into `android/build/dokka/html` |
 | `make maven-repository` | Builds both libraries into a Maven repository in `.build/release/maven` |
 | `make demo-android` | Builds the demo app and installs it on a connected device or emulator |
 | `make benchmark-android` | Runs the benchmark app on a connected device or emulator, and removes it afterwards |

@@ -97,6 +97,7 @@ subprojects {
             }
             dokkaSourceSets.configureEach {
                 displayName = "Android"
+                includes.from("Module.md")
                 reportUndocumented = true
                 suppressAnnotatedWith.add("com.rork.markdown.InternalMarkdownApi")
             }
