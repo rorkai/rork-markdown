@@ -32,6 +32,7 @@ pub struct Callbacks {
     line_breaks: StaticMethod,
     word_breaks: StaticMethod,
     image_size: StaticMethod,
+    code_view: StaticMethod,
 }
 
 // SAFETY: JNI allows the virtual machine on every thread, and it lives as long as the process.
@@ -60,6 +61,7 @@ impl Callbacks {
             line_breaks: environment.static_method(class, c"lineBreaks", c"([B)[I")?,
             word_breaks: environment.static_method(class, c"wordBreaks", c"([B)[I")?,
             image_size: environment.static_method(class, c"imageSize", c"([BII)[I")?,
+            code_view: environment.static_method(class, c"codeView", c"([B)[I")?,
         };
         CALLBACKS.get_or_init(|| callbacks);
         Some(())
@@ -153,6 +155,21 @@ pub fn image_size(image: &[u8], request: &ImageRequest) -> ImageSize {
         Some(&[width, height]) => ImageSize::Known(width.into(), height.into()),
         _ => ImageSize::Unknown,
     }
+}
+
+/// Returns whether the app draws code in a language with views of its own.
+///
+/// It does not on a thread that the virtual machine does not know. The language is empty for a block
+/// that names none.
+pub fn has_code_view(language: Option<&str>) -> bool {
+    let answer = call(|callbacks, environment| {
+        let language = language.unwrap_or_default().as_bytes();
+        let arguments = [environment.byte_array(language)?.into()];
+        // SAFETY: The signature names the same type.
+        let answer = unsafe { environment.call(&callbacks.code_view, &arguments) }?;
+        environment.integers(answer)
+    });
+    answer.is_some_and(|answer| !answer.is_empty())
 }
 
 /// Calls Kotlin on the thread of the layout.

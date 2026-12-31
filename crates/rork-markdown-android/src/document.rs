@@ -10,6 +10,7 @@ mod reading;
 pub mod selection;
 mod text;
 mod touch;
+pub mod views;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -23,15 +24,17 @@ use std::time::{Duration, Instant};
 use rork_markdown_core::{MathDelimiters, Parser, Record, RecordKind};
 use rork_markdown_layout::content::{
     ChangedPart, DocumentContent, DocumentContentChange, PART_BLOCK_BITS, PartChange, PartContent,
+    TextElement,
 };
 use rork_markdown_layout::document::{
-    self, BlockPlace, CardKind, DocumentLayout, DocumentLayoutChange, KeptFragments,
+    self, BlockPlace, CardInsets, CardKind, DocumentLayout, DocumentLayoutChange, KeptFragments,
     VisibleAreaOptions,
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
 use rork_markdown_layout::images::ImageSizes;
 
 use crate::card::{Card, CardId};
+use crate::code_header::HeaderText;
 use crate::drawing::{Drawing, Frame, whole};
 use crate::elements::{Elements, Fragment, Stop};
 use crate::font_state::FontState;
@@ -184,6 +187,8 @@ struct Document {
     /// The images whose boxes Kotlin read last.
     sent_images: SentImages,
     highlights: Highlights,
+    /// Whether the app draws some code with views of its own.
+    has_code_views: bool,
 }
 
 /// The layout of a document at one width and in one style.
@@ -244,6 +249,7 @@ impl Document {
             image_loader: 0,
             sent_images: SentImages::default(),
             highlights: Highlights::default(),
+            has_code_views: false,
         }
     }
 
@@ -359,13 +365,15 @@ impl Document {
 
     /// Returns 0 when all of the text is laid out, 1 while only lines of text with an exact height
     /// are missing, 2 while the height is an estimate and 3 before the first layout.
+    ///
+    /// The views of the app do not count, as [`lacks_view_heights`](Self::lacks_view_heights) tells
+    /// about them.
     fn layout_state(&mut self) -> i32 {
         let has_jobs = self.running.is_some() || self.first_screen.is_some();
         let Some(shown) = &mut self.shown else {
             return 3;
         };
-        let mut elements = ElementLayouts::new(&mut shown.elements);
-        if self.reading.is_some() || shown.layout.is_height_estimated(&mut elements) {
+        if self.reading.is_some() || shown.layout.is_text_height_estimated() {
             2
         } else {
             i32::from(has_jobs || shown.layout.has_waiting_blocks())
@@ -388,6 +396,7 @@ impl Document {
         let mut elements = Elements::new(fonts, sizes, self.images_to_size()).ok_or_else(|| {
             Failure::IllegalState("The core cannot read the fonts of the system.".to_owned())
         })?;
+        elements.set_code_views(self.has_code_views);
         if let Some(shown) = &mut self.shown {
             elements.set_code_colors(Arc::clone(shown.elements.code_colors()));
             if shown.elements.keeps_recent() {
@@ -737,15 +746,17 @@ impl Shown {
         let mut cards = Vec::new();
         let mut drawing = Drawing::default();
         let places = self.layout.blocks_around(heights, 2);
-        let parts: Vec<_> = places.filter_map(|place| self.part(place)).collect();
+        let part = |place| self.part(place).or_else(|| self.part_in_view(place));
+        let parts: Vec<_> = places.filter_map(part).collect();
         let sizes = self.elements.sizes();
         for (index, part) in parts.iter().enumerate() {
-            let insets = &part.drawing.card_insets;
+            let insets = &part.insets;
             let card = self.room(part);
             if let Some(style) = sizes.box_behind(&part.place) {
                 drawing.block_box(&style, card.on_pixels());
             }
-            match (part.place.card, &part.drawing.columns) {
+            let columns = part.drawing.and_then(|drawing| drawing.columns.as_ref());
+            match (part.place.card, columns) {
                 (Some(CardKind::Code), _) => {
                     let card = card.on_pixels();
                     let color = Color::CodeBackground.number();
@@ -753,7 +764,7 @@ impl Shown {
                     let border = Color::CodeBorder.number();
                     drawing.outline(border, sizes.code_radius, sizes.code_border, card);
                     let header = self.elements.code_header();
-                    if let Some((style, text)) = header.zip(part.drawing.code_header.as_ref()) {
+                    if let Some((style, text)) = header.zip(part.code_header()) {
                         style.draw(&mut drawing, text, card, sizes);
                     }
                     cards.push(self.code_card(part, card));
@@ -835,7 +846,7 @@ impl Shown {
 
     /// Returns the part of the document that a card can take.
     fn room(&self, part: &Part<'_>) -> Frame {
-        let insets = &part.drawing.card_insets;
+        let insets = &part.insets;
         let heights = part.heights();
         Frame {
             left: insets.left(),
@@ -854,21 +865,42 @@ impl Shown {
         let drawing = fragments.find_map(|place| place.fragment.value.as_ref())?;
         Some(Part {
             place,
+            first: &first.element,
+            last: &last.element,
+            insets: Cow::Borrowed(&drawing.card_insets),
+            drawing: Some(drawing),
+        })
+    }
+
+    /// Returns a block of code that a view of the app shows, or `None` for any other part.
+    fn part_in_view(&self, place: BlockPlace) -> Option<Part<'_>> {
+        let elements = self.layout.elements_of(place.id);
+        let (first, last) = elements.first().zip(elements.last())?;
+        if !place.is_in_view {
+            return None;
+        }
+        let mut host = self.elements.clone();
+        let mut host = ElementLayouts::new(&mut host);
+        Some(Part {
+            place,
             first,
             last,
-            drawing,
+            insets: Cow::Owned(self.layout.card_place(place.id, &mut host)?.insets),
+            drawing: None,
         })
     }
 }
 
-/// A part of the document with its place and its first and last fragments.
+/// A part of the document with its place and the elements that it starts and ends with.
 struct Part<'a> {
     place: BlockPlace,
-    first: &'a document::Fragment<Fragment>,
-    last: &'a document::Fragment<Fragment>,
+    first: &'a TextElement,
+    last: &'a TextElement,
+    /// Where the lists and the quotes around the part put it.
+    insets: Cow<'a, CardInsets>,
     /// What the first fragment with lines draws, which is not the first one while the lines above it
-    /// have no layout.
-    drawing: &'a Fragment,
+    /// have no layout, or `None` for code that a view of the app shows.
+    drawing: Option<&'a Fragment>,
 }
 
 impl Part<'_> {
@@ -879,7 +911,12 @@ impl Part<'_> {
     }
 
     fn content(&self) -> PartContent {
-        self.first.element.content
+        self.first.content
+    }
+
+    /// Returns the row above the code of the part, or `None` for anything else.
+    fn code_header(&self) -> Option<&HeaderText> {
+        self.drawing?.code_header.as_deref()
     }
 
     fn is_in_block_of(&self, other: &Self) -> bool {
@@ -890,13 +927,13 @@ impl Part<'_> {
     /// Returns whether the part starts before the end of a container of its block, which the index
     /// of its record names.
     fn starts_in(&self, container: u32) -> bool {
-        let mut containers = self.first.element.containers.iter();
+        let mut containers = self.first.containers.iter();
         containers.any(|around| around.record == container)
     }
 
     /// Returns whether a container of the block starts in the part or above it.
     fn ends_after_start_of(&self, container: u32) -> bool {
-        let element = &self.last.element;
+        let element = self.last;
         let shared = element.containers.len() - element.card_containers.len();
         let own = u32::try_from(element.records.len() - shared).unwrap_or(u32::MAX);
         container < element.first_record.saturating_add(own)
@@ -904,7 +941,7 @@ impl Part<'_> {
 
     /// Returns whether the part is a card in an item of a list that is inside a quote.
     fn is_in_item_of(&self, quote: u32) -> bool {
-        let element = &self.first.element;
+        let element = self.first;
         let around = element.containers.iter().zip(&element.card_containers);
         around
             .skip_while(|(container, _)| container.record != quote)

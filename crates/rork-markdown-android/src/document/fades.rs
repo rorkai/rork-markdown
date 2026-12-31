@@ -62,8 +62,8 @@ impl Document {
     /// infinity for what shows already.
     ///
     /// - First comes the time at which everything has faded in.
-    /// - Then come the number of the cards of tables and code and of the boxes behind headings and
-    ///   formulas that fade in and these numbers for each of them.
+    /// - Then come the number of the cards of tables and code, of the views of the app and of the boxes
+    ///   behind headings and formulas that fade in and these numbers for each of them.
     ///   1. The id of the block in 64 bits.
     ///   2. The top and the bottom of all that the card draws and of the rules beside it.
     ///   3. The time at which it starts.
@@ -84,8 +84,9 @@ impl Document {
         let ViewFades { fades, kept } = view;
         let layout = &shown.layout;
         let sizes = shown.elements.sizes();
-        let has_card =
-            |place: &BlockPlace| place.card.is_some() || sizes.box_behind(place).is_some();
+        let has_card = |place: &BlockPlace| {
+            place.is_in_view || place.card.is_some() || sizes.box_behind(place).is_some()
+        };
         let blocks = layout.blocks_around(heights.clone(), 1);
         let blocks: Vec<_> = blocks.map(|place| (has_card(&place), place)).collect();
         kept.start_frame();

@@ -273,19 +273,37 @@ impl<T> Block<T> {
         self.view.as_ref().is_some_and(CodeView::is_shown)
     }
 
+    /// Returns whether the app draws the block in a view of its own, also while the view has no height
+    /// and the built-in block still shows.
+    ///
+    /// The text of the document leaves the block out from then on. Otherwise a copy of the text would
+    /// depend on which views the reader has scrolled to.
+    pub(super) fn has_view(&self) -> bool {
+        self.view.is_some()
+    }
+
     pub(super) fn is_marker(&self) -> bool {
         self.elements.is_marker()
     }
 
     /// Returns the number of elements with a text, those of the latest text and those that the
-    /// fragments still show after an edit removed them. A block that a view of the app shows has
-    /// none.
+    /// fragments still show after an edit removed them. A block that the app draws has none.
     pub(super) fn text_element_count(&self) -> usize {
-        if self.is_in_view() {
+        if self.has_view() {
             return 0;
         }
         let shown = self.first_fragment + self.fragments.len();
         self.elements.len().max(shown)
+    }
+
+    /// Returns the number of elements that a screen reader reads, which is one for a block that the app
+    /// draws.
+    pub(super) fn read_element_count(&self) -> usize {
+        if self.has_view() {
+            1
+        } else {
+            self.text_element_count()
+        }
     }
 
     /// Returns the columns of the table that the block shows.

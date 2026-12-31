@@ -42,7 +42,7 @@ impl Shown {
     /// Returns the button of a part of the document, or `None` when it is no code with a row.
     fn button(&self, part: &Part<'_>, style: &HeaderStyle) -> Option<Button> {
         let place = &part.place;
-        if place.card != Some(CardKind::Code) || part.drawing.code_header.is_none() {
+        if place.card != Some(CardKind::Code) || part.code_header().is_none() {
             return None;
         }
         let card = self.room(part).on_pixels();

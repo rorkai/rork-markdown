@@ -800,12 +800,16 @@ impl<T> DocumentLayout<T> {
         self.index(block).is_some_and(|index| index < count)
     }
 
-    /// Returns a value that changes when the text of an element can be another one although the
-    /// element is the same, because the document shows its images in another way.
-    pub(crate) fn text_version(&self, id: FragmentId) -> (Option<u64>, Option<u64>) {
+    /// Returns a value that changes when a screen reader can read an element in another way although
+    /// the element is the same.
+    pub(crate) fn text_version(&self, id: FragmentId) -> TextVersion {
         let index = self.index_of_version(id.block, id.version);
-        let images = index.and_then(|index| self.blocks[index].images_revision);
-        (self.fragment(id).map(|place| place.serial), images)
+        let block = index.map(|index| &self.blocks[index]);
+        TextVersion {
+            fragment: self.fragment(id).map(|place| place.serial),
+            images: block.and_then(|block| block.images_revision),
+            has_view: block.is_some_and(Block::has_view),
+        }
     }
 
     /// Returns whether a code block shows a row above its code.
@@ -815,8 +819,18 @@ impl<T> DocumentLayout<T> {
 
     /// Returns whether the document has the text of an element.
     pub(crate) fn has_text_element(&self, id: FragmentId) -> bool {
+        self.has_element(id, Block::text_element_count)
+    }
+
+    /// Returns whether a screen reader reads an element, as [`read_below`](Self::read_below) finds
+    /// them.
+    pub(crate) fn is_read(&self, id: FragmentId) -> bool {
+        self.has_element(id, Block::read_element_count)
+    }
+
+    fn has_element(&self, id: FragmentId, count: impl Fn(&Block<T>) -> usize) -> bool {
         let index = self.index_of_version(id.block, id.version);
-        index.is_some_and(|index| id.element < self.blocks[index].text_element_count())
+        index.is_some_and(|index| id.element < count(&self.blocks[index]))
     }
 
     fn fragment_order(&self, first: FragmentId, second: FragmentId) -> Option<Ordering> {
@@ -841,6 +855,23 @@ impl<T> DocumentLayout<T> {
         id: Option<FragmentId>,
         is_below: bool,
     ) -> Option<FragmentId> {
+        self.beside(id, is_below, Block::text_element_count)
+    }
+
+    /// Returns the element that a screen reader reads after another one, or the first one for `None`.
+    ///
+    /// A block that the app draws in a view of its own has one, which stands for the whole view.
+    pub(crate) fn read_below(&self, id: Option<FragmentId>) -> Option<FragmentId> {
+        self.beside(id, true, Block::read_element_count)
+    }
+
+    /// Returns the element below another one, or above it, of those that `count` gives a block.
+    fn beside(
+        &self,
+        id: Option<FragmentId>,
+        is_below: bool,
+        count: fn(&Block<T>) -> usize,
+    ) -> Option<FragmentId> {
         let mut rest = &self.blocks[..];
         if let Some(id) = id {
             let index = self.index_of_version(id.block, id.version)?;
@@ -850,7 +881,7 @@ impl<T> DocumentLayout<T> {
             } else {
                 id.element.checked_sub(1)
             };
-            if let Some(element) = next.filter(|&next| next < block.text_element_count()) {
+            if let Some(element) = next.filter(|&next| next < count(block)) {
                 return Some(FragmentId { element, ..id });
             }
             rest = if is_below {
@@ -859,7 +890,7 @@ impl<T> DocumentLayout<T> {
                 &self.blocks[..index]
             };
         }
-        let has_text = |block: &&Block<T>| block.text_element_count() > 0;
+        let has_text = |block: &&Block<T>| count(block) > 0;
         let block = if is_below {
             rest.iter().find(has_text)
         } else {
@@ -868,13 +899,18 @@ impl<T> DocumentLayout<T> {
         Some(FragmentId {
             block: block.id,
             version: block.version,
-            element: if is_below {
-                0
-            } else {
-                block.text_element_count() - 1
-            },
+            element: if is_below { 0 } else { count(block) - 1 },
         })
     }
+}
+
+/// What a screen reader reads of an element apart from the text of the element itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TextVersion {
+    fragment: Option<u64>,
+    images: Option<u64>,
+    /// Whether the app draws the block of the element in a view of its own.
+    pub(crate) has_view: bool,
 }
 
 /// Returns whether a range of a text holds only white space.

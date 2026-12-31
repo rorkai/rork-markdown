@@ -9,13 +9,17 @@ import kotlin.test.assertTrue
 
 /** How the stops of a document lie in the nodes of its lists and tables. */
 internal class DocumentStopsTest {
-    /** The list 9 has the items 1 and 5, and between them code and a table with the number 8. */
+    /**
+     * The list 9 has the items 1 and 5, and between them code and a table with the number 8. A view
+     * of the app shows the code.
+     */
     @Test
     fun aCardBetweenTwoItemsBelongsToTheirList() {
         val stops =
             stopsOf(
                 groups = listOf(listOf(9, -1, 0, 2, 1), listOf(8, -1, 1, 1, 1), listOf(7, -1, 0, 0, 1)),
                 stops = listOf(0 to -1, 1 to 9, 3 to -1, 4 to 8, 5 to 9, 6 to -1),
+                codeViews = mapOf(3 to Long.MAX_VALUE),
             )
         assertEquals(listOf(0, 9, 6), stops.roots)
         assertEquals(listOf(1, 3, 8, 5), stops.group(9)?.children)
@@ -27,6 +31,7 @@ internal class DocumentStopsTest {
         assertEquals(9, stops.last)
         assertEquals(3, stops.index(4))
         assertNull(stops.index(2))
+        assertEquals(mapOf(3 to Long.MAX_VALUE), stops.codeViews)
     }
 
     @Test
@@ -55,11 +60,18 @@ internal class DocumentStopsTest {
     }
 
     /** Returns the stops that the core describes with these numbers. */
-    private fun stopsOf(groups: List<List<Int>>, stops: List<Pair<Int, Int>>): DocumentStops {
+    private fun stopsOf(
+        groups: List<List<Int>>,
+        stops: List<Pair<Int, Int>>,
+        codeViews: Map<Int, Long> = emptyMap(),
+    ): DocumentStops {
         val numbers =
-            listOf(groups.size) + groups.flatten() + stops.size + stops.flatMap { it.toList() }
-        val bytes = ByteBuffer.allocate(numbers.size * Int.SIZE_BYTES)
+            listOf(groups.size) + groups.flatten() + stops.size + stops.flatMap { it.toList() } +
+                codeViews.size
+        val viewSize = Int.SIZE_BYTES + Long.SIZE_BYTES
+        val bytes = ByteBuffer.allocate(numbers.size * Int.SIZE_BYTES + codeViews.size * viewSize)
         for (number in numbers) bytes.putInt(number)
+        for ((number, block) in codeViews) bytes.putInt(number).putLong(block)
         return DocumentStops(bytes.array())
     }
 }

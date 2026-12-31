@@ -1,5 +1,6 @@
 package com.rork.markdown
 
+import android.content.Context
 import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
@@ -14,6 +15,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -104,6 +106,78 @@ internal class KeyboardFocusTest {
                 screen.onScreen { Rect().also(view::getFocusedRect) }
             }
             assertEquals(3, frames.toSet().size)
+        }
+    }
+
+    /** Android would go to the links after all buttons, because it finds views and not links. */
+    @Test
+    fun theViewsOfTheAppAreInTheOrderOfTheText() {
+        fun block(name: String) = "```$name\ncode\n```\n\n"
+        val view =
+            view("${block("a")}[one](/1)\n\n${block("none")}[two](/2)\n\n${block("b")}${block("c")}")
+        onMainThread { view.codeBlockRenderers = listOf(Buttons) }
+        keyboardScreen(view).use { screen ->
+            val stops = listOf("a 1", "a 2", "one", "two", "b 1", "b 2", "c 1", "c 2")
+            for (key in listOf(KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DPAD_DOWN)) {
+                for (stop in stops + "After") {
+                    screen.press(key)
+                    assertEquals(stop, screen.focus(view))
+                }
+                for (stop in stops.reversed() + "Before") {
+                    if (key == KeyEvent.KEYCODE_TAB) screen.pressBack()
+                    else screen.press(KeyEvent.KEYCODE_DPAD_UP)
+                    assertEquals(stop, screen.focus(view))
+                }
+            }
+        }
+    }
+
+    /**
+     * Only a view can tell whether it takes the focus, and one far from the screen does not exist. The
+     * tall one moves the last link below the place where the text ended before.
+     */
+    @Test
+    fun aKeyFindsTheViewsOfTheAppFarFromTheScreen() {
+        fun block(name: String) = "```$name\ncode\n```\n\n"
+        val gap = "Text\n\n".repeat(200)
+        val view = view("[one](/1)\n\n$gap${block("none")}${block("a")}$gap${block("tall")}[two](/2)")
+        onMainThread { view.codeBlockRenderers = listOf(Buttons) }
+        keyboardScreen(view).use { screen ->
+            val stops = listOf("one", "a 1", "a 2", "two")
+            for (stop in stops) {
+                screen.press(KeyEvent.KEYCODE_TAB)
+                assertEquals(stop, screen.focus(view))
+            }
+            for (stop in stops.reversed().drop(1)) {
+                screen.pressBack()
+                assertEquals(stop, screen.focus(view))
+            }
+        }
+    }
+
+    /** An arrow key looks half a screen ahead, where the first view does not take the focus. */
+    @Test
+    fun anArrowKeyPassesViewsBelowTheScreenThatTakeNoFocus() {
+        val view = view("Text\n\n".repeat(60) + "```none\ncode\n```\n\n".repeat(20))
+        onMainThread { view.codeBlockRenderers = listOf(Buttons) }
+        keyboardScreen(view).use { screen ->
+            for (step in 1..20) screen.press(KeyEvent.KEYCODE_DPAD_DOWN)
+            assertEquals("After", screen.focus(view))
+        }
+    }
+
+    /** Shows two buttons below each other, or nothing that takes the focus. */
+    private object Buttons : MarkdownCodeBlockRenderer<LinearLayout> {
+        override fun onCreateView(context: Context): LinearLayout =
+            LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+        override fun onBindView(view: LinearLayout, code: MarkdownCode) {
+            view.removeAllViews()
+            view.minimumHeight = if (code.language == "tall") 5000 else 50
+            if (code.language == "none" || code.language == "tall") return
+            for (number in 1..2) {
+                view.addView(Button(view.context).apply { text = "${code.language} $number" })
+            }
         }
     }
 

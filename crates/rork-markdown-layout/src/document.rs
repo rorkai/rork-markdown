@@ -152,6 +152,7 @@ pub use queue::LayoutJob;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
 pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
+pub(crate) use text::TextVersion;
 pub use text::{Caret, DocumentText, LaidOutText, TextPosition, TextSelection, TextUnit};
 pub use touch::{
     CardContent, Frame, PlacedCard, TaskBox, TaskReach, TouchTargets, Touchable, TouchedLink,
@@ -291,6 +292,9 @@ pub struct CardPlace {
     pub insets: CardInsets,
     /// The part of the width that the card can take, in points from the left edge of the document.
     pub columns: Range<f64>,
+    /// The number of the block's view, as [`CodeEvent::ViewAdded`] gives it, or `None` without a view
+    /// of the app.
+    pub view: Option<u64>,
     /// Whether the block has a view of the app that did not report its height at this width.
     pub needs_height: bool,
 }

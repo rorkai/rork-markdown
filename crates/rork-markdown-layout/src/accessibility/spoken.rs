@@ -35,7 +35,8 @@ const ZERO_WIDTH_SPACE: u16 = 0x200B;
 /// of a list item has a space after it. Spaces at the ends are left out, and so are the boxes of
 /// tasks, whose state the platform says. A link without words, such as one around an image without
 /// an alternative text, is its address. The result is empty for a part that says nothing, such as an
-/// empty cell, and for a button, whose word belongs to the language of the reader.
+/// empty cell, and for a button, whose word belongs to the language of the reader. It is empty for a
+/// view of the app too, whose code is in several elements when it is long.
 #[must_use]
 pub fn spoken_text(
     element: &TextElement,

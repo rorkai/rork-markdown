@@ -6,6 +6,7 @@ import com.rork.markdown.text.AndroidFont
 import com.rork.markdown.text.FontsInMemory
 import com.rork.markdown.text.MathFont
 import com.rork.markdown.text.TextBreaks
+import com.rork.markdown.views.DrawnCode
 import java.nio.ByteBuffer
 import java.util.Locale
 
@@ -62,4 +63,8 @@ internal object CoreCallbacks {
     @JvmStatic
     fun imageSize(image: ByteArray, maxWidth: Int, lineHeight: Int): IntArray =
         ImageSizes.find(image, maxWidth, lineHeight)
+
+    /** Returns whether the app draws code in a language, as [DrawnCode.find] does. */
+    @JvmStatic
+    fun codeView(language: ByteArray): IntArray = DrawnCode.find(language)
 }

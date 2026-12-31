@@ -23,6 +23,7 @@ internal class TextStop(bytes: ByteArray) {
         CELL,
         CODE_LANGUAGE,
         COPY_BUTTON,
+        CODE_VIEW,
     }
 
     /** A part of what a stop says. */

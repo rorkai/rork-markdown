@@ -11,7 +11,8 @@ use rork_markdown_layout::block_text::{self, Bounds, CodeColor, ImageRequest, Me
 use rork_markdown_layout::code_highlights::colors_of_element;
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
-    CardInsets, DocumentStyle, ElementRequest, FragmentMetrics, TouchTargets, Touchable,
+    CardInsets, CodeViewKind, DocumentStyle, ElementRequest, FragmentMetrics, TouchTargets,
+    Touchable,
 };
 use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
@@ -23,6 +24,7 @@ use rork_markdown_layout::style::{FontTraits, LayoutStyle, StyleFont};
 use rork_markdown_layout::table::{TableColumns, TableMeasures};
 
 use crate::Failure;
+use crate::callbacks;
 use crate::code_header::{HeaderStyle, HeaderText, line_of};
 use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
@@ -99,6 +101,8 @@ pub struct Elements {
     /// The elements that were laid out last, or `None` for a document whose new text does not fade
     /// in.
     recent: Option<RecentElements>,
+    /// Whether the app draws some code with views of its own.
+    has_code_views: bool,
     stop: Stop,
 }
 
@@ -185,6 +189,7 @@ impl Elements {
             code_colors: CodeColors::default(),
             element_colors: Vec::new(),
             recent: None,
+            has_code_views: false,
             stop: Stop::Never,
         })
     }
@@ -192,6 +197,11 @@ impl Elements {
     /// Sets when a layout stops that no frame needs whole.
     pub fn set_stop(&mut self, stop: Stop) {
         self.stop = stop;
+    }
+
+    /// Asks the app from now on which code it draws with views of its own, or no longer.
+    pub const fn set_code_views(&mut self, has_code_views: bool) {
+        self.has_code_views = has_code_views;
     }
 
     /// Returns the colors that the code has now.
@@ -585,6 +595,16 @@ impl ElementHost for Elements {
     ) -> Option<(f64, f64)> {
         self.style_fonts.images.as_mut()?.read(element);
         block_text::Host::image_size(&mut self.style_fonts, image)
+    }
+
+    fn has_code_views(&self) -> bool {
+        self.has_code_views
+    }
+
+    /// Only calls of the main thread change the text, so Kotlin gets this question there.
+    fn code_view(&mut self, language: Option<&str>) -> Option<CodeViewKind> {
+        let has_view = self.has_code_views && callbacks::has_code_view(language);
+        has_view.then_some(CodeViewKind::WhenClosed)
     }
 
     fn should_continue(&mut self) -> bool {

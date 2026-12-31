@@ -2,6 +2,7 @@ package com.rork.markdown.accessibility
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -13,10 +14,14 @@ import android.util.Size
 import android.view.ContextMenu
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
+import com.rork.markdown.MarkdownCode
+import com.rork.markdown.MarkdownCodeBlockRenderer
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
@@ -603,6 +608,69 @@ internal class TextNodesTest {
         }
     }
 
+    /**
+     * A view of the app reads as itself where it has something to say, which can be in its node
+     * alone. Any other block in such a view reads as its code.
+     */
+    @Test
+    fun aViewOfTheAppReadsInThePlaceOfItsCode() {
+        val far = "Far\n\n".repeat(200)
+        val item = "- Two\n\n  ```sum\n  1\n  2\n  ```"
+        val text = "One\n\n$item\n\n```\n3\n```\n\n```drawn\n5\n```\n\n$far```sum\n4\n```"
+        val view = viewInWindow(text) { codeBlockRenderers = listOf(Sums) }
+        TestScreen(view).use { screen ->
+            val stops = screen.stops()
+            val words = stops.map { it.words }
+            val first = listOf("One", "Two", "Sum of 1 2", "3", "Drawn 5", "Far")
+            assertEquals(first, words.take(first.size))
+            assertEquals("4", words.last())
+            exploreByTouch {
+                val (label, code) = stops[2] to stops[3]
+                for (node in listOf(label, code)) {
+                    val place = Rect().also(node::getBoundsInScreen)
+                    val move = MotionEvent.ACTION_HOVER_MOVE
+                    eventAfter(
+                        AccessibilityEvent.TYPE_VIEW_HOVER_ENTER,
+                        isMeant = { it.source?.text?.toString() == node.words },
+                    ) {
+                        screen.onScreen {
+                            val (x, y) = place.exactCenterX() to place.exactCenterY()
+                            val point = view.placeFromScreen(x, y)
+                            val hover = MotionEvent.obtain(0, 0, move, point.x, point.y, 0)
+                            hover.source = InputDevice.SOURCE_TOUCHSCREEN
+                            view.dispatchGenericMotionEvent(hover)
+                            hover.recycle()
+                        }
+                    }
+                }
+                stops.last().takeFocus()
+                screen.frame { screen.scrollView.scrollTo(0, view.height) }
+                screen.waitUntil { screen.focusedText() == "Sum of 4" }
+            }
+        }
+    }
+
+    /** Shows a label for the code in one language, draws another, and leaves out the rest. */
+    private object Sums : MarkdownCodeBlockRenderer<TextView> {
+        override fun onCreateView(context: Context): TextView = TextView(context)
+
+        override fun onBindView(view: TextView, code: MarkdownCode) {
+            view.minimumHeight = 80
+            view.text = if (code.language == "sum") "Sum of ${code.text.replace('\n', ' ')}" else ""
+            view.accessibilityDelegate = Drawing(code.text).takeIf { code.language == "drawn" }
+        }
+
+        private class Drawing(val code: String) : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(
+                host: View,
+                info: AccessibilityNodeInfo,
+            ) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.text = "Drawn $code"
+            }
+        }
+    }
+
     private fun read(path: String): String =
         InstrumentationRegistry.getInstrumentation().context.assets.open(path).use {
             it.bufferedReader().readText()
@@ -805,13 +873,18 @@ private fun TestScreen<*>.waitUntil(isThere: () -> Boolean) {
 }
 
 /** Returns the event that an action sends to the services of Android. */
-private fun eventAfter(type: Int, change: Int = 0, action: () -> Unit): AccessibilityEvent {
+private fun eventAfter(
+    type: Int,
+    change: Int = 0,
+    isMeant: (AccessibilityEvent) -> Boolean = { true },
+    action: () -> Unit,
+): AccessibilityEvent {
     val context = InstrumentationRegistry.getInstrumentation().context
     return automation.executeAndWaitForEvent(
         action,
         {
             it.packageName == context.packageName && it.eventType == type &&
-                it.contentChangeTypes and change == change
+                it.contentChangeTypes and change == change && isMeant(it)
         },
         LONGEST_WAIT,
     )

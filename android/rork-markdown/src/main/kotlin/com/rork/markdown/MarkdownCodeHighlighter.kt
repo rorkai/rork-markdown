@@ -71,10 +71,10 @@ public fun interface MarkdownCodeHighlighter {
 }
 
 /**
- * The code of a block, which a [MarkdownCodeHighlighter] gets.
+ * The code of a block, which a [MarkdownCodeHighlighter] or a [MarkdownCodeBlockRenderer] gets.
  *
- * An app can also create one, such as for a test of its highlighter. Two codes are equal when both
- * of their properties are.
+ * An app can also create one, such as for a test. Two codes are equal when both of their properties
+ * are.
  *
  * @property text The lines of the code with `\n` between them. What ends the last line is left out,
  *   so the text ends with `\n` only when that line is empty.

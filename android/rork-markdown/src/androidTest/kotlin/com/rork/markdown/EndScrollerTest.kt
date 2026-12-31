@@ -88,6 +88,28 @@ internal class EndScrollerTest {
         assertTrue(rows.isAtEnd, "${rows.kind}")
     }
 
+    /** It is content of the app like a row of its own, as `docs/TextEngine.md` describes. */
+    @Test
+    fun aViewInTheTextThatGetsHigherKeepsTheEndUntilATouch() = forEachKind { rows, screen ->
+        val text = rows.addText(numbers(1))
+        val view = screen.onScreen { text.shownBy!! }
+        screen.onScreen { view.codeBlockRenderers = listOf(TestBoxes) }
+        rows.grow(text)
+        screen.frame { text.append("\n\n```box\n```\n\nA line below") }
+        rows.grow(text, pieces = 1)
+        val box = screen.onScreen { view.getChildAt(0) }
+        screen.frame { box.minimumHeight = 300 }
+        screen.rest()
+        assertTrue(rows.isAtEnd, "${rows.kind}")
+        screen.onScreen { for (action in 0..1) rows.touch(action) }
+        val place = screen.onScreen { rows.topOf(text) }
+        screen.frame { box.minimumHeight = 500 }
+        screen.rest()
+        assertEquals(500, screen.onScreen { box.height }, "${rows.kind}")
+        assertFalse(rows.isAtEnd, "${rows.kind}")
+        assertEquals(place, screen.onScreen { rows.topOf(text) }, "${rows.kind}")
+    }
+
     @Test
     fun aReaderWhomTheAppTakesElsewhereStaysThere() = forEachKind { rows, screen ->
         val text = rows.addTextBelowOthers()

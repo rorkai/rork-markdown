@@ -32,6 +32,8 @@ pub enum AccessibilityKind {
     CodeLanguage,
     /// The button in that row, which copies the code.
     CopyButton,
+    /// A block of code that a view of the app shows, with all of its code.
+    CodeView,
 }
 
 /// The task that a list item is.
@@ -50,10 +52,11 @@ pub struct AccessibilityPart {
     /// What the part is.
     pub kind: AccessibilityKind,
     /// The offsets of the text that the part reads, which are equal for a task or a quote without
-    /// text and for a part of the row above some code.
+    /// text, for a part of the row above some code and for a view of the app.
     pub range: Range<u32>,
     /// The offsets of what a copy of the part takes, which are equal for a task or a quote without
-    /// text, or `None` for a link, an image, the marker beside a card and the row above some code.
+    /// text, or `None` for a link, an image, the marker beside a card, the row above some code and a
+    /// view of the app.
     ///
     /// The parts around a formula are pieces of a sentence, so a copy takes the whole heading or all
     /// text of the item, the quote or the paragraph.
@@ -169,6 +172,18 @@ pub fn parts(
         }
     }
     parts
+}
+
+/// Returns the only part of a block of code that a view of the app shows.
+///
+/// `element` is the first one of the block, and `text` its text.
+pub(super) fn code_view(element: &TextElement, text: &BlockText) -> AccessibilityPart {
+    let section = &sections(element, text)[0];
+    AccessibilityPart {
+        starts_item: section.starts_item,
+        starts_quote: section.starts_quote,
+        ..part(AccessibilityKind::CodeView, 0..0, section.item)
+    }
 }
 
 /// Returns whether the markers beside a card say more than that a list goes on.

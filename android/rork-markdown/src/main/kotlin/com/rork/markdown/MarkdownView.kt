@@ -7,8 +7,10 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Parcelable
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.SparseArray
 import android.util.Size
 import android.view.ActionMode
 import android.view.ContextMenu
@@ -55,10 +57,12 @@ import com.rork.markdown.touch.KeyboardFocus
 import com.rork.markdown.touch.LinkMenu
 import com.rork.markdown.touch.TextTaps
 import com.rork.markdown.touch.activity
+import com.rork.markdown.views.CodeViews
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * A view that shows the Markdown text of a [document].
@@ -139,6 +143,10 @@ import kotlin.math.min
  * row out when [MarkdownStyle.CodeBlockStyle.isHeaderVisible] is `false` in it. The code has one
  * color until the app sets a [codeHighlighter].
  *
+ * An app can show a block of code in a view of its own, such as a chart that the block describes. The
+ * [codeBlockRenderers] make these views, and [MarkdownCodeBlockRenderer] tells how they lie in the
+ * text. Such a view is a child of this one. An app cannot add any other child.
+ *
  * While a text grows, its new words appear at once or fade in, as [contentTransition] says.
  *
  * A reader selects text with a long press or a double tap and copies it with its formatting, as in
@@ -195,10 +203,17 @@ public class MarkdownView @JvmOverloads constructor(
     internal val linkMenu = LinkMenu(this, textTaps)
     internal val keyboardFocus = KeyboardFocus(this, textTaps)
     private val documentImages = DocumentImages(ImageEvents())
+    internal val codeViews = CodeViews(this)
+
+    /** Whether [withoutLayout] works on a view for a block of code. */
+    private var laysOutCodeView = false
 
     /** The rate of frames that the view asks for while it fades something in or glides. */
     internal val frameRate = FrameRate(this)
     internal val contentFades = ContentFades(this, frameRate)
+
+    /** How much of the new content shows in the latest drawing, or `null` when all of it does. */
+    private var fades: FadingFrame? = null
     internal val textSelection = TextSelection(this)
     private val contrast = ContrastSetting(context, ::followStyle)
 
@@ -294,6 +309,7 @@ public class MarkdownView @JvmOverloads constructor(
             contentFades.forget()
             textSelection.leave()
             textSelection.clear()
+            codeViews.clear()
             field?.leave(this)
             field = value
             textNodes.leave()
@@ -367,6 +383,34 @@ public class MarkdownView @JvmOverloads constructor(
             if (value == field) return
             field = value
             if (document?.core?.highlighting?.setHighlighter(field) == true) onTextChanged()
+        }
+
+    /**
+     * Draws blocks of code in views of the app, or in the built-in blocks for an empty list, as at
+     * first.
+     *
+     * The first renderer that [draws the language][MarkdownCodeBlockRenderer.drawsBlocks] of a block
+     * gets it. A list that equals the one before changes nothing, so an app can set it each time it
+     * binds a row of a list. A renderer that does not override `equals` has to be the same object
+     * each time, or the view makes all of its views again.
+     *
+     * ```kotlin
+     * markdownView.codeBlockRenderers = listOf(ChartRenderer, DiagramRenderer)
+     * ```
+     */
+    public var codeBlockRenderers: List<MarkdownCodeBlockRenderer<*>> = emptyList()
+        get() {
+            checkMainThread()
+            return field
+        }
+        set(value) {
+            checkMainThread()
+            if (value == field) return
+            beforeLayoutChange()
+            field = value.toList()
+            codeViews.onRenderersChanged()
+            if (document?.core?.setCodeBlockRenderers(field) == true) onTextChanged()
+            invalidate()
         }
 
     /**
@@ -827,6 +871,53 @@ public class MarkdownView @JvmOverloads constructor(
         throw UnsupportedOperationException("A MarkdownView has no views that an app can remove.")
     }
 
+    /** Throws an [UnsupportedOperationException], because the view takes no views from outside. */
+    override fun removeAllViews() {
+        throw UnsupportedOperationException("A MarkdownView has no views that an app can remove.")
+    }
+
+    /** Adds a view of the app for a block of code, which [layoutCodeView] then gives its size. */
+    internal fun addCodeView(child: View) {
+        withoutLayout {
+            addViewInLayout(child, -1, child.layoutParams ?: generateDefaultLayoutParams(), true)
+        }
+    }
+
+    internal fun removeCodeView(child: View) = removeViewInLayout(child)
+
+    /** Measures a view for a block of code at the width of the block and gives it its size. */
+    internal fun layoutCodeView(child: View, width: Int) {
+        val height = child.layoutParams.height
+        val heightSpec =
+            if (height >= 0) MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
+            else MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        withoutLayout {
+            child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightSpec)
+            val (right, bottom) = child.left + width to child.top + child.measuredHeight
+            child.layout(child.left, child.top, right, bottom)
+        }
+    }
+
+    /**
+     * Runs some work on a view for a block of code that gets its layout right away.
+     *
+     * The view can ask for that layout in the meantime, for example once it is in the window. All
+     * views around this one would then take another turn for nothing.
+     */
+    private inline fun withoutLayout(work: () -> Unit) {
+        laysOutCodeView = true
+        try {
+            work()
+        } finally {
+            laysOutCodeView = false
+        }
+    }
+
+    /** Asks for another layout, unless a view of the app only asks for the one that it just gets. */
+    override fun requestLayout() {
+        if (!laysOutCodeView) super.requestLayout()
+    }
+
     /** Shows what changed in the layout of the document, in the next frame. */
     internal fun onLayoutChanged() {
         val core = document?.core ?: return
@@ -851,6 +942,7 @@ public class MarkdownView @JvmOverloads constructor(
                 placeBeforeLayout = scrollAnchor.scrollingParent()?.let(::readerPlace)
             }
         }
+        document?.core?.let(codeViews::measureAgain)
         val isReturning = hasNewWidth && placeBeforeLayout != null
         textHeight = measureText(textWidth) - if (isReturning) 0 else scrollAnchor.onMeasure()
         textHeight = max(textHeight, heightToKeep())
@@ -896,6 +988,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
         scrollAnchor.finishMove()
         if (document.earlierStart != null) scrollAnchor.acceptEnd()
+        codeViews.place(core)
     }
 
     /**
@@ -944,7 +1037,9 @@ public class MarkdownView @JvmOverloads constructor(
         placeBeforeLayout = null
         val core = document.core
         val fits = layoutVisibleText(core)
+        if (codeViews.showAhead(core, windowHeights())) followHeight(core)
         scrollAnchor.moveLayout()
+        codeViews.place(core)
         drawChanges(core)
         followWindow(core)
         core.startJob()
@@ -969,7 +1064,10 @@ public class MarkdownView @JvmOverloads constructor(
         val width = contentWidth(width)
         if (width <= 0) return
         val picture = if (canvas.isHardwareAccelerated) null else layoutPicture(core, canvas)
-        if (!isMeasured) layoutVisibleText(core)
+        val isNew = !isMeasured
+        if (isNew) layoutVisibleText(core)
+        if (!isAttachedToWindow && picture == null) codeViews.showIn(core, windowHeights())
+        if (isNew || !isAttachedToWindow || picture != null) codeViews.place(core)
         val renderer = renderer()
         val save = canvas.save()
         if (height < core.height + paddingTop + paddingBottom) {
@@ -977,7 +1075,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
         val stretch = if (picture == null && cardScroll.hasMoved) cardScroll.stretch else null
-        var fades: FadingFrame? = null
+        fades = null
         val drawHighlight = { target: Canvas ->
             textSelection.draw(target)
             keyboardFocus.draw(picture ?: renderer.recorded, target)
@@ -1002,6 +1100,52 @@ public class MarkdownView @JvmOverloads constructor(
         }
         canvas.restoreToCount(save)
     }
+
+    /**
+     * Draws the views of the app for blocks of code.
+     *
+     * They end at the lower edge of the view like the text, if the app limits its height.
+     */
+    override fun dispatchDraw(canvas: Canvas) {
+        val textHeight = document?.core?.height ?: 0
+        val save = canvas.save()
+        if (childCount > 0 && height < textHeight + paddingTop + paddingBottom) {
+            canvas.clipRect(scrollX, scrollY, scrollX + width, scrollY + height)
+        }
+        super.dispatchDraw(canvas)
+        canvas.restoreToCount(save)
+    }
+
+    /** Lets a view of the app for a block of code fade in with the text around it. */
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        val opacity = codeViews.blockOf(child)?.let { fades?.opacityOfCard(it) } ?: 1f
+        val save = canvas.save()
+        if (opacity < 1f) {
+            val (left, top) = child.left.toFloat() to child.top.toFloat()
+            val (right, bottom) = child.right.toFloat() to child.bottom.toFloat()
+            canvas.saveLayerAlpha(left, top, right, bottom, (opacity * 255).roundToInt())
+        }
+        val isMoving = super.drawChild(canvas, child, drawingTime)
+        canvas.restoreToCount(save)
+        return isMoving
+    }
+
+    /**
+     * Saves the state of this view alone.
+     *
+     * The views for blocks of code can all have the same ids, and another one can show a block when
+     * the state comes back.
+     */
+    override fun dispatchSaveInstanceState(container: SparseArray<Parcelable>) {
+        dispatchFreezeSelfOnly(container)
+    }
+
+    override fun dispatchRestoreInstanceState(container: SparseArray<Parcelable>) {
+        dispatchThawSelfOnly(container)
+    }
+
+    /** Lets a view for a block of code show at once that a finger is on it. */
+    override fun shouldDelayChildPressedState(): Boolean = false
 
     /**
      * Holds the content while a finger is on the view.
@@ -1122,31 +1266,48 @@ public class MarkdownView @JvmOverloads constructor(
         textSelection.clear()
     }
 
-    /**
-     * Returns whether the view can take the focus of a keyboard, for which its text needs a link or
-     * something else that reacts to a tap.
-     */
-    override fun hasFocusable(): Boolean =
-        isEnabled && super.hasFocusable() && keyboardFocus.canTakeFocus(FOCUS_FORWARD)
+    /** The views of the app for blocks of code. */
+    private val children: Sequence<View>
+        get() = (0 until childCount).asSequence().map(::getChildAt)
 
     /**
-     * Returns whether the view takes the focus as a whole.
+     * Returns whether the view can take the focus of a keyboard, for which its text needs a link or
+     * something else that reacts to a tap, or a view of the app that takes it.
+     */
+    override fun hasFocusable(): Boolean =
+        children.any(View::hasFocusable) ||
+            isEnabled && super.hasFocusable() && keyboardFocus.canTakeFocus(FOCUS_FORWARD)
+
+    /**
+     * Returns whether the view takes the focus as a whole or a view of the app in it does.
      *
      * A `ListView` leaves out the clicks on a row that holds such a view. It counts a view that is
      * only [isFocusable] as one, although a tap never gives this view the focus.
      */
     override fun hasExplicitFocusable(): Boolean =
-        isEnabled && super.hasExplicitFocusable() && (isFocusableInTouchMode || isClickable)
+        children.any(View::hasExplicitFocusable) ||
+            isEnabled && super.hasExplicitFocusable() && (isFocusableInTouchMode || isClickable)
 
     /**
      * Offers the view to a keyboard unless its text has nothing in this direction to go to.
      *
      * A view that has the focus is always there, because the next view is the one after it.
+     *
+     * The views of the app are left out, because this one gives them the focus in the order of the
+     * text. They are there while one of them has the focus, and for a finger, which gives a field the
+     * focus and never this view.
      */
     override fun addFocusables(views: ArrayList<View>?, direction: Int, focusableMode: Int) {
-        if (isFocused || keyboardFocus.canTakeFocus(direction)) {
-            super.addFocusables(views, direction, focusableMode)
+        if (focusedChild != null || isInTouchMode) {
+            children.sortedBy(View::getTop).forEach {
+                it.addFocusables(views, direction, focusableMode)
+            }
         }
+        if (focusedChild != null || !isFocused && !keyboardFocus.canTakeFocus(direction)) return
+        val descendants = descendantFocusability
+        descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        super.addFocusables(views, direction, focusableMode)
+        descendantFocusability = descendants
     }
 
     /**
@@ -1158,6 +1319,7 @@ public class MarkdownView @JvmOverloads constructor(
      */
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
         if (!keyboardFocus.canTakeFocus(direction)) return false
+        if (keyboardFocus.focusCodeView(direction, previouslyFocusedRect)) return true
         if (isClickable && !textSelection.isShown) {
             return super.requestFocus(direction, previouslyFocusedRect)
         }
@@ -1190,6 +1352,10 @@ public class MarkdownView @JvmOverloads constructor(
     override fun showContextMenu(x: Float, y: Float): Boolean =
         if (linkMenu.info != null) showContextMenu() else super.showContextMenu(x, y)
 
+    /** Moves the focus on from a view of the app for a block of code to what follows in the text. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        super.dispatchKeyEvent(event) || keyboardFocus.onKeyInCodeView(event)
+
     /** Copies the selected text with the Copy key, and goes through the links with a keyboard. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
         textSelection.onKeyDown(keyCode, event) || keyboardFocus.onKeyDown(keyCode, event) ||
@@ -1211,12 +1377,17 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean =
         textSelection.onKeyPreIme(keyCode, event) || super.onKeyPreIme(keyCode, event)
 
-    /** Shows a hand while a mouse is over a link or the like that reacts, and a bar over other text. */
+    /**
+     * Shows a hand while a mouse is over a link or the like that reacts, and a bar over other text.
+     *
+     * A view for a block of code has an icon of its own.
+     */
     override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
+        val (x, y) = event.getX(pointerIndex) to event.getY(pointerIndex)
         val type =
             when {
-                textTaps.reactsAt(event.getX(pointerIndex), event.getY(pointerIndex)) ->
-                    PointerIcon.TYPE_HAND
+                codeViews.isAt(x, y) -> return super.onResolvePointerIcon(event, pointerIndex)
+                textTaps.reactsAt(x, y) -> PointerIcon.TYPE_HAND
                 textSelection.canSelect -> PointerIcon.TYPE_TEXT
                 else -> return super.onResolvePointerIcon(event, pointerIndex)
             }
@@ -1500,12 +1671,16 @@ public class MarkdownView @JvmOverloads constructor(
     private fun measureText(width: Int): Int {
         val core = document?.core ?: return 0
         if (width <= 0) return 0
+        fun measure() = FirstLayoutTime.use { core.measure(fonts(), sizes, width, it) }
+        fun layout() = core.layout(fonts(), sizes, width)
         val height =
             if (isAttachedToWindow) {
-                FirstLayoutTime.use { core.measure(fonts(), sizes, width, it) }
+                val height = measure()
+                if (showsCodeViews(core)) measure() else height
             } else {
                 core.readNow()
-                core.layout(fonts(), sizes, width)
+                val height = layout()
+                if (codeViews.measureAll(core)) layout() else height
             }
         isMeasured = true
         followReader(core)
@@ -1612,7 +1787,7 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isShown || !getLocalVisibleRect(visible)) return
         measureNewDocument(core)
         core.setVisibleArea(visible.top - textTop, visible.height(), core.height)
-        FirstLayoutTime.use(core::layoutVisible)
+        layoutVisible(core)
         followHeight(core)
     }
 
@@ -1627,7 +1802,7 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isShown || contentWidth(width) <= 0) return
         measureNewDocument(core)
         core.setVisibleArea(0, rootView.height)
-        FirstLayoutTime.use(core::layoutVisible)
+        layoutVisible(core)
         followHeight(core)
     }
 
@@ -1651,7 +1826,7 @@ public class MarkdownView @JvmOverloads constructor(
         val core = document.core
         measureNewDocument(core)
         core.setVisibleArea(core.readerTop, rootView.height)
-        FirstLayoutTime.use(core::layoutVisible)
+        layoutVisible(core)
         followHeight(core)
         val height = if (start <= 0) core.readerTop + textTop else -start
         val list = scrollAnchor.scrollingParent()?.takeIf { it !is FrameLayout }
@@ -1709,7 +1884,7 @@ public class MarkdownView @JvmOverloads constructor(
         do {
             val revision = core.revision
             core.setVisibleArea(core.readerTop, rootView.height)
-            FirstLayoutTime.use(core::layoutVisible)
+            layoutVisible(core)
             followReader(core)
         } while (core.revision != revision)
         val line = if (start <= 0) core.readerTop + textTop else -start
@@ -1722,6 +1897,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
         requestLayout()
         scrollAnchor.scrollLayoutTo(line, wholeHeight)
+        codeViews.place(core)
         drawChanges(core)
         invalidate()
         return false
@@ -1785,13 +1961,30 @@ public class MarkdownView @JvmOverloads constructor(
             meetsStart = meetStart()
             noteReader(core)
         } else {
-            FirstLayoutTime.use(core::layoutVisible)
+            layoutVisible(core)
             followHeight(core)
         }
         if (meetsStart) requestLayout()
         val nextHeight = core.height - scrollAnchor.heldHeight + paddingTop + paddingBottom
         return !meetsStart && (visible.bottom < min(height, nextHeight) || !isLayoutRequested)
     }
+
+    /**
+     * Lays out the text of the visible area, with the views of the app there.
+     *
+     * The heights of the views can bring other text into the area.
+     */
+    private fun layoutVisible(core: CoreDocument) {
+        do FirstLayoutTime.use(core::layoutVisible) while (codeViews.showOnScreen(core))
+    }
+
+    /**
+     * Returns whether the text moved because views of the app got their heights, on the screen or at
+     * the start of a new text.
+     */
+    private fun showsCodeViews(core: CoreDocument): Boolean =
+        if (core.hasVisibleArea) codeViews.showOnScreen(core)
+        else codeViews.showFirst(core, resources.displayMetrics.heightPixels)
 
     /**
      * Returns whether the view just came onto the screen with the end of its text, above what the
@@ -1824,7 +2017,7 @@ public class MarkdownView @JvmOverloads constructor(
      */
     private fun layoutNewEnd(core: CoreDocument) {
         showNewEnd(core)
-        FirstLayoutTime.use(core::layoutVisible)
+        layoutVisible(core)
         followHeight(core)
     }
 
@@ -1845,8 +2038,10 @@ public class MarkdownView @JvmOverloads constructor(
         do {
             val revision = core.revision
             core.layoutArea(visible.top - textTop, visible.bottom - textTop)
+            val area = Heights(visible.top - textTop, visible.bottom - textTop)
+            val isMoved = codeViews.showIn(core, area)
             followHeight(core)
-        } while (!isWhole() && core.revision != revision)
+        } while (isMoved || !isWhole() && core.revision != revision)
         if (isHardwareAccelerated && !isWhole()) {
             core.layout(fonts(), sizes, contentWidth(width))
             followHeight(core)

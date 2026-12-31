@@ -18,7 +18,7 @@ pub fn functions() -> [NativeMethod; 2] {
     [
         NativeMethod::new(
             c"documentNextFocus",
-            c"(JIZIIZZ[B)I",
+            c"(JIZIIZZ[B[I)I",
             next_focus as *const _,
         ),
         NativeMethod::new(c"documentFocusMark", c"(JI[B)[B", focus_mark as *const _),
@@ -27,9 +27,12 @@ pub fn functions() -> [NativeMethod; 2] {
 
 /// What reacts to a tap only because the app listens for it.
 #[derive(Clone, Copy)]
-pub(super) struct Listening {
+pub(super) struct Listening<'a> {
     pub(super) tasks: bool,
     pub(super) images: bool,
+    /// The numbers of the stops whose views of the app take no focus, in ascending order, or `None`
+    /// when no view of the app counts. Only Kotlin knows which ones take it.
+    pub(super) skipped_views: Option<&'a [i32]>,
 }
 
 /// What has the focus of a keyboard, which is a stop or the box of the task that the stop starts.
@@ -102,7 +105,7 @@ impl Document {
         is_coming: bool,
         step: Step,
         bottom: f64,
-        listening: Listening,
+        listening: Listening<'_>,
         cards: &ScrolledCards,
     ) -> Option<Target> {
         let next = self.focus_after(focused, is_coming, step, listening, cards)?;
@@ -137,7 +140,7 @@ impl Document {
         focused: Option<Target>,
         is_coming: bool,
         step: Step,
-        listening: Listening,
+        listening: Listening<'_>,
         cards: &ScrolledCards,
     ) -> Option<Target> {
         if self.waits_for_stops() {
@@ -254,7 +257,7 @@ impl Shown {
         &self,
         earlier: Target,
         number: u32,
-        listening: Listening,
+        listening: Listening<'_>,
     ) -> Option<Target> {
         let same = Target { number, ..earlier };
         if self.targets(listening).any(|(target, _)| target == same) {
@@ -283,7 +286,7 @@ impl Shown {
     /// Returns all that reacts to a tap, with its stop, in the order of the text.
     fn targets(
         &self,
-        listening: Listening,
+        listening: Listening<'_>,
     ) -> impl DoubleEndedIterator<Item = (Target, &AccessibilityElement)> {
         let stops = self.stops.all();
         stops.flat_map(move |stop| {
@@ -296,7 +299,7 @@ impl Shown {
     fn targets_of(
         &self,
         stop: &AccessibilityElement,
-        listening: Listening,
+        listening: Listening<'_>,
     ) -> impl DoubleEndedIterator<Item = Target> + use<> {
         let has_address = |destination: u32| {
             let element = self.layout.element(stop.fragment);
@@ -308,6 +311,11 @@ impl Shown {
             AccessibilityKind::Cell { destination, .. } => destination.is_some_and(has_address),
             AccessibilityKind::Image => listening.images,
             AccessibilityKind::CopyButton => true,
+            AccessibilityKind::CodeView => {
+                let number = i32::try_from(stop.number).unwrap_or(i32::MAX);
+                let skipped = listening.skipped_views;
+                skipped.is_some_and(|skipped| skipped.binary_search(&number).is_err())
+            }
             AccessibilityKind::Text
             | AccessibilityKind::Formula
             | AccessibilityKind::CodeLanguage => false,
@@ -328,7 +336,7 @@ impl Shown {
         focused: Option<Target>,
         key: ArrowKey,
         screen: &Range<f64>,
-        listening: Listening,
+        listening: Listening<'_>,
         cards: &ScrolledCards,
     ) -> Option<Target> {
         let reach = screen.end - screen.start;
@@ -356,7 +364,8 @@ impl Shown {
         next_part(&frames, focused, key, &screen).map(|next| targets[next])
     }
 
-    /// Returns the heights of an element, or those of its block while it has no layout.
+    /// Returns the heights of an element, or those of its block while it has no layout and when a view
+    /// of the app shows it.
     fn heights_of(&self, id: FragmentId) -> Range<f64> {
         if let Some(place) = self.layout.fragment(id) {
             return place.top..place.top + place.fragment.metrics.height;
@@ -399,6 +408,16 @@ impl Shown {
                 });
                 frame.into_iter().collect()
             }
+            AccessibilityKind::CodeView => {
+                let place = self.view_place(id.block);
+                let frame = place.map(|place| document::Frame {
+                    left: place.frame.left,
+                    top: place.frame.top,
+                    right: place.frame.right,
+                    bottom: place.frame.bottom,
+                });
+                frame.into_iter().collect()
+            }
             AccessibilityKind::Image => {
                 let frame = self.layout.fragment(id).and_then(|place| {
                     let images = &place.fragment.value.as_ref()?.images;
@@ -430,7 +449,8 @@ fn moved_to(screen: &Range<f64>, heights: &Range<f64>) -> Range<f64> {
 /// [`Document::next_focus`] describes, or -1.
 ///
 /// `focused` is the code of what has the focus, or -1. `bottom` is in pixels. `cards` names those
-/// that the reader scrolled, as [`ScrolledCards::read`] describes.
+/// that the reader scrolled, as [`ScrolledCards::read`] describes. `skipped_views` holds the numbers
+/// of the stops whose views of the app take no focus, in ascending order.
 unsafe extern "system" fn next_focus(
     environment: *mut RawEnvironment,
     _library: Reference,
@@ -442,6 +462,7 @@ unsafe extern "system" fn next_focus(
     tasks: bool,
     images: bool,
     cards: Reference,
+    skipped_views: Reference,
 ) -> i32 {
     // SAFETY: The virtual machine passes the environment of the thread, and `MarkdownDocument` a
     // document that it has not freed and that no other call uses.
@@ -450,7 +471,12 @@ unsafe extern "system" fn next_focus(
             let step = Step::new(step)?;
             let cards = ScrolledCards::read(&environment.all_bytes(cards)?);
             let focused = Target::read(focused);
-            let listening = Listening { tasks, images };
+            let skipped_views = environment.integers(skipped_views)?;
+            let listening = Listening {
+                tasks,
+                images,
+                skipped_views: Some(&skipped_views),
+            };
             let bottom = f64::from(bottom);
             with_document(document, |document| {
                 let next = document.next_focus(focused, is_coming, step, bottom, listening, &cards);
