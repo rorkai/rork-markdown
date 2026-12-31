@@ -144,8 +144,11 @@ impl AccessibilityTree {
         Self::default()
     }
 
-    /// Returns the parts in the order in which a screen reader reads them.
-    pub fn elements(&self) -> impl ExactSizeIterator<Item = &AccessibilityElement> {
+    /// Returns the parts in the order in which a screen reader reads them, also those that it leaves
+    /// out because they are [silent](AccessibilityPart::is_silent).
+    pub fn elements(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &AccessibilityElement> + ExactSizeIterator {
         self.parts.iter().map(|part| &part.element)
     }
 
@@ -194,26 +197,27 @@ impl AccessibilityTree {
         counts.language()
     }
 
-    /// Follows the text of a document, and returns the number of the part that has the focus after
+    /// Follows the text of a document, and returns the numbers of the parts that have a focus after
     /// the change.
     ///
     /// `blocks` are those that the parser found, and `texts` gives the text of each element. The
     /// update leaves the blocks above the first change alone, and below it reads only the elements
-    /// that changed. `focused` is the number of the part of the tree that has the focus. If the
-    /// document no longer has it, the result is the part in its place, which is the first one after
-    /// the closest earlier part that is still there, or the last part of the document. The result
-    /// is `None` without a focus and in a document without parts.
+    /// that changed. `focused` has the numbers of the parts of the tree that have a focus, such as
+    /// that of a screen reader and that of a keyboard. If the document no longer has one of them, its
+    /// result is the part in its place, which is the first one after the closest earlier part that is
+    /// still there, or the last part of the document. The result is `None` without a focus and in a
+    /// document without parts.
     ///
     /// A document whose text changes in any other way than by more text at its end or by other task
     /// boxes has to [start over](DocumentLayout::apply). Its blocks could otherwise keep their ids
     /// with other words, and a part would keep its number with them.
-    pub fn update<T>(
+    pub fn update<T, const N: usize>(
         &mut self,
         layout: &DocumentLayout<T>,
         blocks: &[CoreBlock],
         texts: &mut dyn LaidOutText,
-        focused: Option<u32>,
-    ) -> Option<u32> {
+        focused: [Option<u32>; N],
+    ) -> [Option<u32>; N] {
         let has_code_rows = layout.has_code_headers();
         let are_rows_known = has_code_rows == self.has_code_rows;
         self.has_code_rows = has_code_rows;
@@ -279,7 +283,7 @@ impl AccessibilityTree {
                 self.next += 1;
             }
         }
-        self.follow_focus(focused?, &order, first_part)
+        focused.map(|focused| self.follow_focus(focused?, &order, first_part))
     }
 
     /// Adds an element with its parts, which take the numbers of the earlier ones with the same

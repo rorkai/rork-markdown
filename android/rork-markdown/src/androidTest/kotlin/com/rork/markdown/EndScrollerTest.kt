@@ -3,6 +3,7 @@ package com.rork.markdown
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -14,6 +15,7 @@ import android.widget.ListView
 import android.widget.ScrollView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.frames.ScrollAnchor
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -125,6 +127,43 @@ internal class EndScrollerTest {
         screen.onScreen { second.touch(MotionEvent.ACTION_UP) }
         screen.rest()
         assertTrue(rows.isAtEnd, "${rows.kind}")
+    }
+
+    /** The key with Shift goes to a link, and the other one scrolls because no link is near. */
+    @Test
+    fun aKeyThatGoesUpEndsTheFollowing() = withoutTouch {
+        val shiftTab = KeyEvent.KEYCODE_TAB to KeyEvent.META_SHIFT_ON
+        for ((key, meta) in listOf(shiftTab, KeyEvent.KEYCODE_DPAD_UP to 0)) {
+            forEachKind { rows, screen ->
+                val text = rows.addText("[One](/1)\n\n[Two](/2)\n\n${numberedText(40)}")
+                screen.onScreen { text.shownBy!!.requestFocus(View.FOCUS_BACKWARD) }
+                rows.grow(text, pieces = 1)
+                while (!rows.isAtEnd) screen.frame { rows.scrollBy(TestScreen.SCREEN_HEIGHT / 2) }
+                rows.grow(text)
+                assertTrue(rows.isAtEnd, "${rows.kind}, before the key")
+                screen.pressUp(key, meta)
+                rows.assertStaysWhile(text)
+            }
+        }
+    }
+
+    /**
+     * Android counts a place behind the padding of a `ScrollView` as in sight, so the view brings the
+     * link from there itself.
+     */
+    @Test
+    fun aKeyThatShowsALinkBehindThePaddingEndsTheFollowing() = withoutTouch {
+        forEachKind { rows, screen ->
+            if (rows.kind != Kind.SCROLL_VIEW) return@forEachKind
+            screen.frame { screen.scrollView.setPadding(0, 300, 0, 0) }
+            val text = rows.addText("[One](/1)\n\n[Two](/2)")
+            screen.onScreen { text.shownBy!!.requestFocus(View.FOCUS_BACKWARD) }
+            while (screen.onScreen { rows.topOfFirst() } == 0) rows.grow(text, pieces = 1)
+            assertTrue(screen.onScreen { rows.topOfFirst() } > -300)
+            screen.pressUp(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
+            assertEquals(0, screen.onScreen { rows.topOfFirst() })
+            rows.assertStaysWhile(text)
+        }
     }
 
     @Test
@@ -523,6 +562,33 @@ internal class EndScrollerTest {
 
             override fun getView(position: Int, row: View?, parent: ViewGroup): View =
                 viewOf(parent.context, rows[position])
+        }
+    }
+
+    /** Checks that a reader who left the end stays where they are while a text grows. */
+    private fun Rows.assertStaysWhile(text: MarkdownDocument) {
+        val places = grow(text)
+        assertFalse(isAtEnd, "$kind")
+        assertEquals(1, places.toSet().size, "$kind: $places")
+    }
+
+    /** Presses a key that goes up, and returns once nothing moves any more. */
+    private fun TestScreen<ViewGroup>.pressUp(key: Int, meta: Int) {
+        onScreen {
+            val event = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key, 0, meta)
+            assertTrue(scrollView.dispatchKeyEvent(event))
+        }
+        rest()
+    }
+
+    /** Runs a test on a device whose reader uses a keyboard. */
+    private fun withoutTouch(test: () -> Unit) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.setInTouchMode(false)
+        try {
+            test()
+        } finally {
+            instrumentation.setInTouchMode(true)
         }
     }
 

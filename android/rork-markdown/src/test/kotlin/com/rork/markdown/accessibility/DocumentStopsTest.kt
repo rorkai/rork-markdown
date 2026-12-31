@@ -14,7 +14,6 @@ internal class DocumentStopsTest {
     fun aCardBetweenTwoItemsBelongsToTheirList() {
         val stops =
             stopsOf(
-                focused = 4,
                 groups = listOf(listOf(9, -1, 0, 2, 1), listOf(8, -1, 1, 1, 1), listOf(7, -1, 0, 0, 1)),
                 stops = listOf(0 to -1, 1 to 9, 3 to -1, 4 to 8, 5 to 9, 6 to -1),
             )
@@ -25,7 +24,6 @@ internal class DocumentStopsTest {
         assertIs<DocumentStops.TextList>(stops.groupAround(3))
         assertIs<DocumentStops.Table>(stops.groupAround(4))
         assertNull(stops.group(7))
-        assertEquals(4, stops.focused)
         assertEquals(9, stops.last)
         assertEquals(3, stops.index(4))
         assertNull(stops.index(2))
@@ -37,7 +35,6 @@ internal class DocumentStopsTest {
         val paragraphs = List(1_000) { it * 2 + 2 to -1 }
         val stops =
             stopsOf(
-                focused = -1,
                 groups = listOf(listOf(0, -1, 0, 1_000, 1)),
                 stops = paragraphs.reversed() + items,
             )
@@ -58,14 +55,9 @@ internal class DocumentStopsTest {
     }
 
     /** Returns the stops that the core describes with these numbers. */
-    private fun stopsOf(
-        focused: Int,
-        groups: List<List<Int>>,
-        stops: List<Pair<Int, Int>>,
-    ): DocumentStops {
+    private fun stopsOf(groups: List<List<Int>>, stops: List<Pair<Int, Int>>): DocumentStops {
         val numbers =
-            listOf(focused, groups.size) + groups.flatten() + stops.size +
-                stops.flatMap { it.toList() }
+            listOf(groups.size) + groups.flatten() + stops.size + stops.flatMap { it.toList() }
         val bytes = ByteBuffer.allocate(numbers.size * Int.SIZE_BYTES)
         for (number in numbers) bytes.putInt(number)
         return DocumentStops(bytes.array())

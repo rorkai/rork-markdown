@@ -28,8 +28,9 @@
 //! to the lines of the code. The [`mod@images`] module finds the images in the text of an
 //! element and sets the sizes of their boxes. The [`accessibility`] module finds where a screen
 //! reader stops in a document and what it reads there. The [`link_address`] module shows where a
-//! link goes. The [`math`] module typesets the formulas that the math crate reads, by TeX's rules and
-//! the math font's `MATH` table.
+//! link goes. The [`focus`] module finds the link or the button that an arrow key goes to. The
+//! [`math`] module typesets the formulas that the math crate reads, by TeX's rules and the math
+//! font's `MATH` table.
 //!
 //! # Examples
 //!
@@ -64,6 +65,7 @@ pub mod element_layout;
 pub mod end_follower;
 pub mod excerpt;
 pub mod fallback;
+pub mod focus;
 pub mod font;
 pub mod font_state;
 pub mod fragment;

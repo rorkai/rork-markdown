@@ -2,12 +2,14 @@ package com.rork.markdown
 
 import android.content.Context
 import android.os.Parcelable
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.ByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -127,6 +129,59 @@ internal class RecyclerViewTest {
                 step < 20
             }
             screen.rest()
+        }
+    }
+
+    /** The link has the focus, and no other one is near, so an arrow key scrolls the list. */
+    @Test
+    fun anArrowKeyTakesTheReaderAwayFromTheEndAndBack() = forEachStart { start ->
+        if (!start.isEnd) return@forEachStart
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.setInTouchMode(false)
+        val list = listOf(start, "Above", "${longText(8)}\n\n[Link](/link)")
+        try {
+            list.show { screen ->
+                screen.runJobs(list, 1)
+                val view = screen.onScreen { list.viewOf(1) }
+                val end = "$start, at the end"
+                fun press(key: Int) = view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                fun follows(): Boolean = !list.view.canScrollVertically(1)
+                var paragraphs = 0
+                fun stream() = screen.frames { step ->
+                    if (step % 3 == 0) {
+                        list.documents[1].append("\n\n${paragraphs++} ${"WWW MMM ".repeat(30)}")
+                    }
+                    workers.runJob()
+                    step < 30
+                }
+
+                screen.onScreen { assertTrue(view.requestFocus(View.FOCUS_BACKWARD), end) }
+                screen.onScreen { list.view.scrollBy(0, view.height) }
+                stream()
+                screen.rest()
+                assertTrue(screen.onScreen(::follows), end)
+
+                screen.onScreen { assertTrue(press(KeyEvent.KEYCODE_DPAD_UP), end) }
+                stream()
+                screen.rest()
+                assertFalse(screen.onScreen(::follows), "$start, after a key")
+                val text = screen.onScreen(list::shownText)
+                stream()
+                screen.rest()
+                assertEquals(setOf(0), moves(text, screen.onScreen(list::shownText)), "$start")
+
+                var presses = 0
+                while (!screen.onScreen(::follows)) {
+                    screen.onScreen { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+                    screen.rest()
+                    assertTrue(presses++ < 40, "$start, no key reaches the end.")
+                }
+                screen.afterDrawing = { assertTrue(follows(), "$start, back at the end") }
+                stream()
+                screen.rest()
+            }
+        } finally {
+            instrumentation.setInTouchMode(true)
         }
     }
 

@@ -538,7 +538,7 @@ impl ElementHost for Elements {
             if table.is_none() {
                 formulas = WideFormula::all_in(layout, &groups);
                 if let Some(known) = &self.style_fonts.images {
-                    images = PlacedImage::all_in(known, layout, &groups);
+                    images = PlacedImage::all_in(known, &text.attachments, layout, &groups);
                 }
             }
             drawing::draw_text(

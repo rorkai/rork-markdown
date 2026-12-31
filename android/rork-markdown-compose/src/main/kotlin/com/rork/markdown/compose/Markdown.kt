@@ -1,14 +1,20 @@
 package com.rork.markdown.compose
 
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toComposeRect
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.AndroidUriHandler
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -26,6 +32,7 @@ import com.rork.markdown.MarkdownSelectionAction
 import com.rork.markdown.MarkdownStyle
 import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
+import kotlinx.coroutines.launch
 
 /**
  * Shows a Markdown document, whose text can still arrive.
@@ -115,6 +122,7 @@ import com.rork.markdown.MarkdownView
  *   react. The app changes the text itself, for example with [MarkdownTask.toggleIn].
  * @param onImageClick Runs when the reader taps an image that is in no link.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 public fun Markdown(
     document: MarkdownDocument,
@@ -133,9 +141,11 @@ public fun Markdown(
     val linkOpener = LocalUriHandler.current.linkOpener()
     val layout = remember(scrollState) { TextInLayout.of(scrollState) }
     if (scrollState is ScrollState) LaunchedEffect(layout) { layout?.followScrolls() }
+    val sight = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
     AndroidView(
         factory = { context -> MarkdownView(context) },
-        modifier = modifier.onPlaced { layout?.onPlaced(it) },
+        modifier = modifier.onPlaced { layout?.onPlaced(it) }.bringIntoViewRequester(sight),
         onReset = MarkdownView::letGoOfDocument,
         onRelease = MarkdownView::letGoOfDocument,
         update = { view ->
@@ -148,6 +158,7 @@ public fun Markdown(
             view.contentTransition = contentTransition
             view.openLinksWith(linkOpener)
             view.follow(layout)
+            view.scrollWith { scope.launch { sight.bringIntoView(it) } }
             view.setOnLinkClickListener(onLinkClick?.let { { _, uri -> it(uri) } })
             view.setOnTaskClickListener(onTaskClick?.let { { _, task -> it(task) } })
             view.setOnImageClickListener(onImageClick?.let { { _, image -> it(image) } })
@@ -271,4 +282,10 @@ private fun MarkdownView.openLinksWith(opener: ((Uri) -> Unit)?) {
 @OptIn(InternalMarkdownApi::class)
 private fun MarkdownView.follow(layout: TextInLayout?) {
     scrollingLayout = layout
+}
+
+/** Lets the view bring a frame of its own into sight, which a link with the focus needs. */
+@OptIn(InternalMarkdownApi::class)
+private fun MarkdownView.scrollWith(scroll: (Rect) -> Unit) {
+    frameScroller = { scroll(it.toComposeRect()) }
 }

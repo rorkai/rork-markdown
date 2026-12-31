@@ -374,6 +374,43 @@ impl<T: Touchable> DocumentLayout<T> {
         (!is_covered).then_some(closest)
     }
 
+    /// Returns where the text of the link lies that holds an offset of a fragment, line after line.
+    ///
+    /// The result is empty without a link there and while the fragment has no layout. `cards` are as
+    /// in [`link_at`](Self::link_at), so the places that a card hides are left out.
+    #[must_use]
+    pub fn link_frames(
+        &self,
+        fragment: FragmentId,
+        offset: u32,
+        cards: &[PlacedCard],
+    ) -> Vec<Frame> {
+        let found = self.fragment(fragment).and_then(|place| {
+            let targets = place.fragment.value.as_ref()?.touch_targets();
+            let index = targets
+                .links
+                .partition_point(|link| link.range.end <= offset);
+            let link = targets.links.get(index)?;
+            let holds = link.range.contains(&offset);
+            holds.then(|| frames_of(&place, targets, index, cards))
+        });
+        found.unwrap_or_default()
+    }
+
+    /// Returns where the box of a task lies in the document, or `None` while its fragment has no
+    /// layout.
+    ///
+    /// `marker_start` is that of the [`TaskBox`].
+    #[must_use]
+    pub fn task_box_frame(&self, fragment: FragmentId, marker_start: u32) -> Option<Frame> {
+        let place = self.fragment(fragment)?;
+        let targets = place.fragment.value.as_ref()?.touch_targets();
+        let boxes = &targets.task_boxes;
+        let index =
+            boxes.binary_search_by_key(&marker_start, |(_, task_box)| task_box.marker_start);
+        Some(boxes[index.ok()?].1.frame.moved(0.0, place.top))
+    }
+
     fn place_task_box(
         &self,
         place: &FragmentPlace<'_, T>,
@@ -417,29 +454,42 @@ fn link_in<'a, T: Touchable>(
     cards: &[PlacedCard],
 ) -> Option<TouchedLink<'a>> {
     let targets = place.fragment.value.as_ref()?.touch_targets();
-    let shown = |part: &LinkPart| {
-        let frame = part.frame.moved(0.0, place.top);
-        let card_of = |content| cards.iter().find(|card| card.content == content);
-        let of_line = card_of(CardContent::Line {
-            fragment: place.id,
-            line: part.line,
-        });
-        let card = of_line.or_else(|| card_of(CardContent::Block(place.id.block)));
-        card.map_or(frame, |card| {
-            frame.moved(-card.offset, 0.0).within(&card.columns)
-        })
-    };
     let mut parts = targets.link_parts.iter();
-    let index = parts.find(|part| shown(part).contains(x, y))?.link;
+    let is_at = |part: &&LinkPart| shown_part(place, part, cards).contains(x, y);
+    let index = parts.find(is_at)?.link;
     let link = targets.links.get(index)?;
-    let parts = targets.link_parts.iter().filter(|part| part.link == index);
     Some(TouchedLink {
         fragment: place.id,
         index,
         destination: place.fragment.element.string(link.destination)?,
-        frames: parts
-            .map(shown)
-            .filter(|frame| frame.left < frame.right)
-            .collect(),
+        frames: frames_of(place, targets, index, cards),
+    })
+}
+
+/// Returns where the reader sees a link of a fragment, line after line.
+fn frames_of<T>(
+    place: &FragmentPlace<'_, T>,
+    targets: &TouchTargets,
+    link: usize,
+    cards: &[PlacedCard],
+) -> Vec<Frame> {
+    let first = targets.link_parts.partition_point(|part| part.link < link);
+    let parts = targets.link_parts[first..].iter();
+    let parts = parts.take_while(|part| part.link == link);
+    let frames = parts.map(|part| shown_part(place, part, cards));
+    frames.filter(|frame| frame.left < frame.right).collect()
+}
+
+/// Returns where the reader sees a part of a link, which has no width when its card hides it.
+fn shown_part<T>(place: &FragmentPlace<'_, T>, part: &LinkPart, cards: &[PlacedCard]) -> Frame {
+    let frame = part.frame.moved(0.0, place.top);
+    let card_of = |content| cards.iter().find(|card| card.content == content);
+    let of_line = card_of(CardContent::Line {
+        fragment: place.id,
+        line: part.line,
+    });
+    let card = of_line.or_else(|| card_of(CardContent::Block(place.id.block)));
+    card.map_or(frame, |card| {
+        frame.moved(-card.offset, 0.0).within(&card.columns)
     })
 }

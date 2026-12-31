@@ -72,15 +72,22 @@ pub struct AccessibilityPart {
     pub task: Option<AccessibilityTask>,
     /// Whether the part starts a quote.
     pub starts_quote: bool,
+    /// Whether a screen reader leaves the part out, because it has nothing to say there.
+    ///
+    /// That is an image outside of links without an alternative text. A keyboard still reaches it,
+    /// because a tap on the picture can do something.
+    pub is_silent: bool,
 }
 
 /// Returns the parts of the text of an element, in the order in which a screen reader reads them.
 ///
 /// A heading is one part, and so is a formula outside of headings. The text of a list item, a quote
-/// or a paragraph is one part up to the next of these. A link and an image with an alternative text
-/// follow the part that holds the end of their text. A link with words is always in such a part,
-/// also when the text has no other words. In an item or a quote with nothing but images, the first
-/// image or the link around it starts the item or the quote itself. In a table, each cell is a
+/// or a paragraph is one part up to the next of these. A link and an image follow the part that holds
+/// the end of their text. An image without an alternative text is
+/// [silent](AccessibilityPart::is_silent) and starts nothing. A link with words is always in such a
+/// part, also when the text has no other words. In an item or a quote with nothing but images, the
+/// first image or the link around it starts the item or the quote itself. A task that starts with a
+/// silent image has an empty part of text for its box before that image. In a table, each cell is a
 /// part, and a cell whose text is one link has no other part for that link.
 ///
 /// In a text with formulas or images, a run of only spaces, bullets and the punctuation of a
@@ -140,12 +147,16 @@ pub fn parts(
             cutter.add_mark(mark);
         }
         cutter.end(section.range.end);
-        if cutter.parts.len() == first && (task.is_some() || section.starts_quote) {
+        let mut silent = cutter.parts[first..].iter().map(|part| part.is_silent);
+        let starts_silent = silent.next().unwrap_or(true);
+        if starts_silent && (task.is_some() || section.starts_quote && silent.all(|part| part)) {
             let start = section.range.start;
-            let part = cutter.add(AccessibilityKind::Text, start..start);
+            let mut part = part(AccessibilityKind::Text, start..start, section.item);
             part.copied = Some(start..start);
+            cutter.parts.insert(first, part);
         }
-        if let Some(part) = cutter.parts.get_mut(first) {
+        let mut parts = cutter.parts[first..].iter_mut();
+        if let Some(part) = parts.find(|part| !part.is_silent) {
             part.starts_item = section.starts_item;
             part.starts_quote = section.starts_quote;
             part.task = task;
@@ -262,9 +273,10 @@ impl Cutter<'_> {
             MarkKind::Image(index) => {
                 let is_in = |part: &AccessibilityPart| part.range.end > range.start;
                 let image = &self.whole.text.attachments[index];
-                if !self.waiting.last().is_some_and(is_in) && self.is_image_read(image) {
-                    let image = part(AccessibilityKind::Image, range, self.item);
-                    self.waiting.push(image);
+                if !self.waiting.last().is_some_and(is_in) {
+                    let mut part = part(AccessibilityKind::Image, range, self.item);
+                    part.is_silent = !self.is_image_read(image);
+                    self.waiting.push(part);
                 }
             }
             MarkKind::Formula(_) | MarkKind::Bullet | MarkKind::TaskBox { .. } => {}
@@ -344,6 +356,7 @@ fn part(kind: AccessibilityKind, range: Range<u32>, item: Option<u32>) -> Access
         starts_item: false,
         task: None,
         starts_quote: false,
+        is_silent: false,
     }
 }
 

@@ -12,6 +12,7 @@ import android.view.SoundEffectConstants
 import android.view.ViewConfiguration
 import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
+import com.rork.markdown.drawing.Heights
 import com.rork.markdown.drawing.highlightColor
 import com.rork.markdown.drawing.pressedColor
 import com.rork.markdown.images.PlacedImage
@@ -37,7 +38,9 @@ internal class TextTaps(private val view: MarkdownView) {
 
     /** The buttons that copy code. */
     val codeButtons = CodeButtons(view)
-    private val pressedImage = Paint().apply { blendMode = BlendMode.SRC_ATOP }
+
+    /** What goes over an image that is pressed or has the focus. */
+    val pressedImage = Paint().apply { blendMode = BlendMode.SRC_ATOP }
 
     /** Where on the screen the finger landed, because the view itself can move under it. */
     private var startX = 0f
@@ -177,9 +180,12 @@ internal class TextTaps(private val view: MarkdownView) {
                 imageAt(x, y) != null ||
                 taskAt(x, y) != null)
 
-    /** Marks the pressed link, on a canvas that starts at the top left corner of the text. */
-    fun draw(canvas: Canvas) {
+    /**
+     * Marks the pressed link or button, on a canvas that starts at the top left corner of the text.
+     */
+    fun draw(heights: Heights, canvas: Canvas) {
         for (frame in shownLink()?.frames.orEmpty()) canvas.drawRect(frame, highlight)
+        codeButtons.pressed?.let { codeButtons.drawPressed(it, heights, canvas) }
     }
 
     /**

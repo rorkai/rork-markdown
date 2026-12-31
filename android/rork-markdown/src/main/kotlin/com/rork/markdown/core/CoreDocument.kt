@@ -25,6 +25,9 @@ import com.rork.markdown.selection.scrolledCards
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.MathFont
+import com.rork.markdown.touch.FocusMark
+import com.rork.markdown.touch.FocusStep
+import com.rork.markdown.touch.FocusTarget
 import com.rork.markdown.touch.TouchedLink
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
@@ -451,15 +454,64 @@ internal class CoreDocument(
         call { CoreLibrary.documentSelectedText(it, format.ordinal) }.decodeToString()
 
     /**
-     * Returns the stops of a screen reader in the current text, or `null` before the first layout.
+     * Follows the text, and returns the number of the stop that has the focus of a screen reader now
+     * and what has that of a keyboard.
      *
-     * If the text no longer has the stop with the focus, [DocumentStops.focused] is the one in its
-     * place.
+     * If the text no longer has one of them, the focus goes to the stop in its place, and for a
+     * keyboard to the closest one that reacts to a tap. Both stay before the first layout and while
+     * the workers read a text that shows nothing until then.
      *
-     * @param focused The number of the stop with the focus, or `null` without one.
+     * @param tasks Whether tasks react to a tap, because the app listens for them.
+     * @param images Whether images do.
      */
-    fun stops(focused: Int?): DocumentStops? =
-        call { CoreLibrary.documentStops(it, focused ?: -1) }.ifNotEmpty(::DocumentStops)
+    fun followStops(
+        reader: Int?,
+        keyboard: FocusTarget?,
+        tasks: Boolean,
+        images: Boolean,
+    ): Pair<Int?, FocusTarget?> {
+        val target = keyboard?.code ?: -1
+        val focused = call {
+            CoreLibrary.documentFollowStops(it, reader ?: -1, target, tasks, images)
+        }
+        fun number(bits: Long) = bits.toInt().takeIf { it >= 0 }
+        return number(focused shr Int.SIZE_BITS) to number(focused)?.let(::FocusTarget)
+    }
+
+    /** Returns the stops of the text as the latest [followStops] found them, or `null` without any. */
+    fun stops(): DocumentStops? =
+        call(CoreLibrary::documentStops).ifNotEmpty(::DocumentStops)
+
+    /**
+     * Returns what takes the focus of a keyboard after a step, or `null` when nothing does.
+     *
+     * @param focused What has the focus, or `null` without one.
+     * @param isComing Whether the page still scrolls to it.
+     * @param bottom Where the view ends in the text, below which nothing takes the focus.
+     * @param cards The cards that are not at their start, as [scrolledCards] writes them.
+     */
+    fun nextFocus(
+        focused: FocusTarget?,
+        isComing: Boolean,
+        step: FocusStep,
+        bottom: Int,
+        tasks: Boolean,
+        images: Boolean,
+        cards: ByteArray,
+    ): FocusTarget? {
+        val (from, number) = (focused?.code ?: -1) to step.ordinal
+        val next = call {
+            CoreLibrary.documentNextFocus(it, from, isComing, number, bottom, tasks, images, cards)
+        }
+        return if (next < 0) null else FocusTarget(next)
+    }
+
+    /**
+     * Returns what marks the part with the focus of a keyboard, or `null` while its text has no
+     * layout.
+     */
+    fun focusMark(focused: FocusTarget, cards: ByteArray): FocusMark? =
+        call { CoreLibrary.documentFocusMark(it, focused.code, cards) }.ifNotEmpty(::FocusMark)
 
     /**
      * Returns what the stop at an index of the latest [stops] is and says, or `null` past the last
