@@ -125,6 +125,9 @@ final class ScrollAnchor {
     /// change that finds another offset takes the place from the scroll view.
     private var observedOffset: CGFloat?
 
+    /// The offsets of a table view before each scroll that the views made in a turn.
+    private var offsetsBeforeScrolls: Set<CGFloat> = []
+
     /// The height of the scroll view's content before the current change of its size, or `nil` if
     /// the size is not changing.
     private var heightBeforeResize: CGFloat?
@@ -457,6 +460,9 @@ final class ScrollAnchor {
     /// or 0 for any other scroll view.
     private var barHeightAtWidth: CGFloat = 0
 
+    /// The value of ``barHeightAtWidth`` before the latest new width.
+    private var barHeightAtEarlierWidth: CGFloat = 0
+
     /// The distance that the place has moved down with its text since a collection view got a new width
     /// that the place has not taken yet.
     ///
@@ -494,10 +500,10 @@ final class ScrollAnchor {
     /// width.
     private(set) var followedEndAtEarlierWidth = false
 
-    /// Returns the height of the bar that covers the top of a collection view, or 0 for any other
-    /// scroll view.
+    /// Returns the height of the bar that covers the top of a collection view or a table view, or 0 for any
+    /// other scroll view.
     private static func barHeight(of scrollView: UIScrollView) -> CGFloat {
-        scrollView is UICollectionView ? scrollView.adjustedContentInset.top : 0
+        scrollView.isListOrTable ? scrollView.adjustedContentInset.top : 0
     }
 
     /// Returns the content offset at which the text that the place moves with is where it belongs.
@@ -506,8 +512,26 @@ final class ScrollAnchor {
         in scrollView: UIScrollView
     ) -> CGFloat {
         let isBelowBar = view.layout?.isAnchorBelowBar == true
-        return view.offsetOfScrollAnchor(in: scrollView)
+        return view.offsetOfScrollAnchor(in: scrollView) + nextMoveOfRow(with: view, in: scrollView)
             - (isBelowBar ? Self.barHeight(of: scrollView) : 0)
+    }
+
+    /// Returns the distance by which a table view in a turn will move the row with a view down in its next
+    /// layout pass.
+    ///
+    /// A table view knows the new places of its rows before it moves the cells there. A scroll to the
+    /// earlier place could show other rows, and the cell would go to one of them.
+    private func nextMoveOfRow(
+        with view: MarkdownSurfaceView,
+        in scrollView: UIScrollView
+    ) -> CGFloat {
+        guard scrollView is UITableView, isInTurn, !followsEnd, let cell = view.enclosingCell,
+            let indexPath = scrollView.indexPathOfRow(in: cell),
+            let row = scrollView.frameOfRow(at: indexPath)
+        else {
+            return 0
+        }
+        return row.minY - cell.frame.minY
     }
 
     /// The number of rows in the collection view when the place started to move with its text.
@@ -716,11 +740,10 @@ final class ScrollAnchor {
     /// with that one, although another row can reach the top of the screen at this width.
     ///
     /// If a row without a Markdown view comes first, the place is in that row. Without a document or such
-    /// a row, the place becomes the offset that UIKit chose, and so does the place in a table view for a
-    /// reader above the end. A reader who followed the end still does, and so does one who was there
-    /// before any document changed. For them, any view scrolls to the end if the list has hidden every
-    /// document, because all rows end above the visible area at their new heights. Under a finger, the
-    /// list stays where UIKit put it.
+    /// a row, the place becomes the offset that UIKit chose. A reader who followed the end still does, and
+    /// so does one who was there before any document changed. For them, any view scrolls to the end if the
+    /// list has hidden every document, because all rows end above the visible area at their new heights.
+    /// Under a finger, the list stays where UIKit put it.
     ///
     /// A new width can also take a reader above the end of a table view to its end, because the
     /// content gets shorter. At the next width, that reader is one at the end.
@@ -742,6 +765,7 @@ final class ScrollAnchor {
         findPlaceInChangedRows(of: scrollView)
         bottomInsetAtEarlierWidth = bottomInset
         let earlierBarHeight = barHeightAtWidth
+        barHeightAtEarlierWidth = earlierBarHeight
         let earlierOffset =
             scrollView.contentOffset.y
             + scrollView.layer.startOfNewMoves(of: "bounds.origin", \.cgPointValue.y)
@@ -757,9 +781,8 @@ final class ScrollAnchor {
             view.distanceOfText(belowAnchor: distanceToText(of: view, from: earlierBarHeight))
                 .map { (view: view, distance: $0) }
         }
-        let keepsText = followsEnd || !(scrollView is UITableView)
         let known = distances.first { $0.view === viewWithText && isTextBelowBar }
-        let nearest = keepsText ? known ?? distances.min { $0.distance < $1.distance } : nil
+        let nearest = known ?? distances.min { $0.distance < $1.distance }
         viewAtEarlierWidth = nearest?.view
         if returnToPlaceInRow(of: scrollView) {
             viewAtEarlierWidth = nil
@@ -769,7 +792,7 @@ final class ScrollAnchor {
             offset =
                 nearest.view.offsetOfScrollAnchor(in: scrollView) - Self.barHeight(of: scrollView)
             viewWithText = followsEnd ? nil : nearest.view
-            nearest.view.layout?.isAnchorBelowBar = scrollView is UICollectionView
+            nearest.view.layout?.isAnchorBelowBar = scrollView.isListOrTable
             rowCount = Self.rowCount(of: scrollView)
             followedRow = nil
             nearest.view.returnToScrollAnchor()
@@ -780,6 +803,11 @@ final class ScrollAnchor {
             take(from: scrollView)
         }
         noteSize(of: scrollView)
+        widthOfEstimate = nil
+        placeOfFinger = nil
+        if scrollView.isTracking {
+            _ = distanceDragged(in: scrollView)
+        }
         hasLookedForPlaceInRow = false
         anchorBeforeMove = nil
         observedOffset = scrollView.contentOffset.y
@@ -791,7 +819,7 @@ final class ScrollAnchor {
     }
 
     /// Notes which part of a row without a Markdown view a reader above the end sees first, once the
-    /// collection view has a new width and its rows still have their earlier heights.
+    /// collection view or the table view has a new width and its rows still have their earlier heights.
     ///
     /// UIKit keeps the points above the visible area instead, which hold more of the text at a larger
     /// width (iOS 26.5 and 27.2 simulators, 2026-12-28). A long message in a view of the app would move by
@@ -804,7 +832,7 @@ final class ScrollAnchor {
     /// visible area then.
     private func lookForPlaceInRow(of scrollView: UIScrollView) {
         guard isAtOtherWidth(than: scrollView), !hasLookedForPlaceInRow,
-            scrollView is UICollectionView
+            !(scrollView is UITableView && scrollView.isScrollAnimating)
         else {
             return
         }
@@ -815,7 +843,8 @@ final class ScrollAnchor {
             placeInRow?.earlierBarHeight = barHeightAtWidth
             return
         }
-        guard !followsEnd, wasAtEnd != true || !takesNextChange,
+        guard !followsEnd,
+            wasAtEnd != true || !takesNextChange && scrollView is UICollectionView,
             viewWithText == nil || !isTextBelowBar
         else {
             return
@@ -990,6 +1019,16 @@ final class ScrollAnchor {
         return true
     }
 
+    /// Scrolls to a place in a row without a Markdown view after a table view has laid out its rows in a
+    /// turn.
+    ///
+    /// A table view takes back a scroll that a view makes in its own layout pass.
+    func returnToPlaceInRowOfTable(_ scrollView: UIScrollView) {
+        if placeInRow != nil, keepsPlaceInTurn(of: scrollView) {
+            _ = returnToPlaceInRow(of: scrollView)
+        }
+    }
+
     /// Scrolls to the place in a row that a move of the offset ended, if the list made the move because rows
     /// took new heights.
     ///
@@ -1045,6 +1084,7 @@ final class ScrollAnchor {
     private func endTurnOrWait(in scrollView: UIScrollView?) {
         framesLeftInTurn -= 1
         if let scrollView {
+            returnToPlaceInRowOfTable(scrollView)
             if Self.heightAboveInset(of: scrollView) < largestHeight {
                 returnToPlaceBelowEnd(in: scrollView)
             }
@@ -1060,7 +1100,10 @@ final class ScrollAnchor {
             endTurn(of: scrollView)
         } else {
             isInTurn = false
-            if let scrollView, placeInRow != nil {
+            offsetsBeforeScrolls = []
+            if let scrollView, scrollView is UITableView, !followsEnd {
+                take(from: scrollView)
+            } else if let scrollView, placeInRow != nil {
                 placeInRow = nil
                 offset = scrollView.contentOffset.y
             }
@@ -1367,6 +1410,11 @@ final class ScrollAnchor {
     /// decides. An app that puts the offset back to where it was before the views scrolled puts the
     /// row back too, so the offset tells it here.
     func offsetDidMove(in scrollView: UIScrollView) {
+        if isScrolling, isInTurn || isAtOtherWidth(than: scrollView), scrollView is UITableView,
+            let observedOffset, scrollView.contentOffset.y != observedOffset
+        {
+            offsetsBeforeScrolls.insert(observedOffset)
+        }
         defer {
             if isAtOtherWidth(than: scrollView), !isScrolling, let observedOffset {
                 noteMoveInPass(of: scrollView, from: observedOffset)
@@ -1382,6 +1430,7 @@ final class ScrollAnchor {
         noteMoveToEarlyEnd(in: scrollView)
         guard !scrollView.bounds.isEmpty, !isResizing, !isScrolling,
             !isAtOtherWidth(than: scrollView), !movedInTurnOfStack(scrollView),
+            !takeScrollInTurn(of: scrollView),
             !movedWithNewHeight(of: scrollView), !movedWithPlaceInRow(scrollView),
             !movedWithRowHeights(scrollView), !movedForNewRows(scrollView),
             !movedWithEstimates(scrollView),
@@ -1426,6 +1475,149 @@ final class ScrollAnchor {
             lastEnd = offset
             returnToEnd()
         }
+    }
+
+    /// The width of a table view for which the place has moved to the estimate of its line.
+    private var widthOfEstimate: CGFloat?
+
+    /// Moves a table view that takes a new width to where the reader's place will be by an estimate, before
+    /// the table view lays out its rows.
+    ///
+    /// The row can get so much shorter that all of it ends above the screen. The table view would then give
+    /// its cell away. A row that gets longer stays on the screen without the estimate, which can also lie
+    /// below the end of the content while the rows still have their earlier heights.
+    ///
+    /// The estimate is never above the row. A cell centers a document that has grown before the row has, so
+    /// the document can start above it. At an offset there, the table view would keep another row in place.
+    func moveToEstimateOfPlace(in scrollView: UIScrollView) {
+        guard let table = scrollView as? UITableView, isAtOtherWidth(than: table), !followsEnd,
+            wasAtEnd != true, !table.isScrollAnimating, widthOfEstimate != table.bounds.width,
+            let width
+        else {
+            return
+        }
+        widthOfEstimate = table.bounds.width
+        lookForPlaceInRow(of: table)
+        let estimate: CGFloat
+        if let placeInRow {
+            let place = table.contentOffset.y + barHeightAtWidth
+            let distance = max(0, place - placeInRow.top) * width / table.bounds.width
+            estimate = min(place, placeInRow.top + distance) - barHeightAtWidth
+        } else {
+            let nearest = views.allObjects
+                .compactMap { view in
+                    view.distanceOfText(
+                        belowAnchor: distanceToText(of: view, from: barHeightAtWidth)
+                    )
+                    .map { (view, $0) }
+                }
+                .min { $0.1 < $1.1 }
+            guard let (view, _) = nearest, let layout = view.layout, let cell = view.enclosingCell
+            else {
+                return
+            }
+            let newWidth = view.bounds.width + table.bounds.width - width
+            let place = layout.anchor + distanceToText(of: view, from: barHeightAtWidth)
+            guard newWidth > 0, place > 0 else {
+                return
+            }
+            let top = max(0, view.convert(CGPoint.zero, to: cell).y) + cell.frame.minY
+            estimate = top + place * view.bounds.width / newWidth - barHeightAtWidth
+        }
+        guard estimate < table.contentOffset.y else {
+            return
+        }
+        isScrolling = true
+        defer { isScrolling = false }
+        table.contentOffset.y = estimate
+    }
+
+    /// Returns whether a table view has moved its offset for new heights of its rows in a turn, and lets the
+    /// view with the line at the reader's place scroll back then.
+    private func movedInTurnOfTable(_ scrollView: UIScrollView) -> Bool {
+        guard keepsPlaceInTurn(of: scrollView), !scrollView.isDecelerating else {
+            return false
+        }
+        viewWithText?.returnToScrollAnchor()
+        if placeInRow != nil {
+            for view in views.allObjects {
+                view.setNeedsLayout()
+            }
+        }
+        return true
+    }
+
+    /// The points by which the content grew when it last took another height.
+    private var latestGrowthInTurn: CGFloat = 0
+
+    /// Takes the place from a table view in a turn if the app or the reader has scrolled.
+    ///
+    /// The table view takes back a scroll of the views in its own layout pass and does not report that. It
+    /// does report a move for rows above the screen that have taken their exact heights, by as much as the
+    /// content has grown. It can also report the move for a bar that gets another height only after the
+    /// rows are at their new places. The place already counts both, so the views undo such a move at once.
+    /// In a later layout pass, the table view would already have given the cell at the place to another
+    /// row.
+    ///
+    /// A finger can stay on the table view through the turn. Then the place moves with it, and any move by
+    /// another distance is UIKit's. Without a finger, any other move is a scroll.
+    ///
+    /// - Returns: `false` if the views do not keep the place in a turn of a table view.
+    private func takeScrollInTurn(of scrollView: UIScrollView) -> Bool {
+        guard isInTurn, scrollView is UITableView, !followsEnd,
+            viewWithText != nil || placeInRow != nil
+        else {
+            return false
+        }
+        let earlierOffset = observedOffset ?? offset
+        let distance = scrollView.contentOffset.y - earlierOffset
+        guard distance != 0 else {
+            return true
+        }
+        let shrinkageOfBar = barHeightAtEarlierWidth - Self.barHeight(of: scrollView)
+        let isMoveOfUIKit =
+            abs(distance - latestGrowthInTurn) < 1 || abs(distance - shrinkageOfBar) < 1
+        if !scrollView.isTracking {
+            placeOfFinger = nil
+        }
+        let dragged = scrollView.isTracking ? distanceDragged(in: scrollView) : 0
+        guard isMoveOfUIKit || scrollView.isTracking, movedInTurnOfTable(scrollView) else {
+            take(from: scrollView)
+            return true
+        }
+        if dragged != 0 {
+            offset += dragged
+            viewWithText?.moveAnchor(by: dragged)
+            placeInRow?.distanceFromTop -= dragged
+        }
+        latestGrowthInTurn = 0
+        if abs(distance - shrinkageOfBar) < 1 {
+            barHeightAtEarlierWidth = Self.barHeight(of: scrollView)
+        }
+        isScrolling = true
+        defer { isScrolling = false }
+        scrollView.contentOffset.y = earlierOffset + dragged
+        return true
+    }
+
+    /// The place of the finger in the table view when the views last asked for the distance that it moved.
+    private var placeOfFinger: CGFloat?
+
+    /// Returns the points by which the finger has moved the content up since the last call in the turn.
+    private func distanceDragged(in scrollView: UIScrollView) -> CGFloat {
+        let place = scrollView.panGestureRecognizer.translation(in: scrollView.superview).y
+        defer { placeOfFinger = place }
+        return placeOfFinger.map { $0 - place } ?? 0
+    }
+
+    /// Whether a table view takes a new width and the views keep the place of a reader above the end
+    /// meanwhile.
+    ///
+    /// The table view has its offset for itself again after the turn, and as soon as the app scrolls with an
+    /// animation. A scroll of the views would end that animation.
+    func keepsPlaceInTurn(of scrollView: UIScrollView) -> Bool {
+        isInTurn && scrollView is UITableView && !followsEnd && !scrollView.isScrollAnimating
+            && (viewWithText != nil || placeInRow != nil)
     }
 
     /// Returns whether the offset of a scroll view with a stack has moved because the phone turns, and not
@@ -2051,7 +2243,9 @@ final class ScrollAnchor {
                 rowsBeforeNewHeights = Self.framesOfRows(in: list)
             }
         }
-        guard !returnToPlaceInRow(of: scrollView) else {
+        latestGrowthInTurn = scrollView.contentSize.height - heightBeforeResize
+        let movedInTurnOfTable = movedInTurnOfTable(scrollView)
+        guard !returnToPlaceInRow(of: scrollView), !movedInTurnOfTable else {
             anchorBeforeMove = nil
             recognizedGrowth = 0
             return
@@ -2769,8 +2963,9 @@ final class ScrollAnchor {
     /// Returns whether the Markdown views set the offset of the scroll view after their changes.
     ///
     /// A table view moves its own offset as the estimated heights of its rows become exact, so the
-    /// views move it only for a reader who follows the end and has no finger on it. If the host scrolls
-    /// to the end, that reader is the one for whom the views do not move a scroll view.
+    /// views move it only for a reader who follows the end and has no finger on it, and for a reader
+    /// above the end until a turn is over. If the host scrolls to the end, the reader who follows it is
+    /// the one for whom the views do not move a scroll view.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
@@ -2781,7 +2976,7 @@ final class ScrollAnchor {
             followsEnd && !hasSelection && !isTouched(scrollView)
             && !staysAboveNewRows(in: scrollView)
         guard !(scrollView is UITableView) else {
-            return movesToEnd
+            return movesToEnd || keepsPlaceInTurn(of: scrollView)
         }
         return !(leavesEndToHost && movesToEnd) || keepsEndAtNewWidth
     }
@@ -2835,7 +3030,7 @@ final class ScrollAnchor {
         in scrollView: UIScrollView,
         closestTo offset: CGFloat
     ) -> CGFloat {
-        guard scrollView is UICollectionView else {
+        guard scrollView is UICollectionView || keepsPlaceInTurn(of: scrollView) else {
             return offset
         }
         let movedViews =
@@ -3135,11 +3330,17 @@ final class ScrollAnchor {
     /// Takes the place from the scroll view if its offset moved without a notification, as it
     /// does when the app sets the bounds of the scroll view.
     ///
+    /// A table view in a turn also takes back the scrolls that the views made in its layout pass, exactly to
+    /// the offset before the first of them, and without a notification (iOS 26.5 and 27.2 simulators,
+    /// 2026-12-31). That does not count as a scroll.
+    ///
     /// Before the place has seen the scroll view, it only notes the offset, because the first
     /// change of a document sets the place.
     func takeUnobservedScroll(in scrollView: UIScrollView) {
         if let observedOffset, scrollView.contentOffset.y != observedOffset,
             !isAtOtherWidth(than: scrollView), !movedInTurnOfStack(scrollView),
+            !offsetsBeforeScrolls.contains(scrollView.contentOffset.y)
+                || !movedInTurnOfTable(scrollView),
             !undidMove(scrollView, isReported: false), !movedForNewRows(scrollView)
         {
             take(from: scrollView)

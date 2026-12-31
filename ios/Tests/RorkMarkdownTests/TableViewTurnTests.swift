@@ -60,14 +60,80 @@ func cellWithAnotherDocumentKeepsTheReaderAtTheEndOfATableView() async throws {
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
+/// The row is still shorter than its document when the table view turns again.
+///
+/// The test runner has no app, so UIKit measures a cell again only twice (iOS 26.5 and 27.2 simulators,
+/// 2026-12-26). In an app, the row has the height of its document a frame later. The document starts above
+/// the row until then.
 @MainActor
-@Test("A turn of the phone leaves the animated offset of a reader above the end alone")
-func readerAboveTheEndOfATableViewKeepsUIKitsAnimation() async throws {
+@Test(
+    "The first line on screen stays at its place when a table view turns and turns back",
+    arguments: [150, 300, 1_500, 3_000],
+    [false, true]
+)
+func firstLineOfATableViewStaysInPlaceInTwoTurns(place: CGFloat, startsWide: Bool) async throws {
+    let table = try await TableOfDocuments(paragraphs: 40, isWide: startsWide)
+    await table.scroll(toRow: 3, distanceFromTop: place)
+    let line = try #require(table.firstLine(inRow: 3))
+    let distance = try #require(table.distanceFromTop(of: line)).atEnd
+    for _ in 0..<2 {
+        table.startTurn()
+        #expect(abs(try #require(table.distanceFromTop(of: line)).atStart - distance) < 1)
+        await table.endTurn()
+        #expect(abs(try #require(table.distanceFromTop(of: line)).atEnd - distance) < 1)
+    }
+}
+
+@MainActor
+@Test(
+    "The same part of a long row without a Markdown view is above the screen after a table view turns",
+    arguments: [0.3, 0.7]
+)
+func rowWithoutADocumentStaysInPlaceWhenATableViewTurns(part: CGFloat) async throws {
+    let table = try await TableOfDocuments(paragraphs: 40, plainRow: 3)
+    let row = IndexPath(row: 3, section: 0)
+    await table.scroll(toRow: 3, distanceFromTop: 0)
+    await table.scroll(toRow: 3, distanceFromTop: table.view.rectForRow(at: row).height * part)
+    for _ in 0..<2 {
+        table.startTurn()
+        await table.endTurn()
+        let frame = table.view.rectForRow(at: row)
+        #expect(abs(table.view.contentOffset.y - frame.minY - part * frame.height) < 1)
+    }
+}
+
+/// UIKit moves the offset by the height that a bar gains, but it can do so after the rows are at their new
+/// places (iOS 27.2 simulator, 2026-12-31).
+@MainActor
+@Test("The first line on screen stays below a bar that a turn brings to a table view")
+func firstLineOfATableViewStaysBelowANewBar() async throws {
+    let table = try await TableOfDocuments(paragraphs: 40, isWide: true)
+    await table.scroll(toRow: 3, distanceFromTop: 1_500)
+    let line = try #require(table.firstLine(inRow: 3))
+    let distance = try #require(table.distanceFromTop(of: line)).atEnd
+    table.startTurn {
+        table.view.contentInset.top = 62
+        table.view.layoutIfNeeded()
+        table.view.contentOffset.y -= 62
+    }
+    await table.endTurn()
+    #expect(abs(try #require(table.distanceFromTop(of: line)).atEnd - distance - 62) < 1)
+}
+
+@MainActor
+@Test("A table view stays where the app scrolls it in a turn", arguments: [false, true])
+func tableViewStaysWhereTheAppScrollsItInATurn(setsBounds: Bool) async throws {
     let table = try await TableOfDocuments(paragraphs: 40)
-    table.view.contentOffset.y = 1_000
-    await table.turn()
-    let keys = try #require(table.keysAtStartOfTurn)
-    #expect(!keys.contains { $0.contains("row") })
+    await table.scroll(toRow: 3, distanceFromTop: 1_500)
+    table.startTurn()
+    let row = IndexPath(row: 1, section: 0)
+    if setsBounds {
+        table.view.bounds.origin.y = table.view.rectForRow(at: row).minY
+    } else {
+        table.view.scrollToRow(at: row, at: .top, animated: false)
+    }
+    await table.endTurn()
+    #expect(abs(table.view.contentOffset.y - table.view.rectForRow(at: row).minY) < 1)
 }
 
 @MainActor
@@ -215,11 +281,20 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
     let view: UITableView
     private var rows: Int
     private let paragraphs: Int
+
+    /// The row that shows its text in a view of UIKit, if any.
+    private let plainRow: Int?
     private let window: UIWindow
 
-    init(rows: Int = 6, paragraphs: Int, isWide: Bool = false) async throws {
+    init(
+        rows: Int = 6,
+        paragraphs: Int,
+        isWide: Bool = false,
+        plainRow: Int? = nil
+    ) async throws {
         self.rows = rows
         self.paragraphs = paragraphs
+        self.plainRow = plainRow
         view = UITableView(
             frame: CGRect(x: 0, y: 0, width: isWide ? 874 : 402, height: isWide ? 402 : 874)
         )
@@ -296,6 +371,115 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
         await settle()
     }
 
+    /// Swaps the width and the height of the table view with an animation that ends only in
+    /// ``endTurn()``, and commits it.
+    ///
+    /// The views replace UIKit's animations of the rows in the commit.
+    ///
+    /// - Parameter changes: Other changes that UIKit makes in the turn, after the new size.
+    func startTurn(changes: () -> Void = {}) {
+        UIView.animate(withDuration: 3_600) {
+            self.view.frame.size = CGSize(
+                width: self.view.frame.height,
+                height: self.view.frame.width
+            )
+            changes()
+            self.window.layoutIfNeeded()
+        }
+        CATransaction.flush()
+    }
+
+    /// Ends the animation of a turn, and returns once every view has taken note of that and has the exact
+    /// heights of its text on screen.
+    func endTurn() async {
+        removeAnimations()
+        await showFrames(2)
+        await settle()
+        await showFrames(2)
+    }
+
+    /// Scrolls to a distance below the top of a row's document, which has its exact height then, or below
+    /// the top of a row without one.
+    ///
+    /// The row can keep the height of an estimate, and its cell centers the document in it.
+    func scroll(toRow row: Int, distanceFromTop distance: CGFloat) async {
+        for _ in 0..<3 {
+            let top =
+                surface(ofRow: row).map { $0.convert(CGPoint.zero, to: view).y }
+                ?? view.rectForRow(at: IndexPath(row: row, section: 0)).minY
+            view.contentOffset.y = top + distance
+            await settle()
+            await showFrames(2)
+        }
+        await settle()
+        removeAnimations()
+    }
+
+    /// Ends the animations of the table view and of everything in it.
+    private func removeAnimations() {
+        for layer in sequence(
+            first: [view.layer],
+            next: { layers in
+                let next = layers.flatMap { $0.sublayers ?? [] }
+                return next.isEmpty ? nil : next
+            }
+        ).joined() {
+            layer.removeAllAnimations()
+        }
+    }
+
+    /// A line of a row's document.
+    struct Line {
+        let row: Int
+        let fragment: LayoutFragmentID
+
+        /// The offset in the fragment's text where the line starts.
+        let start: Int
+    }
+
+    /// Returns the first line of a row's document that starts on screen or less than a point above it, or
+    /// `nil` if the document is not there.
+    ///
+    /// The place of the reader stays with the same line.
+    func firstLine(inRow row: Int) -> Line? {
+        guard let surface = surface(ofRow: row), let layout = surface.layout else {
+            return nil
+        }
+        let place = view.convert(CGPoint(x: 0, y: view.bounds.minY), to: surface).y
+        for fragment in layout.fragments(in: CGRect(x: 0, y: place, width: 1, height: 200)) {
+            let lines = fragment.layout.lines
+            if let line = lines.firstIndex(where: { fragment.top + $0.bounds.minY > place - 1 }) {
+                let start = fragment.layout.offset(closestTo: 0, onLine: line)
+                return Line(row: row, fragment: fragment.id, start: start)
+            }
+        }
+        return nil
+    }
+
+    /// Returns the distances from the upper edge of the table view down to a line, where the animations of
+    /// both begin and where they end, or `nil` if the line is not laid out.
+    func distanceFromTop(of line: Line) -> (atStart: CGFloat, atEnd: CGFloat)? {
+        guard let surface = surface(ofRow: line.row),
+            let fragment = surface.layout?.allFragments().first(where: { $0.id == line.fragment })
+        else {
+            return nil
+        }
+        let place = fragment.top + fragment.layout.caretRect(at: line.start).minY
+        let distance = surface.convert(CGPoint(x: 0, y: place), to: view).y - view.bounds.minY
+        let layers = sequence(first: surface.layer) { $0.superlayer }.prefix { $0 !== view.layer }
+        let movesOfRow = layers.reduce(CGFloat(0)) { sum, layer in
+            sum + layer.startOfAnimations(of: "position", \.cgPointValue.y)
+                - layer.startOfAnimations(of: "bounds.size", \.cgSizeValue.height)
+                * layer.anchorPoint.y
+        }
+        let moveOfOffset = view.layer.startOfAnimations(of: "bounds.origin", \.cgPointValue.y)
+        return (distance + movesOfRow - moveOfOffset, distance)
+    }
+
+    private func surface(ofRow row: Int) -> MarkdownSurfaceView? {
+        view.cellForRow(at: IndexPath(row: row, section: 0)).flatMap { surfaces(in: $0).first }
+    }
+
     /// The view of the last document, or `nil` if it is not on screen.
     var lastDocument: MarkdownSurfaceView? {
         lastCell.flatMap { surfaces(in: $0).first }
@@ -353,6 +537,12 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
         let text =
             row.isMultiple(of: 2)
             ? "Question \(row) about the gauge at the lake?" : Self.text(row, of: paragraphs)
+        guard row != plainRow else {
+            var label = UIListContentConfiguration.cell()
+            label.text = text
+            cell.contentConfiguration = label
+            return cell
+        }
         cell.contentConfiguration = UIHostingConfiguration {
             Markdown(text)
         }

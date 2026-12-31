@@ -144,9 +144,11 @@ func readerAtTheEndOfATableViewStaysAtANewWidth(cellShowsAnotherDocument: Bool) 
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
+/// The first row keeps a height that its document does not ask for, so the turn lasts for all of its 30
+/// frames.
 @MainActor
-@Test("A reader whom a new width takes to the end of a table view follows it from then on")
-func readerWhomANewWidthTakesToTheEndOfATableViewFollowsIt() async throws {
+@Test("A reader whom a new width takes to the end of a table view stays there at the next one")
+func readerWhomANewWidthTakesToTheEndOfATableViewStaysThere() async throws {
     let table = try await TableWithDocumentInARow(text: paragraphs(6), textAbove: paragraphs(12))
     await table.stream(paragraphs(7))
     table.view.contentOffset.y = table.end - 60
@@ -156,8 +158,7 @@ func readerWhomANewWidthTakesToTheEndOfATableViewFollowsIt() async throws {
     table.view.frame.size.width = 300
     table.resize(row: 1, to: 110)
     try #require(abs(table.view.contentOffset.y - table.end) < 1)
-    table.resize(row: 0, to: 600)
-    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+    await showFrames(40)
 
     table.view.frame.size.width = 320
     table.resize(row: 0, to: 700)
