@@ -213,8 +213,8 @@ pub struct RmdCollectionUpdate {
     pub anchor: u64,
     /// Whether the update names an item that stays. Otherwise, the item of an earlier update stays as
     /// long as heights change. If there is none, or if the collection does not have the item before
-    /// and after, the text at the reader's place stays. Other sizes also leave the item of an earlier
-    /// update in place as long as that lasts.
+    /// and after, the text at the reader's place stays. An item that came with other sizes stays only
+    /// until the next update of the sections.
     pub has_anchor: bool,
     /// Whether heights change over some frames.
     ///

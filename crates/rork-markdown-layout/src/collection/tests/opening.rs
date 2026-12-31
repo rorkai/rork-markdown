@@ -855,6 +855,30 @@ fn an_item_that_gets_higher_again_stays_in_place_of_the_next_one() {
 }
 
 #[test]
+fn an_item_that_came_with_a_size_does_not_stay_in_an_update_of_the_sections() {
+    let mut rows = Rows::new(6, 0.0);
+    let text = rows.top(1);
+    rows.set_height_around(2, 200.0, Some(2));
+    rows.show_frame();
+    rows.update(&[1], None, true);
+    for top in rows.rest(1) {
+        assert_near(top, text);
+    }
+
+    let mut rows = Rows::new(6, TITLE + 80.0);
+    rows.height = 100.0;
+    rows.update(&[1], None, false);
+    rows.layout.scroll(TITLE + 50.0);
+    rows.offset = rows.layout.offset();
+    rows.set_height_around(body(1), 150.0, Some(body(1)));
+    let _ = rows.rest(1);
+    rows.set_height_around(body(1), 160.0, Some(body(1)));
+    rows.update(&[], None, true);
+    let _ = rows.rest(1);
+    assert_near(rows.top(1), 0.0);
+}
+
+#[test]
 fn an_item_that_gets_lower_and_closes_does_so_over_some_frames() {
     let mut rows = Rows::new(4, 200.0);
     rows.update(&[2], None, false);

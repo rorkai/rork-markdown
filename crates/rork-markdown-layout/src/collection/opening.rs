@@ -29,7 +29,7 @@ pub struct CollectionUpdate {
     ///
     /// Without one, the item of an earlier update stays as long as heights change. If there is none,
     /// or if the collection does not have the item before and after, the text at the reader's place
-    /// stays. An item that came with other sizes gives way to one that came with sections meanwhile.
+    /// stays. An item that came with other sizes stays only until the next update of the sections.
     pub anchor: Option<u64>,
     /// Whether heights change over some frames.
     ///
@@ -223,8 +223,9 @@ impl CollectionLayout {
     ) -> CollectionLayoutChange {
         let earlier = self.state();
         let offset = self.offset();
-        let held = update.anchor.or(self.held);
-        self.is_held_for_sizes &= update.anchor.is_none();
+        let earlier_held = self.held.filter(|_| !self.is_held_for_sizes);
+        let held = update.anchor.or(earlier_held);
+        self.is_held_for_sizes = false;
         let anchor = held.and_then(|id| Some((id, self.item(id)?.top - offset)));
         let place_in_closing = self.place.and_then(|place| {
             let index = *self.indexes.get(&place.id)?;
