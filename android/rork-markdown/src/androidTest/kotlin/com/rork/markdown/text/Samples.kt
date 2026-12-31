@@ -45,10 +45,20 @@ internal class Sample(val language: String, val text: String) {
                 Sample("ko", "네! 서울-부산, 정말? 1: 가; 나."),
                 Sample("ar", "نعم، لا. حقا! كيف:"),
                 Sample("hi", "हाँ, नहीं! क्या? अब; तब: एक-दो."),
-                Sample("en", "设置→通用 한국어↔中文 😀✈ 🚶♂ 女♀ ✅\u00A0ok"),
-            )
+                Sample("en", "设置→通用 한국어↔中文 🚶♂ 女♀ ✅\u00A0ok"),
+            ) + listOf(Sample("en", "😀✈")).filterNot { colorsSymbolsAfterEmoji }
     }
 }
+
+/**
+ * Whether Android draws a symbol such as ✈ in color when it comes directly after an emoji.
+ *
+ * Only Android 12 does, for each symbol that the emoji font has. Everywhere else it draws the
+ * symbol as text there too. The library draws it as text on every version, because the look of a
+ * symbol should not depend on what stands before it.
+ */
+internal val colorsSymbolsAfterEmoji =
+    Build.VERSION.SDK_INT in Build.VERSION_CODES.S..Build.VERSION_CODES.S_V2
 
 /** A typeface with a style, as a paint takes it and as [AndroidFont.pick] does. */
 internal class Face(

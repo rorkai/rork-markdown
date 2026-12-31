@@ -172,6 +172,8 @@ On Android the provider asks the system which font it draws a grapheme cluster w
 
 For nearly all text that was compared, the core gives the glyphs and the lines of a `TextView`, as the [checks](TextEngineMeasurements.md#checks) record. The most common difference is the kerning between a letter and the space next to it, which the core applies. Android leaves it out, because it shapes each word alone.
 
+The core also differs from Android 12 in the symbols directly after an emoji. That version draws the airplane of 😀✈ in color, although it draws a ✈ on its own as text. Android 10, 11 and 13 to 16 draw both as text (emulators, 2026-12-31), and so does the core on every version.
+
 ## Fonts
 
 The platform chooses fonts, and the core shapes with them. The core never lists the system's fonts and never picks a fallback font by rules of its own.
