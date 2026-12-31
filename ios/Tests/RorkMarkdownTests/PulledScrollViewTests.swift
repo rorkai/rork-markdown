@@ -194,6 +194,20 @@ func contentThatOpensAfterATapDoesNotScroll() async throws {
 }
 
 @MainActor
+@Test("A text that is laid out again at the same height leaves a reader above content that loaded")
+func textThatIsLaidOutAgainDoesNotScrollToLoadedContent() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 40)
+    let end = chat.end
+    chat.touchDown()
+    chat.lift(decelerates: false)
+    chat.addContentBelow(50, scrolls: false)
+    await chat.layoutAgain()
+
+    #expect(chat.scrollView.contentOffset.y == end)
+}
+
+@MainActor
 @Test("Content that loads below a text that has not changed leaves the reader where they are")
 func contentBelowATextThatHasNotChangedDoesNotScroll() async throws {
     let chat = try await PulledChat()
