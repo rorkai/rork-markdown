@@ -1341,6 +1341,9 @@ final class ScrollAnchor {
     /// width or because a row takes a new height does not count, and neither does a scroll by a
     /// Markdown view.
     ///
+    /// UIKit also moves the offset for the safe area before the scroll view has a size. Nothing is on screen
+    /// then, so nobody has scrolled.
+    ///
     /// A move that puts the first visible row of a table view out of place can be the app's, but
     /// UIKit also makes one for a row above that gets shorter, before it moves the rows (iOS 26.5
     /// and 27.2 simulators, 2026-12-25). So the place notes the offset, and ``layoutRows(of:)``
@@ -1357,8 +1360,8 @@ final class ScrollAnchor {
         noteLargestHeight(of: scrollView)
         lookForPlaceInRow(of: scrollView)
         noteMoveToEarlyEnd(in: scrollView)
-        guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
-            !movedInTurnOfStack(scrollView),
+        guard !scrollView.bounds.isEmpty, !isResizing, !isScrolling,
+            !isAtOtherWidth(than: scrollView), !movedInTurnOfStack(scrollView),
             !movedWithNewHeight(of: scrollView), !movedWithPlaceInRow(scrollView),
             !movedWithRowHeights(scrollView), !movedForNewRows(scrollView),
             !movedWithEstimates(scrollView),
@@ -2577,7 +2580,7 @@ final class ScrollAnchor {
     ///     text.
     ///   - waitsForRow: Whether a collection view still prepares the document's cell for a row. The list
     ///     has only estimated its rows then. If all of them seem to fit on the screen, a new place
-    ///     therefore waits for a later change.
+    ///     therefore waits for a later change. It also waits in a scroll view without a size.
     func changeDidArrive(
         in scrollView: UIScrollView,
         startsOver: Bool,
@@ -2601,7 +2604,9 @@ final class ScrollAnchor {
             pendingLayout = nil
             anchorBeforeMove = nil
             takesNextChange = true
-        } else if takesNextChange, waitsForRow, Self.showsWholeContent(scrollView) {
+        } else if takesNextChange,
+            scrollView.bounds.isEmpty || waitsForRow && Self.showsWholeContent(scrollView)
+        {
             offset = current
         } else if takesNextChange {
             take(from: scrollView)
