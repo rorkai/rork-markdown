@@ -65,6 +65,23 @@ internal class ContentFadesTest {
     }
 
     @Test
+    fun theBoxOfAHeadingFadesInWithItsFirstWord() = withAnimations {
+        onMainThread {
+            val view = fadingView("Swing")
+            view.style = MarkdownStyle { heading(1).backgroundColor = Color.BLACK }
+            view.hardwarePicture()
+            view.add("\n\n# Low")
+            view.hardwarePicture()
+            fun box() = Color.red(view.hardwarePicture().run { getPixel(width - 1, height - 1) })
+            assertEquals(255, box())
+            time += 100
+            assertTrue(box() in 1..254)
+            time += 1_000
+            assertEquals(0, box())
+        }
+    }
+
+    @Test
     fun whatArrivesWhileTheViewIsAwayShowsAtOnce() = withAnimations {
         lateinit var view: MarkdownView
         TestScreen { context ->

@@ -96,8 +96,18 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
         /** The quotes, also those in lists and in other quotes. */
         public val quote: QuoteStyle = QuoteStyle(part("quote"))
 
-        /** The lists at every level, with and without numbers. */
+        /**
+         * The lists at every level, with and without numbers.
+         *
+         * What an app sets for the lists of one level counts more than this.
+         */
         public val list: ListStyle = ListStyle(part("list"))
+
+        /** The lists of each level without numbers, and then those with them. */
+        internal val lists =
+            listOf("bulletedList", "orderedList").flatMap { name ->
+                List(LIST_LEVELS) { ListStyle(part("$name${it + 1}")) }
+            }
 
         /** The tables. */
         public val table: TableStyle = TableStyle(part("table"))
@@ -142,6 +152,27 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
         public fun heading(level: Int): HeadingStyle {
             require(level in 1..headings.size) { "Headings have levels from 1 to 6, not $level." }
             return headings[level - 1]
+        }
+
+        /**
+         * Returns the lists of a level, with or without numbers.
+         *
+         * What the app does not set here comes from [list], which is for all of them. The items of a
+         * list with numbers can hold a list without them, and the level counts both.
+         *
+         * ```kotlin
+         * list.markerColor = Color.GRAY
+         * list(level = 1, isOrdered = false).bulletSize = 6f
+         * ```
+         *
+         * @param level The level from 1 for a list in no other list to 10. Lists in ten or more others
+         *   have the look of level 10.
+         * @param isOrdered Whether the lists have numbers.
+         * @throws IllegalArgumentException There is no such level.
+         */
+        public fun list(level: Int, isOrdered: Boolean): ListStyle {
+            require(level in 1..LIST_LEVELS) { "Lists have levels from 1 to 10, not $level." }
+            return lists[level - 1 + if (isOrdered) LIST_LEVELS else 0]
         }
 
         /** Returns a style with what is set now. Later changes here do not reach it. */
@@ -202,12 +233,58 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
     /**
      * The look of the headings of one level.
      *
-     * A heading in a quote has the color of the quote. Lists and quotes have their own space between
-     * the paragraphs in them, so [topPadding] and [blockSpacing] do not count for a heading there.
+     * A heading can have a box behind it, which is as wide as the view.
+     *
+     * ```kotlin
+     * heading(2).apply {
+     *     bottomPadding = 6f
+     *     borderWidth = 1f
+     *     borderSides = setOf(MarkdownSide.BOTTOM)
+     * }
+     * ```
+     *
+     * A heading in a quote has the color of the quote. In lists and quotes a heading has no box and
+     * no space of its own, so only its text has the look that is set here.
      */
     public class HeadingStyle internal constructor(values: StyleValues) : TextStyle(values) {
-        /** More space above a heading in dp, which is 0 without a style. */
+        /** The color of the box, which nothing fills without a style. */
+        public var backgroundColor: Int? by values.any()
+
+        /** The radius of the corners of the box in dp, which is 0 without a style. */
+        public var cornerRadius: Float? by values.distance()
+
+        /** The color of the border, which is that of a block of code when no style sets either. */
+        public var borderColor: Int? by values.any()
+
+        /**
+         * The width of the border in dp, which is 0 without a style.
+         *
+         * The border lies inside the edges of the box and adds no space, so the padding makes the
+         * room for it.
+         */
+        public var borderWidth: Float? by values.distance()
+
+        /**
+         * The sides that have the border, which are all four without a style.
+         *
+         * A border on all sides goes around the round corners. On some of them each line is straight,
+         * and the corners cut off its ends.
+         */
+        public var borderSides: Set<MarkdownSide>? by values.sides()
+
+        /** The space beside the text in dp, inside the box. It is 0 without a style. */
+        public var horizontalPadding: Float? by values.distance()
+
+        /**
+         * The space above the text in dp, which is 0 without a style.
+         *
+         * It lies inside the box, between its edge and the text. A heading without a box is so much
+         * farther from the block above it.
+         */
         public var topPadding: Float? by values.distance()
+
+        /** The space below the text in dp, inside the box. It is 0 without a style. */
+        public var bottomPadding: Float? by values.distance()
 
         /** The space below a heading in dp, instead of [Builder.blockSpacing]. */
         public var blockSpacing: Float? by values.distance()
@@ -403,7 +480,12 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
         public var blockSpacing: Float? by values.distance()
     }
 
-    /** The look of formulas that stand alone. */
+    /**
+     * The look of formulas that stand alone.
+     *
+     * Such a formula can have a box behind it, which is as wide as the view. In lists and quotes it
+     * has no box and no space of its own.
+     */
     public class MathBlockStyle internal constructor(internal val values: StyleValues) {
         /** The size in sp of the text that a formula fits, which is the text around it at first. */
         public var size: Float? by values.size()
@@ -411,7 +493,25 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
         /** The color, which is that of the text around the formula without a style. */
         public var color: Int? by values.any()
 
-        /** The space above and below a formula in dp, which is 4 without a style. */
+        /** The color of the box, which nothing fills without a style. */
+        public var backgroundColor: Int? by values.any()
+
+        /** The radius of the corners of the box in dp, which is 0 without a style. */
+        public var cornerRadius: Float? by values.distance()
+
+        /** The color of the border, which is that of a block of code when no style sets either. */
+        public var borderColor: Int? by values.any()
+
+        /** The width of the border in dp, which is 0 without a style. It lies inside the box. */
+        public var borderWidth: Float? by values.distance()
+
+        /** The sides that have the border, as for [headings][HeadingStyle.borderSides]. */
+        public var borderSides: Set<MarkdownSide>? by values.sides()
+
+        /** The space beside a formula in dp, inside the box. It is 0 without a style. */
+        public var horizontalPadding: Float? by values.distance()
+
+        /** The space above and below a formula in dp, inside the box. It is 4 without a style. */
         public var verticalPadding: Float? by values.distance()
 
         /** The space below that in dp, instead of [Builder.blockSpacing]. */
@@ -437,6 +537,9 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
     }
 
     public companion object {
+        /** The number of levels of lists that can have a look of their own. */
+        internal const val LIST_LEVELS = 10
+
         /** The style that sets nothing, which every view has at first. */
         @JvmField
         public val DEFAULT: MarkdownStyle = Builder().build()

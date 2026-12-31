@@ -56,6 +56,27 @@ internal class MarkdownStyleTest {
     }
 
     @Test
+    fun `nothing changes the sides of a style`() {
+        val sides = mutableSetOf(MarkdownSide.TOP, MarkdownSide.END)
+        val builder = MarkdownStyle.Builder().apply { heading(1).borderSides = sides }
+        sides.clear()
+        assertEquals(setOf(MarkdownSide.TOP, MarkdownSide.END), builder.heading(1).borderSides)
+        assertFailsWith<UnsupportedOperationException> {
+            (builder.heading(1).borderSides as MutableSet).clear()
+        }
+    }
+
+    @Test
+    fun `lists have ten levels`() {
+        val style = MarkdownStyle.Builder()
+        for (level in listOf(0, 11)) {
+            assertFailsWith<IllegalArgumentException> { style.list(level, isOrdered = true) }
+        }
+        style.list(1, isOrdered = true).indentation = 9f
+        assertNull(style.list(1, isOrdered = false).indentation)
+    }
+
+    @Test
     fun `headings have six levels`() {
         val style = MarkdownStyle.Builder()
         for (level in listOf(0, 7)) {

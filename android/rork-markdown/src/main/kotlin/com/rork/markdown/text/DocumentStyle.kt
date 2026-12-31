@@ -1,6 +1,7 @@
 package com.rork.markdown.text
 
 import android.content.res.Resources
+import com.rork.markdown.MarkdownSide
 import com.rork.markdown.MarkdownStyle
 import kotlin.math.max
 import kotlin.math.min
@@ -47,7 +48,7 @@ internal class DocumentStyle(
             codeSpan() +
             flag(parts.link.isUnderlined ?: true) +
             quote() +
-            list() +
+            lists() +
             table() +
             mathBlock() +
             flag(parts.inlineMath.color != null) +
@@ -69,9 +70,44 @@ internal class DocumentStyle(
             )
         return defaults.foldIndexed(floatArrayOf()) { index, numbers, default ->
             val heading = parts.heading(index + 1)
-            val top = grown(heading.topPadding ?: 0f)
-            numbers + numbers(text(heading, default)) + block(heading.blockSpacing, top = top)
+            val space =
+                block(
+                    heading.blockSpacing,
+                    top = grown(heading.topPadding ?: 0f),
+                    side = line(heading.horizontalPadding ?: 0f),
+                    bottom = grown(heading.bottomPadding ?: 0f),
+                )
+            val box =
+                box(
+                    heading.backgroundColor,
+                    heading.cornerRadius,
+                    heading.borderWidth,
+                    heading.borderSides,
+                )
+            numbers + numbers(text(heading, default)) + space + box
         }
+    }
+
+    /**
+     * Returns whether a block has a box, the radius of its corners, the width of its border and the
+     * sum of the numbers that the core has for the sides with a border.
+     */
+    private fun box(
+        color: Int?,
+        radius: Float?,
+        border: Float?,
+        sides: Set<MarkdownSide>?,
+    ): FloatArray {
+        val width = line(border ?: 0f)
+        val sidesWithBorder = if (width > 0) sides ?: MarkdownSide.entries else emptySet()
+        val (left, right) =
+            if (isRightToLeft) MarkdownSide.END to MarkdownSide.START
+            else MarkdownSide.START to MarkdownSide.END
+        val numbers =
+            listOf(left to 1, MarkdownSide.TOP to 2, right to 4, MarkdownSide.BOTTOM to 8)
+        val sum = numbers.sumOf { (side, number) -> if (side in sidesWithBorder) number else 0 }
+        return flag(color != null || sum > 0) +
+            floatArrayOf(line(radius ?: 0f), width, sum.toFloat())
     }
 
     private fun codeBlock(): FloatArray {
@@ -109,18 +145,19 @@ internal class DocumentStyle(
             grown(quote.paragraphSpacing ?: PARAGRAPH_SPACING)
     }
 
-    private fun list(): FloatArray {
-        val list = parts.list
-        return floatArrayOf(
-            list.indentation?.let(::indent) ?: NOT_SET,
-            indent(22f),
-            max(grown(list.markerSpacing ?: 8f), 1f),
-            list.bulletSize?.let(::grown) ?: NOT_SET,
-            grown(16f),
-            grown(4f),
-            line(1.5f),
-            grown(list.paragraphSpacing ?: PARAGRAPH_SPACING),
-        )
+    private fun lists(): FloatArray {
+        val all = parts.list
+        val spacing = all.paragraphSpacing ?: PARAGRAPH_SPACING
+        val shared = floatArrayOf(indent(22f), grown(16f), grown(4f), line(1.5f), grown(spacing))
+        return parts.lists.fold(shared) { numbers, list ->
+            numbers +
+                floatArrayOf(
+                    (list.indentation ?: all.indentation)?.let(::indent) ?: NOT_SET,
+                    max(grown(list.markerSpacing ?: all.markerSpacing ?: 8f), 1f),
+                    (list.bulletSize ?: all.bulletSize)?.let(::grown) ?: NOT_SET,
+                    grown(list.paragraphSpacing ?: spacing),
+                )
+        }
     }
 
     private fun table(): FloatArray {
@@ -147,9 +184,18 @@ internal class DocumentStyle(
 
     private fun mathBlock(): FloatArray {
         val formula = parts.mathBlock
-        val padding = line(formula.verticalPadding ?: 4f)
+        val vertical = line(formula.verticalPadding ?: 4f)
+        val horizontal = line(formula.horizontalPadding ?: 0f)
+        val box =
+            box(
+                formula.backgroundColor,
+                formula.cornerRadius,
+                formula.borderWidth,
+                formula.borderSides,
+            )
         return floatArrayOf(formula.size?.let(settings::pixels) ?: NOT_SET) +
-            block(formula.blockSpacing, padding, bottom = padding) +
+            block(formula.blockSpacing, vertical, horizontal, vertical) +
+            box +
             flag(formula.color != null)
     }
 

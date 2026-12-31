@@ -31,11 +31,19 @@ internal class MarkdownStyleTest {
         }
     }
 
-    /** Finds a property that nothing reads, and a color that a part does not get. */
+    /**
+     * Finds a property that nothing reads, and a color that a part does not get.
+     *
+     * Headings and formulas have a border before, because its color and its corners show only then.
+     */
     @Test
     fun everyPropertyChangesWhatTheViewShows() = onMainThread {
         val view = brightView()
         view.document = MarkdownDocument(EVERYTHING).apply { finish() }
+        val boxes = MarkdownStyle.Builder()
+        for (level in 1..6) boxes.heading(level).borderWidth = 2f
+        boxes.mathBlock.borderWidth = 2f
+        view.style = boxes.build()
         val before = view.layoutAt().picture()
         for (property in properties()) {
             val value: Any =
@@ -43,10 +51,13 @@ internal class MarkdownStyleTest {
                     property.type == java.lang.Float::class.java -> 31f
                     property.type == java.lang.Boolean::class.java -> false
                     property.type == Typeface::class.java -> Typeface.SERIF
+                    property.type == Set::class.java -> setOf(MarkdownSide.TOP)
                     property.name.endsWith("eight") -> 900
                     else -> Color.MAGENTA
                 }
-            view.style = MarkdownStyle { property.set(this, value) }
+            val look = MarkdownStyle.Builder(boxes.build())
+            property.set(look, value)
+            view.style = look.build()
             val picture = view.layoutAt().picture()
             assertFalse(picture.sameAs(before), property.name)
             assertEquals(value == Color.MAGENTA, Color.MAGENTA in picture.colors(), property.name)
@@ -255,7 +266,7 @@ internal class MarkdownStyleTest {
             | --- | --- |
             | Acme | 12 |
 
-            ${'$'}${'$'}y = 1${'$'}${'$'}
+            ${'$'}${'$'}y = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10${'$'}${'$'}
 
             ---
 
@@ -272,6 +283,9 @@ internal class MarkdownStyleTest {
                 "Heading1.Size" to 24f,
                 "Heading1.Weight" to 700,
                 "Heading1.TopPadding" to 0f,
+                "Heading1.BottomPadding" to 0f,
+                "Heading1.HorizontalPadding" to 0f,
+                "Heading1.BorderWidth" to 0f,
                 "Heading2.Size" to 20f,
                 "Heading2.Weight" to 700,
                 "Heading3.Size" to 18f,
@@ -309,6 +323,8 @@ internal class MarkdownStyleTest {
                 "Table.HorizontalPadding" to 12f,
                 "Table.VerticalPadding" to 8f,
                 "MathBlock.VerticalPadding" to 4f,
+                "MathBlock.HorizontalPadding" to 0f,
+                "MathBlock.BorderWidth" to 0f,
                 "ThematicBreak.VerticalPadding" to 12f,
             )
 
@@ -318,6 +334,7 @@ internal class MarkdownStyleTest {
                 .filter { it.name.startsWith("get") && it.returnType.name.endsWith("Style") }
                 .associate { it.name.removePrefix("get") to it.invoke(builder)!! } +
                 (1..6).associate { "Heading$it" to builder.heading(it) } +
+                ("BulletedList1" to builder.list(1, isOrdered = false)) +
                 ("Document" to builder)
 
         /** Returns every property of every part. */

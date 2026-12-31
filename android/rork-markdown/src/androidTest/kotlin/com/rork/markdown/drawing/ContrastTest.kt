@@ -33,12 +33,12 @@ internal class ContrastTest {
                 DocumentColors(themed, MarkdownStyle.DEFAULT, contrast = it)
             }
             for (line in LINES) {
-                val before = contrast(usual[line.ordinal], background)
-                assertTrue(contrast(highest[line.ordinal], background) >= 3, "$line in $theme")
+                val before = contrast(usual[line], background)
+                assertTrue(contrast(highest[line], background) >= 3, "$line in $theme")
                 assertTrue(before < 3, "$line in $theme")
             }
-            val text = highest[ColorRole.TEXT.ordinal]
-            assertEquals(text, highest[ColorRole.CODE_HEADER.ordinal])
+            val text = highest[ColorRole.TEXT]
+            assertEquals(text, highest[ColorRole.CODE_HEADER])
         }
     }
 
@@ -51,7 +51,7 @@ internal class ContrastTest {
             thematicBreak.color = Color.CYAN
         }
         val colors = DocumentColors(context, style, contrast = 1f)
-        for (line in LINES) assertEquals(Color.CYAN, colors[line.ordinal], "$line")
+        for (line in LINES) assertEquals(Color.CYAN, colors[line], "$line")
     }
 
     @Test
