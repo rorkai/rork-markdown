@@ -701,6 +701,14 @@ package final class MarkdownScrollView: UIScrollView {
         isChangingSize = false
     }
 
+    /// Whether the reader sees the top of the content and did not come there from a place below that
+    /// other content above it could show again.
+    private var isReaderAtTop: Bool {
+        let top = viewport.topInset
+        return contentOffset.y == knownOffset && abs(contentOffset.y + top) < 1 / pixelScale
+            && (layout.placeInView.text ?? top) < top + 1
+    }
+
     /// Takes the size of the view and its insets.
     ///
     /// The app can scroll at the new size before the view lays out. The reader is then where the app
@@ -719,8 +727,7 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         let hasNewWidth = latest.width != viewport.width
-        let isAtTop =
-            hasOpened && contentOffset.y == knownOffset && layout.offset <= -viewport.topInset
+        let isAtTop = hasOpened && isReaderAtTop
         viewport = latest
         let change = layout.setViewport(latest)
         if contentOffset.y == knownOffset {
@@ -794,7 +801,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
         let isAtKnownOffset = contentOffset.y == knownOffset
         let place = layout.placeInView
-        let frames = Dictionary(uniqueKeysWithValues: shownViews.map { ($0, $0.frame) })
+        let earlierViews = shownViews
         UIView.performWithoutAnimation {
             UIView.animate(
                 withDuration: 0,
@@ -803,9 +810,9 @@ package final class MarkdownScrollView: UIScrollView {
                 animations: change
             )
         }
-        for view in shownViews {
-            if let frame = frames[view] {
-                moveToTheSide(view, from: frame)
+        for (number, shown) in shownViews {
+            if let earlier = earlierViews[number], earlier.view === shown.view {
+                moveToTheSide(shown.view, from: earlier.frame, to: shown.frame)
             }
         }
         let distance = isAtKnownOffset ? layout.distanceMoved(since: place) : 0
@@ -817,13 +824,15 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Animates a view that has its new frame already from the left edge of an earlier one.
+    /// Animates a view, which has its new place already, from its earlier place at the side.
     ///
-    /// The background of a section also starts at the earlier width.
-    private func moveToTheSide(_ view: UIView, from earlier: CGRect) {
-        let frame = view.frame
-        let shift = earlier.minX - frame.minX
-        if view is SectionBackgroundView, shift != 0 || earlier.width != frame.width {
+    /// A document starts at the leading edge of its text. The background of a section also starts at
+    /// its earlier width.
+    private func moveToTheSide(_ view: UIView, from earlier: CGRect, to frame: CGRect) {
+        if view is SectionBackgroundView {
+            guard earlier.minX != frame.minX || earlier.width != frame.width else {
+                return
+            }
             UIView.performWithoutAnimation {
                 view.frame.origin.x = earlier.minX
                 view.frame.size.width = earlier.width
@@ -831,7 +840,11 @@ package final class MarkdownScrollView: UIScrollView {
             }
             view.frame = frame
             view.layoutIfNeeded()
-        } else if shift != 0 {
+            return
+        }
+        let startsAtRight = viewport.isRightToLeft && view is MarkdownSurfaceView
+        let shift = startsAtRight ? earlier.maxX - frame.maxX : earlier.minX - frame.minX
+        if shift != 0 {
             UIView.performWithoutAnimation {
                 view.center.x += shift
             }
@@ -839,9 +852,20 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// The views of the documents, the views of the app and the backgrounds that are shown now.
-    private var shownViews: [UIView] {
-        Array(documentViews.values) + Array(contentViews.values) + Array(backgroundViews.values)
+    /// The views that are shown now with the frames of their items and sections, by the numbers of
+    /// those.
+    private var shownViews: [UInt64: (view: UIView, frame: CGRect)] {
+        var shown: [UInt64: (view: UIView, frame: CGRect)] = [:]
+        for (number, view) in documentViews {
+            shown[number] = (view, layout.place(of: number)?.frame ?? view.frame)
+        }
+        for (number, view) in contentViews {
+            shown[number] = (view, view.frame)
+        }
+        for (number, view) in backgroundViews {
+            shown[number] = (view, view.frame)
+        }
+        return shown
     }
 
     /// Shows the items on the screen in views and puts the others away.

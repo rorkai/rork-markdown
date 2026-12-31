@@ -182,6 +182,30 @@ struct ScrollViewTurnTests {
         }
     }
 
+    @Test("A line is back at its place after all of the text was on the screen for a moment")
+    func lineIsBackAfterAllOfTheTextFitted() async throws {
+        let notes = (0..<16).map { "Note \($0) about the gauge." }.joined(separator: "\n\n")
+        let item = MarkdownScrollView.Item(
+            id: 0,
+            document: MarkdownDocument(notes),
+            margins: TurningList.margins
+        )
+        let screen = try await TurningList(rows: 0, others: [item])
+        Keyboard.inset.cover(336, of: screen)
+        await screen.scroll { 150 }
+        let line = try screen.firstLine()
+        let distance = try screen.distance(of: line).end
+        Keyboard.inset.cover(-336, of: screen)
+        try #require(screen.end <= 0)
+        await screen.animate { screen.turn() }
+        try #require(screen.end > 0)
+        await screen.animate {
+            screen.turn()
+            Keyboard.inset.cover(336, of: screen)
+        }
+        #expect(abs(try screen.distance(of: line).end - distance) < 1)
+    }
+
     @Test(
         "The end moves with the edge of the keyboard, and other text stays where it is",
         arguments: Keyboard.allCases,
@@ -332,6 +356,18 @@ struct ScrollViewTurnTests {
         #expect(abs(screen.list.leftAtStart(of: text) - left) < 1)
         #expect(abs(screen.list.leftAtStart(of: box) - boxLeft) < 1)
         #expect(screen.list.topAtStart(of: box) <= screen.list.topAtStart(of: text))
+    }
+
+    @Test("Text from the right starts a turn at its earlier right edge")
+    func textFromTheRightSlidesToTheSide() async throws {
+        let screen = try await TurningList(rows: 1)
+        screen.list.semanticContentAttribute = .forceRightToLeft
+        await screen.settle()
+        let view = try #require(screen.list.documentViews.values.first)
+        let right = view.frame.maxX
+        screen.startAnimation { screen.turn() }
+        #expect(view.frame.maxX > right + 300)
+        #expect(abs(screen.list.leftAtStart(of: view) + view.bounds.width - right) < 1)
     }
 }
 
