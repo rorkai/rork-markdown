@@ -1964,6 +1964,21 @@ func newRowLeavesTheReaderInPlaceAfterARowAboveGotShorter() async throws {
     #expect(abs(list.distanceFromTop(ofRow: 2) - distance) < 1)
 }
 
+/// The view of the document has its new height before its cell does.
+///
+/// The layout already has the row below the screen by then, and the cell is still on it.
+@MainActor
+@Test("A list stays in place when the row above a growing document pushes it below the screen")
+func listStaysInPlaceWhenARowPushesADocumentBelowTheScreen() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToTop(of: 1)
+    let offset = list.view.contentOffset.y
+    await list.layoutDocument { $0.update(text: titled(10), isComplete: false) }
+    list.resizeDocumentView(afterRowAboveGrowsBy: 300)
+
+    #expect(list.view.contentOffset.y == offset)
+}
+
 /// A collection view with a streaming document in row 2, whose other rows are empty.
 ///
 /// At its end, row 0 lies above the screen, row 1 at its top edge, and row 3 below the document.
@@ -2300,6 +2315,14 @@ private final class ListWithRowsAroundADocument {
     func resizeDocumentView() {
         surface.frame.size.height = document.layout.height
         surface.layoutIfNeeded()
+    }
+
+    /// Makes the row above the document taller, and gives the view of the document the height of its layout
+    /// before the cells move.
+    func resizeDocumentView(afterRowAboveGrowsBy growth: CGFloat) {
+        layout.heights[1] += growth
+        layout.invalidateLayout()
+        resizeDocumentView()
     }
 
     /// Gives the view of the document the height of its layout, but not its row, and centers it as

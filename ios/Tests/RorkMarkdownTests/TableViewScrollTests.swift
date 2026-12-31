@@ -403,6 +403,47 @@ func tableViewKeepsItsOffsetAfterACellShowedAnotherDocument() async throws {
     #expect(table.view.contentOffset.y == offset)
 }
 
+/// A table view hides the cells of rows that left the screen, and the content may never grow for a document
+/// that gets its height there.
+@MainActor
+@Test("A new footer leaves a reader at the end in place if a hidden document has got its height")
+func footerLeavesTheReaderInPlaceAfterAHiddenDocumentGotItsHeight() async throws {
+    let table = try await TableWithDocumentInARow(
+        text: paragraphs(30),
+        textAbove: paragraphs(3),
+        documentFillsScreen: true
+    )
+    table.view.estimatedRowHeight = 0
+    table.view.contentOffset.y = table.end
+    await Task {}.value
+    await table.layoutDocument(paragraphs(2), row: 0)
+    table.resizeDocumentView(row: 0)
+    let offset = table.view.contentOffset.y
+    try #require(offset == table.end && table.hidesDocument(inRow: 0))
+    await table.addFooter(height: 100)
+
+    #expect(table.end == offset + 100)
+    #expect(table.view.contentOffset.y == offset)
+}
+
+/// The reader's place is in the row above, so the new text does not count as one that replaces theirs.
+@MainActor
+@Test("A reader who came to the end follows the row there if it takes its height afterwards")
+func readerFollowsTheRowAtTheEndThatTakesItsHeightLater() async throws {
+    let table = try await TableWithDocumentInARow(text: paragraphs(6))
+    table.view.estimatedRowHeight = 0
+    table.view.contentOffset.y = table.end
+    await Task {}.value
+    await table.layoutDocument("Another text\n\n" + paragraphs(8))
+    table.resizeDocumentView()
+    let offset = table.view.contentOffset.y
+    table.resizeDocument()
+    await Task {}.value
+
+    #expect(table.end > offset + 1)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
 @MainActor
 @Test("A reader whom shorter content takes to the end of a table view stays there")
 func readerStaysAtTheEndOfATableViewThatScrollsByItself() async throws {
@@ -825,6 +866,19 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
         window.layoutIfNeeded()
     }
 
+    /// Returns whether the table view keeps the cell of a document that left the screen.
+    func hidesDocument(inRow row: Int) -> Bool {
+        surfaces[row]?.enclosingCell?.isHidden == true
+    }
+
+    /// Adds an empty footer below the rows.
+    func addFooter(height: CGFloat) async {
+        view.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: height))
+        window.layoutIfNeeded()
+        await Task {}.value
+        window.layoutIfNeeded()
+    }
+
     /// Gives the cell of the document the height of its layout, but not the content of the table
     /// view.
     func resizeDocumentCell() {
@@ -903,7 +957,7 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
         _ tableView: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
-        let cell = UITableViewCell()
+        let cell = UITableViewCell(style: .default, reuseIdentifier: "row")
         if let surface = surfaces[indexPath.row] {
             let height = documents[indexPath.row].layout.height
             surface.frame = CGRect(x: 0, y: 0, width: 320, height: height)
