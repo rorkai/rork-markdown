@@ -2665,7 +2665,7 @@ final class ScrollAnchor {
         isAboveNewRows = isAboveNewRows && !followsOtherContent
         if isSettlingAtNewWidth || isAtOtherWidth(than: scrollView) {
             takeUnobservedScroll(in: scrollView)
-        } else if startsOver, rowBeforeEstimates == nil {
+        } else if startsOver, replacesText || rowBeforeEstimates == nil {
             offset = current
             followsEnd = false
             pendingLayout = nil
