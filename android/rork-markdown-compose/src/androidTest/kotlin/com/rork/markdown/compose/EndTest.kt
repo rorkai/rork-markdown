@@ -84,6 +84,18 @@ internal class EndTest {
         assertTrue(moves.all { it > 0 }, "${rows.name}: $moves")
     }
 
+    /** An open formula shows its source, which is higher than the formula. */
+    @Test
+    fun aTextThatGetsLowerLeavesNoRoomBelowIt() = forEachLayout { rows ->
+        rows.addSpace(400)
+        val text = rows.addText("A line")
+        rows.grow(text)
+        val source = rows.append(text, "\n\n\$\\frac{a}{b}" + " + \\alpha".repeat(20))
+        val formula = rows.append(text, "\$")
+        assertTrue(formula < source, "${rows.name}: $source, $formula")
+        assertTrue(rows.isAtEnd, rows.name)
+    }
+
     @Test
     fun aReaderWhomTheAppTakesToTheEndFollowsATextThatGrowsMeanwhile() = forEachLayout { rows ->
         repeat(3) { rows.addSpace(400) }
@@ -115,16 +127,6 @@ internal class EndTest {
         rows.scrollBy(-10f)
         val places = rows.grow(text, pieces = 3)
         assertEquals(1, places.toSet().size, "${rows.name}: $places")
-    }
-
-    /** It keeps its end by itself, and the state does not tell that before the content is higher. */
-    @Test
-    fun aColumnThatStartsAtItsEndStaysThere() = forEachLayout(layouts = listOf(Layout.COLUMN)) { rows ->
-        rows.isReversed = true
-        rows.addSpace(400)
-        val text = rows.addText("A line")
-        val places = rows.grow(text)
-        assertEquals(setOf(0), places.toSet(), "${rows.name}: $places")
     }
 
     @Test
@@ -201,7 +203,7 @@ internal class EndTest {
 
     /** With keys, a list from its end keeps the row that was its first one, and the new one is below. */
     @Test
-    fun aNewRowMovesTheReaderOnlyAfterATextGrew() = forEachLayout { rows ->
+    fun aNewRowMovesTheReaderOnlyAfterATextGrew() = forEachLayout(layouts = WITH_KEYS) { rows ->
         rows.hasKeys = true
         rows.addSpace(600)
         val text = rows.addText("A line")
@@ -314,6 +316,7 @@ internal class EndTest {
 
     private enum class Layout {
         COLUMN,
+        REVERSED_COLUMN,
         LIST,
         REVERSED_LIST,
     }
@@ -321,10 +324,10 @@ internal class EndTest {
     /** Texts and spaces below each other in a scrolling layout. */
     private inner class Rows(layout: Layout) {
         val name = "$layout"
-        private val isList = layout != Layout.COLUMN
+        private val isList = layout == Layout.LIST || layout == Layout.REVERSED_LIST
 
-        /** Whether the list counts its rows from its lower edge. */
-        private val isFromEnd = layout == Layout.REVERSED_LIST
+        /** Whether the layout counts from its lower edge. */
+        private val isFromEnd = layout == Layout.REVERSED_LIST || layout == Layout.REVERSED_COLUMN
         private val rows = mutableStateListOf<Any>()
         var height by mutableStateOf(500.dp)
 
@@ -336,9 +339,6 @@ internal class EndTest {
 
         /** Whether a header stays at the top of the list, which is as high as some lines. */
         var hasHeader by mutableStateOf(false)
-
-        /** Whether the column starts at its end. */
-        var isReversed by mutableStateOf(false)
 
         /** Whether the texts get the state of the layout. */
         var passesState by mutableStateOf(true)
@@ -389,7 +389,7 @@ internal class EndTest {
                     items(items, key = if (hasKeys) System::identityHashCode else null) { Row(it) }
                 }
             } else {
-                Column(modifier.verticalScroll(column, reverseScrolling = isReversed)) {
+                Column(modifier.verticalScroll(column, reverseScrolling = isFromEnd)) {
                     for (row in rows) if (hasKeys) key(row) { Row(row) } else Row(row)
                 }
             }
@@ -446,7 +446,7 @@ internal class EndTest {
             screen.onScreen {
                 when (val state = state) {
                     is LazyListState -> state.requestScrollToItem(if (isFromEnd) rows.size else 0)
-                    else -> state.dispatchRawDelta(-100_000f)
+                    else -> state.dispatchRawDelta(if (isFromEnd) 100_000f else -100_000f)
                 }
             }
         }
@@ -457,7 +457,8 @@ internal class EndTest {
                     when (val state = state) {
                         is LazyListState ->
                             state.animateScrollToItem(if (isFromEnd) 0 else rows.lastIndex)
-                        is ScrollState -> state.animateScrollTo(state.maxValue)
+                        is ScrollState ->
+                            state.animateScrollTo(if (isFromEnd) 0 else state.maxValue)
                     }
                 }
             }
@@ -472,7 +473,7 @@ internal class EndTest {
                         val row = visibleItemsInfo.find { it.index == last }
                         row?.let { if (isFromEnd) -it.offset - it.size else it.offset }
                     }
-                is ScrollState -> -state.value
+                is ScrollState -> if (isFromEnd) state.value - state.maxValue else -state.value
                 else -> null
             }
 
@@ -498,6 +499,16 @@ internal class EndTest {
                 rests(restingFrames)
             }
             return places
+        }
+
+        /** Adds to the lowest text, and returns its new height once nothing moves any more. */
+        fun append(text: MarkdownDocument, piece: String): Int {
+            val view = screen.onScreen { screen.views.last() }
+            val height = view.height
+            screen.onScreen { text.append(piece) }
+            screen.waitUntil("$name keeps its height.") { view.height != height }
+            rest()
+            return screen.onScreen { view.height }
         }
 
         /** Waits until the window shows a change that starts no glide. */
@@ -533,6 +544,9 @@ internal class EndTest {
     private companion object {
         /** The kinds that show new text at their end only below the screen. */
         val FROM_TOP = listOf(Layout.COLUMN, Layout.LIST)
+
+        /** The kinds that show a new row at their end only below the screen, if rows have keys. */
+        val WITH_KEYS = Layout.entries - Layout.REVERSED_COLUMN
         const val PIECES = 5
 
         /** The frames between two paragraphs. */

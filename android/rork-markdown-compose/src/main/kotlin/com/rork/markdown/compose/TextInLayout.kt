@@ -42,6 +42,9 @@ internal abstract class TextInLayout(
     /** What this text and the others in the layout share. */
     protected abstract val shared: SharedContent<*>
 
+    final override val keepsLowerEdge: Boolean
+        get() = shared.isReversed
+
     /** What this text and the others asked the layout to scroll. */
     protected val moves: OwnMoves
         get() = shared.moves
@@ -54,7 +57,7 @@ internal abstract class TextInLayout(
      * the layouts then. So this does not look at them.
      */
     override val content: ScrolledLayout?
-        get() = shared.takeIf { isInContent && !it.isReversed }
+        get() = shared.takeIf { isInContent }
 
     override val isPlaced: Boolean
         get() = coordinates?.isAttached == true
@@ -82,9 +85,7 @@ internal abstract class TextInLayout(
         shared.view = view
         moves.endPass()
         Snapshot.withoutReadObservation {
-            val isReversed = isReversed()
-            shared.isReversed = isReversed
-            if (isReversed) viewport = null else parents().find(::shows)?.let(::notePlace)
+            parents().find(::shows)?.let(::notePlace)
             isInContent = viewport != null
         }
     }
@@ -93,9 +94,6 @@ internal abstract class TextInLayout(
     protected open fun notePlace(content: LayoutPair) {
         viewport = content.outer
     }
-
-    /** Returns whether the layout counts its offset from its end, which the view cannot follow. */
-    protected abstract fun isReversed(): Boolean
 
     override fun readerTop(): Int? = viewport?.let { it.topInWindow() + padding }
 
@@ -199,9 +197,6 @@ private class TextInList(private val state: LazyListState, view: View) : TextInL
     override val height: Int
         get() = state.layoutInfo.viewportSize.height
 
-    override val keepsLowerEdge: Boolean
-        get() = state.layoutInfo.reverseLayout
-
     override val padding: Int
         get() = state.layoutInfo.run {
             if (reverseLayout) afterContentPadding else beforeContentPadding
@@ -210,9 +205,6 @@ private class TextInList(private val state: LazyListState, view: View) : TextInL
     /** The items tell where the list goes, and those above the reader do not move it. */
     override val pendingScroll: Int
         get() = 0
-
-    /** The places of the items show the direction, and [itemOf] follows it. */
-    override fun isReversed(): Boolean = false
 
     /**
      * Returns whether a layout is as large as the list and shows one of its items.
@@ -341,20 +333,25 @@ private class TextInColumn(private val state: ScrollState, view: View) : TextInL
     override val height: Int
         get() = state.viewportSize
 
-    override val keepsLowerEdge: Boolean
-        get() = false
-
     override val isAtExactPlace: Boolean
         get() = isAtStart
 
     override val padding: Int
         get() = 0
 
-    override fun shows(pair: LayoutPair): Boolean = pair.isScrolled && pair.top == -state.value
+    override fun shows(pair: LayoutPair): Boolean =
+        pair.isScrolled && (pair.top == -state.value || pair.top == state.value - state.maxValue)
 
+    /**
+     * Notes the direction as well, which only the place of the content shows.
+     *
+     * In the middle of the content, both ways of counting give the same place, so the earlier answer
+     * stays there.
+     */
     override fun notePlace(content: LayoutPair) {
         super.notePlace(content)
         shared.width = content.outer.size.width
+        if (state.value * 2 != state.maxValue) shared.isReversed = content.top != -state.value
     }
 
     /** Whether the outer layout shows a part of the inner one, going by their heights. */
@@ -362,22 +359,6 @@ private class TextInColumn(private val state: ScrollState, view: View) : TextInL
         get() =
             outer.size.height == state.viewportSize &&
                 inner.size.height == state.viewportSize + state.maxValue
-
-    private var countsFromEnd = false
-
-    /**
-     * Returns whether the content is as far up as its end is below, which the state does not tell.
-     *
-     * In the middle of the content, both ways of counting give the same place, so the earlier answer
-     * stays there.
-     */
-    override fun isReversed(): Boolean {
-        val top = state.value - state.maxValue
-        if (top != -state.value) {
-            countsFromEnd = parents().any { it.isScrolled && it.top == top }
-        }
-        return countsFromEnd
-    }
 
     override val position: Int
         get() = state.value - moves.total
@@ -394,7 +375,9 @@ private class TextInColumn(private val state: ScrollState, view: View) : TextInL
     override val pendingScroll: Int
         get() {
             val place = contentTop() ?: return 0
-            return state.value + place - moves.unplacedAt(place)
+            val placed = if (keepsLowerEdge) place + state.maxValue else -place
+            val scrolled = state.value - placed - moves.unplacedAt(place)
+            return if (keepsLowerEdge) -scrolled else scrolled
         }
 
     override fun scrollBy(distance: Int) {
@@ -408,24 +391,28 @@ private class TextInColumn(private val state: ScrollState, view: View) : TextInL
      * Brings a scroll to the start of the content if it would have ended there without the texts.
      *
      * An app that scrolls to the start with an animation gives a distance, and the content above the
-     * reader can grow meanwhile.
+     * reader can grow meanwhile. In a column that starts at its end, the follower takes the reader
+     * there instead once a text grew.
      */
     override suspend fun followScrolls() = coroutineScope {
         launch { super.followScrolls() }
         snapshotFlow { state.isScrollInProgress }.filterNot { it }.collect {
             val distance = moves.duringScroll
             moves.endScroll()
-            if (distance > 0 && state.value == distance) {
+            val isFollowed = keepsLowerEdge && shared.follower?.decidesAtEnd == true
+            if (distance > 0 && state.value == distance && !isFollowed) {
                 state.dispatchRawDelta(-distance.toFloat())
             }
         }
     }
 
     override fun scrollTo(height: Int, viewHeight: Int) {
-        val top = coordinates?.topInWindow() ?: return
-        val readerTop = readerTop() ?: return
-        scrollBy(top + height - readerTop)
+        val text = coordinates ?: return
+        val distance = text.topInWindow() + height - (readerTop() ?: return)
+        val growth = viewHeight - text.size.height
+        scrollBy(if (keepsLowerEdge) growth - distance else distance)
     }
 
-    override fun heightToKeep(start: Int, viewHeight: Int): Int = max(1 - start, 0)
+    override fun heightToKeep(start: Int, viewHeight: Int): Int =
+        max(if (keepsLowerEdge) start + viewHeight - this.height + 1 else 1 - start, 0)
 }

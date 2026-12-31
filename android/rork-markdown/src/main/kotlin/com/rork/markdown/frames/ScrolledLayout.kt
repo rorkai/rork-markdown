@@ -82,6 +82,14 @@ public interface ScrolledLayout {
      */
     @InternalMarkdownApi
     public interface Follower {
+        /**
+         * Whether the follower takes a reader at the end to a new one, or holds them where they are.
+         *
+         * Otherwise the layout does with its end what it does without a follower.
+         */
+        @get:JvmSynthetic
+        public val decidesAtEnd: Boolean
+
         /** Notes that the finger that scrolled the content has lifted. */
         @JvmSynthetic
         public fun onDragEnd()

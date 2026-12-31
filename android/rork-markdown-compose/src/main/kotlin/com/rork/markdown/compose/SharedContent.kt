@@ -35,17 +35,10 @@ internal abstract class SharedContent<State : ScrollableState>(state: State) : S
 
     /** The view that draws the layout, or `null` for one that no follower can scroll. */
     final override var view: View?
-        get() = viewReference.get()?.takeIf { stateReference.get() != null && !isReversed }
+        get() = viewReference.get()?.takeIf { stateReference.get() != null }
         set(value) {
             if (viewReference.get() !== value) viewReference = WeakReference(value)
         }
-
-    /**
-     * Whether the layout is a column that counts from its end, which no text can scroll yet.
-     *
-     * It does not tell that before its content is higher than the layout.
-     */
-    var isReversed = false
 
     /** What the texts asked the layout to scroll. */
     val moves = OwnMoves()
@@ -84,9 +77,12 @@ internal abstract class SharedContent<State : ScrollableState>(state: State) : S
         }
     }
 
+    /** Whether the state counts from the lower edge of the layout upward. */
+    abstract val isReversed: Boolean
+
     /** The direction in which the state counts, which is 1 for down and -1 for up. */
-    protected open val direction: Int
-        get() = 1
+    protected val direction: Int
+        get() = if (isReversed) -1 else 1
 
     final override fun scrollBy(distance: Int) = moveNow {
         val moved = state.dispatchRawDelta((direction * distance).toFloat()).roundToInt()
@@ -140,8 +136,8 @@ internal class LazyListContent(state: LazyListState) : SharedContent<LazyListSta
     private val layout: LazyListLayoutInfo
         get() = state.layoutInfo
 
-    override val direction: Int
-        get() = if (layout.reverseLayout) -1 else 1
+    override val isReversed: Boolean
+        get() = layout.reverseLayout
 
     override val interactions: InteractionSource
         get() = state.interactionSource
@@ -248,6 +244,13 @@ internal class ColumnContent(state: ScrollState) : SharedContent<ScrollState>(st
     /** The state does not tell it, so each text notes it. */
     override var width = 0
 
+    /**
+     * The state does not tell this either, and each text notes it from the place of the content.
+     *
+     * No place shows it before the content is higher than the layout.
+     */
+    override var isReversed = false
+
     private var notedPlace = 0
 
     private val place: Int
@@ -267,7 +270,7 @@ internal class ColumnContent(state: ScrollState) : SharedContent<ScrollState>(st
         get() = 0
 
     override val distanceToEnd: Int
-        get() = max(state.maxValue - state.value, 0)
+        get() = if (isReversed) state.value else max(state.maxValue - state.value, 0)
 
     override val isDistanceExact: Boolean
         get() = true
@@ -279,5 +282,5 @@ internal class ColumnContent(state: ScrollState) : SharedContent<ScrollState>(st
         notedPlace = place
     }
 
-    override fun scrolledDistance(): Int = place - notedPlace
+    override fun scrolledDistance(): Int = direction * (place - notedPlace)
 }

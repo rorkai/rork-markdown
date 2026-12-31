@@ -93,7 +93,10 @@ internal class ScrollAnchor(private val view: View) {
         knownHeight = height
     }
 
-    /** Starts to count anew, because the app gives the view another limit for its height. */
+    /**
+     * Starts to count anew, because the app gives the view another limit for its height, or because
+     * the text has another width and the [layout] scrolls to the line of the reader.
+     */
     fun forgetHeight() {
         knownHeight = null
     }
@@ -374,8 +377,9 @@ internal class ScrollAnchor(private val view: View) {
         val below = growthBelow - addedBelow
         if (above != 0 || below != 0) {
             val distance = if (keepsLowerEdge) below else above
-            val decidesAtEnd = layout.content?.let(EndScroller::of)?.decidesAtEnd == true
-            val staysAtEnd = keepsLowerEdge && layout.isAtStart && !decidesAtEnd
+            val decidesAtEnd = layout.content?.follower?.decidesAtEnd == true
+            val canMove = layout.roomFor(distance) != 0
+            val staysAtEnd = keepsLowerEdge && layout.isAtStart && !(decidesAtEnd && canMove)
             val staysThere = staysAtEnd || isMovedAway && layout.isAtExactPlace
             val part = if (staysThere) distance else layout.roomFor(distance)
             addedHeight += if (keepsLowerEdge) above else part
@@ -528,6 +532,13 @@ internal class ScrollAnchor(private val view: View) {
     }
 
     fun isAbove(other: ScrollAnchor): Boolean = top() < other.top()
+
+    /**
+     * Returns whether a view that is not on the screen moves the reader when it gets another height.
+     *
+     * A [layout] that keeps the lower edge of its content is moved by what lies below the reader.
+     */
+    fun movesReader(): Boolean = isAboveScreen() != keepsLowerEdge
 
     /** Returns whether a view that is not on the screen lies above what the reader sees. */
     fun isAboveScreen(): Boolean {

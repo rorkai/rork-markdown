@@ -885,6 +885,7 @@ public class MarkdownView @JvmOverloads constructor(
             val revision = core.revision
             core.setWidth(width)
             val place = placeBeforeLayout
+            if (core.revision != revision && scrollAnchor.isInLayout) scrollAnchor.forgetHeight()
             if (core.revision != revision && place != null) {
                 scrollAnchor.dropShift()
                 document.earlierStart = place.start
@@ -1775,7 +1776,7 @@ public class MarkdownView @JvmOverloads constructor(
     private fun layoutVisibleText(core: CoreDocument): Boolean {
         measureNewDocument(core)
         if (!scrollAnchor.findVisiblePart(visible)) {
-            if (!scrollAnchor.isAboveScreen()) scrollAnchor.dropShift()
+            if (!scrollAnchor.movesReader()) scrollAnchor.dropShift()
             scrollAnchor.noteHidden()
             hideText(core)
             followHeight(core)
