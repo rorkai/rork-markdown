@@ -223,6 +223,7 @@ public final class MarkdownView: UIView {
     ///
     /// The view has no width of its own. The height is an estimate as long as
     /// ``MarkdownDocument/isHeightEstimated`` is `true`, and the view invalidates it when it changes.
+    /// It is 0 for a text that has had no width yet.
     public override var intrinsicContentSize: CGSize {
         let width = preferredMaxLayoutWidth > 0 ? preferredMaxLayoutWidth : bounds.width
         return CGSize(width: UIView.noIntrinsicMetric, height: height(forWidth: width))
