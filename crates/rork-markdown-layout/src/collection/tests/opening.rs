@@ -946,6 +946,44 @@ fn the_last_item_can_stay_below_one_that_changes_its_height() {
 }
 
 #[test]
+fn a_text_that_grows_above_the_last_item_moves_only_what_is_below_it() {
+    let mut rows = Rows::new(4, f64::INFINITY);
+    rows.layout.scroll(10_000.0);
+    rows.offset = rows.layout.offset();
+    rows.set_height_around(203, 260.0, Some(204));
+    for _ in 0..5 {
+        rows.show_frame();
+    }
+    let (above, last) = (rows.top(203), rows.top(204));
+    let change = rows
+        .layout
+        .set_size(4, size(TITLE + 20.0, ContentChange::Moved(0.0)));
+    rows.follow(change);
+    assert_near(rows.top(203), above);
+    assert_near(rows.top(204), last + 20.0);
+    assert_near(rows.layout.distance_to_end(rows.offset).height, 20.0);
+    for top in rows.rest(204) {
+        assert_near(top, last + 20.0);
+    }
+}
+
+#[test]
+fn an_item_does_not_stay_after_a_change_that_ends_at_once() {
+    let mut rows = Rows::new(6, 300.0);
+    let title = rows.top(3);
+    for (height, anchor, top) in [(220.0, Some(3), title), (230.0, None, title + 10.0)] {
+        let update = CollectionUpdate {
+            anchor,
+            is_animated: false,
+        };
+        let size = size(height, ContentChange::Moved(0.0));
+        let change = rows.layout.update_sizes([(202, size)], update);
+        rows.follow(change);
+        assert_near(rows.top(3), top);
+    }
+}
+
+#[test]
 fn an_item_that_changes_its_height_leaves_the_title_of_a_row_that_opens() {
     let mut rows = Rows::new(6, 300.0);
     let title = rows.top(3);

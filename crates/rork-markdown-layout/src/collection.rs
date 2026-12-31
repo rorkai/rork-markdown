@@ -573,6 +573,9 @@ impl CollectionLayout {
     /// The call leaves out each item that [`set_size`](Self::set_size) would not change. If the update
     /// is animated, the host calls [`advance_heights`](Self::advance_heights) in each frame until
     /// [`has_moving_heights`](Self::has_moving_heights) returns `false`.
+    ///
+    /// The item of an earlier update stays, except for the last one when the update has no anchor and no
+    /// animation. A text that grows above it moves it down with the end, as at any other time.
     pub fn update_sizes(
         &mut self,
         sizes: impl IntoIterator<Item = (u64, ItemSize)>,
@@ -618,8 +621,10 @@ impl CollectionLayout {
             self.sections[section].fit(&self.items, &self.viewport);
         }
         self.stack(first);
-        self.keep_in_place(anchor);
         let held = anchor.map(|(id, _)| id);
+        let has_update = update.is_animated || update.anchor.is_some();
+        let is_last = held.is_some() && held == self.items.last().map(|item| item.id);
+        self.keep_in_place(anchor.filter(|_| has_update || !is_last));
         self.held = held.filter(|_| self.has_moving_heights);
         self.open_items_outside_the_view();
         self.change_since(earlier)
