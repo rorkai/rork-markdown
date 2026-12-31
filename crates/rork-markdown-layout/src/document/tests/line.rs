@@ -224,6 +224,40 @@ fn a_reader_does_not_follow_a_line_below_text_without_a_layout() {
 }
 
 #[test]
+fn the_line_of_an_earlier_layout_does_not_move_text_that_gets_its_lines_back() {
+    let mut page = Page::of_paragraphs(3);
+    page.scroll(1, 125.0);
+    page.layout.discard_lines();
+    page.turn(NARROW);
+    page.finish_every_job();
+    page.scroll(1, 125.0);
+    let anchor = page.layout.anchor();
+    page.show(page.layout.height());
+    page.layout.discard_lines();
+    page.layout.set_visible_area(anchor, SCREEN);
+    page.set_width(WIDE, KeptFragments::All);
+    page.show_at_anchor();
+    assert_near(page.layout.anchor(), anchor);
+}
+
+#[test]
+fn a_small_scroll_of_text_without_lines_counts() {
+    for kept in [KeptFragments::None, KeptFragments::All] {
+        let mut page = Page::of_paragraphs(3);
+        page.scroll(1, 125.0);
+        let (line, expected) = page.first_line();
+        page.layout.discard_lines();
+        page.layout
+            .set_visible_area(page.layout.anchor() + 0.75, SCREEN);
+        page.set_width(NARROW, kept);
+        page.show_at_anchor();
+        page.finish_every_job();
+        let distance = page.distance_to(line) - (expected - 0.75);
+        assert!(distance.abs() <= 0.5, "{distance}");
+    }
+}
+
+#[test]
 fn an_estimated_paragraph_keeps_its_part_above_the_anchor() {
     for distance in [-4.0, 125.0] {
         let mut page = Page::of_paragraphs(3);

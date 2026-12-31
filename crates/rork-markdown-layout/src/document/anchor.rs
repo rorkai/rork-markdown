@@ -421,21 +421,31 @@ impl<T: FragmentLines> DocumentLayout<T> {
     }
 
     /// Keeps the text that the reader reads on from, before its element loses its lines.
+    ///
+    /// Without such text, the document keeps the one from before only while its element still lacks
+    /// its lines. The element can otherwise have another layout by now.
     pub(super) fn keep_text_at_anchor(&mut self) {
+        let earlier = self.discarded_text.filter(|earlier| {
+            let index = self.index_of_version(earlier.block.id, earlier.block.version);
+            let placed = index.and_then(|index| self.blocks[index].fragment(earlier.element));
+            placed.is_some_and(|placed| placed.fragment.value.is_none())
+        });
+        self.discarded_text = self.text_to_discard().or(earlier);
+    }
+
+    fn text_to_discard(&self) -> Option<DiscardedText> {
         let Some(AnchorPlace::InElement(place)) = self.locate_anchor_by_text() else {
-            return;
+            return None;
         };
-        let index = self.index_of_version(place.block.id, place.block.version);
-        let block = index.map(|index| &self.blocks[index]);
-        let placed = block.and_then(|block| Some((block.top, block.fragment(place.element)?)));
-        if let Some(((top, placed), text)) = placed.zip(place.text) {
-            self.discarded_text = Some(DiscardedText {
-                block: place.block,
-                element: place.element,
-                from_top: place.anchor - top - placed.offset,
-                text,
-            });
-        }
+        let index = self.index_of_version(place.block.id, place.block.version)?;
+        let block = &self.blocks[index];
+        let placed = block.fragment(place.element)?;
+        Some(DiscardedText {
+            block: place.block,
+            element: place.element,
+            from_top: place.anchor - block.top - placed.offset,
+            text: place.text?,
+        })
     }
 
     /// Returns the text that the reader reads on from in an element without its lines, or `None` if
@@ -451,7 +461,11 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 && discarded.element == element
                 && (discarded.from_top - from_top).abs() < ANCHOR_TOLERANCE
         })?;
-        Some(discarded.text)
+        let text = discarded.text;
+        Some(ReadText {
+            below_anchor: text.below_anchor + discarded.from_top - from_top,
+            ..text
+        })
     }
 
     /// Returns whether the element at the anchor waits for its fragment at the width and in the
