@@ -155,6 +155,26 @@ private func reloadAfterAGrowingText(kind: ListKind, rowCount: Int, isAtRest: Bo
 
 @MainActor
 @Test(
+    "A reader of a grown text stays at the end if the app reloads the list without the last rows",
+    arguments: [1, 2],
+    [false, true]
+)
+func reloadWithoutTheLastRowsLeavesTheReaderAtTheEnd(rowCount: Int, isAtRest: Bool) async throws {
+    let list = try await ListOfDocuments(kind: .collectionView)
+    let document = MarkdownDocument(isComplete: false)
+    await list.addRows([document]) { $0.scrollToEnd() }
+    try await list.write(document)
+    if isAtRest {
+        try await list.finishAnimations()
+    }
+    list.reload(removingLast: rowCount)
+    await list.settle()
+
+    #expect(list.end > 0 && abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+@MainActor
+@Test(
     "Older documents above a reader at the end leave them there",
     arguments: ListKind.allCases
 )
@@ -475,8 +495,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         let paths = added.indices.map { IndexPath(row: first + $0, section: 0) }
         documents.insert(contentsOf: added, at: first)
         if reloadsData {
-            (view as? UITableView)?.reloadData()
-            (view as? UICollectionView)?.reloadData()
+            reload()
         } else {
             (view as? UITableView)?.insertRows(at: paths, with: .none)
             (view as? UICollectionView)?.insertItems(at: paths)
@@ -494,8 +513,9 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         await settle()
     }
 
-    /// Adds rows at the end, if any, and calls `reloadData` without a layout pass.
-    func reload(adding added: [MarkdownDocument] = []) {
+    /// Removes the last rows, adds others at the end and calls `reloadData` without a layout pass.
+    func reload(adding added: [MarkdownDocument] = [], removingLast count: Int = 0) {
+        documents.removeLast(count)
         documents += added
         (view as? UITableView)?.reloadData()
         (view as? UICollectionView)?.reloadData()
