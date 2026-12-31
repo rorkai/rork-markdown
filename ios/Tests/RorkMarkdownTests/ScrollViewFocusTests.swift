@@ -3,85 +3,93 @@ import UIKit
 
 @testable @_spi(TextEngine) import RorkMarkdown
 
-@MainActor
-struct ScrollViewFocusTests {
-    @Test(
-        "A text field with the focus moves above the keyboard with it",
-        arguments: Keyboard.allCases
-    )
-    func fieldStaysAboveTheKeyboard(keyboard: Keyboard) async throws {
-        let (screen, field) = try await list(scrolledPastField: -560)
-        #expect(abs(try screen.endOfField - 600) < 1)
-        screen.startAnimation { keyboard.cover(336, of: screen) }
-        #expect(abs(try screen.endOfField - (640 - 336 - 8)) < 1)
-        #expect(abs(screen.list.offsetAtStart - screen.list.contentOffset.y + 304) < 1)
-        await screen.endAnimations()
-
-        field.height = 90
-        await screen.settle()
-        #expect(abs(try screen.endOfField - (640 - 336 - 8)) < 1)
-
-        let offset = screen.list.contentOffset.y
-        await screen.animate { keyboard.cover(-336, of: screen) }
-        #expect(screen.list.contentOffset.y == offset)
-    }
-
-    @Test("A text field that the reader scrolled away from stays there when a keyboard moves")
-    func keyboardLeavesAFieldOffTheScreen() async throws {
-        let (screen, field) = try await list(scrolledPastField: 700)
-        let offset = screen.list.contentOffset.y
-        await screen.animate { Keyboard.inset.cover(336, of: screen) }
-        #expect(screen.list.contentOffset.y == offset)
-        #expect(field.superview?.isHidden == false)
-    }
-
-    @Test("The line with the caret stays above the keyboard if the text field is taller than that")
-    func caretStaysAboveTheKeyboard() async throws {
-        let (screen, field) = try await list(scrolledPastField: -20) {
-            $0.text = String(repeating: "A line\n", count: 40)
-            $0.height = 900
-            $0.selectedRange = NSRange(location: 7 * 20, length: 0)
-        }
-        let end = try #require(field.selectedTextRange?.end)
-        let distance = {
-            field.convert(field.caretRect(for: end), to: screen.list).maxY
-                - screen.list.contentOffset.y
-        }
-        #expect(distance() > 304 && distance() < 640)
-        await screen.animate { Keyboard.inset.cover(336, of: screen) }
-        #expect(abs(distance() - (640 - 336 - 8)) < 1)
-
-        let offset = screen.list.contentOffset.y
-        field.height = 940
-        await screen.settle()
-        #expect(screen.list.contentOffset.y == offset)
-    }
-
-    @Test("Text that someone has selected in a view of the app does not scroll as the view grows")
-    func selectedTextStaysInPlace() async throws {
-        let (screen, field) = try await list(scrolledPastField: -300) { $0.isEditable = false }
-        let offset = screen.list.contentOffset.y
-        field.height = 500
-        await screen.settle()
-        #expect(screen.list.contentOffset.y == offset)
-    }
-
-    /// Returns a list with a text field below two texts, at a distance below the top of the field.
-    private func list(
-        scrolledPastField distance: CGFloat,
-        change: (FieldView) -> Void = { _ in }
-    ) async throws -> (TurningList, FieldView) {
-        let field = FieldView()
-        field.isScrollEnabled = false
-        change(field)
-        let item = MarkdownScrollView.Item(
-            id: 100,
-            view: field.configuration,
-            estimatedHeight: 40
+/// The tests are part of a suite that runs one test at a time, because the others there would see a
+/// text field with the focus in any window.
+extension TextTouchTests {
+    @MainActor
+    struct ScrollViewFocusTests {
+        @Test(
+            "A text field with the focus moves above the keyboard with it",
+            arguments: Keyboard.allCases
         )
-        let screen = try await TurningList(rows: 2, others: [item, TurningList.view(101)])
-        try await screen.scroll(toItem: 100, below: distance)
-        return (screen, field)
+        func fieldStaysAboveTheKeyboard(keyboard: Keyboard) async throws {
+            let (screen, field) = try await list(scrolledPastField: -560)
+            #expect(abs(try screen.endOfField - 600) < 1)
+            screen.startAnimation { keyboard.cover(336, of: screen) }
+            #expect(abs(try screen.endOfField - (640 - 336 - 8)) < 1)
+            #expect(abs(screen.list.offsetAtStart - screen.list.contentOffset.y + 304) < 1)
+            await screen.endAnimations()
+
+            field.height = 90
+            await screen.settle()
+            #expect(abs(try screen.endOfField - (640 - 336 - 8)) < 1)
+
+            let offset = screen.list.contentOffset.y
+            await screen.animate { keyboard.cover(-336, of: screen) }
+            #expect(screen.list.contentOffset.y == offset)
+        }
+
+        @Test("A text field that the reader scrolled away from stays there when a keyboard moves")
+        func keyboardLeavesAFieldOffTheScreen() async throws {
+            let (screen, field) = try await list(scrolledPastField: 700)
+            let offset = screen.list.contentOffset.y
+            await screen.animate { Keyboard.inset.cover(336, of: screen) }
+            #expect(screen.list.contentOffset.y == offset)
+            #expect(field.superview?.isHidden == false)
+        }
+
+        @Test(
+            "The line with the caret stays above the keyboard if the text field is taller than that"
+        )
+        func caretStaysAboveTheKeyboard() async throws {
+            let (screen, field) = try await list(scrolledPastField: -20) {
+                $0.text = String(repeating: "A line\n", count: 40)
+                $0.height = 900
+                $0.selectedRange = NSRange(location: 7 * 20, length: 0)
+            }
+            let end = try #require(field.selectedTextRange?.end)
+            let distance = {
+                field.convert(field.caretRect(for: end), to: screen.list).maxY
+                    - screen.list.contentOffset.y
+            }
+            #expect(distance() > 304 && distance() < 640)
+            await screen.animate { Keyboard.inset.cover(336, of: screen) }
+            #expect(abs(distance() - (640 - 336 - 8)) < 1)
+
+            let offset = screen.list.contentOffset.y
+            field.height = 940
+            await screen.settle()
+            #expect(screen.list.contentOffset.y == offset)
+        }
+
+        @Test(
+            "Text that someone has selected in a view of the app does not scroll as the view grows"
+        )
+        func selectedTextStaysInPlace() async throws {
+            let (screen, field) = try await list(scrolledPastField: -300) { $0.isEditable = false }
+            let offset = screen.list.contentOffset.y
+            field.height = 500
+            await screen.settle()
+            #expect(screen.list.contentOffset.y == offset)
+        }
+
+        /// Returns a list with a text field below two texts, at a distance below the top of the field.
+        private func list(
+            scrolledPastField distance: CGFloat,
+            change: (FieldView) -> Void = { _ in }
+        ) async throws -> (TurningList, FieldView) {
+            let field = FieldView()
+            field.isScrollEnabled = false
+            change(field)
+            let item = MarkdownScrollView.Item(
+                id: 100,
+                view: field.configuration,
+                estimatedHeight: 40
+            )
+            let screen = try await TurningList(rows: 2, others: [item, TurningList.view(101)])
+            try await screen.scroll(toItem: 100, below: distance)
+            return (screen, field)
+        }
     }
 }
 
