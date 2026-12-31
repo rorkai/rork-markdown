@@ -807,9 +807,9 @@ package final class MarkdownScrollView: UIScrollView {
             follower.handle(.documentReplaced)
         }
         let hasFirstText = !known.isComplete && known.isEmpty && !version.isEmpty
-        let isOpenAgain = known.isComplete && !version.isComplete
-        let hasMoreText = version.updates > known.updates || hasFirstText || isOpenAgain
-        if hasMoreText || hasOtherText && !isRead {
+        let endsOrOpensAgain = known.isComplete != version.isComplete
+        let hasUpdate = version.updates > known.updates || hasFirstText || endsOrOpensAgain
+        if hasUpdate || hasOtherText && !isRead {
             follower.handle(document.isComplete ? .textFinished : .textGrew)
         }
     }
@@ -1500,8 +1500,8 @@ package final class MarkdownScrollView: UIScrollView {
 private struct DocumentVersion {
     let document: ObjectIdentifier
 
-    /// How many times it got more text or ended, without the first text and without the text that opens
-    /// it again.
+    /// How many times it got more text or ended, without the first text, the end of an empty document
+    /// and the text that opens a finished one again.
     let updates: UInt64
 
     /// How many times another text took its place.

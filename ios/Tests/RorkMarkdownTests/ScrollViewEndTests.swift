@@ -113,6 +113,22 @@ struct ScrollViewEndTests {
         #expect(abs(screen.restBelow) < 0.5)
     }
 
+    @Test("A row below a document that ends without any text moves the reader")
+    func emptyDocumentEnds() async throws {
+        let screen = try await makeScreen(isComplete: true)
+        let items = (1...8).map { screen.item($0) } + [screen.item(9, text: "")]
+        screen.list.apply(items)
+        await screen.settle()
+        try screen.touch { recognizer, finger in
+            recognizer.touchesBegan([finger], with: UIEvent())
+            recognizer.touchesEnded([finger], with: UIEvent())
+        }
+        screen.documents[9]?.isComplete = true
+        screen.list.apply(items + [screen.item(10, isComplete: true)])
+        await screen.settle()
+        #expect(abs(screen.restBelow) < 0.5)
+    }
+
     @Test("New text glides in after rows at the end went away")
     func textComesInAfterRowsWentAway() async throws {
         let screen = try await makeScreen()
