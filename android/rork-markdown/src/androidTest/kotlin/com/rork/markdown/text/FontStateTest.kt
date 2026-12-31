@@ -233,15 +233,15 @@ internal class FontStateTest {
                 .map { it.substringBefore(' ').toInt(16) }
         val paint = Face.all.first().paint("en")
         val fonts = { text: String -> AndroidText.glyphs(text, paint).map { it.font.file }.distinct() }
-        val kept =
-            listOf("한", "😀").flatMap { before ->
-                val font = fonts(before)
-                charactersThatStartACluster.filter { character ->
-                    val text = String(Character.toChars(character))
-                    fonts(text).let { it.isNotEmpty() && it != font } && fonts(before + text) == font
-                }
+        val keptAfter = { before: String ->
+            val font = fonts(before)
+            charactersThatStartACluster.filter { character ->
+                val text = String(Character.toChars(character))
+                fonts(text).let { it.isNotEmpty() && it != font } && fonts(before + text) == font
             }
-        assertEquals(table, kept.distinct().sorted())
+        }
+        val afterEmoji = keptAfter("😀").filter { !colorsSymbolsAfterEmoji || it in table }
+        assertEquals(table, (keptAfter("한") + afterEmoji).distinct().sorted())
     }
 
     /** The characters of Unicode without the ideographs, the Hangul syllables and those that join others. */

@@ -46,7 +46,7 @@ abstract class LogTests : DefaultTask() {
 }
 
 subprojects {
-    for (level in listOf(36, 34, 29)) {
+    for (level in listOf(36, 34, 33, 31, 30, 29)) {
         val logTests =
             tasks.register<LogTests>("logTestsOnApi$level") {
                 results =

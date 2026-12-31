@@ -6,6 +6,10 @@
 # only pictures were compared, and they confirm the characters from U+0021 to U+003F, the two
 # hyphens at U+2010 and U+2011, U+2640 and U+2642.
 #
+# On 2026-12-31, Android 13 gave the same 18 as well. Android 12 kept them too, and after an emoji it
+# kept 93 others, such as the airplane at U+2708. The table leaves those out, because no other
+# version draws them in color there.
+#
 # Each line holds a code point and its name in Unicode.
 0021 EXCLAMATION MARK
 002C COMMA
