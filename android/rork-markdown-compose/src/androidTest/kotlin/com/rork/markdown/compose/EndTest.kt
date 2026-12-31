@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.test.filters.LargeTest
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownScrollAdjustment
 import kotlin.test.Test
@@ -40,7 +41,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.junit.After
 
-/** Texts that grow at the end of each scrolling layout of Compose that starts at its top. */
+/**
+ * Texts that grow at the end of each scrolling layout of Compose that starts at its top.
+ *
+ * Most of them wait for glides and take long, so the Nightly workflow runs those marked as a
+ * [LargeTest].
+ */
 internal class EndTest {
     private var rows by mutableStateOf<Rows?>(null)
     private val screen = TestScreen { key(rows) { rows?.Content() } }
@@ -62,6 +68,7 @@ internal class EndTest {
     }
 
     /** The layout gets higher with each line at first, which is no other size that ends the glide. */
+    @LargeTest
     @Test
     fun aLayoutThatIsFullForTheFirstTimeGlides() = forEachLayout { rows ->
         rows.wrapsContent = true
@@ -84,6 +91,7 @@ internal class EndTest {
         assertTrue(moves.all { it > 0 }, "${rows.name}: $moves")
     }
 
+    @LargeTest
     @Test
     fun aReaderWhomTheAppTakesToTheEndFollowsATextThatGrowsMeanwhile() = forEachLayout { rows ->
         repeat(3) { rows.addSpace(400) }
@@ -93,6 +101,7 @@ internal class EndTest {
         assertTrue(rows.isAtEnd, rows.name)
     }
 
+    @LargeTest
     @Test
     fun aReaderWhomTheAppTakesElsewhereStaysThere() = forEachLayout { rows ->
         repeat(3) { rows.addSpace(400) }
@@ -105,6 +114,7 @@ internal class EndTest {
     }
 
     /** Compose shows such a header at the same place while the list scrolls under it. */
+    @LargeTest
     @Test
     fun aReaderWhoScrollsUpUnderAStickyHeaderStaysThere() = forEachLayout(lists = true) { rows ->
         rows.hasHeader = true
@@ -118,6 +128,7 @@ internal class EndTest {
     }
 
     /** It keeps its end by itself, and the state does not tell that before the content is higher. */
+    @LargeTest
     @Test
     fun aColumnThatStartsAtItsEndStaysThere() = forEachLayout(lists = false) { rows ->
         rows.isReversed = true
@@ -127,6 +138,7 @@ internal class EndTest {
         assertEquals(setOf(0), places.toSet(), "${rows.name}: $places")
     }
 
+    @LargeTest
     @Test
     fun aFingerThatScrolledHoldsTheContentUntilItLifts() = forEachLayout { rows ->
         rows.addSpace(2_000)
@@ -140,6 +152,7 @@ internal class EndTest {
         assertTrue(rows.isAtEnd, rows.name)
     }
 
+    @LargeTest
     @Test
     fun aFingerThatScrollsUpDuringAGlideEndsIt() = forEachLayout { rows ->
         rows.addSpace(2_000)
@@ -154,6 +167,7 @@ internal class EndTest {
         assertTrue(!rows.isAtEnd, rows.name)
     }
 
+    @LargeTest
     @Test
     fun aFingerOnTheTextHoldsTheContent() = forEachLayout { rows ->
         rows.addSpace(400)
@@ -174,6 +188,7 @@ internal class EndTest {
      *
      * A list keeps its place by the row above the text.
      */
+    @LargeTest
     @Test
     fun aReaderOfAnotherTextDoesNotGoToItsEnd() = forEachLayout { rows ->
         for (hasKeys in listOf(false, true)) {
@@ -188,6 +203,7 @@ internal class EndTest {
         }
     }
 
+    @LargeTest
     @Test
     fun anotherRowInPlaceOfTheFirstOneIsNoScroll() = forEachLayout { rows ->
         rows.hasKeys = true
@@ -223,6 +239,7 @@ internal class EndTest {
         assertTrue(rows.isAtEnd, rows.name)
     }
 
+    @LargeTest
     @Test
     fun aStateThatTheAppKeepsStillFollowsTheEndAfterATurn() = forEachLayout { rows ->
         rows.keepState()
@@ -234,6 +251,7 @@ internal class EndTest {
         assertTrue(rows.isAtEnd, rows.name)
     }
 
+    @LargeTest
     @Test
     fun anAppCanFollowTheEndItself() = forEachLayout { rows ->
         rows.scrollAdjustment = MarkdownScrollAdjustment.SCROLL_POSITION
@@ -243,6 +261,7 @@ internal class EndTest {
         assertEquals(1, places.toSet().size, "${rows.name}: $places")
     }
 
+    @LargeTest
     @Test
     fun anAppCanTakeTheStateAwayDuringAGlide() = forEachLayout { rows ->
         rows.addSpace(400)
