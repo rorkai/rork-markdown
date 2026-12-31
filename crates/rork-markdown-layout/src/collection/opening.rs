@@ -226,9 +226,14 @@ impl CollectionLayout {
     /// Returns the heights that the view shows once all items are open or closed, if an item stays
     /// where it is in the view as far as the ends of the content allow it.
     fn coming_view(&self, fixed: usize, offset: f64) -> Range<f64> {
-        let earlier = self.items[fixed].outer_heights().start;
+        let item = &self.items[fixed];
         let start = self.coming_heights().nth(fixed);
-        let start = offset + start.map_or(0.0, |heights| heights.start - earlier);
+        let start = start.map_or(0.0, |heights| heights.start);
+        let start = if item.closes() && self.held.is_none() {
+            start - self.height_of_title_above(fixed) - self.viewport.top_inset
+        } else {
+            offset + start - item.outer_heights().start
+        };
         let more: f64 = self
             .items
             .iter()
@@ -369,14 +374,9 @@ impl CollectionLayout {
         let Some(opening) = item.opening.filter(|opening| opening.closes) else {
             return distance;
         };
-        let above = self.items[self.sections[item.section].items.start..index]
-            .iter()
-            .rfind(|item| !item.closes());
+        let title = self.height_of_title_above(index);
         let shown = item.shown_outer_height();
         let start = item.outer_heights().start;
-        let title = above
-            .filter(|title| title.height <= HIGHEST_TITLE * self.viewport.height)
-            .map_or(0.0, |title| start - title.top);
         let height = item.rest_height().min(opening.space) * opening.closing_start;
         let below = height - item.margins.top.min(height) - distance;
         let left = if opening.closing_start > 0.0 {
@@ -385,6 +385,17 @@ impl CollectionLayout {
             0.0
         };
         start + shown - title - (below - title) * left - item.top
+    }
+
+    /// Returns the height from the top of the title above an item down to the item, or 0 without a
+    /// title that is low enough to come back on the screen.
+    fn height_of_title_above(&self, index: usize) -> f64 {
+        let item = &self.items[index];
+        self.items[self.sections[item.section].items.start..index]
+            .iter()
+            .rfind(|item| !item.closes())
+            .filter(|title| title.height <= HIGHEST_TITLE * self.viewport.height)
+            .map_or(0.0, |title| item.outer_heights().start - title.top)
     }
 
     /// Returns by how much the end of the content still moves down in the view until every item is

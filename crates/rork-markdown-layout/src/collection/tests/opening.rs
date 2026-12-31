@@ -394,6 +394,20 @@ fn every_body_opens_over_some_frames_in_a_list_that_fits_into_the_view() {
 }
 
 #[test]
+fn a_body_opens_over_some_frames_below_one_that_closes_around_the_reader() {
+    let mut rows = Rows::new(6, 0.0);
+    rows.height = 1_000.0;
+    rows.update(&[1], None, false);
+    rows.layout.scroll(900.0);
+    rows.offset = rows.layout.offset();
+    rows.height = 100.0;
+    rows.update(&[2], None, true);
+    assert_eq!(rows.shown_height(body(2)), Some(0.0));
+    let _ = rows.rest(1);
+    assert_near(rows.top(1), 0.0);
+}
+
+#[test]
 fn a_title_whose_body_opens_off_the_screen_does_not_stay_in_later_updates() {
     let title = SCREEN.height - 10.0;
     let mut rows = Rows::new(6, 2.0 * (TITLE + TEXT) - title);
