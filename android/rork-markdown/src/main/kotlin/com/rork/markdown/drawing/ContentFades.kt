@@ -2,13 +2,14 @@ package com.rork.markdown.drawing
 
 import android.animation.ValueAnimator
 import android.graphics.Rect
-import android.os.Build
 import android.view.View
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.CoreFades
+import com.rork.markdown.frames.FrameRate
+import com.rork.markdown.frames.Motion
 
 /** The fades of the content that the text of a [view] gains. */
-internal class ContentFades(private val view: View) {
+internal class ContentFades(private val view: View, private val rate: FrameRate) {
     /** Whether new content fades in. */
     var isOn = false
         set(value) {
@@ -29,9 +30,6 @@ internal class ContentFades(private val view: View) {
     private var heights = Heights(0, 0)
     private val visible = Rect()
 
-    /** Whether the view asks for [FRAME_RATE] now. */
-    private var asksForRate = false
-
     /**
      * Returns how much of the new content shows in the frame that the view draws, or `null` when all
      * of it does.
@@ -42,7 +40,7 @@ internal class ContentFades(private val view: View) {
      */
     fun frame(document: CoreDocument, heights: Heights): FadingFrame? {
         val frame = if (isOn) next(document, heights) else null
-        askForRate(frame != null)
+        followRate(frame != null)
         if (frame != null) view.postInvalidateOnAnimation()
         return frame
     }
@@ -60,7 +58,7 @@ internal class ContentFades(private val view: View) {
         val text = Heights(0, document.height)
         if (text.size == 0) {
             next(document, text)
-            askForRate(false)
+            followRate(false)
         } else if (!view.getLocalVisibleRect(visible)) {
             forget()
         } else if (revision == NO_REVISION) {
@@ -88,7 +86,7 @@ internal class ContentFades(private val view: View) {
 
     /** Lets the view show all of its text at once in the next frame. */
     fun forget() {
-        askForRate(false)
+        followRate(false)
         if (revision == NO_REVISION) return
         fades?.forget()
         parts = null
@@ -96,31 +94,9 @@ internal class ContentFades(private val view: View) {
         revision = NO_REVISION
     }
 
-    /**
-     * Asks for fewer frames than a fast display shows while something fades in, unless the app chose a
-     * rate for the view itself.
-     *
-     * A fade needs no more, and a scroll or a touch still gets all frames, because Android takes the
-     * highest rate that something in the window asks for. Without a rate, Android would raise it for a
-     * view that grows.
-     */
-    private fun askForRate(isFading: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
-        if (isFading && view.requestedFrameRate.isNaN()) {
-            view.requestedFrameRate = FRAME_RATE
-            asksForRate = true
-        } else if (!isFading && asksForRate) {
-            if (view.requestedFrameRate == FRAME_RATE) {
-                view.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
-            }
-            asksForRate = false
-        }
-    }
+    private fun followRate(isFading: Boolean) = rate.follow(Motion.FADE, isFading)
 
     private companion object {
         const val NO_REVISION = -1L
-
-        /** The frames in a second, as many as a fade gets on iOS. */
-        const val FRAME_RATE = 60f
     }
 }

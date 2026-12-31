@@ -7,6 +7,8 @@ import com.rork.markdown.drawing.CodeRows
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DrawingPlayer
 import com.rork.markdown.drawing.FadingParts
+import com.rork.markdown.frames.EndFollower
+import com.rork.markdown.frames.ScrollEvent
 import com.rork.markdown.images.ImageReader
 import com.rork.markdown.selection.CopyFormat
 import com.rork.markdown.selection.SelectedPart
@@ -15,7 +17,6 @@ import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.scrolledCards
 import com.rork.markdown.text.AndroidFont
 import com.rork.markdown.text.DocumentStyle
-import com.rork.markdown.text.FontState
 import com.rork.markdown.text.GlyphFonts
 import com.rork.markdown.touch.TouchedLink
 import java.nio.ByteBuffer
@@ -27,9 +28,9 @@ import java.nio.ByteBuffer
  * `UnsatisfiedLinkError` when there is none. The library registers its functions with this object
  * while it loads, so their names and types match those in `crates/rork-markdown-android`.
  *
- * A parser, a font state, a document and a job are addresses of Rust objects. Only [CoreParser],
- * [FontState], [CoreDocument] and [CoreJob] call the functions that take them, because an address
- * that was freed crashes the process.
+ * Objects of the core are addresses here. For each kind of object, one Kotlin class owns the address
+ * and calls the functions that take it, as [CoreDocument] does for a document. Nothing else calls
+ * them, because an address that was freed crashes the process.
  */
 internal object CoreLibrary {
     init {
@@ -162,6 +163,9 @@ internal object CoreLibrary {
 
     /** Returns a number that changes when the places of the fragments do. */
     external fun documentRevision(document: Long): Long
+
+    /** Returns a number that grows when the document gets more text or ends. */
+    external fun documentUpdateCount(document: Long): Long
 
     /**
      * Returns the link at a point of the text, as [TouchedLink] reads it.
@@ -436,4 +440,30 @@ internal object CoreLibrary {
     external fun jobRun(job: Long)
 
     external fun jobFree(job: Long)
+
+    /** Returns the address of a follower for an [EndFollower], which counts in whole pixels. */
+    external fun endFollowerCreate(density: Float): Long
+
+    external fun endFollowerSetGlides(follower: Long, glides: Boolean)
+
+    /** Notes the event with an index in [ScrollEvent], for which only a scroll has a distance. */
+    external fun endFollowerHandle(follower: Long, event: Int, distance: Int)
+
+    /** Returns how far to scroll down in a frame. */
+    external fun endFollowerStep(
+        follower: Long,
+        distance: Int,
+        isExact: Boolean,
+        height: Int,
+        seconds: Float,
+    ): Int
+
+    external fun endFollowerNeedsFrame(follower: Long): Boolean
+
+    external fun endFollowerFollowsEnd(follower: Long): Boolean
+
+    /** Takes the reader to the end in the next step, as they were in another view. */
+    external fun endFollowerReturnToEnd(follower: Long)
+
+    external fun endFollowerFree(follower: Long)
 }

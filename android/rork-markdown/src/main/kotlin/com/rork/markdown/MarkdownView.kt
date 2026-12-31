@@ -30,11 +30,15 @@ import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DocumentRenderer
 import com.rork.markdown.drawing.FadingFrame
 import com.rork.markdown.drawing.Heights
+import com.rork.markdown.frames.EndScroller
 import com.rork.markdown.frames.FirstLayoutTime
+import com.rork.markdown.frames.FrameRate
 import com.rork.markdown.frames.ListRows
+import com.rork.markdown.frames.Motion
 import com.rork.markdown.frames.ReaderPlace
 import com.rork.markdown.frames.ScrollAnchor
 import com.rork.markdown.frames.ScrollingLayout
+import com.rork.markdown.frames.ScrollEvent
 import com.rork.markdown.frames.SkippedFrames
 import com.rork.markdown.images.DocumentImages
 import com.rork.markdown.images.LoadedImage
@@ -78,9 +82,15 @@ import kotlin.math.min
  * there, and an app that scrolls at the same time wins. A scrolling layout of Jetpack Compose is no
  * view, so there only the composable of this library does the same, with the state of the layout.
  *
- * New text at the end moves nothing, so a reader at the end does not see it before they scroll. A
- * `RecyclerView` can start at its end instead, with `stackFromEnd` or `reverseLayout`. A reader at
- * its end then sees new text arrive, and every other reader keeps their line.
+ * A reader at the end of the scrolling view follows the text while it grows. The content glides to its
+ * new end, so the text does not jump by a line, and stops as soon as a finger touches it. A reader
+ * above the end keeps their line. An app that follows the end itself, or wants neither, sets
+ * [scrollAdjustment]. In a scrolling layout of Jetpack Compose, new text at the end moves nothing.
+ *
+ * A `RecyclerView` does not tell the view of a row that begins below the screen. An app that adds a
+ * long row and one with an open text below it therefore scrolls to them, and the view then follows
+ * that text. In a list with `stackFromEnd` or `reverseLayout`, a reader at the end sees new text
+ * arrive without a glide.
  *
  * The view follows its document by itself, so an app does not tell the adapter of a list that the
  * text changed. A `RecyclerView` would then show the row in another view and fade to it, and the text
@@ -173,7 +183,10 @@ public class MarkdownView @JvmOverloads constructor(
     internal val textTaps = TextTaps(this)
     internal val linkMenu = LinkMenu(this, textTaps)
     private val documentImages = DocumentImages(ImageEvents())
-    internal val contentFades = ContentFades(this)
+
+    /** The rate of frames that the view asks for while it fades something in or glides. */
+    internal val frameRate = FrameRate(this)
+    internal val contentFades = ContentFades(this, frameRate)
     internal val textSelection = TextSelection(this)
     private val contrast = ContrastSetting(context, ::followStyle)
 
@@ -215,6 +228,12 @@ public class MarkdownView @JvmOverloads constructor(
     /** How many frames in a row asked a layout of Compose to scroll to the line of the reader. */
     private var framesToReader = 0
 
+    /** The scrolling views whose content a finger on the view holds. */
+    private var heldScrollers = emptyList<EndScroller>()
+
+    /** The [CoreDocument.updateCount] at the latest look, which grows with the text. */
+    private var seenUpdateCount = 0L
+
     /** The revision of the layout and the top of the text that the view last asked to draw. */
     private var shownRevision = -1L
     private var shownTop = 0
@@ -254,6 +273,8 @@ public class MarkdownView @JvmOverloads constructor(
                 field?.earlierStart = null
                 if (isActivityReplaced()) field?.noteStartInLayout()
             }
+            field?.let(::tellReplaced)
+            frameRate.follow(Motion.GLIDE, isMoving = false)
             cardScroll.reset()
             textTaps.leave()
             textTaps.startOver()
@@ -265,6 +286,7 @@ public class MarkdownView @JvmOverloads constructor(
             field = value
             textNodes.leave()
             value?.moveTo(this)
+            seenUpdateCount = document?.core?.updateCount ?: 0
             findStart()
             measureAgain()
         }
@@ -354,6 +376,30 @@ public class MarkdownView @JvmOverloads constructor(
             field = value
             contentFades.isOn = value == MarkdownContentTransition.FADE_IN
             invalidate()
+        }
+
+    /**
+     * How the view moves the scrolling view around it when texts change.
+     *
+     * With another value, the view keeps the place that the reader has now.
+     */
+    public var scrollAdjustment: MarkdownScrollAdjustment = MarkdownScrollAdjustment.AUTOMATIC
+        get() {
+            checkMainThread()
+            return field
+        }
+        set(value) {
+            checkMainThread()
+            if (value == field) return
+            letContentGo()
+            for (scroller in endScrollers()) scroller.leave(this)
+            field = value
+            scrollAnchor.keepsReader = value != MarkdownScrollAdjustment.NEVER
+            if (!scrollAnchor.keepsReader) {
+                document?.earlierStart = null
+                placeBeforeLayout = null
+            }
+            requestLayout()
         }
 
     /**
@@ -644,9 +690,38 @@ public class MarkdownView @JvmOverloads constructor(
         public fun onTaskClick(view: MarkdownView, task: MarkdownTask)
     }
 
+    /** Whether the reader selects text, has selected some, or hears a line of it. */
+    internal val isTextHeld: Boolean
+        get() = textSelection.isSelecting || textSelection.hasText || textNodes?.hasFocus == true
+
+    /** Returns the top of the view in a scrolling view around it. */
+    internal fun topIn(parent: ViewGroup): Int = scrollAnchor.topIn(parent)
+
+    /** Returns what follows the end in the views around this one, or nothing if the app does. */
+    private fun endScrollers(): Sequence<EndScroller> =
+        if (scrollAdjustment == MarkdownScrollAdjustment.AUTOMATIC && scrollAnchor.layoutId == null) {
+            scrollAnchor.scrollingViews().map(EndScroller::sharedBy)
+        } else {
+            emptySequence()
+        }
+
+    private fun tell(event: ScrollEvent) {
+        for (scroller in endScrollers()) scroller.handle(event)
+    }
+
+    private fun tellReplaced(document: MarkdownDocument) {
+        for (scroller in endScrollers()) scroller.replace(document)
+    }
+
     /** Lays out new text, on another thread unless nothing shows yet. */
     internal fun onTextChanged() {
-        val core = document?.core ?: return
+        val document = document ?: return
+        val core = document.core
+        if (core.updateCount != seenUpdateCount) {
+            seenUpdateCount = core.updateCount
+            val isFinished = document.isFinished
+            tell(if (isFinished) ScrollEvent.TEXT_FINISHED else ScrollEvent.TEXT_GREW)
+        }
         if (!isAttachedToWindow) isMeasured = false
         if (!isAttachedToWindow || core.needsFirstLayout) requestLayout()
         onLayoutChanged()
@@ -786,9 +861,11 @@ public class MarkdownView @JvmOverloads constructor(
             return true
         }
         scrollAnchor.finishScroll()
+        if (document == null || !isShown) return true
+        if (isLeftOut) return false
+        for (scroller in endScrollers()) scroller.prepareFrame(this)
         val document = document ?: return true
         if (!isShown) return true
-        if (isLeftOut) return false
         scrollAnchor.findLayout()
         if (scrollAnchor.isInLayout && !returnInLayout()) return true
         document.earlierStart = null
@@ -849,6 +926,31 @@ public class MarkdownView @JvmOverloads constructor(
         textTaps.codeButtons.draw(picture ?: renderer.recorded, renderer.player, fades, canvas)
         documentImages.draw(core, fades, canvas, textTaps::markOf)
         canvas.restoreToCount(save)
+    }
+
+    /**
+     * Holds the content while a finger is on the view.
+     *
+     * Android tells a view that does not take a touch nothing about its end.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val isTaken = super.dispatchTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN ->
+                if (isTaken) {
+                    letContentGo()
+                    heldScrollers = endScrollers().toList()
+                    for (scroller in heldScrollers) scroller.handle(ScrollEvent.TOUCHED)
+                }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> letContentGo()
+        }
+        return isTaken
+    }
+
+    private fun letContentGo() {
+        val scrollers = heldScrollers
+        heldScrollers = emptyList()
+        for (scroller in scrollers) scroller.handle(ScrollEvent.LET_GO)
     }
 
     /**
@@ -1051,6 +1153,7 @@ public class MarkdownView @JvmOverloads constructor(
      * because another text takes the place of this one.
      */
     internal fun startOver() {
+        document?.let(::tellReplaced)
         cardScroll.reset()
         textTaps.startOver()
         textSelection.leave()
@@ -1090,6 +1193,8 @@ public class MarkdownView @JvmOverloads constructor(
         textTaps.cancel()
         textSelection.clear()
         document?.apply {
+            followedEnds =
+                if (isActivityReplaced()) endScrollers().map { it.followsEnd }.toList() else emptyList()
             if (!isActivityReplaced()) {
                 val isPushedOut = isInLayout && scrollAnchor.hasNewListWidth
                 earlierStart = if (isPushedOut) scrollAnchor.latestStart() else null
@@ -1106,6 +1211,8 @@ public class MarkdownView @JvmOverloads constructor(
         placeBeforeLayout = null
         scrollAnchor.reset()
         scrollAnchor.forgetReader()
+        letContentGo()
+        frameRate.follow(Motion.GLIDE, isMoving = false)
         documentImages.clear()
         contentFades.forget()
         textNodes.onDetachedFromWindow()
@@ -1173,9 +1280,14 @@ public class MarkdownView @JvmOverloads constructor(
         scrollAnchor.reset()
         placeBeforeLayout = null
         val document = document ?: return
-        if (document.earlierStart != null && isAttachedToWindow && comesLater()) {
-            document.earlierStart = null
+        if (isAttachedToWindow) {
+            for ((scroller, isFollowed) in endScrollers().zip(document.followedEnds.asSequence())) {
+                if (isFollowed) scroller.returnToEnd()
+            }
+            document.followedEnds = emptyList()
         }
+        val isElsewhere = !scrollAnchor.keepsReader || isAttachedToWindow && comesLater()
+        if (document.earlierStart != null && isElsewhere) document.earlierStart = null
         if (document.earlierStart != null) return
         document.core.setVisibleArea(0, 0)
         document.core.takeShift()
@@ -1312,7 +1424,7 @@ public class MarkdownView @JvmOverloads constructor(
      * A text that ends above the reader does not count, although the padding below it can show.
      */
     private fun readerPlace(parent: ViewGroup): ReaderPlace? {
-        val core = document?.core ?: return null
+        val core = document?.core?.takeIf { scrollAnchor.keepsReader } ?: return null
         val start = scrollAnchor.startIn(parent) ?: return null
         val rows = scrollAnchor.rowsIn(parent)
         if (scrollAnchor.hasMoved && getLocalVisibleRect(visible)) noteReader(core)

@@ -196,6 +196,7 @@ internal class LayoutJobTest {
     @Test
     fun anAppThatScrollsToTheEndAndAddsTextGetsToItsPlace() {
         val view = viewOf(TEXT)
+        onMainThread { view.scrollAdjustment = MarkdownScrollAdjustment.SCROLL_POSITION }
         TestScreen(view).use { screen ->
             screen.runJobs()
             val end = screen.onScreen { view.height - screen.scrollView.height }
