@@ -1,10 +1,16 @@
 package com.rork.markdown
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import com.rork.markdown.core.CoreDocument
+import com.rork.markdown.core.LayoutState
 import com.rork.markdown.core.checkMainThread
 import com.rork.markdown.drawing.CardOffsets
+import com.rork.markdown.text.DocumentStyle
+import com.rork.markdown.text.FontState
+import com.rork.markdown.text.MathFont
 import java.lang.ref.WeakReference
 
 /**
@@ -24,7 +30,8 @@ import java.lang.ref.WeakReference
  *
  * A text of 40 KB or more that is there at once, such as a saved note, is read on another thread.
  * Nothing shows until then, and the view has a height that is estimated from the text. All
- * properties and functions go on as if the text were read already.
+ * properties and functions go on as if the text were read already. [prepareForDisplay] reads and
+ * lays out a text of any length there, before a view shows it.
  *
  * A document holds no `Context`, so an app can keep it in a `ViewModel` while the screen turns, and
  * the next view can show the reader the same line, as [MarkdownView] explains. The width and the
@@ -106,6 +113,36 @@ public class MarkdownDocument @JvmOverloads constructor(
     internal val hidesText: Boolean
         get() = handler.hasCallbacks(endOfWait)
 
+    /** What [prepareForDisplay] waits for, or `null` when it waits for nothing. */
+    private var preparation: Preparation? = null
+
+    /**
+     * Tells one caller that the text is ready, unless it changed after the last job.
+     *
+     * The caller can change it too, so the next one hears in a run of its own.
+     */
+    private val endOfPreparation = Runnable {
+        val callbacks = preparation?.callbacks ?: return@Runnable
+        if (!isPreparing) {
+            val next = callbacks.removeFirstOrNull()
+            if (callbacks.isEmpty()) preparation = null
+            next?.run()
+        }
+        goOnPreparing()
+    }
+
+    /**
+     * The end of a call of [prepareForDisplay].
+     *
+     * The document itself holds no strong reference to a loader or a highlighter, because it can
+     * outlive the screen that they belong to.
+     */
+    private class Preparation(
+        val imageLoader: MarkdownImageLoader?,
+        val codeHighlighter: MarkdownCodeHighlighter?,
+        val callbacks: ArrayDeque<Runnable>,
+    )
+
     /** Whether [finish] ended the text, and no new [text] opened it again. */
     public var isFinished: Boolean = false
         get() {
@@ -120,11 +157,51 @@ public class MarkdownDocument @JvmOverloads constructor(
             CoreDocument(
                 mathDelimiters,
                 beforeLayoutChange = { view.get()?.beforeLayoutChange() },
-                onLayoutChanged = { view.get()?.onLayoutChanged() },
+                onLayoutChanged = {
+                    view.get()?.onLayoutChanged()
+                    goOnPreparing()
+                },
                 onTextRead = ::showText,
+                onFirstTextRead = { holdBack(core.hiddenStart) },
+                onHighlighted = ::goOnPreparing,
             )
-        append(text)
+        core.start(takeWholeEmoji(text))
     }
+
+    /**
+     * The height of the text in pixels at the latest width, without the padding of a view.
+     *
+     * It is 0 before a view measured the document or [prepareForDisplay] started to lay it out. Text
+     * without a layout counts with an estimate, as [isHeightEstimated] tells. An app can compare the
+     * height with a limit of its own, for example to offer a button that shows the rest of a note.
+     *
+     * The document tells nobody when the height changes. The view that shows it asks for another
+     * layout by itself, which `View.addOnLayoutChangeListener` reports.
+     *
+     * @throws IllegalStateException The document is closed.
+     */
+    public val height: Int
+        get() {
+            checkMainThread()
+            core.requireOpen()
+            return core.height
+        }
+
+    /**
+     * Whether [height] can still change without another text, width or look.
+     *
+     * That is so before the first layout and while other threads read or lay out some of the text.
+     * Text at the end that can still become a formula is hidden for a moment, and the height leaves
+     * it out.
+     *
+     * @throws IllegalStateException The document is closed.
+     */
+    public val isHeightEstimated: Boolean
+        get() {
+            checkMainThread()
+            core.requireOpen()
+            return core.layoutState >= LayoutState.ESTIMATED
+        }
 
     /**
      * The whole text, with every piece that [append] added.
@@ -205,7 +282,90 @@ public class MarkdownDocument @JvmOverloads constructor(
         core.finish()
         isFinished = true
         view.get()?.onTextChanged()
+        goOnPreparing()
     }
+
+    /**
+     * Reads the text and lays it out on other threads, before a view shows the document.
+     *
+     * An app calls it for the documents that come on the screen next, such as the first notes of a
+     * list. The view then draws the text in its first frame at its exact [height], and its code has
+     * the colors of the highlighter.
+     *
+     * ```kotlin
+     * note.text.prepareForDisplay(context, width = list.width - 2 * padding, style = style)
+     * ```
+     *
+     * The context, the width and the look are those that the view will have. A view with others lays
+     * the text out again. If a view in a window has laid it out already, the document keeps the
+     * width and the look of that view. A document that is in a view, also outside a window, keeps
+     * the loader and the highlighter of the view. An image whose size the loader does not know yet
+     * has the same place as in a view.
+     *
+     * [onReady] runs once for each call, after the call returned, also when nothing was left to do.
+     * If the text changes before that, it waits for the new text too, and if a view shows the document,
+     * for the layout of that view. New lines of code can still get their colors later, as in a view.
+     * It does not run after [close].
+     *
+     * The layout stays in the document until the app lets go of it or calls
+     * [discardContentIfPossible].
+     *
+     * @param context The context of the screen, which tells the settings of the reader.
+     * @param width The width in pixels that the view will have, without its padding. At 0 or less
+     *   the document keeps the width that it has. A new one has none, so nothing is laid out and its
+     *   [height] stays 0. A list has no width before its first layout, so an app calls this after it.
+     * @param style The [MarkdownView.style] of the view.
+     * @param imageLoader The [MarkdownView.imageLoader] of the view.
+     * @param codeHighlighter The [MarkdownView.codeHighlighter] of the view.
+     * @param onReady Runs on the main thread once all of the text is laid out.
+     * @throws IllegalStateException The document is closed.
+     */
+    @JvmOverloads
+    public fun prepareForDisplay(
+        context: Context,
+        width: Int,
+        style: MarkdownStyle = MarkdownStyle.DEFAULT,
+        imageLoader: MarkdownImageLoader? = null,
+        codeHighlighter: MarkdownCodeHighlighter? = null,
+        onReady: Runnable? = null,
+    ) {
+        checkMainThread()
+        core.requireOpen()
+        val isShown = shownBy?.isAttachedToWindow == true
+        if (width > 0 && !(isShown && core.layoutState != LayoutState.MISSING)) {
+            MathFont.assets = context.assets
+            core.readLater()
+            if (shownBy == null) {
+                core.setImageLoader(imageLoader)
+                core.highlighting.setHighlighter(codeHighlighter)
+            }
+            val configuration = context.resources.configuration
+            val isRightToLeft = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val sizes = DocumentStyle(context.resources, style, isRightToLeft)
+            core.prepare(FontState.shared(configuration.locales), sizes, width)
+            shownBy?.onTextChanged()
+        }
+        val callbacks = preparation?.callbacks ?: ArrayDeque()
+        if (onReady != null) callbacks += onReady
+        preparation = Preparation(imageLoader, codeHighlighter, callbacks)
+        goOnPreparing()
+    }
+
+    /** Lets the workers lay out what waits, and tells the app when nothing is left. */
+    private fun goOnPreparing() {
+        if (preparation == null || !core.isOpen) return
+        if (core.layoutState != LayoutState.MISSING) core.startJob()
+        handler.removeCallbacks(endOfPreparation)
+        if (!isPreparing) handler.post(endOfPreparation)
+    }
+
+    /** Whether other threads still read, lay out or color some of the text. */
+    private val isPreparing: Boolean
+        get() {
+            val state = core.layoutState
+            val lacksLayout = state == LayoutState.LACKS_LINES || state == LayoutState.ESTIMATED
+            return lacksLayout || core.highlighting.isBusy
+        }
 
     /**
      * Frees the laid-out lines of the text, unless a view in a window shows the document.
@@ -246,6 +406,7 @@ public class MarkdownDocument @JvmOverloads constructor(
     override fun close() {
         checkMainThread()
         endWait()
+        preparation = null
         view.get()?.document = null
         core.close()
         wholeText = null
@@ -302,12 +463,16 @@ public class MarkdownDocument @JvmOverloads constructor(
      * @param hiddenStart The offset of the text that the core hides, or -1 when it hides none.
      */
     private fun follow(hiddenStart: Int) {
-        if (hiddenStart != waitingStart) {
-            waitingStart = hiddenStart
-            handler.removeCallbacks(endOfWait)
-            if (hiddenStart >= 0) handler.postDelayed(endOfWait, LONGEST_WAIT)
-        }
+        holdBack(hiddenStart)
         view.get()?.onTextChanged()
+        goOnPreparing()
+    }
+
+    private fun holdBack(hiddenStart: Int) {
+        if (hiddenStart == waitingStart) return
+        waitingStart = hiddenStart
+        handler.removeCallbacks(endOfWait)
+        if (hiddenStart >= 0) handler.postDelayed(endOfWait, LONGEST_WAIT)
     }
 
     /** Shows the text at the end that can still become a formula, after it waited long enough. */
@@ -316,6 +481,7 @@ public class MarkdownDocument @JvmOverloads constructor(
         view.get()?.beforeLayoutChange()
         core.showWaitingText()
         view.get()?.onTextChanged()
+        goOnPreparing()
     }
 
     /** Ends the wait, so that a later text that hides its end at the same offset starts another. */

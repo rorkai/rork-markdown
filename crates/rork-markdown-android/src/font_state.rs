@@ -149,6 +149,10 @@ struct AddedFonts {
     /// Each font at the index that it has in the state.
     fonts: Vec<AddedFont>,
     indices: HashMap<AddedFont, u16>,
+    /// The index of the font that each style has for Latin letters.
+    ///
+    /// Every new document asks for all of them, and Android takes most of a millisecond to pick them.
+    of_styles: Vec<(FontStyle, u16)>,
     /// The fonts at their places on their axes, each with its description.
     ///
     /// All sizes of a font share one, because it keeps what the layout reads from its tables. A
@@ -173,6 +177,21 @@ impl AndroidFonts {
     /// which Android picks for a space. Otherwise the layout would take the digits and the marks from
     /// the font that has the letters, because that one has them too.
     pub fn font(&self, style: FontStyle) -> Option<u16> {
+        let added = || self.added.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = added()
+            .of_styles
+            .iter()
+            .find(|known| known.0 == style)
+            .copied();
+        if let Some((_, font)) = known {
+            return Some(font);
+        }
+        let font = self.pick_for_latin(style)?;
+        added().of_styles.push((style, font));
+        Some(font)
+    }
+
+    fn pick_for_latin(&self, style: FontStyle) -> Option<u16> {
         if style.typeface >= FIRST_OF_APP {
             let fonts = [" ", "a"].map(|text| self.pick(&style, None, text));
             let is_of_app = |index: &u16| self.get(*index).is_some_and(|font| font.is_in_memory());

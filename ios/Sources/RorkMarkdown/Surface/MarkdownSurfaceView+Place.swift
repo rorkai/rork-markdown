@@ -377,6 +377,7 @@ extension MarkdownSurfaceView {
             return (-oldDocument.height, false)
         }
         layout.anchor = layout.height + place - oldDocument.height
+        layout.isAnchorBelowBar = false
         layout.anchorOwner = self
         return (layout.height - oldDocument.height, false)
     }
@@ -440,6 +441,7 @@ extension MarkdownSurfaceView {
     func setAnchor(toOffset offset: CGFloat, in scrollView: UIScrollView) {
         let shift = (pendingShift ?? 0) + distanceScrolledBeforeCell
         layout?.anchor = offset - topBeforeGrowth(in: scrollView) + shift
+        layout?.isAnchorBelowBar = false
     }
 
     /// The top of the view in the content of a scroll view before its cell got content of another
@@ -633,6 +635,7 @@ extension MarkdownSurfaceView {
             return
         }
         layout.anchor = latestVisibleRect(of: layout).minY + scrollAnchorBelowTop(of: layout)
+        layout.isAnchorBelowBar = false
     }
 
     /// Where a view is in a cell of a collection view, and the offset of the collection view.
