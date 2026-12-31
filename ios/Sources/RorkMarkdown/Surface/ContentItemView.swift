@@ -7,8 +7,9 @@ import UIKit
 /// for a `UIHostingConfiguration` whose SwiftUI view changes and for a view with constraints of its
 /// own.
 final class ContentItemView: UIView {
-    /// Called after the content needs another height than the latest one.
-    var onHeightChange: ((CGFloat) -> Void)?
+    /// Called after the content needs another height than the latest one, with whether people have
+    /// seen it at the earlier height and at the same width.
+    var onHeightChange: ((_ height: CGFloat, _ isSeen: Bool) -> Void)?
 
     /// The color that covers the content while it is selected, or `nil`.
     ///
@@ -36,6 +37,9 @@ final class ContentItemView: UIView {
 
     /// The size of the view at its latest layout pass.
     private var latestSize: CGSize?
+
+    /// Whether the content had a layout pass since the view got it for its item.
+    private var hasLaidOut = false
 
     /// Creates a view that shows a configuration.
     init(_ configuration: any UIContentConfiguration) {
@@ -81,6 +85,7 @@ final class ContentItemView: UIView {
         content.configuration = configuration
         measuredSize = nil
         latestSize = nil
+        hasLaidOut = false
         return true
     }
 
@@ -154,6 +159,7 @@ final class ContentItemView: UIView {
         super.layoutSubviews()
         let hasNewSize = latestSize != bounds.size
         latestSize = bounds.size
+        defer { hasLaidOut = true }
         let earlier = measuredSize
         if hasNewSize, let earlier, earlier.width == bounds.width,
             earlier.height == content.frame.height
@@ -162,7 +168,7 @@ final class ContentItemView: UIView {
         }
         let height = measure(at: bounds.width)
         if height != earlier?.height {
-            onHeightChange?(height)
+            onHeightChange?(height, hasLaidOut && earlier?.width == bounds.width)
         }
     }
 }
@@ -184,7 +190,8 @@ extension UIView {
     ///
     /// SwiftUI would squeeze its content into a lower view.
     ///
-    /// - Parameter height: The height that shows, or `nil` for all of the view.
+    /// - Parameter height: The height that shows, or `nil` for all of the view. It is more than that of
+    ///   the view while content fades out below a view that got lower.
     func showTop(_ height: CGFloat?) {
         guard let height else {
             if layer.mask is TopMask {

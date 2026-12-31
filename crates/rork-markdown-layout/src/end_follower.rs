@@ -443,6 +443,15 @@ impl EndFollower {
         self.place == Place::AtEnd && self.activity != Activity::Nothing
     }
 
+    /// Returns whether other content than text moves the reader with the end too, because a text grew
+    /// since the last touch.
+    ///
+    /// Someone who taps "More" in a finished list wants to read what comes, so the end goes down.
+    #[must_use]
+    pub fn follows_other_content(&self) -> bool {
+        self.activity == Activity::TextSinceTouch && self.follows()
+    }
+
     /// Returns whether the reader stays at the end while rows take other heights in the same frame.
     ///
     /// They do from a step that took them to an end that is not exact until a step finds an exact one.

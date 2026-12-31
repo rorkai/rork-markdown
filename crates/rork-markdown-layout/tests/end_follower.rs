@@ -1178,6 +1178,26 @@ fn a_reader_at_the_end_is_there_again_in_another_view() {
 }
 
 #[test]
+fn other_content_moves_the_reader_after_a_text_and_not_after_a_touch() {
+    let mut screen = Screen::new(0.0);
+    screen.play(Frame);
+    assert!(!screen.follower.follows_other_content());
+    screen.play(Text(24.0));
+    screen.play(Frame);
+    assert!(screen.follower.follows_other_content());
+    for event in [Touched, LetGo] {
+        screen.play(Event(event));
+        screen.play(Frame);
+        assert!(!screen.follower.follows_other_content());
+    }
+    assert!(screen.follower.follows_end());
+    screen.play(Text(24.0));
+    assert!(screen.follower.follows_other_content());
+    screen.play(Event(Scrolled(-200.0)));
+    assert!(!screen.follower.follows_other_content());
+}
+
+#[test]
 fn a_view_without_a_height_asks_for_no_frames() {
     let mut screen = Screen::new(0.0);
     let end = EndDistance {

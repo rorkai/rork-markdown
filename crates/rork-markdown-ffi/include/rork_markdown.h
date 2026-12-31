@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 51u
+#define RMD_ABI_VERSION 52u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -2654,7 +2654,7 @@ typedef struct {
 } RmdItem;
 
 /**
- * How a collection takes other sections.
+ * How a collection takes other sections or sizes.
  */
 typedef struct {
   /**
@@ -2663,19 +2663,22 @@ typedef struct {
   uint64_t anchor;
   /**
    * Whether the update names an item that stays. Otherwise, the item of an earlier update stays as
-   * long as items open and close. If there is none, or if the collection does not have the item
-   * before and after, the text at the reader's place stays.
+   * long as heights change. If there is none, or if the collection does not have the item before
+   * and after, the text at the reader's place stays. Other sizes also leave the item of an earlier
+   * update in place as long as that lasts.
    */
   bool has_anchor;
   /**
-   * Whether items open and close over some frames.
+   * Whether heights change over some frames.
    *
    * A new item opens if its section was there before with one of the items that it has now. An item
    * that is gone closes if its section is still there with another one. All others come and go at
    * once, and so does what is outside the view. Items that open or close already go on in any case.
+   *
+   * The items below one with another size follow it to their new places.
    */
   bool is_animated;
-} RmdSectionsUpdate;
+} RmdCollectionUpdate;
 
 /**
  * What a call changed for the scroll view, which has to follow the content in the same frame.
@@ -2868,7 +2871,8 @@ typedef struct {
    */
   double height;
   /**
-   * The height from the top that shows, which is less than `height` while the item opens or closes.
+   * The height from the top that shows, which is less than `height` while the item opens, closes or
+   * gets higher, and more while it gets lower.
    */
   double shown_height;
   /**
@@ -6538,7 +6542,7 @@ RmdStatus rmd_collection_layout_set_sections(const RmdCollectionLayout *layout,
                                              size_t section_count,
                                              const RmdItem *items,
                                              size_t item_count,
-                                             RmdSectionsUpdate update,
+                                             RmdCollectionUpdate update,
                                              RmdCollectionLayoutChange *out_change);
 
 /**
@@ -6592,6 +6596,9 @@ RmdStatus rmd_collection_layout_closed_items(const RmdCollectionLayout *layout,
 /**
  * Gives items other sizes.
  *
+ * If `update` is animated, the host then calls `rmd_collection_layout_advance_heights` in each frame
+ * until `rmd_collection_layout_has_moving_heights` gives false.
+ *
  * The call leaves out each item that the collection does not have, and each one whose height is not
  * a finite number from 0 on. It returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is
  * null and when `sizes` is null with a nonzero `count`, and `RMD_POISONED` after a panic. Any other
@@ -6606,6 +6613,7 @@ RmdStatus rmd_collection_layout_closed_items(const RmdCollectionLayout *layout,
 RmdStatus rmd_collection_layout_set_sizes(const RmdCollectionLayout *layout,
                                           const RmdItemSize *sizes,
                                           size_t count,
+                                          RmdCollectionUpdate update,
                                           RmdCollectionLayoutChange *out_change);
 
 /**
@@ -8238,6 +8246,20 @@ RmdStatus rmd_end_follower_step(const RmdEndFollower *follower,
  */
 RmdStatus rmd_end_follower_follows_end(const RmdEndFollower *follower,
                                        bool *out_follows_end);
+
+/**
+ * Gives whether other content than text moves the reader with the end too, because a text grew since
+ * the last touch.
+ *
+ * The call returns the same statuses as `rmd_end_follower_follows_end`, and leaves
+ * `*out_follows_other_content` false in the same cases.
+ *
+ * # Safety
+ *
+ * As for `rmd_end_follower_follows_end`.
+ */
+RmdStatus rmd_end_follower_follows_other_content(const RmdEndFollower *follower,
+                                                 bool *out_follows_other_content);
 
 /**
  * Gives whether the reader stays at the end while rows take other heights in the same frame, as after

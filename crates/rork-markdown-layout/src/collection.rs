@@ -53,8 +53,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 pub use copy::CopiedItems;
+pub use opening::CollectionUpdate;
 use opening::EarlierSections;
-pub use opening::SectionsUpdate;
 pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
 use section::{PlacedItem, PlacedSection};
 pub use selection::{CollectionPosition, CollectionSelection, ItemPosition};
@@ -137,7 +137,8 @@ pub struct ItemPlace {
     pub width: f64,
     /// The height.
     pub height: f64,
-    /// The height from the top that shows, which is less than `height` while the item opens or closes.
+    /// The height from the top that shows, which is less than `height` while the item opens, closes or
+    /// gets higher, and more while it gets lower.
     pub shown_height: f64,
     /// The distance of the content from the left edge of the view.
     ///
@@ -470,7 +471,7 @@ impl CollectionLayout {
         &mut self,
         sections: impl IntoIterator<Item = Section<'a>>,
     ) -> CollectionLayoutChange {
-        self.update_sections(sections, SectionsUpdate::default())
+        self.update_sections(sections, CollectionUpdate::default())
     }
 
     /// Takes the sections, and keeps the items of `closing` that are gone from them.
@@ -512,7 +513,7 @@ impl CollectionLayout {
                 self.sections.push(PlacedSection::new(section, items));
             }
         }
-        self.has_moving_heights = self.items.iter().any(|item| item.opening.is_some());
+        self.has_moving_heights = self.items.iter().any(PlacedItem::moves);
         self.fit_sections();
         self.stack(0);
         self.keep_ends(&earlier_items, &earlier_indexes);
@@ -560,7 +561,24 @@ impl CollectionLayout {
         &mut self,
         sizes: impl IntoIterator<Item = (u64, ItemSize)>,
     ) -> CollectionLayoutChange {
+        self.update_sizes(sizes, CollectionUpdate::default())
+    }
+
+    /// Gives several items other sizes and moves the items below them as the update says.
+    ///
+    /// The call leaves out each item that [`set_size`](Self::set_size) would not change. If the update
+    /// is animated, the host calls [`advance_heights`](Self::advance_heights) in each frame until
+    /// [`has_moving_heights`](Self::has_moving_heights) returns `false`.
+    pub fn update_sizes(
+        &mut self,
+        sizes: impl IntoIterator<Item = (u64, ItemSize)>,
+        update: CollectionUpdate,
+    ) -> CollectionLayoutChange {
         let earlier = self.state();
+        let offset = self.offset();
+        let held = self.held.or(update.anchor);
+        let anchor = held.and_then(|id| Some((id, self.item(id)?.top - offset)));
+        let end = update.is_animated.then_some(offset + self.viewport.height);
         let mut first = self.items.len();
         let mut changed_sections = BTreeSet::new();
         for (id, size) in sizes {
@@ -569,7 +587,9 @@ impl CollectionLayout {
             };
             let item = &mut self.items[index];
             let earlier_height = item.height;
-            item.set_size(&size);
+            let start = item.outer_heights().start;
+            item.set_size(&size, end.map(|end| end - start));
+            self.has_moving_heights |= item.moves();
             changed_sections.insert(item.section);
             if earlier_height.total_cmp(&size.height).is_ne() {
                 first = first.min(index);
@@ -589,6 +609,9 @@ impl CollectionLayout {
             self.sections[section].fit(&self.items, &self.viewport);
         }
         self.stack(first);
+        self.keep_in_place(anchor);
+        let held = anchor.map(|(id, _)| id);
+        self.held = held.filter(|_| self.has_moving_heights);
         self.open_items_outside_the_view();
         self.change_since(earlier)
     }

@@ -78,7 +78,7 @@ extension PanicChecks {
                 var section = RmdSection()
                 var item = RmdItem()
                 section.item_count = 1
-                let update = RmdSectionsUpdate()
+                let update = RmdCollectionUpdate()
                 return rmd_collection_layout_set_sections(
                     layout,
                     &section,
@@ -100,7 +100,8 @@ extension PanicChecks {
             },
             change("set_sizes") { layout, change in
                 var size = RmdItemSize()
-                return rmd_collection_layout_set_sizes(layout, &size, 1, change)
+                let update = RmdCollectionUpdate()
+                return rmd_collection_layout_set_sizes(layout, &size, 1, update, change)
             },
             change("set_viewport") { layout, change in
                 rmd_collection_layout_set_viewport(layout, RmdViewport(), change)

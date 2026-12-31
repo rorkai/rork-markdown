@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import Testing
 import UIKit
@@ -75,6 +76,61 @@ struct ScrollViewRowTests {
         try await screen.stream(2)
         screen.frames.showAll()
         #expect(abs(screen.restBelow) < 0.5)
+        screen.apply(open: [3], anchor: "title 3")
+        screen.apply(open: [], anchor: "title 3")
+        screen.frames.showAll()
+        try await screen.stream(2)
+        screen.frames.showAll()
+        #expect(abs(screen.restBelow) < 0.5)
+    }
+
+    @Test("A row starts as slowly after a rest as at once")
+    func rowStartsSlowly() throws {
+        let screen = try RowScreen(rows: 1...4)
+        var steps: [CGFloat] = []
+        for rest in [0, 0, 10] as [CFTimeInterval] {
+            screen.frames.time += rest
+            let earlier = screen.top("title 3")
+            screen.apply(open: [2], anchor: "title 2")
+            screen.frames.show()
+            steps.append(screen.top("title 3") - earlier)
+            screen.apply(open: [], isAnimated: false)
+            screen.frames.showAll()
+        }
+        #expect(steps[1] > 0 && abs(steps[2] - steps[1]) < 0.5, "\(steps)")
+    }
+
+    @Test("A selection moves with the text below a row that opens")
+    func selectionMovesWithItsText() throws {
+        let screen = try RowScreen(rows: 1...3, answer: 1)
+        let list = screen.list
+        list.isSelectable = true
+        list.selectionDisplay?.isActivated = true
+        list.selectAll(nil)
+        screen.window.layoutIfNeeded()
+        let distance = { () throws -> CGFloat in
+            let last = try #require(list.shownSelection?.rects.last).rect
+            return last.maxY - list.contentOffset.y - screen.top("answer")
+        }
+        let earlier = try distance()
+        screen.apply(open: [2], anchor: "title 2")
+        while screen.frames.isWaiting {
+            screen.frames.show()
+            try #require(abs(try distance() - earlier) < 0.5)
+        }
+    }
+
+    @Test("A second tap opens a row again from where it is")
+    func rowTurnsAround() throws {
+        let screen = try RowScreen(rows: 1...4)
+        for open in [[2], [], [2]] {
+            screen.apply(open: open, anchor: "title 2")
+            for _ in 0..<6 {
+                screen.frames.show()
+            }
+        }
+        #expect(screen.top("body 2") == screen.top("title 2") + 40)
+        #expect(screen.top("title 3") > screen.top("body 2") + 10)
     }
 
     @Test("A row in a finished list keeps its reader too, also once a text grows again")
@@ -83,6 +139,7 @@ struct ScrollViewRowTests {
         screen.scrollToEnd()
         let title = screen.top("title 20")
         try #require(title > 0 && abs(screen.restBelow) < 0.5)
+        try screen.touch()
         screen.apply(open: [20], anchor: "title 20")
         screen.frames.showAll()
         try #require(screen.restBelow > 100)
@@ -287,6 +344,7 @@ struct ScrollViewRowTests {
         let below = screen.top("title 2")
         screen.titleHeights[1] = 70
         screen.apply(open: [])
+        screen.frames.showAll()
         #expect(screen.titleView(of: 1) === earlier)
         #expect(screen.top("title 2") == below + 30)
         let other = UIListContentConfiguration.cell()
@@ -294,6 +352,114 @@ struct ScrollViewRowTests {
         screen.apply(open: [])
         let later = try #require(screen.titleView(of: 1))
         #expect(later !== earlier && !later.isHidden && earlier.isHidden)
+    }
+
+    @Test("The rows below follow a view of the app that changes its own height")
+    func rowsFollowAViewThatChanges() throws {
+        let screen = try RowScreen(rows: 1...4)
+        let picture = screen.showPicture(in: 2)
+        let title = screen.top("title 2")
+        for height in [180, 60] as [CGFloat] {
+            let earlier = screen.top("title 3")
+            let distance = height - picture.height
+            picture.height = height
+            screen.frames.time += 10
+            screen.window.layoutIfNeeded()
+            #expect(screen.top("title 3") == earlier)
+            let view = try #require(screen.view(at: "body 2") { $0 is ContentItemView })
+            #expect(view.layer.mask?.frame.height == height - distance)
+            let places = screen.placesUntilRest(of: "title 3")
+            #expect(view.layer.mask == nil && view.frame.height == height)
+            #expect(abs(places[0] - earlier) < abs(distance) / 20)
+            #expect(places.count > 15 && places.count < 40)
+            #expect(places == (distance > 0 ? places.sorted() : places.sorted(by: >)))
+            #expect(largestChange(in: places, from: earlier) < abs(distance) / 8)
+            #expect(abs(screen.top("title 3") - earlier - distance) < 0.5)
+            #expect(screen.top("title 2") == title)
+        }
+    }
+
+    @Test("The rows below a view that changes in an animation of UIKit move with that animation")
+    func rowsFollowAnAnimationOfUIKit() throws {
+        let screen = try RowScreen(rows: 1...4)
+        let picture = screen.showPicture(in: 2)
+        let earlier = screen.top("title 3")
+        UIView.animate(withDuration: 0.6) {
+            picture.height = 180
+            screen.window.layoutIfNeeded()
+        }
+        #expect(screen.top("title 3") == earlier + 100)
+        let title = try #require(screen.titleView(of: 3))
+        let animation = title.layer.animation(forKey: "position")
+        #expect(try #require(animation).duration == 0.6)
+        #expect(!screen.frames.isWaiting)
+    }
+
+    @Test("A reader of a growing text stays at the end while a view above changes its height")
+    func readerStaysBelowAViewThatChanges() async throws {
+        let screen = try RowScreen(rows: 1...20, answer: 1)
+        let picture = screen.showPicture(in: 20)
+        screen.scrollToEnd()
+        try await screen.stream(1)
+        screen.frames.showAll()
+        for reducesMotion in [false, true] {
+            screen.list.reducesMotion = { reducesMotion }
+            for height in [180, 80] as [CGFloat] {
+                let title = screen.top("title 20")
+                try #require(title > 0 && abs(screen.restBelow) < 0.5)
+                let distance = height - picture.height
+                picture.height = height
+                screen.window.layoutIfNeeded()
+                #expect(screen.frames.isWaiting == !reducesMotion)
+                while screen.frames.isWaiting {
+                    screen.frames.show()
+                    try #require(abs(screen.restBelow) < 0.5)
+                }
+                #expect(abs(screen.top("title 20") - title + distance) < 0.5)
+            }
+        }
+    }
+
+    @Test("A view that changes its height under a finger stays there, also at the end")
+    func viewStaysUnderTheFinger() throws {
+        let screen = try RowScreen(rows: 1...20, answer: 1)
+        let picture = screen.showPicture(in: 20)
+        screen.scrollToEnd()
+        let title = screen.top("title 20")
+        try screen.touch()
+        picture.height = 180
+        screen.window.layoutIfNeeded()
+        screen.frames.showAll()
+        #expect(screen.top("title 20") == title)
+        #expect(abs(screen.restBelow - 100) < 0.5)
+    }
+
+    @Test("Nothing moves over some frames without motion, without animations and for new rows")
+    func rowsGoToTheirPlacesAtOnce() throws {
+        let screen = try RowScreen(rows: 1...4)
+        let picture = screen.showPicture(in: 2)
+        #expect(!screen.frames.isWaiting)
+        let earlier = screen.top("title 3")
+        UIView.performWithoutAnimation {
+            picture.height = 180
+            screen.window.layoutIfNeeded()
+        }
+        #expect(screen.top("title 3") == earlier + 100)
+        UIView.performWithoutAnimation {
+            picture.ratio = 2
+            screen.window.layoutIfNeeded()
+        }
+        #expect(screen.top("title 3") == earlier + 100)
+        screen.list.frame.size.width = 300
+        screen.window.layoutIfNeeded()
+        #expect(screen.top("title 3") == earlier + 70)
+        #expect(!screen.frames.isWaiting)
+        screen.list.reducesMotion = { true }
+        picture.ratio = nil
+        picture.height = 80
+        screen.window.layoutIfNeeded()
+        #expect(screen.top("title 3") == earlier)
+        #expect(!screen.frames.isWaiting)
     }
 
     @Test("A body is at its place at once and fades in without motion")
@@ -321,6 +487,7 @@ struct ScrollViewRowTests {
             screen.frames.show()
         }
         let title = try #require(screen.titleView(of: 3))
+        screen.list.sendSubviewToBack(title)
         let point = CGPoint(x: title.frame.midX, y: title.frame.midY)
         try #require(screen.bodyView(of: 2)?.frame.contains(point) == true)
         let touched = try #require(screen.list.hitTest(point, with: nil))
@@ -348,6 +515,8 @@ struct ScrollViewRowTests {
         screen.frames.showAll()
         #expect(list.selectedTextRange.flatMap(list.text) == all)
         let view = try #require(screen.bodyView(of: 2))
+        let views = list.subviews.compactMap { $0 as? MarkdownSurfaceView }
+        #expect(views.count { $0.document === document } == 1)
         #expect(view.layer.mask == nil && document.scrollView === screen.list)
         #expect(screen.list.frame(ofItem: "copy")?.minY == view.frame.minY)
     }
@@ -396,6 +565,28 @@ struct ScrollViewRowTests {
     private func largestChange(in places: [CGFloat], from start: CGFloat) -> CGFloat {
         let moves = zip(places, [start] + places).map { $0 - $1 }
         return zip(moves.dropFirst(), moves).map { abs($0 - $1) }.max() ?? 0
+    }
+}
+
+/// The state of a view that can take another height.
+@Observable
+@MainActor
+private final class Picture {
+    var height: CGFloat = 80
+
+    /// The width of the view for each point of its height, in place of ``height``.
+    var ratio: CGFloat?
+}
+
+private struct PictureView: View {
+    let picture: Picture
+
+    var body: some View {
+        if let ratio = picture.ratio {
+            Color.orange.aspectRatio(ratio, contentMode: .fit)
+        } else {
+            Color.orange.frame(height: picture.height)
+        }
     }
 }
 
@@ -463,6 +654,25 @@ private final class RowScreen {
         window.layoutIfNeeded()
     }
 
+    /// Opens a row at once with a picture as its body.
+    func showPicture(in row: Int) -> Picture {
+        let picture = Picture()
+        let view = UIHostingConfiguration { PictureView(picture: picture) }.margins(.all, 0)
+        views[row] = .init(id: "body \(row)", view: view, estimatedHeight: 50)
+        apply(open: [row], isAnimated: false)
+        return picture
+    }
+
+    /// Puts a finger on the list and lifts it.
+    func touch() throws {
+        let recognizers = list.gestureRecognizers ?? []
+        let recognizer = try #require(recognizers.first { $0 is TouchDownRecognizer })
+        recognizer.touchesBegan([UITouch()], with: UIEvent())
+        frames.show()
+        recognizer.touchesEnded([UITouch()], with: UIEvent())
+        frames.show()
+    }
+
     func title(of row: Int) -> MarkdownScrollView.Item {
         let height = titleHeights[row] ?? 40
         let view = UIHostingConfiguration { Text("Row \(row)").frame(height: height) }
@@ -497,7 +707,7 @@ private final class RowScreen {
             .first { !$0.isHidden && $0.document === body(of: row) }
     }
 
-    private func view(at id: String, where matches: (UIView) -> Bool) -> UIView? {
+    func view(at id: String, where matches: (UIView) -> Bool) -> UIView? {
         guard let frame = list.frame(ofItem: id) else {
             return nil
         }
