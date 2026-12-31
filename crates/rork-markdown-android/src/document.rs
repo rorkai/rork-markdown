@@ -50,7 +50,7 @@ use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 33] {
+pub fn functions() -> [NativeMethod; 36] {
     [
         NativeMethod::new(c"documentCreate", c"(I)J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -103,6 +103,13 @@ pub fn functions() -> [NativeMethod; 33] {
             reading::take_reading as *const _,
         ),
         NativeMethod::new(c"documentReadNow", c"(J)Z", reading::read_now as *const _),
+        NativeMethod::new(
+            c"documentReadLater",
+            c"(J[BZ)V",
+            reading::read_later as *const _,
+        ),
+        NativeMethod::new(c"documentPrepare", c"(JJ[FI)V", prepare as *const _),
+        NativeMethod::new(c"documentLayoutState", c"(J)I", layout_state as *const _),
         NativeMethod::new(c"documentUpdateCount", c"(J)J", update_count as *const _),
         NativeMethod::new(c"documentTakeJob", c"(J)J", take_job as *const _),
         NativeMethod::new(c"documentInstall", c"(JJ)Z", install as *const _),
@@ -328,13 +335,8 @@ impl Document {
     fn layout(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<f64, Failure> {
         if self.running.is_some() || self.first_screen.is_some() {
             self.start_over(fonts, sizes, width)?;
-        } else {
-            self.set_style(fonts, sizes, width)?;
         }
-        self.set_width(width);
-        if let Some(shown) = &mut self.shown {
-            shown.layout.restore_lines();
-        }
+        self.prepare(fonts, sizes, width)?;
         while let Some(job) = self.take_job() {
             self.run_here(job);
         }
@@ -342,6 +344,32 @@ impl Document {
             .shown
             .as_ref()
             .map_or(0.0, |shown| shown.layout.height()))
+    }
+
+    /// Lets jobs lay out all of the text at a width in a style, with the lines that the document
+    /// freed.
+    fn prepare(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<(), Failure> {
+        self.set_style(fonts, sizes, width)?;
+        self.set_width(width);
+        if let Some(shown) = &mut self.shown {
+            shown.layout.restore_lines();
+        }
+        Ok(())
+    }
+
+    /// Returns 0 when all of the text is laid out, 1 while only lines of text with an exact height
+    /// are missing, 2 while the height is an estimate and 3 before the first layout.
+    fn layout_state(&mut self) -> i32 {
+        let has_jobs = self.running.is_some() || self.first_screen.is_some();
+        let Some(shown) = &mut self.shown else {
+            return 3;
+        };
+        let mut elements = ElementLayouts::new(&mut shown.elements);
+        if self.reading.is_some() || shown.layout.is_height_estimated(&mut elements) {
+            2
+        } else {
+            i32::from(has_jobs || shown.layout.has_waiting_blocks())
+        }
     }
 
     /// Lays out the document in another style from now on, unless it has that style already.
@@ -1111,6 +1139,41 @@ unsafe extern "system" fn layout(
                 let height = document.layout(fonts, &sizes, f64::from(width))?;
                 Ok(whole(height.ceil()))
             })
+        })
+    }
+}
+
+/// Lets jobs lay out the document, as [`Document::prepare`] describes.
+unsafe extern "system" fn prepare(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    fonts: i64,
+    sizes: Reference,
+    width: i32,
+) {
+    // SAFETY: As in `append`, and `FontState` passes a state that nothing frees during the call.
+    unsafe {
+        call(environment, |environment| {
+            let sizes = read_sizes(environment, sizes)?;
+            let fonts = share::<FontState>(fonts);
+            with_document(document, |document| {
+                document.prepare(fonts, &sizes, f64::from(width))
+            })
+        });
+    }
+}
+
+/// Returns how far the layout is, as [`Document::layout_state`] describes.
+unsafe extern "system" fn layout_state(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> i32 {
+    // SAFETY: As in `append`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| Ok(document.layout_state()))
         })
     }
 }

@@ -9,7 +9,7 @@ use rork_markdown_layout::content::{DocumentContent, DocumentContentChange, Part
 use rork_markdown_layout::document::Dropped;
 use rork_markdown_layout::element_layout::ElementLayouts;
 
-use super::{Document, adds_formula, with_document};
+use super::{Document, adds_formula, text, with_document};
 use crate::elements::Fragment;
 use crate::jni::{RawEnvironment, Reference};
 use crate::job::{Job, RunningJob};
@@ -132,6 +132,12 @@ impl Document {
         if text.len() < LONG_TEXT {
             return self.read_here(text, is_finished, is_edit);
         }
+        self.read_elsewhere(text, is_finished, is_edit);
+        !is_edit
+    }
+
+    /// Reads a whole text from its start on another thread, however long it is.
+    fn read_elsewhere(&mut self, text: &str, is_finished: bool, is_edit: bool) {
         let mut job = ReadingJob {
             text: text.to_owned(),
             is_finished,
@@ -158,7 +164,6 @@ impl Document {
             job: Some(job),
         });
         self.wait_for_text();
-        !is_edit
     }
 
     /// Takes the job that reads the text, unless a thread has it already or none is needed.
@@ -270,6 +275,26 @@ pub(super) unsafe extern "system" fn is_reading(
         call(environment, |_| {
             with_document(document, |document| Ok(document.reading.is_some()))
         })
+    }
+}
+
+/// Lets another thread read the first text of a document, which [`take_reading`] then has a job for.
+pub(super) unsafe extern "system" fn read_later(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    text: Reference,
+    is_finished: bool,
+) {
+    // SAFETY: As in `is_reading`.
+    unsafe {
+        call(environment, |environment| {
+            let text = text::read(environment, text)?;
+            with_document(document, |document| {
+                document.read_elsewhere(&text, is_finished, false);
+                Ok(())
+            })
+        });
     }
 }
 

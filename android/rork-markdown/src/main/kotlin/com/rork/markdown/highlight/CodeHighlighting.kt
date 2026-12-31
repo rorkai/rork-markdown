@@ -11,10 +11,12 @@ import java.lang.ref.WeakReference
  *
  * @param onColorsChanged Runs after some code got other colors, which it shows after its next
  *   layout.
+ * @param onIdle Runs after the last call that waited.
  */
 internal class CodeHighlighting(
     private val document: CoreDocument,
     private val onColorsChanged: () -> Unit,
+    private val onIdle: () -> Unit,
 ) {
     /** The thread for the calls, which a test replaces to decide when they run. */
     var thread: HighlightThread = SharedHighlightThread
@@ -33,6 +35,10 @@ internal class CodeHighlighting(
      * app replaced or closed, and other documents get their turn in between.
      */
     private var current: HighlightCall? = null
+
+    /** Whether the thread has a call or waits for one. */
+    val isBusy: Boolean
+        get() = current != null
 
     /**
      * Colors code with a highlighter from the next [start] on, or shows it in the color of the style
@@ -69,6 +75,7 @@ internal class CodeHighlighting(
         current = null
         show(call)
         start()
+        if (!isBusy) onIdle()
     }
 
     /** Shows the colors of a call, and lets the block have the next one after a pause. */

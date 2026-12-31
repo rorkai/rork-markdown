@@ -106,6 +106,7 @@ internal class DocumentTextTest {
     fun everyNewTextThatHidesItsEndWaitsForAMoment() = onMainThread {
         val document = MarkdownDocument(price(5))
         document.finish()
+        document.core.readNow()
         for (amount in 6..7) {
             assertFalse(document.hidesText)
             document.text = price(amount)

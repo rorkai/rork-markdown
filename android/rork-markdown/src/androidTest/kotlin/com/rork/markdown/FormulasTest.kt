@@ -82,6 +82,7 @@ internal class FormulasTest {
                 val passed = delimiters.toMutableSet()
                 val document = MarkdownDocument(formula, passed)
                 passed += MarkdownMathDelimiter.ALL
+                document.core.readNow()
                 assertEquals(delimiter in delimiters, MathFont.isExpected, "$delimiter in $delimiters")
                 document.text = "Text"
                 MathFont.isExpected = false

@@ -33,6 +33,21 @@ import java.lang.ref.Reference
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 
+/** How far the layout of a document is, which the core names by its place in this list. */
+internal enum class LayoutState {
+    /** All of the text is laid out. */
+    COMPLETE,
+
+    /** Text with an exact height lacks its lines. */
+    LACKS_LINES,
+
+    /** The height of some text is an estimate. */
+    ESTIMATED,
+
+    /** The text had no layout yet. */
+    MISSING,
+}
+
 /**
  * The document of the core, which holds a text and its layout.
  *
@@ -46,18 +61,25 @@ import java.nio.ByteBuffer
  * @param onLayoutChanged Runs after the workers laid out more of the text.
  * @param onTextRead Runs after the workers read a long text, and tells whether the document starts
  *   over with blocks that take the ids of those that showed until then.
+ * @param onFirstTextRead Runs after the core read the text of [start].
+ * @param onHighlighted Runs after the highlighter colored all code that waited.
  */
 internal class CoreDocument(
     mathDelimiters: Set<MarkdownMathDelimiter>,
     private val beforeLayoutChange: () -> Unit,
     private val onLayoutChanged: () -> Unit,
     private val onTextRead: (startsOver: Boolean) -> Unit,
+    private val onFirstTextRead: () -> Unit,
+    onHighlighted: () -> Unit,
 ) : AutoCloseable {
+    /** A whole text, and whether nothing follows it. */
+    private class FirstText(val text: String, val isFinished: Boolean)
+
     private val document =
         CoreObject(this, CoreLibrary.documentCreate(mathDelimiters.bits()), ::free)
 
     /** The calls of the highlighter for the code. */
-    val highlighting = CodeHighlighting(this, onLayoutChanged)
+    val highlighting = CodeHighlighting(this, onLayoutChanged, onHighlighted)
 
     /** The threads that read and lay out the text, which a test replaces to decide when they run. */
     var workers: LayoutWorkers = SharedLayoutWorkers
@@ -79,9 +101,23 @@ internal class CoreDocument(
     /** Whether images have boxes and not their alternative texts. */
     private var showsImages = false
 
+    /**
+     * The text that the document starts with, until a call needs its blocks.
+     *
+     * An app can create many documents before it shows the first one. No thread reads their texts
+     * until then, and [readLater] keeps the main thread free of it altogether.
+     */
+    private var firstText: FirstText? = null
+
     /** The height of the text, with estimates for what is not laid out. */
     val height: Int
-        get() = call(CoreLibrary::documentHeight)
+        get() = if (firstText != null) 0 else call(CoreLibrary::documentHeight)
+
+    /** How far the layout of the text is. */
+    val layoutState: LayoutState
+        get() =
+            if (firstText != null) LayoutState.MISSING
+            else LayoutState.entries[call(CoreLibrary::documentLayoutState)]
 
     /** A number that changes when the places of the fragments do. */
     val revision: Long
@@ -112,6 +148,28 @@ internal class CoreDocument(
     val isReading: Boolean
         get() = call(CoreLibrary::documentIsReading)
 
+    /** Starts with a text, which the core reads once a call needs its blocks. */
+    fun start(text: String) {
+        if (text.isNotEmpty()) firstText = FirstText(text, isFinished = false)
+    }
+
+    private fun readFirstText() {
+        val first = firstText ?: return
+        firstText = null
+        append(first.text)
+        if (first.isFinished) finish()
+        onFirstTextRead()
+    }
+
+    /** Lets the workers read the text of [start], however short it is, and [onTextRead] follows. */
+    fun readLater() {
+        val first = firstText ?: return
+        firstText = null
+        val text = first.text.encodeToByteArray()
+        call { CoreLibrary.documentReadLater(it, text, first.isFinished) }
+        startReading()
+    }
+
     /**
      * Reads more of the text.
      *
@@ -127,7 +185,10 @@ internal class CoreDocument(
     }
 
     /** Returns the whole text, which is a new copy for each call. */
-    fun text(): String = call(CoreLibrary::documentText).decodeToString()
+    fun text(): String {
+        val first = firstText?.text?.encodeToByteArray()
+        return (first ?: call(CoreLibrary::documentText)).decodeToString()
+    }
 
     /**
      * Shows a whole text in place of the one so far.
@@ -142,6 +203,10 @@ internal class CoreDocument(
      * @return Whether the document starts over with blocks that take the ids of earlier ones.
      */
     fun setText(text: String): Boolean {
+        if (firstText?.isFinished == false) {
+            firstText = FirstText(text, isFinished = false)
+            return false
+        }
         val startsOver = changeText {
             call { CoreLibrary.documentSetText(it, text.encodeToByteArray()) }
         }
@@ -149,7 +214,10 @@ internal class CoreDocument(
         return startsOver
     }
 
-    /** Reads a long text now in place of the workers, for a view that cannot wait for them. */
+    /**
+     * Reads the text of [start] or a long one now in place of the workers, for a view that cannot
+     * wait for them.
+     */
     fun readNow() {
         if (!isReading) return
         beforeLayoutChange()
@@ -176,11 +244,12 @@ internal class CoreDocument(
      * UTF-16 code units from the start of the whole text, or -1 when it hides none.
      */
     val hiddenStart: Int
-        get() = call(CoreLibrary::documentHiddenStart)
+        get() = if (firstText != null) -1 else call(CoreLibrary::documentHiddenStart)
 
     /** Ends the text. */
     fun finish() {
-        call(CoreLibrary::documentFinish)
+        val first = firstText ?: return call(CoreLibrary::documentFinish)
+        firstText = FirstText(first.text, isFinished = true)
     }
 
     /** Shows the text that the core hides because it can still become a formula. */
@@ -240,6 +309,16 @@ internal class CoreDocument(
         val images = reader.placedImages(sentImages)
         sentImages = images.associate { it.id to it.image }
         return images
+    }
+
+    /**
+     * Drops the layout for one in another style or at another width, and lets [startJob] lay out all
+     * of the text.
+     */
+    fun prepare(fonts: FontState, style: DocumentStyle, width: Int) {
+        call { document ->
+            fonts.call { CoreLibrary.documentPrepare(document, it, style.numbers, width) }
+        }
     }
 
     /** Lays out all of the text, and returns its height. */
@@ -313,7 +392,8 @@ internal class CoreDocument(
      * selected text. A closed document has no lines.
      */
     fun discardLines() {
-        if (document.isOpen) call(CoreLibrary::documentDiscardLines) else checkMainThread()
+        checkMainThread()
+        if (document.isOpen && firstText == null) call(CoreLibrary::documentDiscardLines)
     }
 
     /** Returns whether some heights show text that has only an estimated height or no lines. */
@@ -606,12 +686,14 @@ internal class CoreDocument(
     override fun close() {
         checkMainThread()
         highlighting.stop()
+        firstText = null
         document.close()
         sentImages = emptyMap()
     }
 
     private inline fun <T> call(work: (Long) -> T): T {
         checkMainThread()
+        readFirstText()
         try {
             val address = document.requireAddress()
             return ImageSizes.use(imageLoader) { work(address) }
