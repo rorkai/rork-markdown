@@ -290,7 +290,7 @@ struct TextTouchTests {
     @Test("A press looks once at a text field with the focus that lies deep in other views")
     func pressLooksOnceAtADeepTextField() async throws {
         let pressed = try await PressedText("One two", word: "two")
-        pressed.field.resignFirstResponder()
+        #expect(pressed.field.resignFirstResponder())
         let field = CountingField()
         var outermost: UIView = field
         for _ in 0..<12 {

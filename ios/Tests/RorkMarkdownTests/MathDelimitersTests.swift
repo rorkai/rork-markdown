@@ -3,19 +3,10 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// Returns the first view of Markdown text in a view's hierarchy.
-@MainActor
-private func surface(in view: UIView) -> MarkdownSurfaceView? {
-    if let surface = view as? MarkdownSurfaceView {
-        return surface
-    }
-    return view.subviews.lazy.compactMap { surface(in: $0) }.first
-}
-
 /// Returns the number of formulas that a view of Markdown text typesets.
 @MainActor
 private func formulaCount(in view: UIView) throws -> Int {
-    let fragment = try #require(surface(in: view)?.layout?.allFragments().first)
+    let fragment = try #require(markdownSurface(in: view)?.layout?.allFragments().first)
     return try #require(fragment.layout as? CoreBlockLayout).formulas.count
 }
 
