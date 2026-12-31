@@ -127,6 +127,21 @@ fun noteStyle(): MarkdownStyle {
 
 To color code by its syntax, write a [MarkdownCodeHighlighter][com.rork.markdown.MarkdownCodeHighlighter] and pass it as `codeHighlighter`. The library brings none of its own.
 
+## Show code with a composable of your own
+
+A block of code can stand for something that is better to see, such as a chart. [composableCodeBlock][com.rork.markdown.compose.composableCodeBlock] shows such blocks with a composable of your app, which has the colors of the `MaterialTheme` around the text. This one draws a bar for a block with the language `progress`, which holds a number up to 100.
+
+```kotlin
+val progress = composableCodeBlock("progress") { code ->
+    val percent = code.text.trim().toFloatOrNull() ?: 0f
+    LinearProgressIndicator({ percent / 100 }, Modifier.fillMaxWidth())
+}
+
+Markdown(note.document, codeBlockRenderers = listOf(progress))
+```
+
+Until the code of a block is complete, the built-in block shows it. Pass `isStreaming = true` to show the code from its first line on, such as the output of a program.
+
 ## Show images
 
 The library loads nothing from the network, so an image shows its alternative text until you pass a [MarkdownImageLoader][com.rork.markdown.MarkdownImageLoader] as `imageLoader`. Its page has a loader for Coil that you can copy, and shows how to load an image with Glide. An app that loads images from the network also needs the permission `android.permission.INTERNET`.
