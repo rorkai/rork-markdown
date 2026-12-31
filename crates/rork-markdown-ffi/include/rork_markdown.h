@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 51u
+#define RMD_ABI_VERSION 53u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -8407,6 +8407,29 @@ RmdStatus rmd_layout_job_run(RmdLayoutJob *job, const RmdLayoutCallbacks *callba
  * the caller owns and that no other call uses.
  */
 RmdStatus rmd_layout_job_free(RmdLayoutJob **job);
+
+/**
+ * Writes the text that tells the reader where a link goes before they open it.
+ *
+ * `address` holds `length` bytes of UTF-8 and is the address that the host opens. A host that turns
+ * the destination of a link into an address of the system passes that one, because the system can
+ * find another server in it than a browser does. Bytes that are not UTF-8 read as U+FFFD.
+ *
+ * The text leaves out a user name and a password. A long address loses its end but not its server,
+ * and a server of more than 120 characters loses its start. The text begins with U+2066 and ends
+ * with U+2069, so it reads from left to right wherever it stands. It is UTF-8.
+ *
+ * On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with `rmd_buffer_free`.
+ * `address` may be null when `length` is 0. A null `out_buffer` and a null `address` with another
+ * length return `RMD_INVALID_ARGUMENT`. A panic leaves `*out_buffer` null. The call reads `address`
+ * only while it runs, and several threads may call it at once.
+ *
+ * # Safety
+ *
+ * `address` points to `length` readable bytes unless `length` is 0. `out_buffer` is null or points
+ * to aligned storage for a pointer, which may be uninitialized and is not a part of `address`.
+ */
+RmdStatus rmd_shown_address(const uint8_t *address, size_t length, RmdBuffer **out_buffer);
 
 /**
  * Gives the columns of a table.
