@@ -781,7 +781,7 @@ The offset stops at the top and at the end of the content while the place keeps 
 
 ### Following the end
 
-The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. No host uses it yet. The iOS views still decide this with code of their own, as described above, and go to a new end at once.
+The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. `MarkdownView` on Android uses it in every scrolling view, but not yet in the layouts of Compose. The iOS views still decide this with code of their own, as described above, and go to a new end at once.
 
 | What happens | What the reader gets |
 | --- | --- |
@@ -818,6 +818,14 @@ This table shows the motion for lines of 45 characters and 24 points, on a scree
 | 500 in pieces | 144 points | 2.3 points | 97% | 7% | 48 points |
 
 The module counts in the distance to the end and not in offsets, because a list on Android has no offset. A list may not have laid out its last rows yet, and the distance to the last row with a layout is then not the distance to the end. The host says so, and the content does not slow down until the list has laid out the last row. A reader who goes there at once goes one screen farther in each frame until then. The host asks for frames of its own only while the content moves, so nothing runs while the text rests.
+
+On Android, all texts in a scrolling view share one follower, which stays with that view. Android has few events for what the module needs to know, so the texts compare each frame with the one before. A `ScrollView` has an offset. In a list, the topmost row and the topmost text tell whether somebody scrolled. If neither is left, it counts as a scroll up, because nothing tells the direction. A list keeps the top of its topmost row while others change their heights, and it uses the view of a row again for another one, so neither of the two is enough alone. A view learns when a finger lifts only if it takes the touch, as `MarkdownView` does for selectable text, links and buttons. It notices any other finger once that moves the content.
+
+The content moves at the start of a frame, as in a fling. The rows that come in are then prepared like all others. Only the first step after a rest comes right before the drawing, once a layout shows that the text grew. A list lays out only the rows on the screen. A `RecyclerView` tells whether the last one is among them only to a screen reader, so the view asks it the same way.
+
+A display that shows 120 frames a second would show a glide twice as often and take more power for it. Android 15 lets a view ask for a rate. The scrolling view and the texts in it ask for 60 frames while the content glides, and a text whose words fade in shares that request. A row that moves in a list asks for all frames by itself, also when it belongs to the app. Android leaves that out if the list says that its content moves slowly, so the list says that before each frame of a glide. A finger still gets all frames.
+
+Android 10 to 14 have no such request. A glide or a fade moves there in every frame that the display shows, which can be 120 a second. It looks the same and takes as long, because each step covers the time since the one before.
 
 ### Sizing rows
 

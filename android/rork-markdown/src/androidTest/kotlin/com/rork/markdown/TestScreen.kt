@@ -1,5 +1,6 @@
 package com.rork.markdown
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -25,6 +26,7 @@ import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.LayoutWorkers
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.Drawing.Layer
+import com.rork.markdown.frames.EndScroller
 import com.rork.markdown.frames.FirstLayoutTime
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -81,6 +83,18 @@ internal fun Context.listViewOf(vararg views: View): ListView {
                 getItem(position)!!
         }
     return ListView(this).apply { adapter = rows }
+}
+
+/** Runs a test with or without the animations of Android, which Gradle turns off. */
+internal fun withAnimations(isOn: Boolean = true, test: () -> Unit) {
+    val setScale = ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java)
+    val wereOn = ValueAnimator.areAnimatorsEnabled()
+    onMainThread { setScale.invoke(null, if (isOn) 1f else 0f) }
+    try {
+        test()
+    } finally {
+        onMainThread { setScale.invoke(null, if (wereOn) 1f else 0f) }
+    }
 }
 
 /**
@@ -186,7 +200,7 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
     fun idleFrame() = run({ it == 0 }, {})
 
     /**
-     * Returns once the window prepares no more frames.
+     * Returns once the window prepares no more frames and no content glides to its end.
      *
      * A layout on another thread can still run then, because the window learns of it only at its end.
      * A test that needs such a layout runs it itself with [TestWorkers].
@@ -201,7 +215,8 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
             check(frames++ < MOST_FRAMES) { "The window never comes to rest." }
             val before = onScreen { preparedFrames }
             idleFrame()
-            restingFrames = if (onScreen { preparedFrames } == before) restingFrames + 1 else 0
+            val rests = onScreen { preparedFrames == before && !isGliding }
+            restingFrames = if (rests) restingFrames + 1 else 0
         }
     }
 
@@ -221,6 +236,15 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
             idleFrame()
         }
     }
+
+    /** Whether some content glides to its end, for a question on the main thread. */
+    val isGliding: Boolean
+        get() = isGliding(content)
+
+    private fun isGliding(view: View): Boolean =
+        view is ViewGroup &&
+            (EndScroller.of(view)?.isWaiting == true ||
+                (0 until view.childCount).any { isGliding(view.getChildAt(it)) })
 
     private fun isWaiting(view: View): Boolean =
         when (view) {
@@ -298,6 +322,15 @@ internal class TestScreen<Container : ViewGroup>(create: (Context) -> Container)
     /** Gives the views another width. */
     fun setWidth(width: Int) {
         scrollView.layoutParams = scrollView.layoutParams.apply { this.width = width }
+    }
+
+    /** Gives the scrolling view another size. */
+    fun setSize(width: Int, height: Int) {
+        scrollView.layoutParams =
+            scrollView.layoutParams.apply {
+                this.width = width
+                this.height = height
+            }
     }
 
     /** Takes the views out of the window. */

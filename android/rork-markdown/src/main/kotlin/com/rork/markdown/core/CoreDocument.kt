@@ -84,6 +84,14 @@ internal class CoreDocument(
     val revision: Long
         get() = call(CoreLibrary::documentRevision)
 
+    /**
+     * A number that grows when the document gets more text or ends.
+     *
+     * The first text of a document does not count, and neither does one that starts over.
+     */
+    val updateCount: Long
+        get() = call(CoreLibrary::documentUpdateCount)
+
     /** Whether the document got its first text and waits for [measure] to lay it out. */
     val needsFirstLayout: Boolean
         get() = call(CoreLibrary::documentNeedsFirstLayout)

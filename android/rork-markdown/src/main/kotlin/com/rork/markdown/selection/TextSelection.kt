@@ -91,7 +91,8 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     private var isPressed = false
 
     /** Whether a finger or a mouse selects text until it lifts. */
-    private var isSelecting = false
+    var isSelecting = false
+        private set
 
     /** Whether the app used a long press, so that the rest of the touch does nothing. */
     private var isUsed = false

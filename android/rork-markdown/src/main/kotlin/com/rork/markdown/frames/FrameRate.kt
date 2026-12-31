@@ -8,6 +8,9 @@ import java.util.EnumSet
 internal enum class Motion {
     /** New words fade in. */
     FADE,
+
+    /** The content glides to its end. */
+    GLIDE,
 }
 
 /**
@@ -38,8 +41,23 @@ internal class FrameRate(private val view: View) {
         }
     }
 
+    /**
+     * Notes before a frame that the view moves its children for a [Motion].
+     *
+     * Android would otherwise ask for all frames for each child that moves, and the children can be
+     * views of the app. It does not for the content of a view that says that it moves slowly, and it
+     * forgets that after the frame.
+     */
+    fun noteMove() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+        if (isAsked) view.frameContentVelocity = SLOW
+    }
+
     private companion object {
         /** As many frames as a fade gets on iOS. */
         const val FRAMES_PER_SECOND = 60f
+
+        /** A speed in pixels a second for which Android asks for no more than 60 frames. */
+        const val SLOW = 1f
     }
 }
