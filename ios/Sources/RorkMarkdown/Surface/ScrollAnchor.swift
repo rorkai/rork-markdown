@@ -1766,13 +1766,13 @@ final class ScrollAnchor {
     /// Notes the number of rows of a collection view and the index path of the last one.
     private func noteRows(of scrollView: UIScrollView) {
         earlierRowCount = Self.rowCount(of: scrollView)
-        guard let list = scrollView as? UICollectionView else {
-            return
-        }
+        earlierLastRow = (scrollView as? UICollectionView).flatMap(Self.lastRow)
+    }
+
+    /// Returns the index path of the last row of a collection view, or `nil` if it has none.
+    private static func lastRow(of list: UICollectionView) -> IndexPath? {
         let section = (0..<list.numberOfSections).last { list.numberOfItems(inSection: $0) > 0 }
-        earlierLastRow = section.map {
-            IndexPath(item: list.numberOfItems(inSection: $0) - 1, section: $0)
-        }
+        return section.map { IndexPath(item: list.numberOfItems(inSection: $0) - 1, section: $0) }
     }
 
     /// Returns the number of rows in a collection view, which is 0 for any other scroll view.
@@ -2027,9 +2027,7 @@ final class ScrollAnchor {
                 noteEnd(of: scrollView)
             }
             noteRowsAtEndAgain(of: scrollView)
-            if heightBeforeResize == nil {
-                noteRemovedRow(of: scrollView)
-            }
+            noteRemovedRow(of: scrollView)
             if staysAboveNewRows(in: scrollView) {
                 scrollsAfterContentGrows = false
             }
@@ -2368,9 +2366,11 @@ final class ScrollAnchor {
     /// above the end if a row has grown (iOS 27.2 simulator, 2026-12-30). If the app has scrolled, the rows
     /// are somewhere else.
     ///
-    /// If the app has removed the row, UIKit can go to the end of the other rows and start a scroll to the top
-    /// (iOS 27.2 simulator, 2026-12-31). The place takes that end like any other, which stops the scroll.
+    /// If the app has removed the row, UIKit can go to the end of the other rows, also with an animation, and
+    /// start a scroll to the top there (iOS 26.5 and 27.2 simulators, 2026-12-31). The place takes that end like
+    /// any other, which stops the scroll.
     private func movedWithEstimates(_ scrollView: UIScrollView) -> Bool {
+        noteRemovedRow(of: scrollView)
         let earlierRow = rowBeforeEstimates
         rowBeforeEstimates = nil
         guard followsEnd, let list = scrollView as? UICollectionView, let observedOffset,
@@ -2378,9 +2378,10 @@ final class ScrollAnchor {
         else {
             return false
         }
-        if let earlierRow, !Self.hasRow(at: earlierRow.indexPath, in: list) {
-            let isAtEnd = abs(list.contentOffset.y - Self.end(of: list, growth: 0)) < 1
-            rowBeforeEstimates = isAtEnd ? earlierRow : nil
+        if let earlierRow, !Self.hasRow(at: earlierRow.indexPath, in: list),
+            list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
+        {
+            rowBeforeEstimates = earlierRow
             return false
         }
         if let earlierRow, Self.isInPlace(earlierRow, in: list) {
@@ -2392,7 +2393,7 @@ final class ScrollAnchor {
                 return false
             }
             rowBeforeEstimates = row
-            forgetAfterNextFrame(row)
+            forgetAfterNextFrame(row, in: list)
         }
         offset = list.contentOffset.y
         returnToEnd()
@@ -2419,20 +2420,21 @@ final class ScrollAnchor {
         return Self.firstRow(below: offset, in: list) ?? last
     }
 
-    /// Notes the last row that a reader at the end saw, if the app has removed it with `reloadData`.
+    /// Notes the last row that a reader at the end saw, if the app has removed it.
     ///
-    /// UIKit has no row to put back then and leaves the offset past the end of the estimates (iOS 27.2 simulator,
-    /// 2026-12-31). The views scroll to the end, where the cells get the documents of other rows.
+    /// UIKit has no row to put back after `reloadData` then and leaves the offset past the end of the estimates
+    /// (iOS 26.5 and 27.2 simulators, 2026-12-31). The views scroll to the end, where the cells get the documents
+    /// of other rows.
     private func noteRemovedRow(of scrollView: UIScrollView) {
-        guard rowBeforeEstimates == nil, followsEnd, followsOtherContent, let observedOffset,
-            let list = scrollView as? UICollectionView,
-            let row = lastRow(below: observedOffset, in: list),
-            !Self.hasRow(at: row.indexPath, in: list)
+        guard followsEnd, followsOtherContent, let list = scrollView as? UICollectionView,
+            let indexPath = earlierLastRow, !Self.hasRow(at: indexPath, in: list)
         else {
             return
         }
+        earlierLastRow = Self.lastRow(of: list)
+        let row = RowOnScreen(indexPath: indexPath, distanceFromTop: .infinity)
         rowBeforeEstimates = row
-        forgetAfterNextFrame(row)
+        forgetAfterNextFrame(row, in: list)
     }
 
     /// Returns the first row that a collection view showed at a content offset, or `nil` if the row has
@@ -2480,14 +2482,19 @@ final class ScrollAnchor {
     /// Clears ``rowBeforeEstimates`` after the layout pass of the next frame, because a list can put its
     /// rows back in that pass.
     ///
-    /// The pass runs after the display links of its frame, so the row stays for one frame more.
-    private func forgetAfterNextFrame(_ row: RowOnScreen) {
-        NextFrame.main.schedule { [weak self] in
-            NextFrame.main.schedule { [weak self] in
+    /// The pass runs after the display links of its frame, so the row stays for one frame more. A list that is
+    /// past its end has still to come back, so the row stays until then.
+    private func forgetAfterNextFrame(_ row: RowOnScreen, in list: UICollectionView) {
+        NextFrame.main.schedule { [weak self, weak list] in
+            NextFrame.main.schedule { [weak self, weak list] in
                 guard let self, rowBeforeEstimates === row else {
                     return
                 }
-                rowBeforeEstimates = nil
+                guard let list, followsEnd, isPastEnd(of: list) else {
+                    rowBeforeEstimates = nil
+                    return
+                }
+                forgetAfterNextFrame(row, in: list)
             }
         }
     }
