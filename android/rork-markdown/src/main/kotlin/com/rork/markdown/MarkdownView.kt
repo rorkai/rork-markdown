@@ -24,6 +24,7 @@ import com.rork.markdown.accessibility.TextNodes
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
 import com.rork.markdown.drawing.ContentFades
+import com.rork.markdown.drawing.ContrastSetting
 import com.rork.markdown.drawing.DocumentColors
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DocumentRenderer
@@ -174,6 +175,7 @@ public class MarkdownView @JvmOverloads constructor(
     private val documentImages = DocumentImages(ImageEvents())
     internal val contentFades = ContentFades(this)
     internal val textSelection = TextSelection(this)
+    private val contrast = ContrastSetting(context, ::followStyle)
 
     /** What a screen reader reads. */
     internal val textNodes = TextNodes(this, textTaps)
@@ -1069,6 +1071,7 @@ public class MarkdownView @JvmOverloads constructor(
         viewTreeObserver.addOnGlobalLayoutListener(afterLayout)
         viewTreeObserver.addOnPreDrawListener(beforeDrawing)
         findStart()
+        contrast.follow(true)
         if (resources.configuration.diff(settings) != 0) readSettings()
     }
 
@@ -1083,6 +1086,7 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnGlobalLayoutListener(afterLayout)
         viewTreeObserver.removeOnPreDrawListener(beforeDrawing)
+        contrast.follow(false)
         textTaps.cancel()
         textSelection.clear()
         document?.apply {
@@ -1674,7 +1678,7 @@ public class MarkdownView @JvmOverloads constructor(
     /** Returns what draws the text, which only a view in a window keeps for its next frames. */
     private fun renderer(): DocumentRenderer =
         renderer
-            ?: DocumentRenderer(fonts(), DocumentColors(context, style)).also {
+            ?: DocumentRenderer(fonts(), DocumentColors(context, style, contrast.level)).also {
                 if (isAttachedToWindow) renderer = it
             }
 

@@ -33,6 +33,10 @@ import com.rork.markdown.text.StyleValues
  * them again when Android starts its activity anew, or sets another style. When both styles set the
  * same colors to other values, the view draws the text again without a new layout.
  *
+ * Android 14 and later let the reader ask for more contrast. Where a style sets no color, borders,
+ * rules and fills then get stronger, and what has `android:textColorSecondary`, such as quotes and
+ * bullets, comes closer to the color of the text.
+ *
  * No number ends the app. A distance that is negative or not a number counts as 0. A text size or a
  * line height that is 0, negative or not a number counts as not set. The largest number is
  * 1,000,000, also for an infinite one, and a weight lies between 1 and 1000.
