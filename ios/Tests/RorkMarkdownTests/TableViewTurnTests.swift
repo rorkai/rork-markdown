@@ -102,6 +102,30 @@ func rowWithoutADocumentStaysInPlaceWhenATableViewTurns(part: CGFloat) async thr
     }
 }
 
+/// The app shows more of a message in the turn, so the row fills the screen.
+@MainActor
+@Test(
+    "A long row stays at its part if the last document leaves a table view during a turn",
+    arguments: [false, true]
+)
+func rowStaysInPlaceAfterTheLastDocumentLeftATableView(comesBack: Bool) async throws {
+    let table = try await TableOfDocuments(paragraphs: 40, isWide: true, plainRow: 3)
+    let row = IndexPath(row: 3, section: 0)
+    let height = table.view.rectForRow(at: row).height
+    let part = (height - 390) / height
+    await table.scroll(toRow: 3, distanceFromTop: height * part)
+    table.startTurn()
+    table.removeDocuments()
+    await table.changeRowWithoutADocument(paragraphs: 60)
+    if comesBack {
+        table.view.reloadRows(at: [IndexPath(row: 4, section: 0)], with: .none)
+    }
+    await table.endTurn()
+    let frame = table.view.rectForRow(at: row)
+    try #require(frame.height > 2 * height)
+    #expect(abs(table.view.contentOffset.y - frame.minY - part * frame.height) < 1)
+}
+
 /// UIKit moves the offset by the height that a bar gains, but it can do so after the rows are at their new
 /// places (iOS 27.2 simulator, 2026-12-31).
 @MainActor
@@ -396,6 +420,28 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
         await showFrames(2)
         await settle()
         await showFrames(2)
+    }
+
+    /// Takes the documents out of all cells, as cells do that get another content.
+    func removeDocuments() {
+        for document in surfaces(in: view) {
+            sequence(first: document, next: \.superview).lazy
+                .compactMap { $0 as? UITableViewCell }.first?.contentConfiguration = nil
+        }
+        window.layoutIfNeeded()
+    }
+
+    /// Gives the row without a document a text of another length, as an app does that opens a long message.
+    func changeRowWithoutADocument(paragraphs: Int) async {
+        guard let plainRow, let cell = view.cellForRow(at: IndexPath(row: plainRow, section: 0))
+        else {
+            return
+        }
+        var label = UIListContentConfiguration.cell()
+        label.text = Self.text(plainRow, of: paragraphs)
+        cell.contentConfiguration = label
+        view.performBatchUpdates(nil)
+        await settle()
     }
 
     /// Scrolls to a distance below the top of a row's document, which has its exact height then, or below

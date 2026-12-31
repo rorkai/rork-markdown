@@ -595,7 +595,8 @@ final class ScrollAnchor {
 
     /// Returns the place that the Markdown views in `scrollView` share.
     ///
-    /// The views hold the place, so it lasts while one of them shows in the scroll view.
+    /// The views hold the place, so it lasts while one of them shows in the scroll view. During a turn, it
+    /// lasts without them too.
     static func shared(by scrollView: UIScrollView) -> ScrollAnchor {
         if let anchor = anchors.object(forKey: scrollView) {
             return anchor
@@ -1029,6 +1030,20 @@ final class ScrollAnchor {
         }
     }
 
+    /// Scrolls to the place in a row in a turn if the list has no Markdown view that would.
+    ///
+    /// No view reports the moves of the list then, so any move that the rows do not explain is a scroll of
+    /// the app.
+    private func returnToPlaceInRowWithoutViews(of scrollView: UIScrollView) {
+        guard views.allObjects.isEmpty, placeInRow != nil, !scrollView.isScrollAnimating else {
+            return
+        }
+        if movedWithPlaceInRow(scrollView) {
+            observedOffset = scrollView.contentOffset.y
+        }
+        _ = returnToPlaceInRow(of: scrollView)
+    }
+
     /// Scrolls to the place in a row that a move of the offset ended, if the list made the move because rows
     /// took new heights.
     ///
@@ -1073,10 +1088,13 @@ final class ScrollAnchor {
     ///
     /// The views compare the heights of their rows at the same frame, and the decision comes after that.
     /// Otherwise it would wait for one more frame, and new text could move the scroll view in it.
+    ///
+    /// The turn holds the place until then, because a row without a Markdown view can fill the screen and
+    /// leave no view that holds it.
     private func endTurn(of scrollView: UIScrollView) {
-        NextFrame.main.schedule { [weak self, weak scrollView] in
+        NextFrame.main.schedule { [weak scrollView] in
             Task {
-                self?.endTurnOrWait(in: scrollView)
+                self.endTurnOrWait(in: scrollView)
             }
         }
     }
@@ -1085,6 +1103,7 @@ final class ScrollAnchor {
         framesLeftInTurn -= 1
         if let scrollView {
             returnToPlaceInRowOfTable(scrollView)
+            returnToPlaceInRowWithoutViews(of: scrollView)
             if Self.heightAboveInset(of: scrollView) < largestHeight {
                 returnToPlaceBelowEnd(in: scrollView)
             }
