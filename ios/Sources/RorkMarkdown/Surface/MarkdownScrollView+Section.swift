@@ -102,7 +102,7 @@ extension MarkdownScrollView {
         /// Creates an item that shows a view of the app.
         ///
         /// - Parameters:
-        ///   - id: The id of the item. A view takes a new configuration only with a new id.
+        ///   - id: The id of the item, under which the view shows a new configuration in place.
         ///   - view: The configuration that makes the view, for example a `UIHostingConfiguration`.
         ///   - estimatedHeight: The height that the item has until the view measured itself.
         ///   - text: The text that stands for the view in a copy, or `nil` to leave the view out. A

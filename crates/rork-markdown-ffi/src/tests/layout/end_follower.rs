@@ -139,7 +139,7 @@ fn a_follower_refuses_what_it_cannot_use() {
             RMD_INVALID_ARGUMENT
         );
     }
-    let unknown = 10;
+    let unknown = u8::MAX;
     assert_eq!(follower.handle(unknown, 0.0), RMD_INVALID_ARGUMENT);
     assert_eq!(
         follower.handle(RMD_SCROLL_EVENT_SCROLLED, f64::NAN),

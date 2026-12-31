@@ -819,6 +819,7 @@ The `end_follower` module of the core decides who follows the end of a scrolling
 | On Android, a fling goes past the end while a text grows, and settles back | It is no scroll up while the content stays at or past the end that it had when the fling began. |
 | The app and the module scroll in the same frame | The scroll of the app wins. |
 | The reader selects text, or a screen reader reads a line | The reader no longer follows the end, and the text stays where it is. |
+| The reader opens a row that stays in place, and its body takes the end off the screen | The reader stays with the row. They follow the end again once they are there. Only the internal scroll view on iOS reports this. |
 | Another document takes the place of the one on the screen, or the document gets another text | The reader no longer follows the end. In a collection view or a table view on iOS, another text of the same document still counts like one that grows. In the internal scroll view on iOS, another document in the same row counts like a new row. |
 | The view gets another size, for example when the phone turns or a keyboard comes up | A reader who follows the end is there again in the same frame. Any other reader keeps their text. So does one who is at the end only because of the size, while nobody has scrolled and no text has grown since. |
 
@@ -866,6 +867,24 @@ A display that shows 120 frames a second would show a glide twice as often and t
 In Compose, the view that draws the layout asks for the 60 frames. That works with Compose 1.7.0. Compose 1.12.1 asks for all frames itself whenever something in it moves, and Android takes the higher rate (Android 16 emulator, 2026-12-31). A glide then moves in every frame of the display.
 
 Android 10 to 14 have no such request. A glide or a fade moves there in every frame that the display shows, which can be 120 a second. It looks the same and takes as long, because each step covers the time since the one before.
+
+### Rows that open
+
+The internal scroll view on iOS can show a row that opens under a tap, such as a step of some work with a title and a log. The row is a section. Its first item is the title, and the body comes in as the second one when the app applies the section again. No type stands for such a row. The body can be a document with selectable text or any view of the app, and both can change while the row is open.
+
+An update with an animation opens each new item of a section that keeps another item, and closes each item that is gone from it. All other items come and go at once, and so does everything off the screen. New items have no height yet, so thousands of them would otherwise be on the screen together. The app can also name the item that stays in place, such as the title that a person tapped. The view cannot know it. A button of SwiftUI can change its state one turn of the run loop after the touch, and VoiceOver, a keyboard and Switch Control open a row without a touch.
+
+| What happens | What stays where it is |
+| --- | --- |
+| The app names a title on the screen | The title, until a scroll takes it off the screen. A reader at the end whose end goes off the screen stays with the row until they are at the end again. |
+| The app names nothing, and the reader follows the end | The last item, so the rows above it move up. If the row itself is the last one, its body is new content at the end, as in [Following the end](#following-the-end). |
+| The app names nothing, and the reader is anywhere else | The text at the top of the screen. |
+| A body closes around the reader | Nothing. The reader ends with its title at the top of the screen. |
+| A selection ends in a body that closes | The rest of the selection. |
+
+The core keeps which part of an item shows. It moves this part on by the time of each frame and places everything below it. So a row goes on while the phone turns, a keyboard comes up or a text grows, and a second tap turns it around at the speed that it has. An animation of UIKit has a fixed target, and each of these changes would need another animation on top.
+
+The part follows a critically damped spring of 0.35 seconds. It counts what the screen can show of the item and not the whole height, so a body with 300 lines opens as fast as a short one. After a late frame, the row goes on by at most a thirtieth of a second. It is late then, but it does not jump. The view of an item keeps its full height all the time and shows its upper part through a mask, because SwiftUI would squeeze its content into a lower view. If the reader has turned animations off, everything is at its new place at once and the body fades in.
 
 ### Sizing rows
 
