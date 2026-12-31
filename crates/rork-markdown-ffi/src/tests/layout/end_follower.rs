@@ -8,7 +8,7 @@ use crate::{
     RMD_SCROLL_EVENT_TOUCHED, RmdEndDistance, RmdEndFollower, RmdScrollEvent, RmdStatus,
     rmd_end_follower_create, rmd_end_follower_follows_end, rmd_end_follower_free,
     rmd_end_follower_handle, rmd_end_follower_needs_frame, rmd_end_follower_return_to_end,
-    rmd_end_follower_set_glides, rmd_end_follower_step,
+    rmd_end_follower_set_glides, rmd_end_follower_stays_at_end, rmd_end_follower_step,
 };
 
 const PIXEL: f64 = 1.0 / 3.0;
@@ -103,8 +103,9 @@ fn a_follower_takes_the_reader_to_the_end_in_whole_pixels() {
             RMD_OK
         );
     }
-    assert_eq!(follower.step(40.0).to_bits(), 0);
+    assert!(follower.is(rmd_end_follower_stays_at_end));
     assert!((follower.step(40.0) - 40.0).abs() < 1e-6);
+    assert!(!follower.is(rmd_end_follower_stays_at_end));
 }
 
 #[test]
