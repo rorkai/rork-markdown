@@ -5,6 +5,7 @@ pub mod code;
 pub mod fades;
 pub mod highlights;
 pub mod images;
+mod reading;
 pub mod selection;
 mod text;
 mod touch;
@@ -34,7 +35,7 @@ use crate::drawing::{Drawing, Frame, whole};
 use crate::elements::{Elements, Fragment, Stop};
 use crate::font_state::FontState;
 use crate::jni::{Environment, NativeMethod, RawEnvironment, Reference};
-use crate::job::{Job, RunningJob};
+use crate::job::{Job, LayoutJob, RunningJob};
 use crate::style::{Color, Sizes};
 use crate::table;
 use crate::{Failure, borrow, call, free, give, share};
@@ -42,11 +43,13 @@ use crate::{Failure, borrow, call, free, give, share};
 use accessibility::Stops;
 use highlights::Highlights;
 use images::SentImages;
+use reading::Reading;
+pub use reading::ReadingJob;
 use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 29] {
+pub fn functions() -> [NativeMethod; 32] {
     [
         NativeMethod::new(c"documentCreate", c"(I)J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -88,8 +91,19 @@ pub fn functions() -> [NativeMethod; 29] {
         NativeMethod::new(c"documentHeight", c"(J)I", height as *const _),
         NativeMethod::new(c"documentTakeShift", c"(J)I", take_shift as *const _),
         NativeMethod::new(c"documentRevision", c"(J)J", revision as *const _),
+        NativeMethod::new(
+            c"documentIsReading",
+            c"(J)Z",
+            reading::is_reading as *const _,
+        ),
+        NativeMethod::new(
+            c"documentTakeReading",
+            c"(J)J",
+            reading::take_reading as *const _,
+        ),
+        NativeMethod::new(c"documentReadNow", c"(J)Z", reading::read_now as *const _),
         NativeMethod::new(c"documentTakeJob", c"(J)J", take_job as *const _),
-        NativeMethod::new(c"documentInstall", c"(JJ)V", install as *const _),
+        NativeMethod::new(c"documentInstall", c"(JJ)Z", install as *const _),
         NativeMethod::new(c"documentPlaces", c"(JII)[B", places as *const _),
         NativeMethod::new(c"documentDrawing", c"(JJII)[B", drawing as *const _),
         NativeMethod::new(
@@ -139,11 +153,15 @@ struct Document {
     /// Whether the text ends with a carriage return that the parser holds back, because a line feed
     /// can follow it.
     holds_return: bool,
+    /// The long text that another thread reads, or `None` when none does.
+    reading: Option<Reading>,
     content: DocumentContent,
     /// The layout, or `None` before a view measured the document.
     shown: Option<Shown>,
     /// The job that another thread runs, which stops when the document drops this.
     running: Option<RunningJob>,
+    /// The job for the first screen of a long text, which runs beside the other one.
+    first_screen: Option<FirstScreen>,
     /// The task whose box a finger is on, or `None` without one.
     pressed_task: Option<PressedTask>,
     /// The text that the reader selected, or `None` without a selection.
@@ -171,6 +189,8 @@ struct Shown {
     shift: f64,
     /// Whether a view drew the text at any width.
     was_drawn: bool,
+    /// The generation of a first screen that a job laid out and no frame has shown yet.
+    unseen_first_screen: Option<u64>,
     /// The texts and the lines that a selection asked for last.
     kept: KeptTexts,
     /// What a screen reader reads, which is nothing until one asks.
@@ -178,6 +198,14 @@ struct Shown {
     /// How far the lines of the blocks of code reach that a view asked for since the last change of
     /// the layout.
     code_reaches: RefCell<HashMap<u64, CodeReach>>,
+}
+
+/// The job that lays out the first screen of a text that another thread read.
+struct FirstScreen {
+    /// The job until a thread takes it.
+    job: Option<LayoutJob>,
+    /// Stops the job when the document drops this.
+    _running: RunningJob,
 }
 
 /// How far the lines of a block of code reach.
@@ -195,9 +223,11 @@ impl Document {
             math,
             parser: Parser::with_math(math),
             holds_return: false,
+            reading: None,
             content: DocumentContent::new(),
             shown: None,
             running: None,
+            first_screen: None,
             pressed_task: None,
             selected: None,
             has_formula: false,
@@ -208,8 +238,12 @@ impl Document {
         }
     }
 
-    /// Ends the text.
+    /// Ends the text, once another thread has read it if one does.
     fn finish(&mut self) {
+        if let Some(reading) = &mut self.reading {
+            reading.is_finished = true;
+            return;
+        }
         let _ = self.parser.finish();
         self.holds_return = false;
         self.follow_parser();
@@ -221,13 +255,22 @@ impl Document {
     }
 
     /// Shows the text that the parser holds back because it can still turn out to be a formula.
+    ///
+    /// Another thread compares the text with what shows now, so nothing changes until it is done.
     fn show_waiting_text(&mut self) {
+        if self.reading.is_some() {
+            return;
+        }
         let change = self.content.show_waiting_text();
         self.apply(&change, false);
     }
 
     fn apply(&mut self, change: &DocumentContentChange, starts_over: bool) {
-        self.has_formula = self.has_formula || self.adds_formula(change);
+        self.has_formula = self.has_formula || adds_formula(&self.content, change);
+        self.apply_to_layout(change, starts_over);
+    }
+
+    fn apply_to_layout(&mut self, change: &DocumentContentChange, starts_over: bool) {
         let is_complete = self.parser.is_finished();
         if let Some(shown) = &mut self.shown {
             let Shown {
@@ -240,25 +283,6 @@ impl Document {
                 shown.follow(shown_change);
             }
         }
-    }
-
-    /// Returns whether the changed text has a formula, or can still get one from its last `$`.
-    fn adds_formula(&self, change: &DocumentContentChange) -> bool {
-        let is_formula =
-            |record: &Record| matches!(record.kind, RecordKind::Math | RecordKind::InlineMath);
-        let has_formula = |part: &ChangedPart| {
-            let first = match part.change {
-                PartChange::Elements { from, .. } => from,
-                PartChange::New | PartChange::Replaced => 0,
-            };
-            let elements = self
-                .content
-                .part(part.index)
-                .map(|(_, part)| part.elements());
-            let mut changed = elements.into_iter().flatten().skip(first);
-            changed.any(|element| element.records.iter().any(is_formula))
-        };
-        self.content.hidden_wait().is_some() || change.parts.iter().any(has_formula)
     }
 
     /// Returns the height in pixels at a width in a style, with estimates for the text that is not
@@ -300,7 +324,7 @@ impl Document {
     ///
     /// A job that runs keeps a part of the text to itself, so the layout then starts over.
     fn layout(&mut self, fonts: &FontState, sizes: &Sizes, width: f64) -> Result<f64, Failure> {
-        if self.running.is_some() {
+        if self.running.is_some() || self.first_screen.is_some() {
             self.start_over(fonts, sizes, width)?;
         } else {
             self.set_style(fonts, sizes, width)?;
@@ -309,10 +333,8 @@ impl Document {
         if let Some(shown) = &mut self.shown {
             shown.layout.restore_lines();
         }
-        while let Some(mut job) = self.take_job() {
-            job.elements.set_stop(Stop::Never);
-            job.run();
-            self.install(&mut job);
+        while let Some(job) = self.take_job() {
+            self.run_here(job);
         }
         Ok(self
             .shown
@@ -353,11 +375,13 @@ impl Document {
                 anchor_in_view: 0.0,
                 shift: 0.0,
                 was_drawn: false,
+                unseen_first_screen: None,
                 kept: KeptTexts::default(),
                 stops: Stops::default(),
                 code_reaches: RefCell::default(),
             });
             self.apply(&all_parts(&self.content), true);
+            self.wait_for_text();
         }
         Ok(())
     }
@@ -384,6 +408,7 @@ impl Document {
             .set_width_and_style(width, style, kept, &mut elements);
         shown.follow(change);
         self.running = None;
+        self.first_screen = None;
     }
 
     /// Lays out the text of the visible area that has only an estimated height, for the frame that
@@ -418,8 +443,11 @@ impl Document {
 
     /// Lays out the text in some heights that has only an estimated height, for a picture that no
     /// frame waits for.
+    ///
+    /// The first screen of a long text stays with the job that lays it out.
     fn layout_area(&mut self, heights: Range<f64>) {
-        let Some(shown) = &mut self.shown else {
+        let shown = self.shown.as_mut();
+        let Some(shown) = shown.filter(|shown| !shown.layout.waits_for_first_screen()) else {
             return;
         };
         let options = VisibleAreaOptions {
@@ -446,8 +474,15 @@ impl Document {
     /// Returns the next text to lay out on another thread, or `None` when a job runs already or
     /// nothing waits.
     ///
+    /// The job for the first screen of a long text comes first and does not wait for another one.
+    ///
     /// The job also frees what the document no longer shows. Without a job, that happens here.
-    fn take_job(&mut self) -> Option<Job> {
+    fn take_job(&mut self) -> Option<LayoutJob> {
+        self.prepare_first_screen();
+        let first_screen = self.first_screen.as_mut();
+        if let Some(job) = first_screen.and_then(|screen| screen.job.take()) {
+            return Some(job);
+        }
         if self.running.is_some() {
             return None;
         }
@@ -457,31 +492,57 @@ impl Document {
             drop(shown.layout.take_dropped());
             return None;
         };
-        let is_stopped = Arc::new(AtomicBool::new(false));
-        self.running = Some(RunningJob(Arc::clone(&is_stopped)));
-        let mut elements = shown.elements.clone();
-        elements.set_stop(Stop::Set(Arc::clone(&is_stopped)));
-        Some(Job {
-            blocks,
-            elements,
-            results: Vec::new(),
-            dropped: vec![shown.layout.take_dropped()],
-            is_stopped,
-        })
+        let (job, running) = shown.job(blocks);
+        self.running = Some(running);
+        Some(job)
+    }
+
+    /// Takes the job for the first screen from the layout, which has one after the blocks of a long
+    /// text arrived and after a scroll in the frame that shows them.
+    fn prepare_first_screen(&mut self) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
+        let mut elements = ElementLayouts::new(&mut shown.elements);
+        if let Some(blocks) = shown.layout.take_first_screen_job(&mut elements) {
+            let (mut job, running) = shown.job(blocks);
+            job.is_first_screen = true;
+            self.first_screen = Some(FirstScreen {
+                job: Some(job),
+                _running: running,
+            });
+        }
+    }
+
+    /// Does all of a job on this thread.
+    fn run_here(&mut self, mut job: LayoutJob) {
+        job.elements.set_stop(Stop::Never);
+        job.run();
+        self.install(&mut job);
     }
 
     /// Puts the results of a job in place, unless the document stopped it.
-    fn install(&mut self, job: &mut Job) {
+    fn install(&mut self, job: &mut LayoutJob) {
         if job.is_stopped.load(Ordering::Relaxed) {
             return;
         }
-        self.running = None;
+        if job.is_first_screen {
+            self.first_screen = None;
+        } else {
+            self.running = None;
+        }
         if let Some(shown) = &mut self.shown {
             let results = mem::take(&mut job.results);
             let generation = job.blocks.generation();
             shown.elements.share_findings_of(&job.elements);
             let mut elements = ElementLayouts::new(&mut shown.elements);
-            let change = shown.layout.install(results, generation, &mut elements);
+            let change = if job.is_first_screen {
+                shown.unseen_first_screen = Some(generation);
+                let layout = &mut shown.layout;
+                layout.install_first_screen(results, generation, &mut elements)
+            } else {
+                shown.layout.install(results, generation, &mut elements)
+            };
             shown.follow(change);
             job.dropped.push(shown.layout.take_dropped());
         }
@@ -510,13 +571,19 @@ impl Document {
     /// - The remaining bytes are a [`Drawing`] of the cards and of the quote rules beside them, which
     ///   can reach out of the heights.
     ///
-    /// A view asks for them when it draws, so the document counts as drawn from then on.
+    /// A view asks for them when it draws, so the document counts as drawn from then on. While a job
+    /// lays out the first screen of a long text, nothing draws anything, because the blocks have
+    /// only estimated places.
     fn places(&mut self, heights: Range<f64>) -> Vec<u8> {
         let Some(shown) = &mut self.shown else {
             return [0; 12].to_vec();
         };
         shown.layout.did_draw();
         shown.was_drawn = true;
+        if shown.layout.waits_for_first_screen() {
+            return [0; 12].to_vec();
+        }
+        shown.did_show_first_screen();
         let (mut cards, background) = shown.cards(heights.clone());
         let mut drawings = Vec::new();
         let block_cards = cards.len();
@@ -594,6 +661,30 @@ impl Document {
 }
 
 impl Shown {
+    /// Lets the layout of a frame reach the text next to the first screen of a long text, which no
+    /// job has to lay out any more.
+    fn did_show_first_screen(&mut self) {
+        if let Some(generation) = self.unseen_first_screen.take() {
+            self.layout.did_show_first_screen(generation);
+        }
+    }
+
+    /// Returns a job for some blocks, and what stops it.
+    fn job(&mut self, blocks: document::LayoutJob) -> (LayoutJob, RunningJob) {
+        let is_stopped = Arc::new(AtomicBool::new(false));
+        let mut elements = self.elements.clone();
+        elements.set_stop(Stop::Set(Arc::clone(&is_stopped)));
+        let job = LayoutJob {
+            blocks,
+            elements,
+            results: Vec::new(),
+            is_first_screen: false,
+            dropped: vec![self.layout.take_dropped()],
+            is_stopped: Arc::clone(&is_stopped),
+        };
+        (job, RunningJob(is_stopped))
+    }
+
     /// Adds up how far the text of the reader moved, and forgets how far the code reached.
     fn follow(&mut self, change: DocumentLayoutChange) {
         self.shift += change.anchor_shift.unwrap_or(0.0);
@@ -815,6 +906,22 @@ fn heights_of_rule(parts: &[Part<'_>], card: usize, quote: u32) -> Range<f64> {
         heights.end = heights.end.max(text.place.top);
     }
     heights
+}
+
+/// Returns whether changed text has a formula, or can still get one from its last `$`.
+fn adds_formula(content: &DocumentContent, change: &DocumentContentChange) -> bool {
+    let is_formula =
+        |record: &Record| matches!(record.kind, RecordKind::Math | RecordKind::InlineMath);
+    let has_formula = |part: &ChangedPart| {
+        let first = match part.change {
+            PartChange::Elements { from, .. } => from,
+            PartChange::New | PartChange::Replaced => 0,
+        };
+        let elements = content.part(part.index).map(|(_, part)| part.elements());
+        let mut changed = elements.into_iter().flatten().skip(first);
+        changed.any(|element| element.records.iter().any(is_formula))
+    };
+    content.hidden_wait().is_some() || change.parts.iter().any(has_formula)
 }
 
 /// Returns a change that names every part of a text as new.
@@ -1129,6 +1236,8 @@ unsafe extern "system" fn discard_lines(
     }
 }
 
+/// Returns whether a view should lay out the start of the text before it first draws it, unless a
+/// job does that.
 unsafe extern "system" fn needs_first_layout(
     environment: *mut RawEnvironment,
     _library: Reference,
@@ -1137,11 +1246,12 @@ unsafe extern "system" fn needs_first_layout(
     // SAFETY: As in `append`.
     unsafe {
         ask(environment, document, |shown| {
-            shown.layout.needs_first_layout()
+            shown.layout.needs_first_layout() && !shown.layout.waits_for_first_screen()
         })
     }
 }
 
+/// Returns whether some heights show text without its lines, also while a job lays it out.
 unsafe extern "system" fn needs_layout(
     environment: *mut RawEnvironment,
     _library: Reference,
@@ -1152,7 +1262,8 @@ unsafe extern "system" fn needs_layout(
     // SAFETY: As in `append`.
     unsafe {
         ask(environment, document, |shown| {
-            shown.layout.needs_layout(f64::from(top)..f64::from(bottom))
+            let heights = f64::from(top)..f64::from(bottom);
+            shown.layout.waits_for_first_screen() || shown.layout.needs_layout(heights)
         })
     }
 }
@@ -1208,27 +1319,34 @@ unsafe extern "system" fn take_job(
     unsafe {
         call(environment, |_| {
             with_document(document, |document| {
-                Ok(document.take_job().map_or(0, give::<Job>))
+                let job = document.take_job();
+                Ok(job.map_or(0, |job| give(Job::Layout(Box::new(job)))))
             })
         })
     }
 }
 
+/// Takes the results of a [`Job`], and returns whether blocks go that showed until now.
 unsafe extern "system" fn install(
     environment: *mut RawEnvironment,
     _library: Reference,
     document: i64,
     job: i64,
-) {
+) -> bool {
     // SAFETY: As in `append`, and `LayoutJob` passes a job that it has not freed and that no other
     // call uses.
     unsafe {
         call(environment, |_| {
             with_document(document, |document| {
-                document.install(borrow::<Job>(job));
-                Ok(())
+                Ok(match borrow::<Job>(job) {
+                    Job::Reading(job) => document.install_text(job),
+                    Job::Layout(job) => {
+                        document.install(job);
+                        false
+                    }
+                })
             })
-        });
+        })
     }
 }
 

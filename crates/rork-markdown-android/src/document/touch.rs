@@ -81,11 +81,13 @@ impl Document {
         is_current.then_some(task.marker_start)
     }
 
-    /// Returns whether the text has the marker of a task at an offset, which says whether the task is
-    /// done.
+    /// Returns whether the newest text has the marker of a task at an offset, which says whether the
+    /// task is done.
+    ///
+    /// While another thread reads that text, the offsets of the text before are the same in it.
     pub(super) fn has_marker(&self, marker_start: u32, is_checked: bool) -> bool {
         let end = self.marker_end(marker_start);
-        match self.parser.text().get(end - MARKER_LENGTH..end) {
+        match self.text().get(end - MARKER_LENGTH..end) {
             Some("[ ]") => !is_checked,
             Some("[x]" | "[X]") => is_checked,
             _ => false,

@@ -12,7 +12,7 @@ import kotlin.math.max
 /**
  * A call of the highlighter for the first lines of a block of code.
  *
- * It shares nothing with the document that changes, as a `LayoutJob` does not. One thread at a time
+ * It shares nothing with the document that changes, as a `CoreJob` does not. One thread at a time
  * uses a call.
  */
 internal class HighlightCall(address: Long, private val highlighter: MarkdownCodeHighlighter) :

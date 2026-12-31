@@ -27,11 +27,14 @@ import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.R
 import com.rork.markdown.TestScreen
+import com.rork.markdown.TestWorkers
 import com.rork.markdown.VIEW_WIDTH
 import com.rork.markdown.accessibility.FormulaToken.Kind
 import com.rork.markdown.brightView
+import com.rork.markdown.longText
 import com.rork.markdown.onMainThread
 import com.rork.markdown.selection.placeFromScreen
+import com.rork.markdown.withWorkers
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
@@ -205,6 +208,26 @@ internal class TextNodesTest {
                 }
             }
             assertNull(screen.onScreen { focused() })
+        }
+    }
+
+    /** Android takes the focus from a node that is gone, and looks at each change in the window. */
+    @Test
+    fun theFocusStaysOnItsTextWhileAnotherThreadReadsALongOne() {
+        val workers = TestWorkers()
+        val view = viewInWindow("One\n\nTwo")
+        onMainThread { view.document!!.withWorkers(workers) }
+        TestScreen(view).use { screen ->
+            val stop = screen.stops().last()
+            stop.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+            screen.onScreen { view.document!!.text = "${longText(400)}\n\nTwo" }
+            assertTrue(stop.refresh())
+            assertNull(stop.text)
+
+            screen.onScreen { while (workers.runJob()) Unit }
+            assertEquals("Two", screen.focusedText())
+            assertTrue(stop.refresh())
+            assertEquals("Two", stop.words)
         }
     }
 

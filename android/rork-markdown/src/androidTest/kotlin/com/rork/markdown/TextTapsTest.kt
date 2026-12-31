@@ -206,6 +206,18 @@ internal class TextTapsTest {
         }
     }
 
+    /** The box still shows the open task, which the app already checked. */
+    @Test
+    fun aBoxIsNoTaskWhileAnotherThreadReadsItsChange() = onMainThread {
+        val text = "[a]: /${"a".repeat(41_000)}\n\n- [ ] Milk"
+        val view = viewOf(text)
+        val box = view.areaOf(Color.RED)
+        view.document!!.text = text.replace("[ ]", "[x]")
+        assertTrue(view.document!!.core.isReading)
+        view.tap(box.centerX(), box.centerY())
+        assertEquals(0, tasks.size)
+    }
+
     @Test
     fun aBoxChangesWithTheText() = onMainThread {
         val view = viewOf("- [ ] Milk")

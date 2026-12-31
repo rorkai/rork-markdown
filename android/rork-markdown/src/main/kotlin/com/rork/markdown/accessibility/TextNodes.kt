@@ -185,12 +185,13 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             return node
         }
         val number = numberOf(id)?.let(::described) ?: return null
-        val group = stops?.group(number)
-        if (stops == null || group == null && stops.index(number) == null) return null
         val node = newNode(view, id)
         node.packageName = view.context.packageName
         node.isEnabled = view.isEnabled
         node.isImportantForAccessibility = true
+        if (stops == null) return node.takeIf { it.describeWaiting(number) }
+        val group = stops.group(number)
+        if (group == null && stops.index(number) == null) return null
         val parent = stops.parent(number)
         if (parent == null) node.setParent(view) else node.setParent(view, idOf(parent))
         val isDescribed =
@@ -215,8 +216,23 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      */
     private fun described(number: Int): Int? = if (number == reportedFocus) focused else number
 
+    /**
+     * Describes the stop with the focus while another thread reads a long text, and returns whether
+     * it is that stop.
+     *
+     * The node says nothing and takes no room, as the view shows nothing then. Without a node the
+     * focus would be gone before the text is there.
+     */
+    private fun AccessibilityNodeInfo.describeWaiting(number: Int): Boolean {
+        if (core == null || number != focused) return false
+        setParent(view)
+        isAccessibilityFocused = true
+        return true
+    }
+
     override fun findFocus(focus: Int): AccessibilityNodeInfo? {
-        if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || stops() == null) return null
+        if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || core == null) return null
+        stops()
         return focused?.let { createAccessibilityNodeInfo(idOf(it)) }
     }
 
@@ -241,7 +257,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         }
     }
 
-    /** Returns the stops of the text, where the focus moves on if its stop is gone. */
+    /**
+     * Returns the stops of the text, where the focus moves on if its stop is gone, or `null` without
+     * a text and while another thread reads a long one.
+     */
     private fun stops(): DocumentStops? {
         val core = core ?: return null
         stops?.let { return it }
@@ -274,11 +293,13 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /**
      * Sends what waits, unless the reader turned the screen reader off in the meantime, because
      * Android throws for an event that nobody asked for.
+     *
+     * If the stop with the focus waits for a long text, the report comes with that text.
      */
     private fun report() {
         isReportWaiting = false
         if (!manager.isEnabled) return
-        if (focused != null) stops()
+        if (focused != null && core != null && stops() == null) return
         val focused = focused
         val stop = focused?.let(::stop)
         val mark = stop?.mark

@@ -2,16 +2,20 @@
 
 use std::borrow::Cow;
 
-use rork_markdown_core::{Parser, only_checks_tasks};
-use rork_markdown_layout::content::{DocumentContent, PartChange};
+use rork_markdown_core::only_checks_tasks;
+use rork_markdown_layout::content::DocumentContent;
 
+use super::reading::LONG_TEXT;
 use super::{Document, with_document};
 use crate::jni::{Environment, RawEnvironment, Reference};
 use crate::{Failure, call};
 
 impl Document {
-    /// Returns the whole text so far.
+    /// Returns the whole text so far, also while another thread reads it.
     pub(super) fn text(&self) -> Cow<'_, str> {
+        if let Some(reading) = &self.reading {
+            return Cow::Borrowed(&reading.text);
+        }
         let text = self.parser.text();
         if self.holds_return {
             Cow::Owned(format!("{text}\r"))
@@ -23,16 +27,20 @@ impl Document {
     /// Reads more of the text.
     ///
     /// The end of a finished text can mean something else once more follows, so the whole text is
-    /// read again then.
+    /// read again then. While another thread reads a long text, what is added waits for it.
     pub(super) fn append(&mut self, added: &str) {
         if added.is_empty() {
             return;
         }
-        if self.parser.is_finished() {
+        if let Some(reading) = &mut self.reading {
+            reading.text.push_str(added);
+            reading.is_finished = false;
+        } else if self.parser.is_finished() || added.len() >= LONG_TEXT && self.text().is_empty() {
             let text = self.text().into_owned() + added;
-            self.replace_text(&text);
+            self.read_whole(&text, false, false);
         } else {
-            self.push(added);
+            let _ = self.parser.push(added.as_bytes());
+            self.holds_return = added.ends_with('\r');
             self.follow_parser();
         }
     }
@@ -46,77 +54,41 @@ impl Document {
     /// The call first frees what the document dropped before. A job does that while a view shows the
     /// document, but without a view every replaced text would stay in memory.
     ///
+    /// While another thread reads a long text, a new text waits for it. Only blocks that still show
+    /// do not wait and go at once, unless the new text goes on from theirs.
+    ///
     /// It returns whether the document starts over. The blocks of the new text then take ids that
     /// those of the earlier one had.
-    fn set_text(&mut self, text: &str) -> bool {
+    pub(super) fn set_text(&mut self, text: &str) -> bool {
         if let Some(shown) = &mut self.shown {
             drop(shown.layout.take_dropped());
         }
         let earlier = self.text();
-        if let Some(added) = text.strip_prefix(&*earlier) {
+        let only_checks_tasks = only_checks_tasks(text, &earlier);
+        let added = text.strip_prefix(&*earlier);
+        if let Some(reading) = &mut self.reading {
+            if reading.is_edit && !only_checks_tasks && added.is_none() {
+                return self.read_whole(text, false, false);
+            }
+            reading.is_finished &= only_checks_tasks;
+            text.clone_into(&mut reading.text);
+            return false;
+        }
+        if let Some(added) = added {
             self.append(added);
             return false;
         }
-        if only_checks_tasks(text, &earlier) && self.check_tasks(text) {
-            return false;
-        }
-        self.replace_text(text);
-        true
-    }
-
-    /// Shows a text that differs only in the boxes of tasks, and returns whether all blocks kept
-    /// their ids.
-    ///
-    /// Such an edit can also turn `[ ]: /a` into the definition of a link, which is no block. The
-    /// blocks below then take the ids of those above them, and nothing shows until the document
-    /// starts over.
-    fn check_tasks(&mut self, text: &str) -> bool {
-        let is_finished = self.parser.is_finished();
-        self.parse(text);
-        if is_finished {
-            let _ = self.parser.finish();
-            self.holds_return = false;
-        }
-        let change = self.content.update(&mut self.parser);
-        let mut parts = change.parts.iter();
-        let keeps_ids = change.removed.is_empty()
-            && parts.all(|part| matches!(part.change, PartChange::Elements { .. }));
-        if keeps_ids {
-            if let Some(shown) = &mut self.shown {
-                shown.layout.wait_for_edit();
-            }
-            self.apply(&change, false);
-        }
-        keeps_ids
-    }
-
-    /// Drops the document for the one of another text, and stops the job that runs.
-    fn replace_text(&mut self, text: &str) {
-        self.running = None;
-        self.end_selection();
-        self.parse(text);
-        self.content = DocumentContent::new();
-        let change = self.content.update(&mut self.parser);
-        self.forget_earlier_images();
-        self.apply(&change, true);
-    }
-
-    /// Reads a whole text with a new parser.
-    fn parse(&mut self, text: &str) {
-        self.parser = Parser::with_math(self.math);
-        self.holds_return = false;
-        self.push(text);
-    }
-
-    fn push(&mut self, added: &str) {
-        let _ = self.parser.push(added.as_bytes());
-        self.holds_return = added.ends_with('\r');
+        let is_finished = only_checks_tasks && self.parser.is_finished();
+        self.read_whole(text, is_finished, only_checks_tasks)
     }
 
     /// Returns where the text starts that the document hides because it can still become a formula,
     /// or -1 when it hides none.
+    ///
+    /// While another thread reads the text, the document cannot show what it hides.
     pub(super) fn hidden_start(&self) -> i32 {
-        let start = self.content.hidden_wait();
+        let content = self.reading.is_none().then_some(&self.content);
+        let start = content.and_then(DocumentContent::hidden_wait);
         start.and_then(|start| start.try_into().ok()).unwrap_or(-1)
     }
 }

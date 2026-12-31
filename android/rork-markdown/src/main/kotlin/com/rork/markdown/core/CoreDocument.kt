@@ -41,11 +41,14 @@ import java.nio.ByteBuffer
  * @param beforeLayoutChange Runs before the text gets the heights that the workers found, which move
  *   the text of the reader.
  * @param onLayoutChanged Runs after the workers laid out more of the text.
+ * @param onTextRead Runs after the workers read a long text, and tells whether the document starts
+ *   over with blocks that take the ids of those that showed until then.
  */
 internal class CoreDocument(
     mathDelimiters: Set<MarkdownMathDelimiter>,
     private val beforeLayoutChange: () -> Unit,
     private val onLayoutChanged: () -> Unit,
+    private val onTextRead: (startsOver: Boolean) -> Unit,
 ) : AutoCloseable {
     private val document =
         CoreObject(this, CoreLibrary.documentCreate(mathDelimiters.bits()), ::free)
@@ -53,7 +56,7 @@ internal class CoreDocument(
     /** The calls of the highlighter for the code. */
     val highlighting = CodeHighlighting(this, onLayoutChanged)
 
-    /** The threads that lay out the text, which a test replaces to decide when they run. */
+    /** The threads that read and lay out the text, which a test replaces to decide when they run. */
     var workers: LayoutWorkers = SharedLayoutWorkers
 
     /**
@@ -94,13 +97,20 @@ internal class CoreDocument(
         document.requireAddress()
     }
 
+    /** Whether the workers read a long text, whose blocks do not show yet. */
+    val isReading: Boolean
+        get() = call(CoreLibrary::documentIsReading)
+
     /**
      * Reads more of the text.
+     *
+     * The workers read a long text that starts here, and [onTextRead] follows.
      *
      * @return The [hiddenStart] after it, which saves a stream another call for each piece.
      */
     fun append(text: String): Int {
         val hiddenStart = call { CoreLibrary.documentAppend(it, text.encodeToByteArray()) }
+        startReading()
         prepareMathFont()
         return hiddenStart
     }
@@ -111,7 +121,8 @@ internal class CoreDocument(
     /**
      * Shows a whole text in place of the one so far.
      *
-     * The blocks keep their layout if the text only grew or only checks tasks.
+     * The blocks keep their layout if the text only grew or only checks tasks. The workers read any
+     * other long text, and [onTextRead] follows. Until then, the document has an estimated height.
      *
      * A shorter text can end above a reader who was in the one before. They would then count as
      * below the document, and all that is added in the same frame would push them on. The document
@@ -120,8 +131,24 @@ internal class CoreDocument(
      * @return Whether the document starts over with blocks that take the ids of earlier ones.
      */
     fun setText(text: String): Boolean {
+        val startsOver = changeText {
+            call { CoreLibrary.documentSetText(it, text.encodeToByteArray()) }
+        }
+        startReading()
+        return startsOver
+    }
+
+    /** Reads a long text now in place of the workers, for a view that cannot wait for them. */
+    fun readNow() {
+        if (!isReading) return
+        beforeLayoutChange()
+        onTextRead(changeText { call(CoreLibrary::documentReadNow) })
+    }
+
+    /** Changes the whole text, and returns whether the document starts over as [change] does. */
+    private inline fun changeText(change: () -> Boolean): Boolean {
         val earlierHeight = height
-        val startsOver = call { CoreLibrary.documentSetText(it, text.encodeToByteArray()) }
+        val startsOver = change()
         if (startsOver) highlighting.stop()
         if (readerTop in height until earlierHeight) setVisibleArea(0, 0)
         prepareMathFont()
@@ -460,27 +487,41 @@ internal class CoreDocument(
      */
     fun startJob() {
         highlighting.start()
-        val address = call(CoreLibrary::documentTakeJob)
+        runJob(call(CoreLibrary::documentTakeJob)) { document, job ->
+            document.beforeLayoutChange()
+            document.install(job)
+            document.onLayoutChanged()
+        }
+    }
+
+    /** Lets the workers read a long text that just came, if there is one. */
+    private fun startReading() {
+        runJob(call(CoreLibrary::documentTakeReading)) { document, job ->
+            document.beforeLayoutChange()
+            val startsOver = document.changeText { document.install(job) }
+            document.startReading()
+            document.onTextRead(startsOver)
+        }
+    }
+
+    /** Lets the workers do a job and then runs [followUp], unless the document is closed by then. */
+    private fun runJob(address: Long, followUp: (CoreDocument, CoreJob) -> Unit) {
         if (address == 0L) return
-        val job = LayoutJob(address)
+        val job = CoreJob(address)
         val document = WeakReference(this)
         val workers = workers
         val loader = imageLoader
         workers.run({ ImageSizes.use(loader, job::run) }) {
             try {
-                document.get()?.install(job)
+                document.get()?.takeIf { it.isOpen }?.let { followUp(it, job) }
             } finally {
                 workers.run(job::close)
             }
         }
     }
 
-    private fun install(job: LayoutJob) {
-        if (!document.isOpen) return
-        beforeLayoutChange()
+    private fun install(job: CoreJob): Boolean =
         call { document -> job.use { CoreLibrary.documentInstall(document, it) } }
-        onLayoutChanged()
-    }
 
     /** Colors code with another highlighter from now on, or with none. */
     fun highlightCode(isOn: Boolean) {
