@@ -382,6 +382,7 @@ extension MarkdownScrollView {
         if layout.selection == nil {
             textsOfEnds = [:]
         }
+        noteSelection()
         setNeedsSelectionLayout()
     }
 

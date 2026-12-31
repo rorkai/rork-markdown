@@ -17,6 +17,7 @@ mod block_text;
 mod collection;
 mod document;
 mod document_style;
+mod end_follower;
 pub(crate) mod formulas;
 pub(crate) mod fragment;
 mod host;
@@ -69,8 +70,8 @@ pub use collection::{
     RmdHorizontalAlignment, RmdItem, RmdItemPlace, RmdItemPositionKind, RmdItemSize, RmdMargins,
     RmdPlaceInView, RmdScrollPosition, RmdSection, RmdSectionPlace, RmdSelectedItem, RmdViewport,
     rmd_collection_layout_create, rmd_collection_layout_distance_moved_since,
-    rmd_collection_layout_end_selection, rmd_collection_layout_far_items,
-    rmd_collection_layout_free, rmd_collection_layout_items_in,
+    rmd_collection_layout_distance_to_end, rmd_collection_layout_end_selection,
+    rmd_collection_layout_far_items, rmd_collection_layout_free, rmd_collection_layout_items_in,
     rmd_collection_layout_keep_selection, rmd_collection_layout_next_item,
     rmd_collection_layout_offset, rmd_collection_layout_offset_of_item,
     rmd_collection_layout_place, rmd_collection_layout_place_in_view,
@@ -78,10 +79,10 @@ pub use collection::{
     rmd_collection_layout_sections_in, rmd_collection_layout_select,
     rmd_collection_layout_select_all, rmd_collection_layout_selected_items,
     rmd_collection_layout_selection, rmd_collection_layout_selection_in_item,
-    rmd_collection_layout_set_follows_end, rmd_collection_layout_set_needs_layout,
-    rmd_collection_layout_set_sections, rmd_collection_layout_set_sizes,
-    rmd_collection_layout_set_viewport, rmd_copied_items_create, rmd_copied_items_export,
-    rmd_copied_items_free, rmd_copied_items_push_document, rmd_copied_items_push_view,
+    rmd_collection_layout_set_needs_layout, rmd_collection_layout_set_sections,
+    rmd_collection_layout_set_sizes, rmd_collection_layout_set_viewport, rmd_copied_items_create,
+    rmd_copied_items_export, rmd_copied_items_free, rmd_copied_items_push_document,
+    rmd_copied_items_push_view,
 };
 pub use document::{
     RMD_CARD_CODE, RMD_CARD_FORMULA, RMD_CARD_NONE, RMD_CARD_TABLE, RMD_CODE_EVENT_CLOSED,
@@ -120,6 +121,15 @@ pub use document::{
 pub use document_style::{
     RmdBlockStyle, RmdDocumentStyle, RmdDocumentStyleValues, rmd_document_style_create,
     rmd_document_style_free,
+};
+pub use end_follower::{
+    RMD_SCROLL_EVENT_DOCUMENT_REPLACED, RMD_SCROLL_EVENT_FLUNG, RMD_SCROLL_EVENT_LET_GO,
+    RMD_SCROLL_EVENT_RESIZED, RMD_SCROLL_EVENT_SCROLLED, RMD_SCROLL_EVENT_SELECTION_ENDED,
+    RMD_SCROLL_EVENT_TEXT_FINISHED, RMD_SCROLL_EVENT_TEXT_GREW, RMD_SCROLL_EVENT_TEXT_SELECTED,
+    RMD_SCROLL_EVENT_TOUCHED, RmdEndDistance, RmdEndFollower, RmdScrollEvent,
+    rmd_end_follower_create, rmd_end_follower_follows_end, rmd_end_follower_free,
+    rmd_end_follower_handle, rmd_end_follower_needs_frame, rmd_end_follower_return_to_end,
+    rmd_end_follower_set_glides, rmd_end_follower_step,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub(crate) use fragment::pointer;

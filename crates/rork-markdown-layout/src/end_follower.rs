@@ -190,7 +190,8 @@ enum Place {
 /// What happened in the scrolling view so far.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Activity {
-    /// Nobody scrolled and no text grew. A reader is at the end only because all content fits.
+    /// Nobody scrolled and no text grew, or only before the view got another size above the end. A
+    /// reader is at the end only because of the size.
     Nothing,
     /// The reader or the app scrolled, or a text grew before the last touch.
     Something,
@@ -509,6 +510,9 @@ impl EndFollower {
         }
         if is_resized && self.place == Place::AtEnd && self.activity == Activity::Nothing {
             self.place = Place::AtEarlierEnd;
+        }
+        if is_resized && self.place == Place::Above && !has_text && !has_scrolled {
+            self.activity = Activity::Nothing;
         }
         let growth = end.height - earlier.height;
         let has_more = earlier.is_exact && (growth > self.units.pixel / 2.0 || !end.is_exact);

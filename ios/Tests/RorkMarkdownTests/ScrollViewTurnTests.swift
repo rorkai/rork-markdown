@@ -141,10 +141,10 @@ struct ScrollViewTurnTests {
         #expect(screen.list.contentOffset.y == 0)
     }
 
-    @Test("Text that fits only on the tall screen stays at its top and is followed there again")
+    @Test("Text that fits only on the tall screen stays at its top until more text comes in")
     func turnKeepsTheTopOfATextThatNoLongerFits() async throws {
         let text = "A few words.\n\n```\n" + String(repeating: "print(level)\n", count: 15) + "```"
-        let document = MarkdownDocument(text, isComplete: false)
+        let document = MarkdownDocument(text)
         let item = MarkdownScrollView.Item(
             id: 0,
             document: document,
@@ -161,9 +161,11 @@ struct ScrollViewTurnTests {
         #expect(screen.end > 0)
 
         await screen.animate { screen.turn() }
-        document.append("\n\n" + String(repeating: "More words at the end. ", count: 90))
-        await document.storage?.layout.waitForLayout()
+        let later = MarkdownDocument("A question about the gauge?", isComplete: false)
+        screen.list.apply([item, .init(id: 1, document: later, margins: TurningList.margins)])
         await screen.settle()
+        #expect(screen.end < 0)
+        await screen.animate { screen.turn() }
         #expect(screen.end > 0)
         #expect(abs(screen.distanceFromEnd) < 1)
     }

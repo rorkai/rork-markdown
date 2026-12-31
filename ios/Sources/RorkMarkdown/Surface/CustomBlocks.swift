@@ -83,10 +83,15 @@ final class NextFrame: NSObject {
     static let main = NextFrame()
 
     private var link: CADisplayLink?
-    private var actions: [@MainActor () -> Void] = []
+    private var actions: [@MainActor (CFTimeInterval) -> Void] = []
 
     /// Runs an action when the display shows its next frame.
     func schedule(_ action: @escaping @MainActor () -> Void) {
+        schedule { _ in action() }
+    }
+
+    /// Runs an action with the time of the next frame that the display shows.
+    func schedule(_ action: @escaping @MainActor (CFTimeInterval) -> Void) {
         actions.append(action)
         guard link == nil else {
             return
@@ -97,12 +102,13 @@ final class NextFrame: NSObject {
     }
 
     @objc private func fire() {
+        let time = link?.timestamp ?? CACurrentMediaTime()
         link?.invalidate()
         link = nil
         let actions = actions
         self.actions = []
         for action in actions {
-            action()
+            action(time)
         }
     }
 }

@@ -12,6 +12,7 @@ use super::*;
 mod block_text;
 mod collection;
 mod document;
+mod end_follower;
 mod formulas;
 mod fragment;
 mod job;

@@ -90,6 +90,7 @@ fn the_box_around_growing_text_does_not_get_narrower() -> Result {
             height: document.layout.height(),
             content: ContentChange::Moved(0.0),
             extent,
+            is_estimated: false,
         };
         let _ = list.set_size(0, size);
         let line = extent.map_or(0.0, |extent| extent.right);

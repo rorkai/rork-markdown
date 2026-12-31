@@ -41,6 +41,7 @@ fn size(height: f64, content: ContentChange) -> ItemSize {
         height,
         content,
         extent: None,
+        is_estimated: false,
     }
 }
 
@@ -129,17 +130,37 @@ fn older_items_above_and_new_ones_below_leave_the_reader_in_place() {
 }
 
 #[test]
-fn a_reader_at_the_end_follows_it_until_they_scroll_away() {
+fn the_layout_tells_the_way_to_the_end() {
     let mut screen = Screen::new(1..=9, 9.0 * 110.0 - 300.0);
-    screen.set_items(1..=10);
-    assert_near(screen.rest_below(), 0.0);
-    screen.set_height(10, 450.0, ContentChange::Moved(0.0));
-    screen.set_height(2, 20.0, ContentChange::Moved(0.0));
-    assert_near(screen.rest_below(), 0.0);
-    screen.scroll(screen.offset - 2.0);
     let top = screen.top(9);
-    screen.set_height(10, 800.0, ContentChange::Moved(0.0));
+    let distance = |screen: &Screen| {
+        let end = screen.layout.distance_to_end(screen.offset);
+        (end.height, end.is_exact)
+    };
+    assert_eq!(distance(&screen), (0.0, false));
+    for id in 7..=9 {
+        screen.set_height(id, 100.0, ContentChange::Scaled);
+    }
+    assert_eq!(distance(&screen), (0.0, true));
+    screen.set_items(1..=10);
     assert_near(screen.top(9), top);
+    assert_eq!(distance(&screen), (110.0, false));
+    screen.set_height(10, 450.0, ContentChange::Moved(0.0));
+    assert_eq!(distance(&screen), (460.0, true));
+    screen.set_viewport(Viewport {
+        bottom_inset: 50.0,
+        ..SCREEN
+    });
+    assert_eq!(distance(&screen), (510.0, true));
+    screen.set_viewport(Viewport {
+        width: 200.0,
+        ..SCREEN
+    });
+    assert_eq!(distance(&screen), (460.0, false));
+    assert_eq!(
+        screen.layout.distance_to_end(screen.offset + 500.0).height,
+        0.0
+    );
 }
 
 #[test]
@@ -151,68 +172,48 @@ fn the_reader_sees_the_text_move_with_the_edges_of_the_view() {
         bottom_inset: 30.0,
         ..SCREEN
     };
-    let distance_from = |offset| {
+    let distance_from = |offset, follows_end| {
         let mut screen = Screen::new(1..=10, offset);
         let earlier = screen.layout.place_in_view();
         screen.set_viewport(turned);
-        screen.layout.distance_moved_since(earlier)
+        if follows_end {
+            let end = screen.layout.distance_to_end(screen.offset);
+            screen.scroll(screen.offset + end.height);
+        }
+        screen.layout.distance_moved_since(earlier, follows_end)
     };
     let (top_inset, lower_edge) = (40.0, 170.0);
     let (middle, end) = (330.0, 800.0);
-    assert_near(distance_from(middle), top_inset);
-    assert_near(distance_from(end), lower_edge);
+    assert_near(distance_from(middle, false), top_inset);
+    assert_near(distance_from(end, true), lower_edge);
+    assert_near(distance_from(end, false), lower_edge);
     let above_the_end = 20.0;
     assert_near(
-        distance_from(end - above_the_end),
+        distance_from(end - above_the_end, false),
         lower_edge - above_the_end,
     );
 }
 
 #[test]
 fn content_that_fits_moves_with_its_top() {
-    let mut screen = Screen::new(1..=2, 0.0);
-    let earlier = screen.layout.place_in_view();
-    screen.set_viewport(Viewport {
-        top_inset: 40.0,
-        ..SCREEN
-    });
-    screen.set_height(1, 60.0, ContentChange::Scaled);
-    assert_near(screen.layout.distance_moved_since(earlier), 40.0);
-    screen.set_height(1, 400.0, ContentChange::Scaled);
-    assert_near(screen.layout.distance_moved_since(earlier), 80.0);
-}
-
-#[test]
-fn the_reader_has_seen_all_until_the_content_grows_past_the_view() {
-    let mut screen = Screen::new(1..=2, 0.0);
-    let has_shown_all = |screen: &Screen| screen.layout.place_in_view().has_shown_all;
-    assert!(has_shown_all(&screen));
-    screen.set_height(1, 400.0, ContentChange::Scaled);
-    assert!(!has_shown_all(&screen));
-    screen.set_height(1, 100.0, ContentChange::Scaled);
-    assert!(screen.layout.place_in_view().shows_all);
-    assert!(!has_shown_all(&screen));
-    screen.scroll(0.0);
-    assert!(has_shown_all(&screen));
-}
-
-#[test]
-fn a_finger_at_the_end_keeps_the_text_in_place() {
-    let mut screen = Screen::new(1..=9, 9.0 * 110.0 - 300.0);
-    screen.layout.set_follows_end(false);
-    let top = screen.top(9);
-    screen.set_height(9, 700.0, ContentChange::Moved(0.0));
-    assert_near(screen.top(9), top);
-    screen.layout.set_follows_end(true);
-    screen.set_items(1..=12);
-    assert_near(screen.top(9), top);
+    for follows_end in [false, true] {
+        let mut screen = Screen::new(1..=2, 0.0);
+        let earlier = screen.layout.place_in_view();
+        screen.set_viewport(Viewport {
+            top_inset: 40.0,
+            ..SCREEN
+        });
+        screen.set_height(1, 60.0, ContentChange::Scaled);
+        assert!(earlier.shows_all && screen.layout.place_in_view().shows_all);
+        let distance = screen.layout.distance_moved_since(earlier, follows_end);
+        assert_near(distance, 40.0);
+    }
 }
 
 #[test]
 fn a_bounce_past_the_end_does_not_move_the_text() {
     let end = 9.0 * 110.0 - 300.0;
     let mut screen = Screen::new(1..=9, end);
-    screen.layout.set_follows_end(false);
     screen.layout.scroll(end + 50.0);
     let change = screen
         .layout
@@ -226,8 +227,10 @@ fn a_bounce_past_the_end_does_not_move_the_text() {
 
     let mut short = Screen::new([1], 0.0);
     short.layout.scroll(-20.0);
-    short.set_height(1, 500.0, ContentChange::Moved(0.0));
-    assert_near(short.rest_below(), 0.0);
+    let change = short
+        .layout
+        .set_size(1, size(500.0, ContentChange::Moved(0.0)));
+    assert_near(change.offset_shift, 0.0);
 }
 
 #[test]
@@ -290,15 +293,12 @@ fn the_reader_goes_on_below_an_item_that_goes_away() {
 }
 
 #[test]
-fn the_reader_stays_at_the_end_after_the_last_items_go_away() {
-    for follows_end in [false, true] {
-        let mut screen = Screen::new(1..=10, 550.0);
-        screen.layout.set_follows_end(follows_end);
-        screen.set_items(1..=4);
-        assert_near(screen.offset, 140.0);
-        screen.set_items(1..=7);
-        assert_near(screen.offset, if follows_end { 470.0 } else { 140.0 });
-    }
+fn the_reader_stays_with_the_last_items_after_others_go_away() {
+    let mut screen = Screen::new(1..=10, 550.0);
+    screen.set_items(1..=4);
+    assert_near(screen.offset, 140.0);
+    screen.set_items(1..=7);
+    assert_near(screen.offset, 140.0);
 }
 
 #[test]
@@ -307,8 +307,6 @@ fn a_content_that_is_shorter_for_a_moment_brings_the_reader_back() {
     let top = screen.top(2);
     screen.set_height(5, 0.0, ContentChange::Moved(0.0));
     assert_near(screen.offset, 150.0);
-    screen.layout.set_follows_end(true);
-    screen.layout.set_follows_end(false);
     screen.set_height(5, 100.0, ContentChange::Moved(0.0));
     assert_near(screen.top(2), top);
 }
@@ -317,7 +315,6 @@ fn a_content_that_is_shorter_for_a_moment_brings_the_reader_back() {
 fn a_reader_at_the_top_stays_there_when_items_get_their_first_heights() {
     let mut layout = CollectionLayout::new();
     let _ = layout.set_viewport(SCREEN);
-    layout.set_follows_end(false);
     let items = [1, 2, 3].map(|id| Item {
         id,
         ..Item::default()
@@ -350,7 +347,7 @@ fn bars_and_the_keyboard_leave_the_reader_in_place() {
     assert_near(screen.top(3), 20.0);
     screen.scroll(9.0 * 110.0 + 200.0 - 300.0);
     screen.set_viewport(bars);
-    assert_near(screen.rest_below(), -20.0);
+    assert_near(screen.layout.height() - screen.offset, 300.0 - 20.0);
 }
 
 #[test]
@@ -481,6 +478,7 @@ fn reaching(height: f64, left: f64, right: f64) -> ItemSize {
         height,
         content: ContentChange::Moved(0.0),
         extent: Some(Extent { left, right }),
+        is_estimated: false,
     }
 }
 

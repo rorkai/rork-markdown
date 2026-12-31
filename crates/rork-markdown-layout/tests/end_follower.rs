@@ -923,6 +923,53 @@ fn a_text_that_grows_right_after_a_selection_asks_for_a_frame() {
 }
 
 #[test]
+fn a_reader_at_the_end_only_because_of_the_size_is_back_at_the_earlier_one() {
+    check(&[
+        (
+            "the earlier width after one that brought the reader to the end",
+            40.0,
+            &[
+                Event(Resized),
+                Content(-40.0),
+                Rest,
+                Event(Resized),
+                Content(40.0),
+                Rest,
+            ],
+            40.0,
+        ),
+        (
+            "the earlier width after a text at the end of the other one",
+            40.0,
+            &[
+                Event(Resized),
+                Content(-40.0),
+                Rest,
+                Text(24.0),
+                Rest,
+                Event(Resized),
+                Content(40.0),
+                Frame,
+            ],
+            0.0,
+        ),
+        (
+            "the earlier width after a scroll to the end in the frame of the other one",
+            40.0,
+            &[
+                Event(Resized),
+                Scroll(40.0),
+                Rest,
+                Event(Resized),
+                Content(40.0),
+                Frame,
+            ],
+            0.0,
+        ),
+    ]);
+}
+
+#[test]
 fn a_new_size_can_bring_the_reader_to_the_end() {
     let mut screen = Screen::new(100.0);
     screen.play(Event(Resized));

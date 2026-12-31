@@ -1,3 +1,4 @@
+import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
@@ -9,14 +10,54 @@ extension MarkdownScrollView {
     }
 }
 
+/// The frames that a list asks for, which come 60 times a second and only when a test shows them.
+@MainActor
+final class ListFrames {
+    private weak var list: MarkdownScrollView?
+    var time: CFTimeInterval = 0
+    private var actions: [@MainActor (CFTimeInterval) -> Void] = []
+
+    init(of list: MarkdownScrollView) {
+        self.list = list
+        list.currentTime = { [weak self] in self?.time ?? 0 }
+        list.nextFrame = { [weak self] in self?.actions.append($0) }
+    }
+
+    /// Whether the list waits for a frame.
+    var isWaiting: Bool { !actions.isEmpty }
+
+    /// Shows a frame.
+    func show() {
+        time += 1.0 / 60
+        let actions = actions
+        self.actions = []
+        for action in actions {
+            action(time)
+        }
+        list?.window?.layoutIfNeeded()
+    }
+
+    /// Shows frames until the list waits for none.
+    func showAll() {
+        var count = 0
+        while isWaiting, count < 600 {
+            show()
+            count += 1
+        }
+        #expect(!isWaiting)
+    }
+}
+
 /// A scroll view with documents in a window, whose paragraphs a test finds by their numbers.
 @MainActor
 final class ListScreen {
     let window: UIWindow
     let list = MarkdownScrollView(frame: .zero)
+    let frames: ListFrames
     private(set) var documents: [Int: MarkdownDocument] = [:]
 
     init(_ ids: [Int], size: CGSize = CGSize(width: 360, height: 600)) throws {
+        frames = ListFrames(of: list)
         window = try makeWindow()
         window.frame = CGRect(origin: .zero, size: size)
         list.contentInsetAdjustmentBehavior = .never
@@ -32,8 +73,8 @@ final class ListScreen {
             .joined(separator: "\n\n")
     }
 
-    func show(_ ids: [Int]) {
-        list.apply(ids.map { item($0) })
+    func show(_ ids: [Int], isComplete: Bool = false) {
+        list.apply(ids.map { item($0, isComplete: isComplete) })
         window.layoutIfNeeded()
     }
 
@@ -41,11 +82,12 @@ final class ListScreen {
     func item(
         _ id: Int,
         text: String? = nil,
+        isComplete: Bool = false,
         configuration: MarkdownView.Configuration? = nil,
         margins: NSDirectionalEdgeInsets = .init(top: 10, leading: 10, bottom: 0, trailing: 10)
     ) -> MarkdownScrollView.Item {
         let text = text ?? Self.text(id)
-        let document = documents[id] ?? MarkdownDocument(text, isComplete: false)
+        let document = documents[id] ?? MarkdownDocument(text, isComplete: isComplete)
         documents[id] = document
         return .init(
             id: id,
@@ -68,6 +110,7 @@ final class ListScreen {
             await document.storage?.layout.waitForLayout()
         }
         window.layoutIfNeeded()
+        frames.showAll()
     }
 
     func scroll(to offset: CGFloat) {

@@ -791,7 +791,7 @@ The offset stops at the top and at the end of the content while the place keeps 
 
 ### Following the end
 
-The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. On Android, `MarkdownView` uses it in every scrolling view, and the composable uses it in a `LazyColumn` and in a `Column` with `verticalScroll`. The iOS views still decide this with code of their own, as described above, and go to a new end at once.
+The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. On Android, `MarkdownView` uses it in every scrolling view, and the composable uses it in a `LazyColumn` and in a `Column` with `verticalScroll`. On iOS, only the internal scroll view that places several documents itself uses it. `MarkdownView` and `Markdown` still decide this with code of their own there, as described above, and go to a new end at once.
 
 | What happens | What the reader gets |
 | --- | --- |
@@ -807,8 +807,8 @@ The `end_follower` module of the core decides who follows the end of a scrolling
 | On Android, a fling goes past the end while a text grows, and settles back | It is no scroll up while the content stays at or past the end that it had when the fling began. |
 | The app and the module scroll in the same frame | The scroll of the app wins. |
 | The reader selects text, or a screen reader reads a line | The reader no longer follows the end, and the text stays where it is. |
-| Another document takes the place of the one on the screen, or the document gets another text | The reader no longer follows the end. In a collection view or a table view on iOS, another text of the same document still counts like one that grows. |
-| The view gets another size, for example when the phone turns or a keyboard comes up | A reader who follows the end is there again in the same frame. Any other reader keeps their text, and so does one whose content only fit on the screen while nobody scrolled and no text grew. |
+| Another document takes the place of the one on the screen, or the document gets another text | The reader no longer follows the end. In a collection view or a table view on iOS, another text of the same document still counts like one that grows. In the internal scroll view on iOS, another document in the same row counts like a new row. |
+| The view gets another size, for example when the phone turns or a keyboard comes up | A reader who follows the end is there again in the same frame. Any other reader keeps their text. So does one who is at the end only because of the size, while nobody has scrolled and no text has grown since. |
 
 A host that cannot see a finger rest on a view of the app reports the touch when that finger first moves. The content then stops in that frame, without a jump.
 
@@ -816,7 +816,7 @@ A scroll view on iOS has no fixed target once a finger lifts, so only Android ne
 
 Only iOS needs the exception for a document that gets another text. A table view there can take the real heights of the rows above only after that, and left the reader above the end. A list on Android keeps no heights for rows far above the reader, so it has none to correct later, and the views keep the reader's line while heights change. The reader therefore ends in the same place however late the new layouts come, also if a row comes in with the new text (Android 10 and 16 emulators, 2026-12-31).
 
-On Android, the rule is about the topmost document on the screen, which is the one that the reader reads. A document below it that gets another text counts like one that grows.
+On Android and in the internal scroll view on iOS, the rule is about the topmost document on the screen, which is the one that the reader reads. A document below it that gets another text counts like one that grows.
 
 A `RecyclerView` chooses the target when it lays out the last row, up to one screen before that row shows. The text can grow until then, and the host learns of the end only once the row shows. If a text grew during such a scroll, it therefore counts even if it stops up to a quarter of a screen above the first end that the host knew.
 

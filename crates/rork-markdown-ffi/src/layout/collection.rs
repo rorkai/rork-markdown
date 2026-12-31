@@ -16,6 +16,7 @@ use rork_markdown_layout::collection::{
 
 use super::document::places::write_all;
 use super::document::write;
+use super::end_follower::RmdEndDistance;
 use super::{outputs, values};
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RMD_POISONED, RMD_RECURSIVE_CALL, RmdStatus,
@@ -151,6 +152,9 @@ pub struct RmdItemSize {
     /// `extent_left` and `extent_right` do not count then. Only a section that hugs its content
     /// needs them. Edges that are not finite numbers in their order count as the whole width.
     pub fills_width: bool,
+    /// Whether the height can still change without new content, as in a document that waits for its
+    /// lines at another width.
+    pub is_estimated: bool,
 }
 
 /// The part of a scroll view that shows the content, in points.
@@ -194,6 +198,8 @@ pub struct RmdItemPlace {
     pub content_left: f64,
     /// The width to lay out the content at, which is the largest one that the item can have.
     pub content_width: f64,
+    /// Whether the height is an estimate, as before the item gets its first size.
+    pub is_estimated: bool,
 }
 
 /// Where the box of a section lies, in points.
@@ -237,12 +243,10 @@ pub struct RmdPlaceInView {
     pub text: f64,
     /// The id of the item that holds the text or lies below it, or 0 without a text.
     pub item: u64,
-    /// Whether the reader's place is a text, which it is not for a reader at the end.
+    /// Whether the reader's place is a text, which it is not without items.
     pub has_text: bool,
     /// Whether all of the content fits between the insets.
     pub shows_all: bool,
-    /// Whether all of it has fit there since the reader or the app last scrolled.
-    pub has_shown_all: bool,
 }
 
 const NO_PLACE_IN_VIEW: RmdPlaceInView = RmdPlaceInView {
@@ -252,7 +256,6 @@ const NO_PLACE_IN_VIEW: RmdPlaceInView = RmdPlaceInView {
     item: 0,
     has_text: false,
     shows_all: false,
-    has_shown_all: false,
 };
 
 /// What a call changed for the scroll view, which has to follow the content in the same frame.
@@ -289,8 +292,6 @@ const NO_CHANGE: RmdCollectionLayoutChange = RmdCollectionLayoutChange {
 };
 
 /// Creates a layout without items, whose reader starts at the top of the first ones.
-///
-/// A reader at the end follows it.
 ///
 /// On `RMD_OK`, `*out_layout` holds a layout that the caller owns and frees with
 /// `rmd_collection_layout_free`. The call returns `RMD_INVALID_ARGUMENT` when `out_layout` is null.
@@ -513,24 +514,6 @@ pub unsafe extern "C" fn rmd_collection_layout_scroll(
     })
 }
 
-/// Sets whether a reader at the end follows new content there.
-///
-/// A host turns it off while a finger holds the content. The call returns the
-/// same statuses as `rmd_collection_layout_scroll`.
-///
-/// # Safety
-///
-/// As for `rmd_collection_layout_scroll`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_collection_layout_set_follows_end(
-    layout: Option<&RmdCollectionLayout>,
-    follows_end: bool,
-) -> RmdStatus {
-    record(Function::CollectionLayoutSetFollowsEnd, layout, |layout| {
-        layout.set_follows_end(follows_end);
-    })
-}
-
 /// Records whether an item waits for a layout, which a new item does.
 ///
 /// The call does nothing for an item that the collection does not have, and returns the same
@@ -602,7 +585,6 @@ pub unsafe extern "C" fn rmd_collection_layout_place_in_view(
                 item: place.text.map_or(0, |text| text.item),
                 has_text: place.text.is_some(),
                 shows_all: place.shows_all,
-                has_shown_all: place.has_shown_all,
             }
         },
     )
@@ -612,13 +594,15 @@ pub unsafe extern "C" fn rmd_collection_layout_place_in_view(
 /// in points.
 ///
 /// The text at the reader's place moves with the top inset, or farther when an end of the content
-/// comes into the view. For a reader at the end, the end moves with the lower edge of the visible
-/// part. Content that fits into the view at both moments moves with its top. A host that animates a
-/// new size puts everything at its new place at once and then slides the content by this distance.
+/// comes into the view. For a reader who `follows_end`, the end moves with the lower edge of the
+/// visible part. Content that fits into the view at both moments moves with its top. A host that
+/// animates a new size puts everything at its new place at once and then slides the content by this
+/// distance.
 ///
-/// The distance means nothing if the reader or the app scrolled in between. The call returns
-/// `RMD_INVALID_ARGUMENT` when `layout` or `out_distance` is null and `RMD_POISONED` after a panic.
-/// Any other status than `RMD_OK` leaves `*out_distance` at 0.
+/// The distance means nothing if the reader or the app scrolled in between, unless the host took a
+/// reader who follows the end there. The call returns `RMD_INVALID_ARGUMENT` when `layout` or
+/// `out_distance` is null and `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves
+/// `*out_distance` at 0.
 ///
 /// # Safety
 ///
@@ -628,6 +612,7 @@ pub unsafe extern "C" fn rmd_collection_layout_place_in_view(
 pub unsafe extern "C" fn rmd_collection_layout_distance_moved_since(
     layout: Option<&RmdCollectionLayout>,
     earlier: RmdPlaceInView,
+    follows_end: bool,
     out_distance: Option<&mut MaybeUninit<f64>>,
 ) -> RmdStatus {
     read(
@@ -636,7 +621,7 @@ pub unsafe extern "C" fn rmd_collection_layout_distance_moved_since(
         out_distance,
         0.0,
         |layout| {
-            layout.distance_moved_since(PlaceInView {
+            let earlier = PlaceInView {
                 content_top: earlier.content_top,
                 content_end: earlier.content_end,
                 text: earlier.has_text.then_some(TextInView {
@@ -644,8 +629,43 @@ pub unsafe extern "C" fn rmd_collection_layout_distance_moved_since(
                     top: earlier.text,
                 }),
                 shows_all: earlier.shows_all,
-                has_shown_all: earlier.has_shown_all,
-            })
+            };
+            layout.distance_moved_since(earlier, follows_end)
+        },
+    )
+}
+
+/// Gives how far the end of the content is below what the scroll view shows at an offset.
+///
+/// The distance is not exact while an item in the view or below it has an estimated height.
+/// `rmd_end_follower_step` takes it. The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_end`
+/// is null and `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves zeros in `*out_end`.
+///
+/// # Safety
+///
+/// `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+/// `out_end` is null or points to aligned storage for an `RmdEndDistance`, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_collection_layout_distance_to_end(
+    layout: Option<&RmdCollectionLayout>,
+    offset: f64,
+    out_end: Option<&mut MaybeUninit<RmdEndDistance>>,
+) -> RmdStatus {
+    let empty = RmdEndDistance {
+        height: 0.0,
+        is_exact: false,
+    };
+    read(
+        Function::CollectionLayoutDistanceToEnd,
+        layout,
+        out_end,
+        empty,
+        |layout| {
+            let end = layout.distance_to_end(offset);
+            RmdEndDistance {
+                height: end.height,
+                is_exact: end.is_exact,
+            }
         },
     )
 }
@@ -857,6 +877,7 @@ const NO_PLACE: RmdItemPlace = RmdItemPlace {
     height: 0.0,
     content_left: 0.0,
     content_width: 0.0,
+    is_estimated: false,
 };
 
 impl From<RmdMargins> for Margins {
@@ -893,6 +914,7 @@ impl From<&RmdItemSize> for ItemSize {
                 left: size.extent_left,
                 right: size.extent_right,
             }),
+            is_estimated: size.is_estimated,
         }
     }
 }
@@ -909,6 +931,7 @@ impl From<ItemPlace> for RmdItemPlace {
             height: place.height,
             content_left: place.content_left,
             content_width: place.content_width,
+            is_estimated: place.is_estimated,
         }
     }
 }
