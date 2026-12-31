@@ -1077,11 +1077,13 @@ public class MarkdownView @JvmOverloads constructor(
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
         val stretch = if (picture == null && cardScroll.hasMoved) cardScroll.stretch else null
         fades = null
+        val hasHighlight =
+            textSelection.hasHighlight || keyboardFocus.hasHighlight || textTaps.hasHighlight
         val drawHighlight = { target: Canvas ->
             textSelection.draw(target)
             keyboardFocus.draw(picture ?: renderer.recorded, target)
             textTaps.draw(picture ?: renderer.recorded, target)
-        }
+        }.takeIf { hasHighlight }
         if (picture != null) {
             renderer.drawGlyphs(core, document.cardOffsets, picture, canvas, drawHighlight)
             cardScroll.endStretch()
@@ -2157,9 +2159,12 @@ public class MarkdownView @JvmOverloads constructor(
     /** Returns what draws the text, which only a view in a window keeps for its next frames. */
     private fun renderer(): DocumentRenderer =
         renderer
-            ?: DocumentRenderer(fonts(), DocumentColors(context, style, contrast.level)).also {
+            ?: DocumentRenderer(fonts(), documentColors()).also {
                 if (isAttachedToWindow) renderer = it
             }
+
+    private fun documentColors(): DocumentColors =
+        DocumentColors(context, style, contrast.level, contrast.outlinesText)
 
     private fun contentWidth(viewWidth: Int): Int = viewWidth - paddingLeft - paddingRight
 

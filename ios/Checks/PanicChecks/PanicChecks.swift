@@ -34,7 +34,7 @@ enum PanicChecks {
             + [layoutJobRun(), layoutJobFree()]
             + [layoutFragmentContents(), layoutFragmentParagraph(), layoutFragmentRightOfLines()]
             + [layoutFragmentDecorations(), layoutFragmentFree()]
-            + [documentContentCreate(), documentContentUpdate()]
+            + [documentContentCreate(), documentContentUpdate(), documentContentFollowGrowth()]
             + [documentContentShowPlainText(), documentContentShowWaitingText()]
             + [documentContentElement(), documentContentFree()]
             + [textElementContents(), textElementIsEqual(), textElementsExport()]
@@ -773,7 +773,24 @@ enum PanicChecks {
     }
 
     private static func documentContentUpdate() -> PanicCheck {
-        var check = Expectations(export: "rmd_document_content_update")
+        parserCall(named: "rmd_document_content_update") {
+            rmd_document_content_update($0, $1, &$2)
+        }
+    }
+
+    private static func documentContentFollowGrowth() -> PanicCheck {
+        parserCall(named: "rmd_document_content_follow_growth") { content, parser, change in
+            var stays = false
+            return rmd_document_content_follow_growth(content, parser, &change, &stays)
+        }
+    }
+
+    /// Checks a call in which document content follows a parser.
+    private static func parserCall(
+        named export: String,
+        _ call: (OpaquePointer?, OpaquePointer?, inout RmdDocumentContentChange) -> RmdStatus
+    ) -> PanicCheck {
+        var check = Expectations(export: export)
         var parser: OpaquePointer?
         var content: OpaquePointer?
         guard rmd_parser_create(0, &parser) == RMD_OK,
@@ -783,13 +800,11 @@ enum PanicChecks {
         }
         var change = RmdDocumentContentChange()
         change.part_count = 99
-        let status = panicking(in: check.export) {
-            rmd_document_content_update(content, parser, &change)
-        }
+        let status = panicking(in: check.export) { call(content, parser, &change) }
         check.expect(status, RMD_PANIC)
         check.expect(change.part_count == 0, "left \(change.part_count) parts in its output")
         check.expect(
-            rmd_document_content_update(content, parser, &change) == RMD_POISONED,
+            call(content, parser, &change) == RMD_POISONED,
             "did not poison the parser"
         )
         check.expect(

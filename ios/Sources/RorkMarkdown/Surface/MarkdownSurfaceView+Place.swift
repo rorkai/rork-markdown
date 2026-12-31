@@ -38,10 +38,10 @@ extension MarkdownSurfaceView {
         self.center = center
     }
 
-    /// Whether UIKit is about to animate a collection view to a new width, and the view holds the line
-    /// at the reader's place and does not scroll to the end.
+    /// Whether UIKit is about to animate a collection view or a table view to a new width, and the view
+    /// holds the line at the reader's place and does not scroll to the end.
     var startsTurnAtScrollAnchor: Bool {
-        guard let list = scrollView as? UICollectionView, list.startsWidthAnimation,
+        guard let list = scrollView, list.isListOrTable, list.startsWidthAnimation,
             let scrollAnchor, scrollAnchor.viewAtEarlierWidth === self, movesOffset
         else {
             return false
@@ -119,7 +119,10 @@ extension MarkdownSurfaceView {
         }
         pendingShift = nil
         if let scrollView, let scrollAnchor {
-            let distance = isInCellWithoutRow ? 0 : shift
+            let followsOtherView =
+                scrollAnchor.keepsPlaceInTurn(of: scrollView)
+                && scrollAnchor.movesWithTextOfOtherView(than: self)
+            let distance = isInCellWithoutRow || followsOtherView ? 0 : shift
             scrollAnchor.scroll(
                 scrollView,
                 by: distance,
@@ -164,15 +167,15 @@ extension MarkdownSurfaceView {
         return 1
     }
 
-    /// Returns whether the view scrolls in a turn of a collection view before its row has the document's
-    /// height.
+    /// Returns whether the view scrolls in a turn of a collection view or a table view before its row has
+    /// the document's height.
     ///
     /// The place moves with the text of this document, also if the row centers the view until it has the
     /// height. UIKit does not always measure the row again in the frame of the new width (iOS 26.5 and 27.2
     /// simulators, 2026-12-30). A scroll in the next frame would be part of UIKit's animation, and the text
     /// would slide in from far away.
     private func scrollsBeforeRowHasHeight(by shift: CGFloat) -> Bool {
-        guard let list = scrollView as? UICollectionView, let scrollAnchor else {
+        guard let list = scrollView, list.isListOrTable, let scrollAnchor else {
             return false
         }
         return scrollAnchor.isInTurn && scrollAnchor.movesWithText(of: self)
@@ -546,6 +549,7 @@ extension MarkdownSurfaceView {
                 guard let self else {
                     return
                 }
+                self.scrollAnchor?.moveToEstimateOfPlace(in: scrollView)
                 if moves {
                     self.scrollAnchor?.offsetDidMove(in: scrollView)
                 }

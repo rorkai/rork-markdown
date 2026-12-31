@@ -65,6 +65,11 @@ final class ContentItemView: UIView {
         fatalError("ContentItemView is created in code only.")
     }
 
+    /// Returns whether a touch is on the part of the view that shows.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) && shows(point)
+    }
+
     /// Shows another configuration if the view can.
     ///
     /// - Parameter configuration: What the view shows next.
@@ -76,6 +81,20 @@ final class ContentItemView: UIView {
         content.configuration = configuration
         measuredSize = nil
         latestSize = nil
+        return true
+    }
+
+    /// Shows another configuration in place, and measures it in the next layout pass.
+    ///
+    /// - Parameter configuration: What the view shows next.
+    /// - Returns: Whether the view shows it, which it cannot for a configuration of another type.
+    func show(_ configuration: any UIContentConfiguration) -> Bool {
+        guard content.supports(configuration) else {
+            return false
+        }
+        content.configuration = configuration
+        latestSize = nil
+        setNeedsLayout()
         return true
     }
 
@@ -159,3 +178,34 @@ extension UIView {
         }
     }
 }
+
+extension UIView {
+    /// Shows only the upper part of a view, whose size stays as it is.
+    ///
+    /// SwiftUI would squeeze its content into a lower view.
+    ///
+    /// - Parameter height: The height that shows, or `nil` for all of the view.
+    func showTop(_ height: CGFloat?) {
+        guard let height else {
+            if layer.mask is TopMask {
+                layer.mask = nil
+            }
+            return
+        }
+        let mask = layer.mask as? TopMask ?? TopMask()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.backgroundColor = UIColor.black.cgColor
+        mask.frame = CGRect(x: -bounds.width, y: 0, width: 3 * bounds.width, height: height)
+        layer.mask = mask
+        CATransaction.commit()
+    }
+
+    /// Returns whether a point lies in the upper part of the view that shows.
+    func shows(_ point: CGPoint) -> Bool {
+        (layer.mask as? TopMask).map { point.y < $0.frame.maxY } ?? true
+    }
+}
+
+/// Covers the lower part of a view.
+private final class TopMask: CALayer {}

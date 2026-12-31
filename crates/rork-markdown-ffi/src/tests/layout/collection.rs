@@ -7,10 +7,12 @@ use crate::{
     RMD_HORIZONTAL_ALIGNMENT_LEADING, RMD_HORIZONTAL_ALIGNMENT_TRAILING, RMD_INVALID_ARGUMENT,
     RMD_OK, RMD_SCROLL_POSITION_BOTTOM, RMD_SCROLL_POSITION_TOP, RmdCollectionLayout,
     RmdCollectionLayoutChange, RmdItem, RmdItemPlace, RmdItemSize, RmdMargins, RmdSection,
-    RmdSectionPlace, RmdStatus, RmdViewport, rmd_collection_layout_create,
-    rmd_collection_layout_distance_moved_since, rmd_collection_layout_distance_to_end,
-    rmd_collection_layout_far_items, rmd_collection_layout_free, rmd_collection_layout_items_in,
-    rmd_collection_layout_next_item, rmd_collection_layout_offset,
+    RmdSectionPlace, RmdSectionsUpdate, RmdStatus, RmdViewport,
+    rmd_collection_layout_advance_heights, rmd_collection_layout_closed_items,
+    rmd_collection_layout_create, rmd_collection_layout_distance_moved_since,
+    rmd_collection_layout_distance_to_end, rmd_collection_layout_far_items,
+    rmd_collection_layout_free, rmd_collection_layout_has_moving_heights,
+    rmd_collection_layout_items_in, rmd_collection_layout_next_item, rmd_collection_layout_offset,
     rmd_collection_layout_offset_of_item, rmd_collection_layout_place,
     rmd_collection_layout_place_in_view, rmd_collection_layout_scroll,
     rmd_collection_layout_sections_in, rmd_collection_layout_set_needs_layout,
@@ -56,6 +58,12 @@ const SECTION: RmdSection = RmdSection {
     item_count: 0,
     alignment: RMD_HORIZONTAL_ALIGNMENT_LEADING,
     hugs_content: false,
+};
+
+const AT_ONCE: RmdSectionsUpdate = RmdSectionsUpdate {
+    anchor: 0,
+    has_anchor: false,
+    is_animated: false,
 };
 
 const fn item(id: u64) -> RmdItem {
@@ -119,6 +127,16 @@ impl Items {
         items: &[RmdItem],
         change: &mut MaybeUninit<RmdCollectionLayoutChange>,
     ) -> RmdStatus {
+        self.update_sections(sections, items, AT_ONCE, change)
+    }
+
+    fn update_sections(
+        &self,
+        sections: &[RmdSection],
+        items: &[RmdItem],
+        update: RmdSectionsUpdate,
+        change: &mut MaybeUninit<RmdCollectionLayoutChange>,
+    ) -> RmdStatus {
         // SAFETY: The arrays stay readable during the call, and the output points to storage.
         unsafe {
             rmd_collection_layout_set_sections(
@@ -127,9 +145,35 @@ impl Items {
                 sections.len(),
                 items.as_ptr(),
                 items.len(),
+                update,
                 Some(change),
             )
         }
+    }
+
+    fn has_moving_heights(&self) -> bool {
+        // SAFETY: The layout is from this library, and the output points to storage.
+        output(|answer| unsafe {
+            rmd_collection_layout_has_moving_heights(self.layout(), Some(answer))
+        })
+    }
+
+    fn advance_heights(&self, seconds: f64) -> RmdCollectionLayoutChange {
+        // SAFETY: The layout is from this library, and the output points to storage.
+        output(|change| unsafe {
+            rmd_collection_layout_advance_heights(self.layout(), seconds, Some(change))
+        })
+    }
+
+    fn closed_items(&self) -> Vec<u64> {
+        let mut ids = Vec::with_capacity(4);
+        // SAFETY: The layout is from this library, and the outputs point to storage.
+        let count = output(|count| unsafe {
+            rmd_collection_layout_closed_items(self.layout(), ids.as_mut_ptr(), 4, Some(count))
+        });
+        // SAFETY: The call wrote as many ids as there are, up to the capacity.
+        unsafe { ids.set_len(count.min(4)) };
+        ids
     }
 
     fn set_size(&self, size: RmdItemSize) -> RmdCollectionLayoutChange {
@@ -388,6 +432,63 @@ fn a_collection_tells_how_far_the_reader_sees_the_text_move() {
 }
 
 #[test]
+fn a_row_opens_below_its_title_and_closes_again() {
+    let items = Items::new([1, 2]);
+    let _ = items.advance_heights(0.1);
+    assert!(!items.has_moving_heights());
+    let animated = RmdSectionsUpdate {
+        anchor: 1,
+        has_anchor: true,
+        is_animated: true,
+    };
+    let shown = |ids: &[u64]| {
+        let shown: Vec<_> = ids.iter().copied().map(item).collect();
+        let section = RmdSection {
+            item_count: shown.len(),
+            ..SECTION
+        };
+        output(|change| items.update_sections(&[section], &shown, animated, change))
+    };
+    let shown_height = |id| items.place(id).map(|place| place.shown_height);
+    let height = shown_height(1);
+
+    let _ = shown(&[1, 3, 2]);
+    assert_eq!(shown_height(3), Some(0.0));
+    assert!(items.has_moving_heights());
+    let mut frames = 0;
+    while items.has_moving_heights() {
+        let change = items.advance_heights(1.0 / 60.0);
+        assert!(change.changes_height);
+        frames += 1;
+        assert!(frames < 100, "The row never comes to rest.");
+    }
+    assert_eq!(shown_height(3), height);
+
+    let _ = shown(&[1, 2]);
+    while items.has_moving_heights() {
+        assert_eq!(items.closed_items(), [] as [u64; 0]);
+        let _ = items.advance_heights(1.0 / 60.0);
+    }
+    assert_eq!(items.closed_items(), [3]);
+    assert_eq!(shown_height(3), None);
+
+    let mut change = MaybeUninit::uninit();
+    // SAFETY: Null pointers are allowed, and the output points to storage.
+    unsafe {
+        for (layout, seconds) in [(items.layout(), f64::NAN), (None, 0.0)] {
+            assert_eq!(
+                rmd_collection_layout_advance_heights(layout, seconds, Some(&mut change)),
+                RMD_INVALID_ARGUMENT
+            );
+        }
+        assert_eq!(
+            rmd_collection_layout_has_moving_heights(items.layout(), None),
+            RMD_INVALID_ARGUMENT
+        );
+    }
+}
+
+#[test]
 fn a_collection_refuses_missing_pointers() {
     let items = Items::new(1..=2);
     let mut change = MaybeUninit::uninit();
@@ -410,6 +511,7 @@ fn a_collection_refuses_missing_pointers() {
                     sections,
                     ptr::null(),
                     items,
+                    AT_ONCE,
                     Some(&mut change)
                 ),
                 RMD_INVALID_ARGUMENT

@@ -95,6 +95,14 @@ final class CoreCollectionLayout {
         /// item can be too narrow for.
         var contentFrame: CGRect
 
+        /// The height from the top that shows, which is less than all of it while the item opens or closes.
+        var shownHeight: CGFloat
+
+        /// The part of the frame that shows.
+        var shownFrame: CGRect {
+            CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: shownHeight)
+        }
+
         /// Whether the height is an estimate, as before the item gets its first size.
         var isEstimated: Bool
     }
@@ -177,7 +185,18 @@ final class CoreCollectionLayout {
     /// Takes the sections with their items in their order.
     ///
     /// Items that the layout had before keep their sizes.
-    func setSections(_ sections: [Section]) -> Change {
+    ///
+    /// - Parameters:
+    ///   - sections: The sections with their items.
+    ///   - anchor: The id of the item that stays where the reader sees it, or `nil` for the text at the
+    ///     reader's place.
+    ///   - isAnimated: Whether items that come and go below others open and close over some frames.
+    /// - Returns: What changed for the scroll view.
+    func setSections(
+        _ sections: [Section],
+        anchor: UInt64? = nil,
+        isAnimated: Bool = false
+    ) -> Change {
         let items = sections.flatMap(\.items).map {
             RmdItem(
                 id: $0.id,
@@ -201,6 +220,11 @@ final class CoreCollectionLayout {
                 hugs_content: section.hugsContent
             )
         }
+        let update = RmdSectionsUpdate(
+            anchor: anchor ?? 0,
+            has_anchor: anchor != nil,
+            is_animated: isAnimated
+        )
         return change {
             rmd_collection_layout_set_sections(
                 layout,
@@ -208,9 +232,27 @@ final class CoreCollectionLayout {
                 sections.count,
                 items,
                 items.count,
+                update,
                 &$0
             )
         }
+    }
+
+    /// Whether an item opens or closes.
+    var hasMovingHeights: Bool {
+        var hasMovingHeights = false
+        _ = rmd_collection_layout_has_moving_heights(layout, &hasMovingHeights)
+        return hasMovingHeights
+    }
+
+    /// Moves on the items that open or close by the time since the last frame.
+    func advanceHeights(by seconds: CFTimeInterval) -> Change {
+        change { rmd_collection_layout_advance_heights(layout, seconds, &$0) }
+    }
+
+    /// The ids of the items that closed in the latest step.
+    var closedItems: [UInt64] {
+        all { rmd_collection_layout_closed_items(layout, $0, $1, &$2) }
     }
 
     /// Gives items other sizes.
@@ -350,6 +392,7 @@ extension CoreCollectionLayout.Place {
                 width: place.content_width,
                 height: place.height
             ),
+            shownHeight: place.shown_height,
             isEstimated: place.is_estimated
         )
     }

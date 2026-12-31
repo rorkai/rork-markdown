@@ -183,7 +183,7 @@ Until the code of a block is complete, the built-in block shows it. To show the 
 
 ## Show images
 
-The library loads nothing from the network, so an image shows its alternative text until you set a [MarkdownImageLoader][com.rork.markdown.MarkdownImageLoader]. Its page has a loader for Coil that you can copy, and shows how to load an image with Glide. An app that loads images from the network also needs the permission `android.permission.INTERNET`.
+The library loads nothing from the network, so an image shows its alternative text until you set a [MarkdownImageLoader][com.rork.markdown.MarkdownImageLoader]. Its page has a loader for Coil that you can copy, and shows how to load an image with Glide. An app that loads images from the network also needs the permission `android.permission.INTERNET`. If your texts show badges that are SVG images, take the decoder on that page as well, and give `CoilImages` the `ImageLoader` that has it.
 
 ```kotlin
 markdownView.imageLoader = CoilImages(context, coil)

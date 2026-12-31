@@ -7,7 +7,7 @@ use rork_markdown_core::TextCounts;
 use super::block::{Block, ChangedElements};
 use super::elements::{CodeExcerpt, Elements};
 use super::samples::Samples;
-use super::{DocumentLayout, DocumentLayoutChange, Host, InkOverflow, TextElement};
+use super::{AwaitedChange, DocumentLayout, DocumentLayoutChange, Host, InkOverflow, TextElement};
 use crate::content::{
     ChangedPart, DocumentContent, DocumentContentChange, PART_BLOCK_BITS, PLAIN_TEXT_PART,
     PartChange,
@@ -123,7 +123,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
     ) -> DocumentLayoutChange {
         let awaited = self.text.awaited.take();
         let awaited_height = awaited.map(|text| self.awaited_height(&text, self.width));
-        let is_edit = std::mem::take(&mut self.text.awaits_edit);
+        let is_edit = self.text.awaited_change.take() == Some(AwaitedChange::Edit);
         let completes = is_complete && !self.text.is_complete;
         self.text.is_complete = is_complete;
         if self.text.has_started && (completes || (!starts_over && !is_edit)) {
@@ -177,7 +177,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         self.forget_blocks();
         self.start_generation();
         self.text.awaited = Some(text);
-        self.text.awaits_edit = false;
+        self.text.awaited_change = None;
         self.restack(0);
         self.report(anchor, host);
         self.take_change()
@@ -186,7 +186,15 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// Announces that the next change comes from checked or unchecked task boxes and not from more
     /// text at the end.
     pub const fn wait_for_edit(&mut self) {
-        self.text.awaits_edit = true;
+        self.text.awaited_change = Some(AwaitedChange::Edit);
+    }
+
+    /// Announces that the next change comes from text at the end, which another thread reads
+    /// together with all of the text before it.
+    ///
+    /// The blocks stay until then, and the height counts as an estimate.
+    pub const fn wait_for_growth(&mut self) {
+        self.text.awaited_change = Some(AwaitedChange::Growth);
     }
 
     /// Gives new parts of the document estimated heights, after a change made it shorter.
@@ -395,9 +403,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         let same_count = update.part.same_element_count;
         let block = &mut self.blocks[index];
         let highlighted = Self::highlighted_code(block, record);
-        let closed_code = (record <= block.elements.root_record())
-            .then(|| Self::closed_code(block))
-            .flatten();
+        let closed_code = Self::closed_code(block);
         block.replace_elements(first, update.elements, same_count);
         block.revision += 1;
         block.changed_elements = (same_count > 0).then(|| ChangedElements {
@@ -410,7 +416,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         self.drop_outdated_colors(index, highlighted.as_ref());
         let block = &self.blocks[index];
         let shows_same_code = closed_code.is_some_and(|code| code.matches(&block.elements));
-        if block.view.is_some() && !shows_same_code {
+        if (block.view.is_some() || block.is_closed) && !shows_same_code {
             self.view_code_changed(index, record, host);
         }
     }

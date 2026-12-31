@@ -146,6 +146,8 @@ pub enum ScrollEvent {
     /// The reader selected text or let go of it. A line that a screen reader reads counts as
     /// selected.
     TextSelected(bool),
+    /// The reader opened a row that stays in place, and what it shows takes the end off the screen.
+    RowOpened,
     /// Another document took the place of the one that the reader saw.
     DocumentReplaced,
     /// The scrolling view got another size, or its rows took new heights for it.
@@ -490,6 +492,12 @@ impl EndFollower {
                 if let Some(end) = self.distance {
                     self.note_end(end);
                 }
+            }
+            ScrollEvent::RowOpened => {
+                self.fling = None;
+                self.place = Place::Above;
+                self.distance = None;
+                self.motion.stop();
             }
             ScrollEvent::DocumentReplaced => {
                 *self = Self {

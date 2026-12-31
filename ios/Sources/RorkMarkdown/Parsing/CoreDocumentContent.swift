@@ -43,6 +43,21 @@ package final class CoreDocumentContent {
         }
     }
 
+    /// Follows a new parser that read the text so far with more at its end.
+    ///
+    /// - Parameter parser: The parser, which no other content has followed yet.
+    /// - Returns: What changed since the last call, or `nil` if a block above the last one is gone or
+    ///   new. The document needs a new `CoreDocumentContent` then.
+    /// - Throws: ``CoreParser/Failure`` if the core fails, as in ``update(to:)``.
+    func followGrowth(to parser: CoreParser) throws(CoreParser.Failure) -> DocumentContentChange? {
+        var stays = false
+        let news: DocumentContentChange = try parser.withPointer {
+            parser throws(CoreParser.Failure) in
+            try change { rmd_document_content_follow_growth($0, parser, &$1, &stays) }
+        }
+        return stays ? news : nil
+    }
+
     /// Shows a whole document as plain text in place of its blocks, after its parser failed.
     ///
     /// - Parameter text: The whole text of the document so far, which starts with the text of the

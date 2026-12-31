@@ -55,6 +55,36 @@ internal class LongTextTest {
         }
     }
 
+    /** The last paragraph goes on and the reader is far above it, where nothing changes. */
+    @Test
+    fun aFinishedLongTextStaysOnTheScreenWhileMoreOfItIsRead() {
+        val (document, view) = shownDocument(TEXT.trimEnd())
+        val whole = "${TEXT.trimEnd()} and more\n\n# The end"
+        TestScreen(view).use { screen ->
+            screen.frame { document.finish() }
+            screen.onScreen { while (workers.runJob()) Unit }
+            screen.frame { screen.scrollView.scrollTo(0, view.height / 2) }
+            screen.rest()
+            val before = screen.shown()
+            screen.frame { document.text += " and more" }
+            assertTrue(screen.onScreen { document.core.isReading })
+            assertTrue(before.sameAs(screen.shown()))
+            screen.frame {
+                document.append("\n\n# The end")
+                document.finish()
+            }
+            assertTrue(before.sameAs(screen.shown()))
+
+            screen.onScreen { while (workers.runJob()) Unit }
+            screen.rest()
+            assertTrue(before.sameAs(screen.shown()))
+            screen.onScreen {
+                assertEquals(whole, document.text)
+                assertEquals(wholeHeight(whole), document.core.height)
+            }
+        }
+    }
+
     /**
      * Each change comes while the workers read the text before it. The address makes that text long
      * and does not show, so a picture has room for all of it.
