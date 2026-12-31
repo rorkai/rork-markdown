@@ -13,7 +13,8 @@ extension MarkdownSurfaceView {
 
         /// The largest difference that the view accepts between the heights, in points.
         ///
-        /// A host can round the height of a cell to a whole point, which adds less than 1 point.
+        /// A host can round the height of a cell to a whole point, which adds less than 1 point. A view that
+        /// still has a height of 0 asks for its pixel all the same.
         static let largestDifference: CGFloat = 0.99
 
         /// Whether the view still has to compare the heights.
@@ -94,7 +95,8 @@ extension MarkdownSurfaceView {
             }
             return
         }
-        guard abs(missingHeight) > RowHeightCheck.largestDifference else {
+        let awaitsFirstPixel = bounds.height == 0 && missingHeight > 0
+        guard abs(missingHeight) > RowHeightCheck.largestDifference || awaitsFirstPixel else {
             rowHeightCheck.isPending = false
             rowHeightCheck.followsChange = false
             return

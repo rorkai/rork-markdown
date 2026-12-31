@@ -277,8 +277,10 @@ private struct MarkdownSurface: UIViewRepresentable {
         else {
             return nil
         }
-        let scale = max(1, context.environment.displayScale)
-        return CGSize(width: width, height: (height * scale).rounded(.up) / scale)
+        return CGSize(
+            width: width,
+            height: uiView.heightForHost(height, scale: context.environment.displayScale)
+        )
     }
 }
 

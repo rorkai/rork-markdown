@@ -238,6 +238,23 @@ func listStaysAtTheEndThatTheAppScrolledTo(kind: ListKind) async throws {
     #expect(list.view.contentOffset.y > list.end - 1)
 }
 
+/// UIKit would take the cell away from a row without a height, and the text would never show.
+@MainActor
+@Test(
+    "A row without a text takes the height of one that comes later",
+    arguments: ListKind.allCases
+)
+func rowWithoutTextTakesTheHeightOfALaterText(kind: ListKind) async throws {
+    let list = try await ListOfDocuments(kind: kind)
+    let document = MarkdownDocument(isComplete: false)
+    await list.addRows([document]) { $0.scrollToEnd() }
+    let height = list.frame(ofRow: 8).height
+    #expect(height > 0 && height < 1)
+    try await list.write(document)
+
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 private func paragraphs(_ count: Int) -> String {
     let sentences = String(repeating: "The gauge was clean at the visit. ", count: 9)
     return (0..<count).map { "Paragraph \($0). " + sentences }.joined(separator: "\n\n")
@@ -427,7 +444,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
     }
 
     /// Returns the frame of a row in the content.
-    private func frame(ofRow row: Int) -> CGRect {
+    func frame(ofRow row: Int) -> CGRect {
         let path = IndexPath(row: row, section: 0)
         return (view as? UITableView)?.rectForRow(at: path)
             ?? (view as? UICollectionView)?.layoutAttributesForItem(at: path)?.frame ?? .zero

@@ -223,7 +223,8 @@ public final class MarkdownView: UIView {
     ///
     /// The view has no width of its own. The height is an estimate as long as
     /// ``MarkdownDocument/isHeightEstimated`` is `true`, and the view invalidates it when it changes.
-    /// It is 0 for a text that has had no width yet.
+    /// It is 0 for a text that has had no width yet. In a cell, it is at least one pixel, because UIKit takes
+    /// the cell away from a row without a height.
     public override var intrinsicContentSize: CGSize {
         let width = preferredMaxLayoutWidth > 0 ? preferredMaxLayoutWidth : bounds.width
         return CGSize(width: UIView.noIntrinsicMetric, height: height(forWidth: width))
@@ -240,7 +241,7 @@ public final class MarkdownView: UIView {
     ///
     /// - Parameter size: The width in points, where a width that is infinite or not positive stands
     ///   for the current width of the view. The height has no effect.
-    /// - Returns: The size, with a height in whole pixels.
+    /// - Returns: The size, with a height in whole pixels and at least one pixel in a cell.
     public override func sizeThatFits(_ size: CGSize) -> CGSize {
         let isWidth = size.width > 0 && size.width < .greatestFiniteMagnitude
         let width = isWidth ? size.width : bounds.width
@@ -282,8 +283,7 @@ public final class MarkdownView: UIView {
         else {
             return surface.intrinsicContentSize.height
         }
-        let scale = max(1, traitCollection.displayScale)
-        return (height * scale).rounded(.up) / scale
+        return surface.heightForHost(height, scale: traitCollection.displayScale)
     }
 
     /// Shows the document in the look of this view, unless another view shows it.
