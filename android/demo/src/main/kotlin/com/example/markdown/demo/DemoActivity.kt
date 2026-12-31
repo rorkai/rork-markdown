@@ -33,6 +33,12 @@ class DemoActivity : Activity() {
     /** The part of the sample that has not arrived yet. */
     private var rest = ""
 
+    /** The other samples, which get their layout before a tap on their buttons shows them. */
+    private val prepared = HashMap<Sample, MarkdownDocument>()
+
+    /** Those of them that have their layout. */
+    private val ready = HashSet<MarkdownDocument>()
+
     private val addPiece =
         object : Runnable {
             override fun run() {
@@ -85,6 +91,9 @@ class DemoActivity : Activity() {
             if (rest.isNotEmpty()) view.post(addPiece)
         }
         showStyle()
+        view.addOnLayoutChangeListener { _, left, _, right, _, earlierLeft, _, earlierRight, _ ->
+            if (right - left != earlierRight - earlierLeft) prepareOthers()
+        }
     }
 
     override fun onRetainNonConfigurationInstance(): Any =
@@ -92,6 +101,7 @@ class DemoActivity : Activity() {
 
     override fun onDestroy() {
         view.removeCallbacks(addPiece)
+        prepared.values.forEach(MarkdownDocument::close)
         super.onDestroy()
     }
 
@@ -126,9 +136,36 @@ class DemoActivity : Activity() {
         view.removeCallbacks(addPiece)
         this.sample = sample
         rest = ""
-        document = MarkdownDocument(sample.text)
-        document.finish()
+        val next = prepared.remove(sample)
+        document =
+            if (next != null && ready.remove(next)) {
+                next
+            } else {
+                next?.close()
+                finishedDocument(sample)
+            }
         view.document = document
+        prepareOthers()
+    }
+
+    private fun finishedDocument(sample: Sample) = MarkdownDocument(sample.text).apply { finish() }
+
+    /** Lays out the samples that are not on the screen as the view would, once it has a width. */
+    private fun prepareOthers() {
+        val width = view.width - view.paddingLeft - view.paddingRight
+        if (width <= 0) return
+        for (other in Sample.entries - sample) {
+            val document = prepared.getOrPut(other) { finishedDocument(other) }
+            document.prepareForDisplay(
+                context = this,
+                width = width,
+                style = view.style,
+                imageLoader = view.imageLoader,
+                codeHighlighter = view.codeHighlighter,
+                codeBlockRenderers = view.codeBlockRenderers,
+                onReady = { ready += document },
+            )
+        }
     }
 
     private fun showList(isFromEnd: Boolean) {
@@ -137,6 +174,7 @@ class DemoActivity : Activity() {
 
     private fun showStyle() {
         view.style = if (isStyled) magazineStyle(this) else MarkdownStyle.DEFAULT
+        prepareOthers()
     }
 
     private fun stream(sample: Sample) {
