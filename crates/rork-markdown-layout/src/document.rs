@@ -118,6 +118,7 @@ mod lines;
 mod off_screen;
 mod place;
 mod queue;
+mod received;
 mod request;
 mod resize;
 mod samples;
@@ -149,6 +150,7 @@ pub use fades::{
 pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
 pub use queue::LayoutJob;
+pub use received::NewCode;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
 pub use resize::KeptFragments;
 pub use style::{BlockValues, DocumentStyle};
