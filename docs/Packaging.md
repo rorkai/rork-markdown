@@ -74,7 +74,7 @@ To release, start the Release workflow from `main` with the version. It stops if
 
 `make check-release` tries a release without publishing anything. It tags `RELEASE_VERSION` in a copy of the repository and builds the empty app in `ios/Checks/ReleaseCheck`, which depends on exactly that version by the package's URL. A SwiftPM mirror sends the URL to the copy, and the zip already lies in the download cache. Both belong to a home folder in `.build/release/check`, so the check leaves your own SwiftPM caches and settings alone. The app has to build for a device and for the simulator, find `LICENSE` and `NOTICE` in the package and in the xcframework, and show a formula on the simulator that `SIMULATOR` names. A pull request that changes `Package.swift`, the scripts or the app runs the same check in CI.
 
-Once a release is published, its run builds the API documentation from the same commit and publishes it on GitHub Pages. The run passes even if that fails, because the release is already out. To publish the documentation by hand, start the Documentation workflow from `main`. The site then describes `main`, which can be ahead of the newest release, until the next release replaces it. `make docs-site` builds the same site on your Mac.
+Once a release is published, its run builds the documentation for iOS and Android from the same commit and publishes it on GitHub Pages. The run passes even if that fails, because the release is already out. To publish the documentation by hand, start the Documentation workflow from `main`. The site then describes `main`, which can be ahead of the newest release, until the next release replaces it. `make docs-site` builds the same site on your Mac.
 
 ### When a release fails
 

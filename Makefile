@@ -27,6 +27,7 @@ GRADLE := mise exec -- android/gradlew --project-dir android
 EMULATOR_ABI := $(if $(filter arm64,$(shell uname -m)),arm64-v8a,x86_64)
 ANDROID_RUST_TARGETS := aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ANDROID_AAR := android/rork-markdown/build/outputs/aar/rork-markdown-release.aar
+ANDROID_DOCS := android/build/dokka/html
 MAVEN_REPOSITORY := .build/release/maven
 TYPOS := mise exec -- typos
 FFI_CRATE := rork-markdown-ffi
@@ -134,7 +135,7 @@ BENCHMARK_ARGUMENTS ?=
 BENCHMARK_CORE_ARGUMENTS ?=
 GEOMETRY ?= .build/document-geometry
 
-.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-android docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk maven-repository check-android test-android test-newest-compose check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
+.PHONY: setup format lint check-message check-commits test-check-swift build test docs docs-android docs-site-ios docs-site header fixtures documents check-rust test-layout-release check-spec check-header-import check-panics test-build check-abi-build check-abi check-link-build check-link install-ndk maven-repository check-android test-android test-newest-compose check xcframework benchmark-build benchmark benchmark-android benchmark-core document-geometry demo-build demo demo-android fuzz fuzz-math fuzz-excerpts miri tables check-tables math-tables check-math-tables math-symbols check-math-symbols math-font android-assets math-references notices check-notices release-archive check-release
 
 setup:
 	mise install
@@ -203,10 +204,13 @@ docs: xcframework
 docs-android:
 	$(GRADLE) :dokkaGenerateHtml
 
-docs-site: docs
+docs-site-ios: docs
 	rm -rf $(DOCS_SITE)
 	xcrun docc process-archive transform-for-static-hosting $(DOCS_ARCHIVE) --output-path $(DOCS_SITE) --hosting-base-path rork-markdown
-	cp ios/Documentation/index.html $(DOCS_SITE)/index.html
+
+docs-site: docs-site-ios docs-android
+	cp -R $(ANDROID_DOCS) $(DOCS_SITE)/android
+	cp docs/site/index.html $(DOCS_SITE)/index.html
 
 xcframework:
 	ios/Sources/CRorkMarkdown/build-xcframework.sh

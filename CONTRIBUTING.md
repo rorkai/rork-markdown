@@ -20,7 +20,7 @@ Clone the repository, read `mise.toml`, and run `make setup` once. It installs t
 | `make test` | Builds the tests with `make test-build`, then runs them on the newest iPhone simulator, or on the one `DESTINATION` names, and writes a result bundle to the path `TEST_RESULTS` names. |
 | `make docs` | Builds the DocC documentation and fails on any warning. |
 | `make docs-android` | Builds the documentation of the Android libraries from their KDoc with Dokka, and fails on any warning and on a public declaration without KDoc. |
-| `make docs-site` | Runs `make docs`, then turns the documentation into the static site for GitHub Pages in `.build/docs-site`. |
+| `make docs-site` | Runs `make docs` and `make docs-android`, then writes both with a first page into the static site for GitHub Pages in `.build/docs-site`. |
 | `make xcframework` | Builds the core into `.build/xcframework/CRorkMarkdown.xcframework`, which the package links, with `LICENSE` and `NOTICE` next to its libraries, and fails if one of its libraries exports more than the C API. Run it before opening the package in Xcode. The targets that build the package run it first. |
 | `make demo` | Builds the demo app in Release and opens it on the newest iPhone simulator, or on `SIMULATOR`, with the conversation that `DEMO_SCENARIO` names. |
 | `make demo-android` | Builds the demo app for Android in Release, and installs it on the devices and emulators that adb finds. |
