@@ -1,0 +1,157 @@
+# Module rork-markdown
+
+Shows Markdown in an Android view, whether the text is finished or still being written. The library is not released yet, so for now you build it from [its repository](https://github.com/rorkai/rork-markdown).
+
+A [MarkdownView][com.rork.markdown.MarkdownView] shows the text of a [MarkdownDocument][com.rork.markdown.MarkdownDocument]. It reads CommonMark with the tables and the task lists of GitHub, and TeX math. The reader can select and copy all of it. An app with Jetpack Compose adds the artifact `rork-markdown-compose` instead, which has a guide of its own.
+
+## Add the library
+
+You need Android 10 or later, and an app that compiles against API level 34 or later. Until the first release, build the library yourself. Clone [its repository](https://github.com/rorkai/rork-markdown), install the tools that its [setup](https://github.com/rorkai/rork-markdown/blob/main/CONTRIBUTING.md#set-up) names, and run `make maven-repository` there. Then add the output folder to the `settings.gradle.kts` of your project.
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("/path/to/rork-markdown/.build/release/maven") }
+    }
+}
+```
+
+The library itself goes into the `build.gradle.kts` of your app.
+
+```kotlin
+dependencies {
+    implementation("com.rork:rork-markdown:0.1.0")
+}
+```
+
+R8 needs no rules from your app.
+
+## Show a text
+
+Put the view into a scrolling view, because it is as high as its text and does not scroll up and down itself.
+
+```xml
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/note_scroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.rork.markdown.MarkdownView
+        android:id="@+id/markdown"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="16dp" />
+
+</ScrollView>
+```
+
+Then give it a document. The call of `finish` says that the text is whole.
+
+```kotlin
+val document = MarkdownDocument(note.text)
+document.finish()
+markdownView.document = document
+```
+
+## Show a text that arrives in pieces
+
+Append each piece to the document, and finish it after the last one. The view follows by itself, and keeps all that a piece does not change. In this example, a `ViewModel` holds the document, so the text and the line of the reader stay when the screen turns.
+
+```kotlin
+class NoteViewModel : ViewModel() {
+    val document = MarkdownDocument()
+
+    fun receive(pieces: Flow<String>) {
+        viewModelScope.launch {
+            pieces.catch { error -> Log.w("Notes", "The rest of the text is missing.", error) }
+                .collect(document::append)
+            document.finish()
+        }
+    }
+
+    override fun onCleared() = document.close()
+}
+```
+
+Every call of a document belongs on the main thread, where `viewModelScope` runs. If the stream fails, the text that arrived stays on the screen.
+
+New words appear at once. To let them fade in, set the [contentTransition][com.rork.markdown.MarkdownView.contentTransition].
+
+```kotlin
+markdownView.contentTransition = MarkdownContentTransition.FADE_IN
+```
+
+## Follow the end of a list
+
+A reader at the end of a `ScrollView`, a `RecyclerView` or a `ListView` follows a text that grows there, and one who scrolled up keeps their line. That needs no code, but a `RecyclerView` needs a `LinearLayoutManager` for it. Keep one document for each row outside the adapter, for example in a `ViewModel`, and do not tell the adapter when a text grows.
+
+```kotlin
+class NotesAdapter(
+    private val documents: List<MarkdownDocument>,
+) : RecyclerView.Adapter<NotesAdapter.Row>() {
+    class Row(val markdownView: MarkdownView) : RecyclerView.ViewHolder(markdownView)
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Row {
+        val markdownView = MarkdownView(parent.context)
+        markdownView.layoutParams =
+            RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        return Row(markdownView)
+    }
+
+    override fun onBindViewHolder(row: Row, position: Int) {
+        row.markdownView.document = documents[position]
+    }
+
+    override fun onViewRecycled(row: Row) {
+        val document = row.markdownView.document
+        row.markdownView.document = null
+        document?.discardContentIfPossible()
+    }
+
+    override fun getItemCount() = documents.size
+}
+```
+
+After you add a row, scroll to it. The view then follows its text.
+
+```kotlin
+documents += document
+adapter.notifyItemInserted(documents.lastIndex)
+list.scrollToPosition(documents.lastIndex)
+```
+
+If your app follows the end itself, choose what it leaves to the view with [scrollAdjustment][com.rork.markdown.MarkdownView.scrollAdjustment].
+
+## Change the look
+
+The colors come from the Android theme, and the text follows the text size of the reader. A [MarkdownStyle][com.rork.markdown.MarkdownStyle] changes the typefaces, the sizes, the colors and the spacing of each part. Everything that it leaves out stays as it is.
+
+```kotlin
+markdownView.style = MarkdownStyle {
+    text.size = 17f
+    heading(1).size = 28f
+    link.color = context.getColor(R.color.link)
+    codeBlock.cornerRadius = 8f
+}
+```
+
+To color code by its syntax, write a [MarkdownCodeHighlighter][com.rork.markdown.MarkdownCodeHighlighter]. The library brings none of its own.
+
+## Show images
+
+The library loads nothing from the network, so an image shows its alternative text until you set a [MarkdownImageLoader][com.rork.markdown.MarkdownImageLoader]. Its page has a loader for Coil that you can copy, and shows how to load an image with Glide. An app that loads images from the network also needs the permission `android.permission.INTERNET`.
+
+```kotlin
+markdownView.imageLoader = CoilImages(context, coil)
+```
+
+The text decides which addresses it has, and your app may show text that it did not write. Load only from servers that you trust, as the loader for Coil does.
+
+## React to taps
+
+A tap on a link opens it, and a long press selects text. The page of [MarkdownView][com.rork.markdown.MarkdownView] describes the listeners for links, images and the boxes of tasks, and how an app adds entries to the menu of selected text.
