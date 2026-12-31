@@ -883,7 +883,10 @@ package final class MarkdownSurfaceView: UIView {
                 waitsForRow: isInCellWithoutRow && !isInHeaderOrFooter
             )
             showsNewDocument = false
-            if startsOver || isUpdate && layout?.isComplete == false {
+            if startsOver
+                || isUpdate && layout?.isComplete == false
+                    && !scrollAnchor.keepsPlaceInTurn(of: scrollView)
+            {
                 scrollAnchor.stopMovingWithText(of: self)
             }
             contentHeightBeforeChange =
