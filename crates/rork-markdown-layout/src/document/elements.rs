@@ -281,7 +281,7 @@ impl CodeLines {
 }
 
 /// Returns a run of the lines of a code block, without the indexes past the last line.
-fn code_lines(items: &[Arc<TextElement>], range: Range<usize>) -> Vec<Box<[u16]>> {
+pub(super) fn code_lines(items: &[Arc<TextElement>], range: Range<usize>) -> Vec<Box<[u16]>> {
     let mut result = Vec::new();
     if range.is_empty() {
         return result;

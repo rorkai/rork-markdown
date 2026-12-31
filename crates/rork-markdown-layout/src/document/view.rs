@@ -2,13 +2,14 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use rork_markdown_core::RecordKind;
 
 use super::block::Block;
 use super::elements::CodeExcerpt;
 use super::{DocumentLayout, DocumentLayoutChange, Host};
-use crate::content::LINES_PER_ELEMENT;
+use crate::content::{LINES_PER_ELEMENT, TextElement};
 use crate::fragment::FragmentLines;
 
 /// When a view of an app shows a code block.
@@ -71,6 +72,10 @@ pub(super) struct CodeView {
     heights: HashMap<u64, f64>,
     /// The height that the block shows, or `None` before the view was measured.
     pub(super) height: Option<f64>,
+    /// The elements whose code the view has, or `None` before it got any.
+    pub(super) received: Option<Vec<Arc<TextElement>>>,
+    /// The index of the first element that changed since then.
+    pub(super) first_changed: usize,
 }
 
 impl CodeView {
@@ -317,6 +322,8 @@ impl<T: FragmentLines> DocumentLayout<T> {
             is_ready: false,
             heights: HashMap::new(),
             height: None,
+            received: None,
+            first_changed: 0,
         };
         self.events.push(CodeEvent::ViewAdded {
             block: id,
@@ -371,10 +378,12 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// closed, and its view goes until the block closes again.
     pub(super) fn view_code_changed(&mut self, index: usize, record: usize, host: &mut dyn Host) {
         let block = &mut self.blocks[index];
-        if block.view.as_ref().is_some_and(CodeView::is_live) {
+        if let Some(view) = block.view.as_mut().filter(|view| view.is_live()) {
+            let line = block.elements.code_line_holding(record);
+            view.first_changed = view.first_changed.min(line / LINES_PER_ELEMENT);
             self.events.push(CodeEvent::CodeChanged {
                 block: block.id,
-                line: block.elements.code_line_holding(record),
+                line,
             });
             self.estimate_whole_block(index, host);
         } else {

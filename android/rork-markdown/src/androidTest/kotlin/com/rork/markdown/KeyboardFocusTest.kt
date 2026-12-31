@@ -155,6 +155,36 @@ internal class KeyboardFocusTest {
         }
     }
 
+    /**
+     * The view had nothing for the focus while it was on the screen. It stays when it is less than a
+     * window away, but gets no new code there.
+     */
+    @Test
+    fun aKeyFindsAButtonThatNewCodeBringsOutOfSight() {
+        for (isNear in listOf(true, false)) {
+            val view = view("Text\n\n".repeat(20))
+            onMainThread { view.codeBlockRenderers = listOf(Steps) }
+            keyboardScreen(view).use { screen ->
+                screen.frame {
+                    val near = view.rootView.height * 7 / 4 * 20 / view.height
+                    val gap = "Text\n\n".repeat(if (isNear) near else 200)
+                    view.document = MarkdownDocument("[one](/1)\n\n$gap```\nsteps")
+                }
+                for (isAtEnd in listOf(true, false)) {
+                    screen.rest()
+                    screen.frame { screen.scrollView.scrollTo(0, if (isAtEnd) view.height else 0) }
+                    screen.rest()
+                    assertEquals(isAtEnd || isNear, screen.onScreen { view.childCount == 1 })
+                }
+                screen.frame { view.document!!.append("\nstart") }
+                for (stop in listOf("one", "start")) {
+                    screen.press(KeyEvent.KEYCODE_TAB)
+                    assertEquals(stop, screen.focus(view))
+                }
+            }
+        }
+    }
+
     /** An arrow key looks half a screen ahead, where the first view does not take the focus. */
     @Test
     fun anArrowKeyPassesViewsBelowTheScreenThatTakeNoFocus() {
@@ -163,6 +193,23 @@ internal class KeyboardFocusTest {
         keyboardScreen(view).use { screen ->
             for (step in 1..20) screen.press(KeyEvent.KEYCODE_DPAD_DOWN)
             assertEquals("After", screen.focus(view))
+        }
+    }
+
+    /** Shows a button for each line after the first one. */
+    private object Steps : MarkdownStreamingCodeBlockRenderer<LinearLayout> {
+        override fun onCreateView(context: Context): LinearLayout =
+            LinearLayout(context).apply { minimumHeight = 50 }
+
+        override fun onBindView(view: LinearLayout, code: MarkdownCode) {
+            view.removeAllViews()
+            onAppendCode(view, code.text)
+        }
+
+        override fun onAppendCode(view: LinearLayout, code: String) {
+            for (step in code.lines().drop(1)) {
+                view.addView(Button(view.context).apply { text = step })
+            }
         }
     }
 

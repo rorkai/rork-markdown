@@ -23,6 +23,7 @@ import com.rork.markdown.touch.FocusStep
 import com.rork.markdown.touch.FocusTarget
 import com.rork.markdown.touch.TouchedLink
 import com.rork.markdown.views.CodeViewPlace
+import com.rork.markdown.views.NewCode
 import java.nio.ByteBuffer
 
 /**
@@ -437,6 +438,14 @@ internal object CoreLibrary {
 
     /** Returns the word that names the language of a block as UTF-8, or nothing without one. */
     external fun documentCodeLanguage(document: Long, block: Long): ByteArray
+
+    /**
+     * Returns the code that a view of a block lacks while the block still arrives, as [NewCode] reads
+     * it, or no bytes when the view has all of it.
+     *
+     * @param isNewView Whether the view has no code yet.
+     */
+    external fun documentNewCode(document: Long, block: Long, isNewView: Boolean): ByteArray
 
     /**
      * Takes the heights of some views at their latest width.

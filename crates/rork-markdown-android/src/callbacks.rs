@@ -4,6 +4,7 @@ use std::panic;
 use std::sync::OnceLock;
 
 use rork_markdown_layout::block_text::ImageRequest;
+use rork_markdown_layout::document::CodeViewKind;
 use rork_markdown_layout::images::ImageSize;
 
 use crate::Failure;
@@ -157,11 +158,11 @@ pub fn image_size(image: &[u8], request: &ImageRequest) -> ImageSize {
     }
 }
 
-/// Returns whether the app draws code in a language with views of its own.
+/// Returns when a view of the app shows code in a language, or `None` when the app does not draw it.
 ///
 /// It does not on a thread that the virtual machine does not know. The language is empty for a block
 /// that names none.
-pub fn has_code_view(language: Option<&str>) -> bool {
+pub fn code_view(language: Option<&str>) -> Option<CodeViewKind> {
     let answer = call(|callbacks, environment| {
         let language = language.unwrap_or_default().as_bytes();
         let arguments = [environment.byte_array(language)?.into()];
@@ -169,7 +170,12 @@ pub fn has_code_view(language: Option<&str>) -> bool {
         let answer = unsafe { environment.call(&callbacks.code_view, &arguments) }?;
         environment.integers(answer)
     });
-    answer.is_some_and(|answer| !answer.is_empty())
+    let is_live = *answer?.first()? != 0;
+    Some(if is_live {
+        CodeViewKind::Live
+    } else {
+        CodeViewKind::WhenClosed
+    })
 }
 
 /// Calls Kotlin on the thread of the layout.

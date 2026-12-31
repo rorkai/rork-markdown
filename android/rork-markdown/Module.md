@@ -142,6 +142,31 @@ markdownView.style = MarkdownStyle {
 
 To color code by its syntax, write a [MarkdownCodeHighlighter][com.rork.markdown.MarkdownCodeHighlighter]. The library brings none of its own.
 
+## Show code in a view of your own
+
+A block of code can stand for something that is better to see, such as a chart. A [MarkdownCodeBlockRenderer][com.rork.markdown.MarkdownCodeBlockRenderer] shows such blocks in a view of your app, and works like the adapter of a `RecyclerView`. This one draws a bar for a block with the language `progress`, which holds a number up to 100.
+
+```kotlin
+object ProgressRenderer : MarkdownCodeBlockRenderer<ProgressBar> {
+    override fun drawsBlocks(language: String?) = language == "progress"
+
+    override fun onCreateView(context: Context) =
+        ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
+
+    override fun onBindView(view: ProgressBar, code: MarkdownCode) {
+        view.progress = code.text.trim().toIntOrNull() ?: 0
+    }
+}
+```
+
+Give the view your renderers.
+
+```kotlin
+markdownView.codeBlockRenderers = listOf(ProgressRenderer)
+```
+
+Until the code of a block is complete, the built-in block shows it. To show the code from its first line on, such as the output of a program, write a [MarkdownStreamingCodeBlockRenderer][com.rork.markdown.MarkdownStreamingCodeBlockRenderer].
+
 ## Show images
 
 The library loads nothing from the network, so an image shows its alternative text until you set a [MarkdownImageLoader][com.rork.markdown.MarkdownImageLoader]. Its page has a loader for Coil that you can copy, and shows how to load an image with Glide. An app that loads images from the network also needs the permission `android.permission.INTERNET`.

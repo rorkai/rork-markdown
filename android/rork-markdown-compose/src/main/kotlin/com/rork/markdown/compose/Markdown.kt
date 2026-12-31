@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.viewinterop.AndroidView
 import com.rork.markdown.InternalMarkdownApi
+import com.rork.markdown.MarkdownCodeBlockRenderer
 import com.rork.markdown.MarkdownCodeHighlighter
 import com.rork.markdown.MarkdownContentTransition
 import com.rork.markdown.MarkdownDocument
@@ -70,6 +71,14 @@ import kotlinx.coroutines.launch
  * val highlighter = remember(keyword, comment) { KotlinHighlighter(keyword, comment) }
  *
  * Markdown(note.document, codeHighlighter = highlighter)
+ * ```
+ *
+ * [composableCodeBlock] shows blocks of code with a composable of the app, such as a chart.
+ *
+ * ```kotlin
+ * val charts = composableCodeBlock("chart") { code -> ChartCard(parseSeries(code.text)) }
+ *
+ * Markdown(note.document, codeBlockRenderers = listOf(charts))
  * ```
  *
  * An app adds entries to the menu of selected text with [selectionActions].
@@ -126,6 +135,9 @@ import kotlinx.coroutines.launch
  * @param codeHighlighter Colors the blocks of code by their syntax, or `null` to show them in the
  *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
  *   differs colors all code again.
+ * @param codeBlockRenderers Show blocks of code in place of the built-in ones, such as those that
+ *   [composableCodeBlock] creates. The first one that draws the language of a block gets it. An app
+ *   needs no `remember` for the list, because an equal one changes nothing.
  * @param contentTransition How the content that the text gains shows. With
  *   [MarkdownContentTransition.FADE_IN], the words of a text fade in while it arrives.
  * @param onLinkClick Runs first when the reader taps a link or opens it from its menu, and returns
@@ -149,6 +161,7 @@ public fun Markdown(
     selectionActions: List<MarkdownSelectionAction> = emptyList(),
     imageLoader: MarkdownImageLoader? = null,
     codeHighlighter: MarkdownCodeHighlighter? = null,
+    codeBlockRenderers: List<MarkdownCodeBlockRenderer<*>> = emptyList(),
     contentTransition: MarkdownContentTransition = MarkdownContentTransition.NONE,
     onLinkClick: ((Uri) -> Boolean)? = null,
     onTaskClick: ((MarkdownTask) -> Unit)? = null,
@@ -178,6 +191,7 @@ public fun Markdown(
             view.selectionActions = selectionActions
             view.imageLoader = imageLoader
             view.codeHighlighter = codeHighlighter
+            view.codeBlockRenderers = codeBlockRenderers
             view.contentTransition = contentTransition
             view.scrollAdjustment = scrollAdjustment
             view.openLinksWith(linkOpener)
@@ -236,6 +250,9 @@ public fun Markdown(
  * @param codeHighlighter Colors the blocks of code by their syntax, or `null` to show them in the
  *   color of the style. An app keeps the same highlighter with `remember`, because each new one that
  *   differs colors all code again.
+ * @param codeBlockRenderers Show blocks of code in place of the built-in ones, such as those that
+ *   [composableCodeBlock] creates. The first one that draws the language of a block gets it. An app
+ *   needs no `remember` for the list, because an equal one changes nothing.
  * @param contentTransition How the content that the text gains shows. With
  *   [MarkdownContentTransition.FADE_IN], the words of a text fade in while it arrives.
  * @param onLinkClick Runs when the reader taps a link or opens it from its menu, and returns whether
@@ -257,6 +274,7 @@ public fun Markdown(
     selectionActions: List<MarkdownSelectionAction> = emptyList(),
     imageLoader: MarkdownImageLoader? = null,
     codeHighlighter: MarkdownCodeHighlighter? = null,
+    codeBlockRenderers: List<MarkdownCodeBlockRenderer<*>> = emptyList(),
     contentTransition: MarkdownContentTransition = MarkdownContentTransition.NONE,
     onLinkClick: ((Uri) -> Boolean)? = null,
     onTaskClick: ((MarkdownTask) -> Unit)? = null,
@@ -279,6 +297,7 @@ public fun Markdown(
         selectionActions = selectionActions,
         imageLoader = imageLoader,
         codeHighlighter = codeHighlighter,
+        codeBlockRenderers = codeBlockRenderers,
         contentTransition = contentTransition,
         onLinkClick = onLinkClick,
         onTaskClick = onTaskClick,

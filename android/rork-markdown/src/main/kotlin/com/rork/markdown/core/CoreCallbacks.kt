@@ -64,7 +64,7 @@ internal object CoreCallbacks {
     fun imageSize(image: ByteArray, maxWidth: Int, lineHeight: Int): IntArray =
         ImageSizes.find(image, maxWidth, lineHeight)
 
-    /** Returns whether the app draws code in a language, as [DrawnCode.find] does. */
+    /** Returns how the app draws code in a language, as [DrawnCode.find] does. */
     @JvmStatic
     fun codeView(language: ByteArray): IntArray = DrawnCode.find(language)
 }

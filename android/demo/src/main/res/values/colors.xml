@@ -5,5 +5,7 @@
     <color name="code_string">#1B6E3C</color>
     <color name="ink">#33272A</color>
     <color name="link">#0B57D0</color>
+    <color name="log">#2B2527</color>
+    <color name="log_text">#D6E8D0</color>
     <color name="soft">#FBEDEA</color>
 </resources>
