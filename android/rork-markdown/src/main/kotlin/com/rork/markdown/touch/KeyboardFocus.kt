@@ -114,6 +114,23 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
     private val show = Runnable(::showFocused)
     private val passOn = Runnable(::passOnFocus)
 
+    /**
+     * The key that a view of the app gets, until something looks for the next view.
+     *
+     * Most keys stay in that view, and the part after it can need a view that nobody made yet.
+     */
+    private var givenKey: KeyEvent? = null
+
+    /**
+     * The part that comes next, once something looks for the next view because of that key.
+     *
+     * Compose does so itself, and knows nothing of the parts of this view.
+     */
+    private var offered: FocusTarget? = null
+
+    /** Whether a search for the next view got the part already. */
+    private var isOffered = false
+
     private var mark: FocusMark? = null
     private val highlight = Paint()
 
@@ -242,14 +259,67 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
      * block in the text, where Android would leave out the links.
      */
     fun onKeyInCodeView(event: KeyEvent): Boolean {
-        val step = step(event.keyCode, event) ?: return false
-        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val step = stepInCodeView(event) ?: return false
         val shown = view.focusedChild ?: return false
         val direction = direction(step)
         val beside = viewBeside(shown.findFocus(), shown, direction)
         if (beside != null) return beside.requestFocus(direction)
-        val stop = view.codeViews.blockOf(shown)?.let(view.textNodes::stopOf) ?: return false
-        return move(step, FocusTarget(stop shl 1))
+        return move(step, partOf(shown) ?: return false)
+    }
+
+    /** Gives a key to a view of the app, which can then leave the focus to the part after its block. */
+    inline fun offerNext(event: KeyEvent, dispatch: () -> Boolean): Boolean {
+        givenKey = event
+        isOffered = false
+        try {
+            return dispatch()
+        } finally {
+            givenKey = null
+            offered = null
+        }
+    }
+
+    /** Returns the part after a view of the app that has the focus and gets a key that moves it. */
+    private fun findNext(event: KeyEvent): FocusTarget? {
+        val step = stepInCodeView(event) ?: return null
+        val from = view.focusedChild?.let(::partOf) ?: return null
+        view.beforeLayoutChange()
+        return next(step, from)
+    }
+
+    private fun stepInCodeView(event: KeyEvent): FocusStep? =
+        step(event.keyCode, event)?.takeIf { event.action == KeyEvent.ACTION_DOWN }
+
+    /** Returns the part that a view of the app shows. */
+    private fun partOf(shown: View): FocusTarget? =
+        view.codeViews.blockOf(shown)?.let(view.textNodes::stopOf)?.let { FocusTarget(it shl 1) }
+
+    /**
+     * Adds what takes the focus while a view of the app gets a key, and returns whether there is
+     * something after its block.
+     *
+     * This view then stands beside the one with the focus. Once Compose found this view, it searches
+     * in it again, without a list from the views around it. It takes the first one of that list, so
+     * this view is the only one there.
+     */
+    fun addOffered(views: ArrayList<View>, direction: Int, focusables: (View) -> Unit): Boolean {
+        givenKey?.let { offered = findNext(it) }
+        givenKey = null
+        if (offered == null) return false
+        if (isOffered && views.isEmpty()) return views.add(view)
+        isOffered = true
+        val shown = view.focusedChild
+        if (direction == View.FOCUS_BACKWARD) views += view
+        if (shown != null) focusables(shown)
+        if (direction != View.FOCUS_BACKWARD) views += view
+        return true
+    }
+
+    /** Gives the focus to the part that this view offered, and returns whether there was one. */
+    fun takeOffered(direction: Int): Boolean {
+        val target = offered ?: return false
+        offered = null
+        return moveTo(target, direction)
     }
 
     /** Returns what takes the focus next inside a view of the app, or `null` at its end. */
@@ -339,6 +409,9 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
     fun columnsOf(stop: Int): IntRange? =
         if (stop == focused?.stop) findMark()?.columns else null
 
+    /** Returns where the part that this view offers is in it, or `null` without one. */
+    fun offeredFrame(): Rect? = offered?.let { view.textNodes.frame(it.stop) }
+
     /** Returns where the mark is in the view, or `null` without one or while its table hides it. */
     fun frame(): Rect? {
         val frames = findMark()?.frames.orEmpty()
@@ -365,11 +438,14 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
      */
     private fun move(step: FocusStep, from: FocusTarget? = focused): Boolean {
         view.beforeLayoutChange()
-        val next = next(step, from) ?: return false
-        val shown = codeView(next)
-        if (shown != null) return shown.takesFocus(direction(step), frame = null)
-        focus(next)
-        if (!view.isFocused) view.requestFocus(direction(step))
+        return moveTo(next(step, from) ?: return false, direction(step))
+    }
+
+    private fun moveTo(target: FocusTarget, direction: Int): Boolean {
+        val shown = codeView(target)
+        if (shown != null) return shown.takesFocus(direction, frame = null)
+        focus(target)
+        if (!view.isFocused) view.requestFocus(direction)
         return true
     }
 

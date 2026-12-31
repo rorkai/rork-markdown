@@ -3,6 +3,7 @@ package com.rork.markdown.views
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AnimationUtils
+import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownCode
 import com.rork.markdown.MarkdownCodeBlockRenderer
 import com.rork.markdown.MarkdownStreamingCodeBlockRenderer
@@ -200,9 +201,11 @@ internal class CodeViews(private val view: MarkdownView) {
      * Measures the views that asked for another layout, and returns whether the text moved because
      * one of them has another height.
      *
-     * This starts a layout of the text, in which each view can ask again.
+     * This starts a layout of the text, in which each view can ask again. In a text that lost its
+     * window, the views that need one go before they are measured.
      */
     fun measureAgain(core: CoreDocument): Boolean {
+        if (!view.isAttachedToWindow) onNoWindow(core)
         for (host in hosts.values) {
             host.layoutCount = 0
             host.hasMoved = false
@@ -249,6 +252,20 @@ internal class CodeViews(private val view: MarkdownView) {
         leftOver.clear()
         focusables.clear()
     }
+
+    /**
+     * Leaves the code to the built-in blocks where a renderer needs a window, for a text that is
+     * measured or drawn without one, and returns whether the text needs another layout for that.
+     */
+    @OptIn(InternalMarkdownApi::class)
+    fun onNoWindow(core: CoreDocument): Boolean {
+        val renderers = view.codeBlockRenderers
+        if (renderers.none { it is WindowRenderer }) return false
+        return core.setCodeBlockRenderers(renderers, hasWindow = false)
+    }
+
+    /** Uses all renderers again, and returns whether the text needs another layout for that. */
+    fun onWindow(core: CoreDocument): Boolean = core.setCodeBlockRenderers(view.codeBlockRenderers)
 
     /** Lets go of the views that no renderer of the app uses any more. */
     fun onRenderersChanged() {
@@ -323,7 +340,7 @@ internal class CodeViews(private val view: MarkdownView) {
     private fun showNewCode(core: CoreDocument, host: Host) {
         val renderer = host.renderer as? MarkdownStreamingCodeBlockRenderer ?: return
         val time = AnimationUtils.currentAnimationTimeMillis()
-        host.lacksCode = host.codeTime == time
+        host.lacksCode = host.codeTime == time && view.isAttachedToWindow
         if (host.lacksCode) return view.postInvalidateOnAnimation()
         host.codeTime = time
         val new = core.newCode(host.block, isNewView = false) ?: return

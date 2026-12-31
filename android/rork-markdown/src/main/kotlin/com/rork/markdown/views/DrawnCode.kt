@@ -1,5 +1,6 @@
 package com.rork.markdown.views
 
+import com.rork.markdown.InternalMarkdownApi
 import com.rork.markdown.MarkdownCodeBlockRenderer
 import com.rork.markdown.MarkdownStreamingCodeBlockRenderer
 
@@ -8,18 +9,33 @@ import com.rork.markdown.MarkdownStreamingCodeBlockRenderer
  *
  * The threads that lay out text never ask for that.
  */
+@OptIn(InternalMarkdownApi::class)
 internal object DrawnCode {
     private var renderers: List<MarkdownCodeBlockRenderer<*>> = emptyList()
 
-    /** Runs some work of the core, which asks these renderers. */
-    inline fun <T> use(renderers: List<MarkdownCodeBlockRenderer<*>>?, work: () -> T): T {
+    private var hasWindow = true
+
+    /**
+     * Runs some work of the core, which asks these renderers.
+     *
+     * @param hasWindow Whether the text is in a window. Without one, the built-in block shows the code
+     *   of each [WindowRenderer].
+     */
+    inline fun <T> use(
+        renderers: List<MarkdownCodeBlockRenderer<*>>?,
+        hasWindow: Boolean,
+        work: () -> T,
+    ): T {
         if (renderers.isNullOrEmpty()) return work()
         val earlier = this.renderers
+        val hadWindow = this.hasWindow
         this.renderers = renderers
+        this.hasWindow = hasWindow
         try {
             return work()
         } finally {
             this.renderers = earlier
+            this.hasWindow = hadWindow
         }
     }
 
@@ -31,9 +47,10 @@ internal object DrawnCode {
      */
     fun find(language: ByteArray): IntArray {
         val name = language.decodeToString().ifEmpty { null }
-        return when (renderers.find { it.drawsBlocks(name) }) {
-            null -> BUILT_IN
-            is MarkdownStreamingCodeBlockRenderer -> LIVE
+        val renderer = renderers.find { it.drawsBlocks(name) }
+        return when {
+            renderer == null || renderer is WindowRenderer && !hasWindow -> BUILT_IN
+            renderer is MarkdownStreamingCodeBlockRenderer -> LIVE
             else -> ENDED
         }
     }

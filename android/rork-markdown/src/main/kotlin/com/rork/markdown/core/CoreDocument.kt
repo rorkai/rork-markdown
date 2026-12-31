@@ -106,6 +106,9 @@ internal class CoreDocument(
     /** Whether the app draws some of the code. */
     private var hasCodeViews = false
 
+    /** Whether the renderers that need a window have one. */
+    private var hasWindow = true
+
     /** The images that the core sent last. It does not send those of them again that stay. */
     private var sentImages: Map<PlacedImage.Id, MarkdownImage> = emptyMap()
 
@@ -290,12 +293,19 @@ internal class CoreDocument(
      *
      * The views keep their heights if the renderers equal those from before.
      *
+     * @param hasWindow Whether the renderers that need a window have one. The built-in blocks show
+     *   their code without it.
      * @return Whether the text needs another layout.
      */
-    fun setCodeBlockRenderers(renderers: List<MarkdownCodeBlockRenderer<*>>): Boolean {
+    fun setCodeBlockRenderers(
+        renderers: List<MarkdownCodeBlockRenderer<*>>,
+        hasWindow: Boolean = true,
+    ): Boolean {
         val isSame =
-            if (renderers.isEmpty()) !hasCodeViews else renderers == codeBlockRenderers.get()
+            if (renderers.isEmpty()) !hasCodeViews
+            else renderers == codeBlockRenderers.get() && hasWindow == this.hasWindow
         codeBlockRenderers = WeakReference(renderers)
+        this.hasWindow = hasWindow
         if (isSame) return false
         hasCodeViews = renderers.isNotEmpty()
         call { CoreLibrary.documentSetCodeViews(it, hasCodeViews) }
@@ -778,7 +788,7 @@ internal class CoreDocument(
         try {
             val address = document.requireAddress()
             return ImageSizes.use(imageLoader) {
-                DrawnCode.use(codeBlockRenderers.get()) { work(address) }
+                DrawnCode.use(codeBlockRenderers.get(), hasWindow) { work(address) }
             }
         } finally {
             Reference.reachabilityFence(this)

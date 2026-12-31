@@ -1063,6 +1063,7 @@ public class MarkdownView @JvmOverloads constructor(
         val core = document.core
         val width = contentWidth(width)
         if (width <= 0) return
+        if (!isAttachedToWindow && codeViews.onNoWindow(core)) isMeasured = false
         val picture = if (canvas.isHardwareAccelerated) null else layoutPicture(core, canvas)
         val isNew = !isMeasured
         if (isNew) layoutVisibleText(core)
@@ -1295,14 +1296,12 @@ public class MarkdownView @JvmOverloads constructor(
      *
      * The views of the app are left out, because this one gives them the focus in the order of the
      * text. They are there while one of them has the focus, and for a finger, which gives a field the
-     * focus and never this view.
+     * focus and never this view. While one of them gets a key, only that one and this view are there.
      */
     override fun addFocusables(views: ArrayList<View>?, direction: Int, focusableMode: Int) {
-        if (focusedChild != null || isInTouchMode) {
-            children.sortedBy(View::getTop).forEach {
-                it.addFocusables(views, direction, focusableMode)
-            }
-        }
+        fun add(child: View) = child.addFocusables(views, direction, focusableMode)
+        if (views != null && keyboardFocus.addOffered(views, direction, ::add)) return
+        if (focusedChild != null || isInTouchMode) children.sortedBy(View::getTop).forEach(::add)
         if (focusedChild != null || !isFocused && !keyboardFocus.canTakeFocus(direction)) return
         val descendants = descendantFocusability
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
@@ -1318,6 +1317,7 @@ public class MarkdownView @JvmOverloads constructor(
      * `RecyclerView` starts to scroll and has to stop before its first frame.
      */
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
+        if (keyboardFocus.takeOffered(direction)) return true
         if (!keyboardFocus.canTakeFocus(direction)) return false
         if (keyboardFocus.focusCodeView(direction, previouslyFocusedRect)) return true
         if (isClickable && !textSelection.isShown) {
@@ -1334,7 +1334,7 @@ public class MarkdownView @JvmOverloads constructor(
     /** Tells where the link with the focus is, from which Android looks for the next view. */
     override fun getFocusedRect(frame: Rect) {
         super.getFocusedRect(frame)
-        val link = keyboardFocus.frame() ?: return
+        val link = keyboardFocus.offeredFrame() ?: keyboardFocus.frame() ?: return
         frame.set(link)
         frame.offset(scrollX, scrollY)
     }
@@ -1354,7 +1354,8 @@ public class MarkdownView @JvmOverloads constructor(
 
     /** Moves the focus on from a view of the app for a block of code to what follows in the text. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        super.dispatchKeyEvent(event) || keyboardFocus.onKeyInCodeView(event)
+        keyboardFocus.offerNext(event) { super.dispatchKeyEvent(event) } ||
+            keyboardFocus.onKeyInCodeView(event)
 
     /** Copies the selected text with the Copy key, and goes through the links with a keyboard. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
@@ -1499,6 +1500,7 @@ public class MarkdownView @JvmOverloads constructor(
         viewTreeObserver.addOnGlobalLayoutListener(afterLayout)
         viewTreeObserver.addOnPreDrawListener(beforeDrawing)
         findStart()
+        if (document?.core?.let(codeViews::onWindow) == true) onTextChanged()
         contrast.follow(true)
         if (resources.configuration.diff(settings) != 0) readSettings()
     }
@@ -1678,6 +1680,7 @@ public class MarkdownView @JvmOverloads constructor(
                 val height = measure()
                 if (showsCodeViews(core)) measure() else height
             } else {
+                codeViews.onNoWindow(core)
                 core.readNow()
                 val height = layout()
                 if (codeViews.measureAll(core)) layout() else height
