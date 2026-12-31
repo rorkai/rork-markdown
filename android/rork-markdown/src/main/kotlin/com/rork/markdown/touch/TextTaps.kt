@@ -180,6 +180,10 @@ internal class TextTaps(private val view: MarkdownView) {
                 imageAt(x, y) != null ||
                 taskAt(x, y) != null)
 
+    /** Whether [draw] can mark something. */
+    val hasHighlight: Boolean
+        get() = link != null || codeButtons.pressed != null
+
     /**
      * Marks the pressed link or button, on a canvas that starts at the top left corner of the text.
      */

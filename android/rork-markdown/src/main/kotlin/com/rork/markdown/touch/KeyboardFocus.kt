@@ -376,6 +376,10 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
         if (isShowWaiting) view.post(show)
     }
 
+    /** Whether [draw] can mark a part, or has to forget the one that it marked. */
+    val hasHighlight: Boolean
+        get() = focused != null || mark != null
+
     /** Marks the part with the focus, on a canvas that starts at the top left corner of the text. */
     fun draw(heights: Heights, canvas: Canvas) {
         val mark = findMark().also { mark = it } ?: return

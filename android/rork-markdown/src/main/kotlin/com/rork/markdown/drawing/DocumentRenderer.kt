@@ -15,7 +15,7 @@ import com.rork.markdown.text.FontState
  * a text grows, those are the ones at its end. The nodes reach one window further up and down than
  * the window itself, and a scroll records nothing until it comes within half a window of their end.
  */
-internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
+internal class DocumentRenderer(fonts: FontState, private val colors: DocumentColors) {
     /** What draws the layers of a fragment, on a canvas that starts at its top left corner. */
     private interface Layers {
         /** Whether the background can draw something. */
@@ -100,7 +100,8 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
      * the screen shows, so that the frame is not late.
      *
      * @param drawHighlight Draws what lies between the backgrounds and the glyphs, on a canvas that
-     *   starts at the top left corner of the text. A stretched card stretches its part of that.
+     *   starts at the top left corner of the text, or `null` when there is nothing. A stretched card
+     *   stretches its part of that.
      * @param fades How much of the new content shows, or `null` when all of it does.
      * @return Whether the next frame has to draw what this one left out.
      */
@@ -111,7 +112,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         fades: FadingFrame?,
         width: Int,
         canvas: Canvas,
-        drawHighlight: (Canvas) -> Unit,
+        drawHighlight: ((Canvas) -> Unit)?,
     ): Boolean {
         val places = document.places(recorded.top, recorded.bottom)
         val fragments = places.fragments
@@ -145,7 +146,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         offsets: CardOffsets,
         heights: Heights,
         canvas: Canvas,
-        drawHighlight: (Canvas) -> Unit,
+        drawHighlight: ((Canvas) -> Unit)?,
     ) {
         val places = document.places(heights.top, heights.bottom)
         val fragments = places.fragments
@@ -154,7 +155,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
                 override val hasBackground = true
 
                 override fun draw(layer: Layer, canvas: Canvas) {
-                    player.draw(document.drawing(fragment)[layer], canvas)
+                    player.draw(document.drawing(fragment), layer, canvas)
                 }
             }
         }
@@ -174,7 +175,7 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         stretch: CardStretch?,
         fades: FadingFrame?,
         canvas: Canvas,
-        drawHighlight: (Canvas) -> Unit,
+        drawHighlight: ((Canvas) -> Unit)?,
         layersOf: (DocumentPlaces.Fragment) -> Layers,
     ): Boolean {
         val groups = fragments.groupBy({ it.card }) { it to layersOf(it) }
@@ -196,12 +197,12 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
         }
 
         fun drawLayer(layer: Layer) {
-            if (layer == Layer.CONTENT || places.background.hasBackground) {
+            if (layer == Layer.CONTENT || hasBackground(places.background)) {
                 if (fades == null) {
-                    player.draw(places.background[layer], canvas)
+                    player.draw(places.background, layer, canvas)
                 } else {
                     fades.drawCards(layer, player, canvas) {
-                        player.draw(places.background[layer], it)
+                        player.draw(places.background, layer, it)
                     }
                 }
             }
@@ -217,23 +218,42 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
 
         drawLayer(Layer.BACKGROUND)
         if (stretched == null || stretch == null) {
-            drawHighlight(canvas)
-            drawLayer(Layer.CONTENT)
+            drawContent(canvas, drawHighlight) { drawLayer(Layer.CONTENT) }
             return false
         }
-        val outside = canvas.save()
-        canvas.clipOutRect(stretched.frame)
-        drawHighlight(canvas)
-        canvas.restoreToCount(outside)
-        drawLayer(Layer.CONTENT)
+        val drawOutside = drawHighlight?.let { draw ->
+            { target: Canvas ->
+                val outside = target.save()
+                target.clipOutRect(stretched.frame)
+                draw(target)
+                target.restoreToCount(outside)
+            }
+        }
+        drawContent(canvas, drawOutside) { drawLayer(Layer.CONTENT) }
         return canvas.withClip(stretched) {
             drawStretched(stretched, stretch, canvas) { target ->
                 drawGroup(stretched, Layer.BACKGROUND, target)
-                drawHighlight(target)
-                drawGroup(stretched, Layer.CONTENT, target)
+                drawContent(target, drawHighlight) { drawGroup(stretched, Layer.CONTENT, target) }
             }
         }
     }
+
+    /** Draws the highlight below some glyphs, or over them when they have outlines. */
+    private inline fun drawContent(
+        canvas: Canvas,
+        noinline drawHighlight: ((Canvas) -> Unit)?,
+        drawGlyphs: () -> Unit,
+    ) {
+        if (!player.outlinesText) drawHighlight?.invoke(canvas)
+        drawGlyphs()
+        if (player.outlinesText && drawHighlight != null) {
+            TextOutlines.drawHighlight(colors.isLight(ColorRole.TEXT), canvas, drawHighlight)
+        }
+    }
+
+    /** Returns whether there is something below the glyphs of a drawing. */
+    private fun hasBackground(drawing: Drawing): Boolean =
+        drawing.hasBackground || player.outlinesText
 
     /** Draws only what lies inside a card. */
     private inline fun <T> Canvas.withClip(card: DocumentPlaces.Card, draw: () -> T): T {
@@ -304,13 +324,13 @@ internal class DocumentRenderer(fonts: FontState, colors: DocumentColors) {
             node.setPosition(0, 0, width, fragment.height)
             val recording = node.beginRecording()
             try {
-                if (!player.draw(drawing[layer], recording)) isWhole = false
+                if (!player.draw(drawing, layer, recording)) isWhole = false
             } finally {
                 node.endRecording()
             }
             return node
         }
-        val background = if (drawing.hasBackground) record(Layer.BACKGROUND) else null
+        val background = if (hasBackground(drawing)) record(Layer.BACKGROUND) else null
         val content = record(Layer.CONTENT)
         return Nodes(background, content, isWhole)
     }
