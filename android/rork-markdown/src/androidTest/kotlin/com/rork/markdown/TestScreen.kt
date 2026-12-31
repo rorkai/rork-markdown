@@ -85,11 +85,20 @@ internal fun Context.listViewOf(vararg views: View): ListView {
     return ListView(this).apply { adapter = rows }
 }
 
-/** Runs a test with or without the animations of Android, which Gradle turns off. */
+/**
+ * Runs a test with or without the animations of Android, which Gradle turns off.
+ *
+ * An app reads that setting when it creates its first view. The first test of a run does so here,
+ * because its own choice would otherwise be gone after that.
+ */
 internal fun withAnimations(isOn: Boolean = true, test: () -> Unit) {
     val setScale = ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java)
-    val wereOn = ValueAnimator.areAnimatorsEnabled()
-    onMainThread { setScale.invoke(null, if (isOn) 1f else 0f) }
+    var wereOn = false
+    onMainThread {
+        View(InstrumentationRegistry.getInstrumentation().context)
+        wereOn = ValueAnimator.areAnimatorsEnabled()
+        setScale.invoke(null, if (isOn) 1f else 0f)
+    }
     try {
         test()
     } finally {
