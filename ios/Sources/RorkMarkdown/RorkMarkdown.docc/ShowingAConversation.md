@@ -84,7 +84,8 @@ of its messages, use a collection view as
 A `LazyVStack` may not have created a view for a new row below the screen yet, so a Markdown view in
 that row cannot take the reader there. If your chat needs a `LazyVStack`, add an anchor for size
 changes to the scroll view. SwiftUI then keeps a reader at the end there, and leaves a reader above
-the end in place.
+the end in place. On the iOS 26.5 simulator, a row that appeared with an animation still ended up
+below the reader in 2 of 20 runs, each in a newly launched app (2026-12-31).
 
 ```swift
 ScrollView {
