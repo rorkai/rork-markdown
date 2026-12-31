@@ -41,6 +41,16 @@ extension CoreDocumentLayout {
         }
         return touched.fragment.version == 0 ? nil : PlacedTaskBox(touched)
     }
+
+    /// Returns whether a block has a link to an address, also when it is not laid out yet.
+    func hasLink(to destination: String) -> Bool {
+        var address = destination
+        return address.withUTF8 { address in
+            read(false) {
+                rmd_document_layout_has_link($0, address.baseAddress, address.count, $1)
+            }
+        }
+    }
 }
 
 extension RmdTouchCard {

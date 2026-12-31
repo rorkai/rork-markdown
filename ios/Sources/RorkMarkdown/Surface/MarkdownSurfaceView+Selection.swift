@@ -35,13 +35,19 @@ extension MarkdownSurfaceView {
         Self.selectingView?.scrollView === scrollView
     }
 
-    @objc func didTap(_ recognizer: UITapGestureRecognizer) {
+    /// Opens the link or runs the action of the task that the finger landed on.
+    ///
+    /// A link opens only while the text still has one to the same address.
+    @objc func didTap() {
         if let touchedTask {
             self.touchedTask = nil
             taskResponder?.perform(touchedTask)
             stopWaitingForSecondTap()
-        } else if let link = link(at: recognizer.location(in: self)) {
-            onOpenLink?(link.destination)
+        } else if let touchedLink {
+            self.touchedLink = nil
+            if layout?.hasLink(to: touchedLink) == true {
+                onOpenLink?(touchedLink)
+            }
         }
     }
 

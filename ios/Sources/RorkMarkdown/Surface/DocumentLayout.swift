@@ -1616,6 +1616,16 @@ package final class DocumentLayout {
         core.taskBox(at: point, cards: touchCards(at: point.y, scrolledBy: offsets))
     }
 
+    /// Returns whether a block has a link to an address.
+    ///
+    /// The blocks that the reader still sees count until those of a longer text arrive.
+    ///
+    /// - Parameter destination: The address, as ``PlacedLink/destination`` gives it.
+    /// - Returns: `true` if the document has such a link, even if it is not laid out yet.
+    func hasLink(to destination: String) -> Bool {
+        core.hasLink(to: destination)
+    }
+
     /// Returns the cards and the views of renderers at a height, as the core takes them for a touch
     /// there.
     ///

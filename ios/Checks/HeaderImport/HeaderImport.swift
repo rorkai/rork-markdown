@@ -984,14 +984,17 @@ private func touch(_ layout: OpaquePointer?) -> [RmdStatus] {
     var reach = RmdTaskReach(shortest_side: 44, past_left: 8, past_right: 8)
     var link = RmdTouchedLink()
     var taskBox = RmdTouchedTaskBox()
+    let address: [UInt8] = Array("https://example.com".utf8)
+    var hasLink: Bool = true
     let statuses: [RmdStatus] = [
         rmd_document_layout_link_at(layout, 5, 5, cards, cards.count, &link),
         rmd_document_layout_task_box_at(layout, 5, 5, &reach, cards, cards.count, &taskBox),
+        rmd_document_layout_has_link(layout, address, address.count, &hasLink),
     ]
     let isKnown =
         link.fragment.version == 0 && link.text_start == 0 && taskBox.fragment.version == 0
         && taskBox.marker_start == 0 && !taskBox.is_checked && taskBox.frame.left == 0
-        && taskBox.touch_area.right == 0
+        && taskBox.touch_area.right == 0 && !hasLink
     return statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
 }
 

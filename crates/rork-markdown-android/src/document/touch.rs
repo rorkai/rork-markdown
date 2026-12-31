@@ -68,6 +68,12 @@ impl Document {
         bytes
     }
 
+    /// Returns whether a finger that landed on a link to an address can still open it.
+    fn has_link(&self, destination: &str) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|shown| shown.layout.has_link(destination))
+    }
+
     /// Returns the offset of the marker of the task whose box a finger means.
     ///
     /// A box on the screen can be older than the text. It counts only if both agree on whether the
@@ -200,6 +206,24 @@ pub(super) unsafe extern "system" fn link_at(
                 let card = CardId::new(block, formula, part);
                 let touch = Touch::new(x, y, card, card_offset);
                 environment.byte_array(&document.link_at(&touch))
+            })
+        })
+    }
+}
+
+/// Returns whether the document has a link to an address, as [`Document::has_link`] describes it.
+pub(super) unsafe extern "system" fn has_link(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    address: Reference,
+) -> bool {
+    // SAFETY: As in `link_at`.
+    unsafe {
+        call(environment, |environment| {
+            let address = environment.all_bytes(address)?;
+            with_document(document, |document| {
+                Ok(document.has_link(&String::from_utf8_lossy(&address)))
             })
         })
     }

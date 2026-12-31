@@ -100,6 +100,20 @@ fn a_card_moves_its_link_and_covers_a_box() {
 }
 
 #[test]
+fn a_document_tells_whether_it_has_a_link() {
+    let document = document();
+    let has_link = |address: &[u8]| {
+        // SAFETY: The document and the address are valid.
+        output(|has_link| unsafe {
+            rmd_document_layout_has_link(document.get(), address.as_ptr(), address.len(), has_link)
+        })
+    };
+    let addresses: [&[u8]; 5] = [b"/b", b"/d", b"/c", b"", b"/b\xff"];
+    let expected = [true, true, false, false, false].map(|has_link| (RMD_OK, has_link));
+    assert_eq!(addresses.map(has_link), expected);
+}
+
+#[test]
 fn a_touch_needs_a_place() {
     let document = document();
     let no_link = (RMD_INVALID_ARGUMENT, RmdTouchedLink::default());
@@ -120,5 +134,8 @@ fn a_touch_needs_a_place() {
         assert_eq!(task_box, no_box);
         let status = rmd_document_layout_link_at(layout, x, y, cards, 0, None);
         assert_eq!(status, RMD_INVALID_ARGUMENT);
+        let has_link =
+            output(|has_link| rmd_document_layout_has_link(layout, ptr::null(), 1, has_link));
+        assert_eq!(has_link, (RMD_INVALID_ARGUMENT, false));
     }
 }

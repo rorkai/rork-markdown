@@ -536,6 +536,16 @@ internal class CoreDocument(
     }
 
     /**
+     * Returns whether the document still has a link to an address, as its text can change until a
+     * finger lifts.
+     *
+     * The text that the reader sees counts until another thread has read a newer one.
+     */
+    fun hasLink(destination: String): Boolean = call {
+        CoreLibrary.documentHasLink(it, destination.encodeToByteArray())
+    }
+
+    /**
      * Returns the offset of the marker of the task whose box a finger at a point means, or `null`
      * without one.
      *

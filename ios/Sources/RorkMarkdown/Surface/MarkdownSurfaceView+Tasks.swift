@@ -8,12 +8,14 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
         taskResponder == nil ? nil : layout?.taskBox(at: point, scrolledBy: cardOffsets)
     }
 
-    /// Remembers the task that a finger lands on, for the tap that can follow.
+    /// Remembers the link or the task that a finger lands on, for the tap that can follow.
     package func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldReceive touch: UITouch
     ) -> Bool {
-        touchedTask = reactingTaskBox(at: touch.location(in: self)).flatMap {
+        let point = touch.location(in: self)
+        touchedLink = link(at: point)?.destination
+        touchedTask = reactingTaskBox(at: point).flatMap {
             taskResponder?.task(markedAt: $0.markerStart, isChecked: $0.isChecked)
         }
         return true

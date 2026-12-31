@@ -224,6 +224,11 @@ extension PanicChecks {
                 )
                 return (status, box.fragment.version == 0)
             },
+            DocumentCall(name: "rmd_document_layout_has_link") { document in
+                var hasLink = true
+                let status = rmd_document_layout_has_link(document.layout, nil, 0, &hasLink)
+                return (status, !hasLink)
+            },
             DocumentCall(name: "rmd_document_layout_take_dropped") { document in
                 var dropped = unwritten
                 var byteCount = 9

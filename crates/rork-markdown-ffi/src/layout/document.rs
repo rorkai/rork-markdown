@@ -54,7 +54,7 @@ pub use places::{
 };
 pub use touch::{
     RmdFrame, RmdTaskReach, RmdTouchCard, RmdTouchedLink, RmdTouchedTaskBox,
-    rmd_document_layout_link_at, rmd_document_layout_task_box_at,
+    rmd_document_layout_has_link, rmd_document_layout_link_at, rmd_document_layout_task_box_at,
 };
 pub use views::{
     RMD_CODE_EVENT_CLOSED, RMD_CODE_EVENT_CODE_CHANGED, RMD_CODE_EVENT_COLORS_DROPPED,

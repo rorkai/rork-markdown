@@ -8141,6 +8141,32 @@ RmdStatus rmd_document_layout_task_box_at(const RmdDocumentLayout *layout,
                                           RmdTouchedTaskBox *out_task_box);
 
 /**
+ * Tells whether a block of the document has a link to an address.
+ *
+ * `address` holds `length` bytes of UTF-8, as the element of a link that
+ * `rmd_document_layout_link_at` found gives it. A finger that lifts opens the link that it landed
+ * on only then, because the text can change in between. The link can lie elsewhere by now, and it
+ * counts even if it is not laid out yet. After `rmd_document_layout_wait_for_growth`, the blocks
+ * that the reader still sees count. The call reads every record of the document, and `address` only
+ * while it runs.
+ *
+ * `*out_has_link` is false on every status but `RMD_OK`. The call returns `RMD_INVALID_ARGUMENT`
+ * for null `layout` or `out_has_link` and for null `address` with a nonzero length. It returns
+ * `RMD_PANIC`, `RMD_POISONED` or `RMD_RECURSIVE_CALL` as `RmdDocumentLayout` describes.
+ *
+ * # Safety
+ *
+ * `layout` is null or a document from `rmd_document_layout_create` that no other thread uses.
+ * `address` points to `length` readable bytes unless `length` is 0. `out_has_link` is null or
+ * points to storage for a `bool`, which may be uninitialized. Nothing writes the address or uses
+ * that storage during the call, and the two do not overlap.
+ */
+RmdStatus rmd_document_layout_has_link(const RmdDocumentLayout *layout,
+                                       const uint8_t *address,
+                                       size_t length,
+                                       bool *out_has_link);
+
+/**
  * Gives the code blocks their views again, after the app changed which languages it draws.
  *
  * `has_views` tells whether the app draws any code blocks with views of its own. The document asks

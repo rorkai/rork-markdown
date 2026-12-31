@@ -444,6 +444,23 @@ impl<T> DocumentLayout<T> {
                 && record.values[0] == marker_start
         })
     }
+
+    /// Returns whether a block has a link to an address, which is that of a [`TouchedLink`].
+    ///
+    /// A finger that lifts opens the link that it landed on only then, because the text can change
+    /// in between. The link can lie elsewhere by now, and it counts even if it is not laid out yet.
+    /// While the document [waits for growth](Self::wait_for_growth), the blocks that the reader
+    /// still sees count. The call reads every record of the document.
+    #[must_use]
+    pub fn has_link(&self, destination: &str) -> bool {
+        let mut elements = self.blocks.iter().flat_map(|block| block.elements.items());
+        elements.any(|element| {
+            element.records.iter().any(|record| {
+                record.kind == RecordKind::Link
+                    && element.string(record.values[0]) == Some(destination)
+            })
+        })
+    }
 }
 
 /// Returns the link of a fragment at a point of the document.

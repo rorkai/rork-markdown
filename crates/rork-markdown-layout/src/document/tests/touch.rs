@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use rork_markdown_core::TextCounts;
+
 use super::{Page, height};
 use crate::block_text::Link;
 use crate::document::touch::LinkPart;
@@ -388,4 +390,19 @@ fn a_document_knows_the_tasks_of_its_latest_text() {
     }
     page.replace("Intro\n\n- [ ] one\n  ---\n");
     assert!(!page.layout.has_task(tasks[0]));
+}
+
+#[test]
+fn a_document_knows_the_addresses_of_its_blocks() {
+    let mut page = Page::of("[b]: /b?x=1&amp;y\n\n[a](/a) and [b][b]\n");
+    assert!(page.layout.has_link("/a") && page.layout.has_link("/b?x=1&y"));
+    assert!(!page.layout.has_link("/b?x=1&amp;y") && !page.layout.has_link(""));
+    page.replace("Text\n\n- [a](/a)\n- ![b](/b)\n");
+    assert!(page.layout.has_link("/a"));
+    assert!(!page.layout.has_link("/b"));
+    page.layout.wait_for_growth();
+    assert!(page.layout.has_link("/a"));
+    page.layout
+        .wait_for_blocks(TextCounts::default(), &mut page.app);
+    assert!(!page.layout.has_link("/a"));
 }
