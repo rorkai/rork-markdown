@@ -4,6 +4,8 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
+description = "Shows Markdown in an Android view, whether the text is finished or still being written."
+
 @DisableCachingByDefault(because = "Cargo keeps its own cache.")
 abstract class BuildCore @Inject constructor(
     private val operations: ExecOperations,

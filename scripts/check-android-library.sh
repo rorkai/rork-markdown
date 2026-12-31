@@ -21,8 +21,10 @@ libraries=$(cd "$work/jni" && find . -type f | sed 's|^\./||' | sort | paste -s 
 [ "$libraries" = "arm64-v8a/librork_markdown.so armeabi-v7a/librork_markdown.so x86_64/librork_markdown.so" ] ||
     fail "The AAR holds other libraries than one for each of arm64-v8a, armeabi-v7a and x86_64. It holds $libraries."
 
-cmp -s NOTICE "$work/assets/com.rork.markdown/NOTICE" ||
-    fail "The AAR holds no copy of NOTICE, which has the licenses of the font and the crates in it."
+for file in LICENSE NOTICE; do
+    cmp -s "$file" "$work/assets/com.rork.markdown/$file" ||
+        fail "The assets of the AAR hold no copy of $file, which has to come with the library and the code in it."
+done
 
 for processor in arm64-v8a armeabi-v7a x86_64; do
     library="$work/jni/$processor/librork_markdown.so"

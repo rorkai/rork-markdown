@@ -1,3 +1,5 @@
+import com.android.build.api.dsl.LibraryExtension
+import com.android.build.gradle.tasks.BundleAar
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 import org.w3c.dom.NodeList
@@ -56,5 +58,53 @@ subprojects {
             }
         tasks.named { it == "api${level}DebugAndroidTest" }
             .configureEach { finalizedBy(logTests) }
+    }
+}
+
+subprojects {
+    pluginManager.withPlugin("com.android.library") {
+        apply(plugin = "maven-publish")
+        val license = rootDir.resolve("../LICENSE")
+        tasks.withType<BundleAar>().configureEach { from(license) }
+        tasks.named { it == "sourceReleaseJar" }.configureEach {
+            (this as Zip).from(license) { into("META-INF") }
+        }
+        extensions.configure<LibraryExtension> {
+            defaultConfig.aarMetadata.minCompileSdk = 34
+            publishing.singleVariant("release") { withSourcesJar() }
+        }
+        extensions.configure<PublishingExtension> {
+            repositories.maven {
+                name = "local"
+                url = uri(rootDir.resolve("../.build/release/maven"))
+            }
+            publications.register<MavenPublication>("release") {
+                groupId = "com.rork"
+                afterEvaluate { from(components["release"]) }
+                pom {
+                    val home = "github.com/rorkai/rork-markdown"
+                    name = project.name
+                    description = provider { project.description }
+                    url = "https://$home"
+                    licenses {
+                        license {
+                            name = "Apache License 2.0"
+                            url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+                        }
+                    }
+                    developers {
+                        developer {
+                            name = "The rork-markdown contributors"
+                            url = "https://$home/graphs/contributors"
+                        }
+                    }
+                    scm {
+                        connection = "scm:git:https://$home.git"
+                        tag = provider { project.version.toString() }
+                        url = "https://$home"
+                    }
+                }
+            }
+        }
     }
 }
