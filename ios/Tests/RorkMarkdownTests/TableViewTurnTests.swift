@@ -377,7 +377,7 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
     /// The views replace UIKit's animations of the rows in the commit.
     ///
     /// - Parameter changes: Other changes that UIKit makes in the turn, after the new size.
-    func startTurn(changes: () -> Void = {}) {
+    func startTurn(changes: @escaping () -> Void = {}) {
         UIView.animate(withDuration: 3_600) {
             self.view.frame.size = CGSize(
                 width: self.view.frame.height,
