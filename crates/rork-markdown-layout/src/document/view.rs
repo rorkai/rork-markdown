@@ -93,7 +93,15 @@ impl CodeView {
         self.heights.get(&width.to_bits()).copied()
     }
 
+    /// Records the height at a width.
+    ///
+    /// Another height than before at the same width means that the content of the view changed, so
+    /// its heights at the other widths are gone.
     fn set_height(&mut self, width: f64, height: f64) {
+        let earlier = self.height_at(width);
+        if earlier.is_some_and(|earlier| earlier.total_cmp(&height).is_ne()) {
+            self.forget_heights();
+        }
         self.heights.insert(width.to_bits(), height);
     }
 
@@ -145,6 +153,9 @@ impl<T: FragmentLines> DocumentLayout<T> {
 
     /// Records the heights that views ask for at the widths of their blocks, by the ids of the
     /// blocks, and shows each view in place of its built-in block from then on.
+    ///
+    /// A view whose content changed can ask for another height at the same width. The document then
+    /// asks again for its heights at the other widths.
     ///
     /// The blocks below the views move once for all of them.
     pub fn set_view_heights(

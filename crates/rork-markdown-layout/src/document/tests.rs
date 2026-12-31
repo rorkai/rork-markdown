@@ -634,6 +634,34 @@ fn a_view_of_an_app_shows_closed_code_until_its_text_changes() {
     assert!(page.blocks()[0].card.is_some());
 }
 
+/// The content of a view can change, for example when a reader opens a part of a chart.
+#[test]
+fn another_height_of_a_view_drops_its_heights_at_other_widths() {
+    let mut page = Page::new();
+    page.app.view = Some(CodeViewKind::WhenClosed);
+    page.push("```swift\na\n```\n\nText\n");
+    let block = page.blocks()[0].id;
+    let width = page.layout.width();
+    let mut heights = Vec::new();
+    for (width, height) in [
+        (width, 64.0),
+        (200.0, 80.0),
+        (width, 64.0),
+        (200.0, 80.0),
+        (width, 90.0),
+    ] {
+        page.set_width(width, KeptFragments::All);
+        let place = page.layout.card_place(block, &mut page.app);
+        heights.push(place.is_some_and(|place| place.needs_height));
+        page.layout
+            .set_view_heights(&[(block, height)], &mut page.app);
+    }
+    page.set_width(200.0, KeptFragments::All);
+    let place = page.layout.card_place(block, &mut page.app);
+    heights.push(place.is_some_and(|place| place.needs_height));
+    assert_eq!(heights, [true, true, false, false, false, true]);
+}
+
 #[test]
 fn a_view_stays_when_a_checked_task_leaves_its_code_alone() {
     let mut page = Page::new();
