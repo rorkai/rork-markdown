@@ -1,9 +1,22 @@
 package com.rork.markdown.drawing
 
+import android.annotation.TargetApi
 import android.app.UiModeManager
 import android.content.Context
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
+
+/**
+ * Calls [onChange] after the setting for outlined text changed.
+ *
+ * An app can compile against an Android SDK that does not have the interface yet. The rules in
+ * `consumer-rules.pro` let such an app shrink its code, and keep the function that Android calls.
+ */
+@TargetApi(Build.VERSION_CODES.BAKLAVA)
+internal class OutlineListener(private val onChange: () -> Unit) :
+    AccessibilityManager.HighContrastTextStateChangeListener {
+    override fun onHighContrastTextStateChanged(isOn: Boolean) = onChange()
+}
 
 /**
  * How much contrast the reader asks for in the settings of Android 14 and later, and whether text
@@ -52,7 +65,7 @@ internal class ContrastSetting(private val context: Context, private val onChang
     private fun followOutlines(): (() -> Unit)? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return null
         val manager = accessibility() ?: return null
-        val listener = AccessibilityManager.HighContrastTextStateChangeListener { onChange() }
+        val listener = OutlineListener(onChange)
         manager.addHighContrastTextStateChangeListener(context.mainExecutor, listener)
         return { manager.removeHighContrastTextStateChangeListener(listener) }
     }

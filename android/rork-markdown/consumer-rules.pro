@@ -1,2 +1,4 @@
 -keep class com.rork.markdown.core.CoreLibrary { native <methods>; }
 -keep class com.rork.markdown.core.CoreCallbacks { static <methods>; }
+-keepclassmembers class com.rork.markdown.drawing.OutlineListener { void onHighContrastTextStateChanged(boolean); }
+-dontwarn android.view.accessibility.AccessibilityManager$HighContrastTextStateChangeListener
