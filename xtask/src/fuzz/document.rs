@@ -438,13 +438,16 @@ impl Page {
             self.style = Arc::new(style(line_height));
         }
         let is_new_width = width.total_cmp(&self.layout.width()).is_ne();
-        if kept != KeptFragments::All && self.was_drawn && (is_new_width || is_new_style) {
+        let next = self.next_fragment(content);
+        let follows_text = if kept == KeptFragments::All {
+            is_new_width && !next.is_ok_and(|next| next.is_none())
+        } else {
+            is_new_width || is_new_style
+        };
+        if follows_text && self.was_drawn {
             let known = self.read.filter(|read| self.follows(read));
             self.read = Some(Read {
-                element: match known {
-                    Some(read) => read.element,
-                    None => self.fragment_at_anchor().map(|place| place.id),
-                },
+                element: known.map_or(next.ok().flatten(), |read| read.element),
                 anchor: known.map_or(self.layout.anchor(), |read| read.anchor),
                 has_fragment: false,
             });
@@ -634,6 +637,30 @@ impl Page {
         })
     }
 
+    /// Returns the element that holds the anchor or comes next, or `None` if it has no fragment.
+    ///
+    /// A document that keeps its fragments at a new width has no line to follow in such an element.
+    fn next_fragment(&self, content: &DocumentContent) -> Result<Option<FragmentId>, HiddenAnchor> {
+        if self.platform.draws_tall_ink || !self.has_ends_in_order() {
+            return Err(HiddenAnchor);
+        }
+        let anchor = self.layout.anchor();
+        let mut blocks = self.layout.blocks();
+        let block = blocks
+            .find(|block| block.top + block.height > anchor && !is_marker(content, block.index))
+            .ok_or(HiddenAnchor)?;
+        let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
+        let fragment = fragments.find(|place| {
+            place.id.block == block.id && place.top + place.fragment.metrics.height > anchor
+        });
+        let follows_estimate = |place: &FragmentPlace<'_, Drawing>| {
+            place.id.element > 0 && place.id.element == block.first_fragment && place.top > anchor
+        };
+        Ok(fragment
+            .filter(|place| !follows_estimate(place))
+            .map(|place| place.id))
+    }
+
     /// Checks that every place is a whole number, that the rows of a table lie in the same columns,
     /// and that a search finds the blocks and the fragments around the anchor.
     fn check_places(&self, name: &str) -> Result<(), String> {
@@ -778,6 +805,10 @@ struct Read {
     /// The document stops following an element that loses it again.
     has_fragment: bool,
 }
+
+/// The ink or the markers of another element can hold the anchor, or no element follows it.
+#[derive(Clone, Copy, Debug)]
+struct HiddenAnchor;
 
 /// The anchor before a step.
 #[derive(Clone, Copy)]

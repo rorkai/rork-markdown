@@ -321,12 +321,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// line at a larger width can begin earlier in the text, so a phone that turns and turns back
     /// would otherwise move the text by a line each time.
     pub(super) fn locate_anchor_by_text(&self) -> Option<AnchorPlace> {
-        if let Some(place) = self.reader_place
-            && place.holds(self.anchor)
-            && let Some(text) = place.text
-            && let Some(place) =
-                self.place_in_element(place.block, place.element, place.anchor, Some(text))
-        {
+        if let Some(place) = self.locate_followed_text() {
             return Some(AnchorPlace::InElement(place));
         }
         let place = self.locate_anchor(None);
@@ -340,11 +335,44 @@ impl<T: FragmentLines> DocumentLayout<T> {
             .map_or(place, |place| Some(AnchorPlace::InElement(place)))
     }
 
-    /// Returns the place of the line that the reader reads on from, or `None` when no element with
-    /// lines holds or follows the anchor.
+    /// Returns the place of the text that the document follows since an earlier new width, or `None`
+    /// if the reader has scrolled since or the text has moved in its element.
+    fn locate_followed_text(&self) -> Option<PlaceInElement> {
+        let place = self.reader_place?;
+        if !place.holds(self.anchor) {
+            return None;
+        }
+        self.place_in_element(place.block, place.element, place.anchor, Some(place.text?))
+    }
+
+    /// Returns the place of the line that the reader reads on from, or `None` when that line is not
+    /// known.
+    ///
+    /// The element that holds the anchor or comes next below it can have no lines, or only an
+    /// estimated height. A line further down says nothing about the place of the reader, because
+    /// it moves when that height becomes exact. A line that the document follows already counts
+    /// wherever it is, because a larger width can move it further below the anchor.
     pub(super) fn locate_line_at_anchor(&self) -> Option<AnchorPlace> {
-        self.locate_anchor_by_text()
-            .filter(|place| matches!(place, AnchorPlace::InElement(place) if place.text.is_some()))
+        let followed = self.locate_followed_text();
+        if let Some(line) = followed.filter(|line| line.text.is_some()) {
+            return Some(AnchorPlace::InElement(line));
+        }
+        let place = self.locate_anchor_by_text()?;
+        let AnchorPlace::InElement(line) = place else {
+            return None;
+        };
+        let holds_anchor = line.above <= 0.0;
+        (line.text.is_some() && (holds_anchor || self.comes_next(&line))).then_some(place)
+    }
+
+    /// Returns whether an element below the anchor has only elements above it that end above the
+    /// anchor.
+    fn comes_next(&self, place: &PlaceInElement) -> bool {
+        let index = self.first_block_below(self.anchor);
+        self.blocks.get(index).is_some_and(|block| {
+            block.id == place.block.id
+                && (place.element == 0 || block.fragment(place.element - 1).is_some())
+        })
     }
 
     /// Returns the place of an anchor in or above an element, or `None` when the element has no
@@ -393,21 +421,31 @@ impl<T: FragmentLines> DocumentLayout<T> {
     }
 
     /// Keeps the text that the reader reads on from, before its element loses its lines.
+    ///
+    /// Without such text, the document keeps the one from before only while its element still lacks
+    /// its lines. The element can otherwise have another layout by now.
     pub(super) fn keep_text_at_anchor(&mut self) {
+        let earlier = self.discarded_text.filter(|earlier| {
+            let index = self.index_of_version(earlier.block.id, earlier.block.version);
+            let placed = index.and_then(|index| self.blocks[index].fragment(earlier.element));
+            placed.is_some_and(|placed| placed.fragment.value.is_none())
+        });
+        self.discarded_text = self.text_to_discard().or(earlier);
+    }
+
+    fn text_to_discard(&self) -> Option<DiscardedText> {
         let Some(AnchorPlace::InElement(place)) = self.locate_anchor_by_text() else {
-            return;
+            return None;
         };
-        let index = self.index_of_version(place.block.id, place.block.version);
-        let block = index.map(|index| &self.blocks[index]);
-        let placed = block.and_then(|block| Some((block.top, block.fragment(place.element)?)));
-        if let Some(((top, placed), text)) = placed.zip(place.text) {
-            self.discarded_text = Some(DiscardedText {
-                block: place.block,
-                element: place.element,
-                from_top: place.anchor - top - placed.offset,
-                text,
-            });
-        }
+        let index = self.index_of_version(place.block.id, place.block.version)?;
+        let block = &self.blocks[index];
+        let placed = block.fragment(place.element)?;
+        Some(DiscardedText {
+            block: place.block,
+            element: place.element,
+            from_top: place.anchor - block.top - placed.offset,
+            text: place.text?,
+        })
     }
 
     /// Returns the text that the reader reads on from in an element without its lines, or `None` if
@@ -423,7 +461,11 @@ impl<T: FragmentLines> DocumentLayout<T> {
                 && discarded.element == element
                 && (discarded.from_top - from_top).abs() < ANCHOR_TOLERANCE
         })?;
-        Some(discarded.text)
+        let text = discarded.text;
+        Some(ReadText {
+            below_anchor: text.below_anchor + discarded.from_top - from_top,
+            ..text
+        })
     }
 
     /// Returns whether the element at the anchor waits for its fragment at the width and in the

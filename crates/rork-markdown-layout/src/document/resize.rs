@@ -74,6 +74,10 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// end of the element keeps its distance. Until the new layout is there, the anchor stays at the
     /// same part of the estimated height, or where it is if the element keeps its fragment.
     ///
+    /// With [`All`](KeptFragments::All), the element at the anchor can also have only an estimated
+    /// height. Its lines are not known then, so the anchor follows the text that is laid out there
+    /// at each change, as without a new width.
+    ///
     /// The document follows this text until the host moves the anchor by 1 or more in all. Until
     /// then, another new width keeps the same text in place, even if it is now in the middle of a
     /// line. The text therefore does not move by a line each time a phone turns and turns back. The
