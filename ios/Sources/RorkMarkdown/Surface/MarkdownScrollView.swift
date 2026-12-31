@@ -790,7 +790,8 @@ package final class MarkdownScrollView: UIScrollView {
             document: ObjectIdentifier(document),
             updates: document.storage?.layout.updateCount ?? 0,
             replacements: document.storage?.replacementCount ?? 0,
-            awaitsText: !document.isComplete && document.height == 0
+            isComplete: document.isComplete,
+            isEmpty: document.height == 0
         )
         guard let known = knownVersions.updateValue(version, forKey: number),
             known.document == version.document
@@ -805,8 +806,10 @@ package final class MarkdownScrollView: UIScrollView {
         if isRead {
             follower.handle(.documentReplaced)
         }
-        let hasFirstText = known.awaitsText && !version.awaitsText
-        if version.updates > known.updates || hasFirstText || hasOtherText && !isRead {
+        let hasFirstText = !known.isComplete && known.isEmpty && !version.isEmpty
+        let isOpenAgain = known.isComplete && !version.isComplete
+        let hasMoreText = version.updates > known.updates || hasFirstText || isOpenAgain
+        if hasMoreText || hasOtherText && !isRead {
             follower.handle(document.isComplete ? .textFinished : .textGrew)
         }
     }
@@ -1497,14 +1500,15 @@ package final class MarkdownScrollView: UIScrollView {
 private struct DocumentVersion {
     let document: ObjectIdentifier
 
-    /// How many times it got more text or ended.
+    /// How many times it got more text or ended, without the first text and without the text that opens
+    /// it again.
     let updates: UInt64
 
     /// How many times another text took its place.
     let replacements: UInt64
 
-    /// Whether it is open and has no text yet, which does not count as an update when it comes.
-    let awaitsText: Bool
+    let isComplete: Bool
+    let isEmpty: Bool
 }
 
 extension MarkdownScrollView: IdleWork {

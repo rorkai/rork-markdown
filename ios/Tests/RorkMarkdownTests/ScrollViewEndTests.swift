@@ -101,6 +101,18 @@ struct ScrollViewEndTests {
         #expect(screen.restBelow > 100)
     }
 
+    @Test("More text in a finished document moves the reader, also after a touch")
+    func documentOpensAgain() async throws {
+        let screen = try await makeScreen(isComplete: true)
+        try screen.touch { recognizer, finger in
+            recognizer.touchesBegan([finger], with: UIEvent())
+            recognizer.touchesEnded([finger], with: UIEvent())
+        }
+        try await screen.append(4, to: 8)
+        await screen.settle()
+        #expect(abs(screen.restBelow) < 0.5)
+    }
+
     @Test("New text glides in after rows at the end went away")
     func textComesInAfterRowsWentAway() async throws {
         let screen = try await makeScreen()
