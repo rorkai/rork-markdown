@@ -97,6 +97,9 @@ final class ScrollAnchor {
     /// last finished work in which the views moved, or `nil` before that.
     private var earlierRowCount: Int?
 
+    /// The index path of the last row at that time, or `nil` if the collection view had none.
+    private var earlierLastRow: IndexPath?
+
     /// Whether the app has just scrolled a collection view to its end, and UIKit can still finish that
     /// scroll.
     ///
@@ -1741,6 +1744,18 @@ final class ScrollAnchor {
         isAnimationOfUIKit = nil
     }
 
+    /// Notes the number of rows of a collection view and the index path of the last one.
+    private func noteRows(of scrollView: UIScrollView) {
+        earlierRowCount = Self.rowCount(of: scrollView)
+        guard let list = scrollView as? UICollectionView else {
+            return
+        }
+        let section = (0..<list.numberOfSections).last { list.numberOfItems(inSection: $0) > 0 }
+        earlierLastRow = section.map {
+            IndexPath(item: list.numberOfItems(inSection: $0) - 1, section: $0)
+        }
+    }
+
     /// Returns the number of rows in a collection view, which is 0 for any other scroll view.
     private static func rowCount(of scrollView: UIScrollView) -> Int {
         guard let list = scrollView as? UICollectionView else {
@@ -2385,37 +2400,16 @@ final class ScrollAnchor {
     ///
     /// `reloadData` leaves only the cells in place that are in an animation of an update. It hides all others at
     /// once, and they have no index path then (iOS 26.5 and 27.2 simulators, 2026-12-31). They still have their
-    /// frames, and the index of the last row is the number of rows until then minus one. UIKit puts the row with
-    /// that index path back.
+    /// frames, and UIKit puts the row with the index path of the last one back.
     private func lastRow(below offset: CGFloat, in list: UICollectionView) -> RowOnScreen? {
         let cell = list.subviews.lazy
             .compactMap { $0 as? UICollectionViewCell }
             .filter { $0.frame.maxY > offset + 1 && $0.frame.maxY < list.contentSize.height + 1 }
             .max { $0.frame.maxY < $1.frame.maxY }
-        guard let cell,
-            let indexPath = list.indexPath(for: cell)
-                ?? earlierRowCount.flatMap({ Self.indexPath(ofRow: $0 - 1, in: list) })
-        else {
+        guard let cell, let indexPath = list.indexPath(for: cell) ?? earlierLastRow else {
             return nil
         }
         return RowOnScreen(indexPath: indexPath, distanceFromTop: cell.frame.minY - offset)
-    }
-
-    /// Returns the index path of a row by its number among the rows of all sections, or `nil` if there is no such
-    /// row.
-    private static func indexPath(ofRow row: Int, in list: UICollectionView) -> IndexPath? {
-        guard row >= 0 else {
-            return nil
-        }
-        var item = row
-        for section in 0..<list.numberOfSections {
-            let count = list.numberOfItems(inSection: section)
-            guard item >= count else {
-                return IndexPath(item: item, section: section)
-            }
-            item -= count
-        }
-        return nil
     }
 
     /// Returns whether the layout of a collection view has a row at the same place on screen as before.
@@ -2556,7 +2550,9 @@ final class ScrollAnchor {
     private func noteMove(from offset: CGFloat, in scrollView: UIScrollView) {
         if offsetBeforeMove == nil {
             Task { [weak self, weak scrollView] in
-                self?.earlierRowCount = scrollView.map(Self.rowCount)
+                if let scrollView {
+                    self?.noteRows(of: scrollView)
+                }
                 self?.offsetBeforeMove = nil
                 self?.heightAtUndoneMove = nil
                 self?.offsetOfUndoneMove = nil
@@ -2996,7 +2992,7 @@ final class ScrollAnchor {
     private func take(from scrollView: UIScrollView) {
         let staysAboveNewRows = staysAboveNewRows(in: scrollView)
         offset = scrollView.contentOffset.y
-        earlierRowCount = Self.rowCount(of: scrollView)
+        noteRows(of: scrollView)
         viewAtEarlierWidth = nil
         placeInRow = nil
         let end = Self.end(of: scrollView, growth: 0)
