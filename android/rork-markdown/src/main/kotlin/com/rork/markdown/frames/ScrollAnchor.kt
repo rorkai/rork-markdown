@@ -638,6 +638,9 @@ internal class ScrollAnchor(private val view: View) {
         return part.top < part.bottom
     }
 
+    /** Returns how far the view is below where the reader reads from in the [layout]. */
+    fun topInLayout(): Int = top() - (layout?.readerTop() ?: 0)
+
     /** Returns the top of what the view shows in its window, because an app can scroll it itself. */
     private fun contentTop(): Int = top() - view.scrollY
 

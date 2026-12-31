@@ -791,7 +791,7 @@ The offset stops at the top and at the end of the content while the place keeps 
 
 ### Following the end
 
-The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. `MarkdownView` on Android uses it in every scrolling view, but not yet in the layouts of Compose. The iOS views still decide this with code of their own, as described above, and go to a new end at once.
+The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. On Android, `MarkdownView` uses it in every scrolling view, and the composable uses it in a `LazyColumn` and in a `Column` with `verticalScroll`. The iOS views still decide this with code of their own, as described above, and go to a new end at once.
 
 | What happens | What the reader gets |
 | --- | --- |
@@ -837,9 +837,19 @@ The module counts in the distance to the end and not in offsets, because a list 
 
 On Android, all texts in a scrolling view share one follower, which stays with that view. Android has few events for what the module needs to know, so the texts compare each frame with the one before. A `ScrollView` has an offset. In a list, the topmost row and the topmost text tell whether somebody scrolled. If neither is left, it counts as a scroll up, because nothing tells the direction. A list keeps the top of its topmost row while others change their heights, and it uses the view of a row again for another one, so neither of the two is enough alone. A view learns when a finger lifts only if it takes the touch, as `MarkdownView` does for selectable text, links and buttons. It notices any other finger once that moves the content.
 
+In Compose, all texts in a scrolling layout share one follower as well. It belongs to the state of the layout. An app can keep a state longer than its window, for example in a `ViewModel`, so what the texts share holds neither of the two. A state tells more than a view does. It says how far the end is, and when a finger scrolls the layout. The content therefore stays until such a finger lifts, wherever it rests. The composables in the layout listen for that, so they miss a finger that began to scroll before a text came in, or after the last one left. A finger that has not moved yet is noticed only on the text, as in a view.
+
+A layout lets go of a text that scrolls away, and also of one that the app replaces, and it does not say which. If the topmost text on the screen is gone although nobody scrolled, the app replaced it. The layout can still show the end of the earlier text in that frame, so the follower starts over once more after the frame is drawn.
+
+Compose can give its content new heights while the window draws, and nothing before the drawing can see them. After each frame that shows a text, the follower therefore looks once more at the start of the next one. That look draws nothing by itself. For this reason a glide starts one frame later than in a view, and so does the move to the end at another size. While a keyboard slides in, the last line trails its upper edge by one frame (Android 14 and 16 emulators, 2026-12-31).
+
+A scrolling view or a layout can be as high as its content, up to some height. It gets higher with each line until then. That alone does not count as another size, because the reader would otherwise go to the end at once in the moment when it is full.
+
 The content moves at the start of a frame, as in a fling. The rows that come in are then prepared like all others. Only the first step after a rest comes right before the drawing, once a layout shows that the text grew. A list lays out only the rows on the screen. A `RecyclerView` tells whether the last one is among them only to a screen reader, so the view asks it the same way.
 
 A display that shows 120 frames a second would show a glide twice as often and take more power for it. Android 15 lets a view ask for a rate. The scrolling view and the texts in it ask for 60 frames while the content glides, and a text whose words fade in shares that request. A row that moves in a list asks for all frames by itself, also when it belongs to the app. Android leaves that out if the list says that its content moves slowly, so the list says that before each frame of a glide. A finger still gets all frames.
+
+In Compose, the view that draws the layout asks for the 60 frames. That works with Compose 1.7.0. Compose 1.12.1 asks for all frames itself whenever something in it moves, and Android takes the higher rate (Android 16 emulator, 2026-12-31). A glide then moves in every frame of the display.
 
 Android 10 to 14 have no such request. A glide or a fade moves there in every frame that the display shows, which can be 120 a second. It looks the same and takes as long, because each step covers the time since the one before.
 

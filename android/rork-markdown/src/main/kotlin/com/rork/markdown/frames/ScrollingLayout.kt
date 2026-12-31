@@ -16,6 +16,14 @@ public interface ScrollingLayout {
     @get:JvmSynthetic
     public val id: Any
 
+    /**
+     * What the layout shows, whose end a reader can follow.
+     *
+     * The result is `null` before the text has a place, and for a layout that starts at its end.
+     */
+    @get:JvmSynthetic
+    public val content: ScrolledLayout?
+
     /** Whether the layout showed content before, so that its reader already read something. */
     @get:JvmSynthetic
     public val hasContent: Boolean
@@ -42,6 +50,14 @@ public interface ScrollingLayout {
      */
     @get:JvmSynthetic
     public val isPlaced: Boolean
+
+    /**
+     * Whether the layout still shows the text after its latest scroll.
+     *
+     * A list can let go of a text later than it scrolls the item off the screen.
+     */
+    @get:JvmSynthetic
+    public val isShown: Boolean
 
     /**
      * How far the layout has scrolled down since it gave the text its place.
