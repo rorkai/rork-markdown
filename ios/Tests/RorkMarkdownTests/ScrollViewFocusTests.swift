@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 import UIKit
 
@@ -67,10 +68,21 @@ extension TextTouchTests {
             #expect(abs(try endOfCaret() - (640 - 336 - 8)) < 1)
         }
 
-        @Test("A text field at the end of the list stays at the end above the keyboard")
-        func fieldAtTheEndStaysThere() async throws {
-            let (screen, _) = try await list(scrolledPastField: 0, hasViewBelow: false)
-            await screen.scrollToEnd()
+        /// The field starts 3 points below the top of what the keyboard leaves, or ends at the end of the
+        /// list, which is 30 points below the screen.
+        @Test(
+            "The keyboard takes a list with a text field near its end to the end and not past it",
+            arguments: zip([640 - 336 - 40 - 3, 0], [0, 30] as [CGFloat])
+        )
+        func listGoesToTheEnd(heightBelow height: CGFloat, above distance: CGFloat) async throws {
+            let below = UIHostingConfiguration { Color.clear.frame(height: height) }
+            let item = MarkdownScrollView.Item(
+                id: 101,
+                view: below.margins(.all, 0),
+                estimatedHeight: height
+            )
+            let (screen, _) = try await list(scrolledPastField: 0, below: item)
+            await screen.scrollToEnd(above: distance)
             screen.startAnimation { Keyboard.inset.cover(336, of: screen) }
             #expect(abs(screen.distanceFromEnd) < 1)
         }
@@ -89,7 +101,7 @@ extension TextTouchTests {
         /// Returns a list with a text field below two texts, at a distance below the top of the field.
         private func list(
             scrolledPastField distance: CGFloat,
-            hasViewBelow: Bool = true,
+            below: MarkdownScrollView.Item = TurningList.view(101),
             change: (FieldView) -> Void = { _ in }
         ) async throws -> (TurningList, FieldView) {
             let field = FieldView()
@@ -100,8 +112,7 @@ extension TextTouchTests {
                 view: field.configuration,
                 estimatedHeight: 40
             )
-            let others = hasViewBelow ? [item, TurningList.view(101)] : [item]
-            let screen = try await TurningList(rows: 2, others: others)
+            let screen = try await TurningList(rows: 2, others: [item, below])
             try await screen.scroll(toItem: 100, below: distance)
             return (screen, field)
         }

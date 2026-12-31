@@ -865,6 +865,9 @@ package final class MarkdownScrollView: UIScrollView {
             return false
         }
         let visible = visibleHeights
+        guard frame.minY < visible.lowerBound || frame.maxY > visible.upperBound else {
+            return false
+        }
         let below = frame.maxY + Self.spaceBesideFocus - visible.upperBound
         let above = min(0, frame.minY - Self.spaceBesideFocus - visible.lowerBound)
         let start = -viewport.topInset
