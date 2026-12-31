@@ -164,6 +164,27 @@ struct CollectionViewWidthTests {
         #expect(abs(distances.atEnd - distance + (isWide ? -barHeight : barHeight)) < 1)
     }
 
+    /// The list cannot scroll to the line when the turn begins.
+    ///
+    /// UIKit can give the row of a `MarkdownView` its new height a frame later, and until then the line is
+    /// below the end of the row (iOS 26.5 and 27.2 simulators, 2026-12-31).
+    @Test("A line in a Markdown view stays at its place when the collection view turns back")
+    func lineInAMarkdownViewStaysAtItsPlaceWhenTheListTurnsBack() async throws {
+        let list = try await ListOfDocuments(isWide: true, showsMarkdownViews: true)
+        try await list.scroll(toRow: 1, distanceFromTop: 700)
+        let line = try #require(list.firstLineBelowBar(inRow: 1))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        list.startTurn()
+        for _ in 0..<4 {
+            await showFrames(1)
+            await list.settle()
+            CATransaction.flush()
+        }
+        let distances = try #require(list.distanceFromTop(of: line))
+        #expect(abs(distances.atStart - distance) < 1)
+        #expect(abs(distances.atEnd - distance) < 1)
+    }
+
     /// Both turns have just begun, so their animations together put the line where it was.
     @Test("A line is back at its place when the collection view turns back during a turn")
     func lineIsBackAtItsPlaceAfterASecondTurn() async throws {
@@ -528,11 +549,24 @@ private struct Documents {
     private let length: DocumentLength
     private let adjustsScroll: Bool
 
-    init(_ length: DocumentLength, adjustsScroll: Bool) {
+    /// The documents of rows that show them in a `MarkdownView`, or `nil` if SwiftUI shows them.
+    private var documentsInUIKit: [MarkdownDocument]?
+
+    /// Creates the documents.
+    ///
+    /// - Parameters:
+    ///   - length: How much text they have.
+    ///   - adjustsScroll: Whether the views keep the reader's place.
+    ///   - rowsInUIKit: The number of rows if a `MarkdownView` shows each document, or `nil` if SwiftUI
+    ///     does.
+    init(_ length: DocumentLength, adjustsScroll: Bool, rowsInUIKit: Int? = nil) {
         Self.count += 1
         number = Self.count
         self.length = length
         self.adjustsScroll = adjustsScroll
+        documentsInUIKit = rowsInUIKit.map { rows in
+            (0..<rows).map { MarkdownDocument(text(ofRow: $0)) }
+        }
     }
 
     /// Lays the documents out, so that each row has its exact height if it appears right after this.
@@ -545,6 +579,16 @@ private struct Documents {
     ///   - rows: The number of rows.
     ///   - listWidth: The width of the collection view.
     func prepare(rows: Int, listWidth: CGFloat) async {
+        if let documentsInUIKit {
+            for document in documentsInUIKit {
+                await document.prepareForDisplay(
+                    width: listWidth - 2 * Self.sideMargin,
+                    configuration: MarkdownView().configuration,
+                    compatibleWith: UITraitCollection.current
+                )
+            }
+            return
+        }
         var environment = EnvironmentValues()
         environment.font = font
         environment.dynamicTypeSize = .large
@@ -564,8 +608,19 @@ private struct Documents {
     }
 
     /// Returns what the cell of a row shows.
-    func content(ofRow row: Int) -> some UIContentConfiguration {
-        UIHostingConfiguration {
+    func content(ofRow row: Int) -> any UIContentConfiguration {
+        if let documentsInUIKit {
+            return MarkdownRow(
+                document: documentsInUIKit[row],
+                margins: UIEdgeInsets(
+                    top: Self.margin,
+                    left: Self.sideMargin,
+                    bottom: Self.margin,
+                    right: Self.sideMargin
+                )
+            )
+        }
+        return UIHostingConfiguration {
             Markdown(text(ofRow: row))
                 .font(font)
                 .markdownScrollAdjustment(adjustsScroll ? .automatic : .never)
@@ -603,6 +658,59 @@ private struct Documents {
         let text = (0..<8).map { "Paragraph \($0) of document \(row). " + sentences }
             .joined(separator: "\n\n")
         return length == .endsInCode ? text + code(20) : text
+    }
+}
+
+/// The content of a cell that shows a document in a `MarkdownView`.
+private struct MarkdownRow: UIContentConfiguration {
+    let document: MarkdownDocument
+    let margins: UIEdgeInsets
+
+    func makeContentView() -> any UIView & UIContentView {
+        MarkdownRowView(self)
+    }
+
+    func updated(for state: any UIConfigurationState) -> MarkdownRow {
+        self
+    }
+}
+
+/// A view that shows a ``MarkdownRow``.
+private final class MarkdownRowView: UIView, UIContentView {
+    var configuration: any UIContentConfiguration {
+        didSet {
+            markdownView.document = (configuration as? MarkdownRow)?.document
+        }
+    }
+
+    private let markdownView = MarkdownView()
+
+    init(_ row: MarkdownRow) {
+        configuration = row
+        super.init(frame: .zero)
+        markdownView.document = row.document
+        markdownView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(markdownView)
+        NSLayoutConstraint.activate([
+            markdownView.topAnchor.constraint(equalTo: topAnchor, constant: row.margins.top),
+            markdownView.leadingAnchor.constraint(
+                equalTo: leadingAnchor,
+                constant: row.margins.left
+            ),
+            markdownView.trailingAnchor.constraint(
+                equalTo: trailingAnchor,
+                constant: -row.margins.right
+            ),
+            markdownView.bottomAnchor.constraint(
+                equalTo: bottomAnchor,
+                constant: -row.margins.bottom
+            ),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("MarkdownRowView is created in code only.")
     }
 }
 
@@ -693,15 +801,21 @@ private final class ListOfDocuments {
     ///   - isWide: Whether the collection view starts in landscape.
     ///   - barHeight: The height of the bar that covers the top of the collection view in portrait.
     ///   - adjustsScroll: Whether the views keep the reader's place.
+    ///   - showsMarkdownViews: Whether a `MarkdownView` in UIKit shows each document, and not SwiftUI.
     /// - Throws: An error that fails the test if the test runner has no window scene.
     init(
         _ length: DocumentLength = .long,
         rows: Int = 6,
         isWide: Bool = false,
         barHeight: CGFloat = 0,
-        adjustsScroll: Bool = true
+        adjustsScroll: Bool = true,
+        showsMarkdownViews: Bool = false
     ) async throws {
-        documents = Documents(length, adjustsScroll: adjustsScroll)
+        documents = Documents(
+            length,
+            adjustsScroll: adjustsScroll,
+            rowsInUIKit: showsMarkdownViews ? rows : nil
+        )
         self.rows = rows
         self.barHeight = barHeight
         window = try makeWindow()
