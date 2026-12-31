@@ -1108,13 +1108,14 @@ func appGlidesToTheEndInSmallSteps() async throws {
     list.view.contentOffset.y -= 10
     let start = list.view.contentOffset.y
 
-    for step in 1...12 {
+    for step in 1...15 {
         let offset = start + CGFloat(step) * 2 / 3
         list.view.contentOffset.y = offset
         list.view.contentSize = list.view.contentSize
         await mainRunLoopSleeps(times: 1)
         #expect(abs(list.view.contentOffset.y - offset) < 0.5)
     }
+    #expect(abs(list.view.contentOffset.y - list.end) < 0.5)
 }
 
 /// UIKit moves the offset by the growth of a row that begins above the screen, so an app that glides
