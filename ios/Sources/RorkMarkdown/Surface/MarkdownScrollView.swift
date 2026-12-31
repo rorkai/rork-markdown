@@ -779,6 +779,7 @@ package final class MarkdownScrollView: UIScrollView {
         if contentOffset.y == knownOffset {
             follow(change)
         } else {
+            keepsFocusVisible = false
             noteScroll()
         }
         if hasNewWidth {
@@ -861,7 +862,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// - Returns: Whether the view scrolled.
     private func scrollToFocus() -> Bool {
         focus?.item.layoutIfNeeded()
-        guard !isTracking, !isDecelerating, let frame = focus?.frame else {
+        guard !isHeld, !isDecelerating, let frame = focus?.frame else {
             return false
         }
         let visible = visibleHeights

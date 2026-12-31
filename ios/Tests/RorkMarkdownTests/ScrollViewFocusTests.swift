@@ -68,6 +68,23 @@ extension TextTouchTests {
             #expect(abs(try endOfCaret() - (640 - 336 - 8)) < 1)
         }
 
+        @Test("A scroll of the app and a press on text win over a text field above a keyboard")
+        func listLeavesTheFieldForAScrollOrAPress() async throws {
+            let (screen, _) = try await list(scrolledPastField: -560)
+            screen.list.isSelectable = true
+            let offset = screen.list.contentOffset.y
+            screen.list.interactionWillBegin(UITextInteraction(for: .nonEditable))
+            Keyboard.inset.cover(336, of: screen)
+            #expect(screen.list.contentOffset.y == offset)
+            screen.list.interactionDidEnd(UITextInteraction(for: .nonEditable))
+            Keyboard.inset.cover(-336, of: screen)
+
+            screen.list.frame.size.height -= 336
+            screen.list.contentOffset.y = offset - 200
+            await screen.settle()
+            #expect(screen.list.contentOffset.y == offset - 200)
+        }
+
         /// The field starts 3 points below the top of what the keyboard leaves, or ends at the end of the
         /// list, which is 30 points below the screen.
         @Test(
