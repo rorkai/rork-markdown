@@ -162,6 +162,9 @@ pub struct EndFollower {
     changes: Changes,
     fling: Option<Fling>,
     way: Way,
+    /// Whether the view got another size while the reader was above the end, and nobody scrolled and no
+    /// text grew since. If they are at the end next, only the size took them there.
+    has_other_size: bool,
     /// The height that the scrolling view showed in the latest step.
     height: f64,
     /// The distance after the latest step, less all that the reader or the app scrolled since.
@@ -201,8 +204,8 @@ enum Way {
 /// What happened in the scrolling view so far.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Activity {
-    /// Nobody scrolled and no text grew, or only before the view got another size above the end. A
-    /// reader is at the end only because of the size.
+    /// Nobody scrolled and no text grew, so a reader is at the end only because all content fits. A
+    /// reader above it whom another size took there counts as such a reader too.
     Nothing,
     /// The reader or the app scrolled, or a text grew before the last touch.
     Something,
@@ -398,6 +401,7 @@ impl EndFollower {
             changes: Changes::default(),
             fling: None,
             way: Way::Glide,
+            has_other_size: false,
             height: f64::INFINITY,
             distance: None,
             had_text: false,
@@ -425,6 +429,7 @@ impl EndFollower {
         }
         self.way = Way::AtOnce;
         self.changes.has_scrolled = false;
+        self.distance = None;
     }
 
     /// Returns whether the reader follows the end, so that they are there again in a view of another
@@ -469,6 +474,7 @@ impl EndFollower {
             ScrollEvent::TextGrew | ScrollEvent::TextFinished => {
                 self.motion.is_growing = event == ScrollEvent::TextGrew;
                 self.activity = Activity::TextSinceTouch;
+                self.has_other_size = false;
                 self.changes.has_text = true;
                 if let Some(fling) = &mut self.fling {
                     fling.has_text = true;
@@ -533,9 +539,8 @@ impl EndFollower {
         if is_resized && self.place == Place::AtEnd && self.activity == Activity::Nothing {
             self.place = Place::AtEarlierEnd;
         }
-        let has_news = has_text || has_scrolled || self.fling.is_some();
-        if is_resized && self.place == Place::Above && !has_news {
-            self.activity = Activity::Nothing;
+        if is_resized && self.place == Place::Above && !has_text && !has_scrolled {
+            self.has_other_size = true;
         }
         let growth = end.height - earlier.height;
         let has_more = earlier.is_exact && (growth > self.units.pixel / 2.0 || !end.is_exact);
@@ -637,6 +642,9 @@ impl EndFollower {
         };
         if !self.hold.is_selected && end.is_exact && end.height.abs() <= tolerance {
             self.place = Place::AtEnd;
+            if std::mem::take(&mut self.has_other_size) {
+                self.activity = Activity::Nothing;
+            }
         }
     }
 
@@ -663,6 +671,7 @@ impl EndFollower {
 
     fn scrolled(&mut self, distance: f64, is_up: bool) {
         self.changes.has_scrolled = true;
+        self.has_other_size = false;
         if self.activity == Activity::Nothing {
             self.activity = Activity::Something;
         }

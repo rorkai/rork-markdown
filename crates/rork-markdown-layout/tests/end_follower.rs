@@ -970,22 +970,54 @@ fn a_reader_at_the_end_only_because_of_the_size_is_back_at_the_earlier_one() {
 }
 
 #[test]
-fn a_new_size_in_a_fling_keeps_the_text_that_grew_before() {
-    check(&[(
-        "a fling to the end that the content had before a text",
-        300.0,
-        &[
-            Fling(100.0),
-            Frame,
-            Text(24.0),
-            Frame,
-            Event(Resized),
-            Frame,
-            Fling(200.0),
-            Rest,
-        ],
-        0.0,
-    )]);
+fn a_new_size_above_the_end_keeps_the_text_that_grew_before() {
+    check(&[
+        (
+            "a fling to the end that the content had before a text",
+            300.0,
+            &[
+                Fling(100.0),
+                Frame,
+                Text(24.0),
+                Frame,
+                Event(Resized),
+                Frame,
+                Fling(200.0),
+                Rest,
+            ],
+            0.0,
+        ),
+        (
+            "a scroll of the app to the end, and buttons there",
+            300.0,
+            &[
+                Text(24.0),
+                Rest,
+                Event(Resized),
+                Rest,
+                Scroll(324.0),
+                Rest,
+                Content(44.0),
+                Rest,
+            ],
+            0.0,
+        ),
+    ]);
+}
+
+#[test]
+fn a_reader_who_returns_to_the_end_is_there_whatever_came_in_before() {
+    let mut screen = Screen::new(0.0);
+    screen.play(Event(Touched));
+    screen.play(Event(LetGo));
+    screen.play(Event(Scrolled(40.0)));
+    screen.follower.return_to_end();
+    screen.is_exact = false;
+    screen.play(Frame);
+    screen.distance = 200.0;
+    screen.is_exact = true;
+    screen.play(Frame);
+    assert_eq!(screen.distance, 0.0);
 }
 
 #[test]

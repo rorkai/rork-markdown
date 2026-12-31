@@ -353,7 +353,13 @@ package final class MarkdownScrollView: UIScrollView {
         follow(layout.setSections(placed))
         for (number, item) in earlier where item.content.document != nil {
             if case .view(_, let estimatedHeight, _) = items[number]?.content {
-                setHeight(ofViewIn: number, to: estimatedHeight)
+                let height = inPixels(estimatedHeight)
+                let size = CoreCollectionLayout.Size(
+                    height: height,
+                    change: .scaled,
+                    isEstimated: true
+                )
+                setSize(size, of: number)
                 layout.setNeedsLayout(true, of: number)
             }
         }
@@ -746,8 +752,8 @@ package final class MarkdownScrollView: UIScrollView {
         showLaterContentHeight()
         knownOffset = contentOffset.y
         layout.scroll(to: knownOffset)
-        let end = layout.distanceToEnd(from: knownOffset)
-        if distance > 0, !end.isExact, end.height < 1 {
+        let end = contentSize.height + viewport.bottomInset - viewport.height
+        if distance > 0, knownOffset > end - 1, !layout.distanceToEnd(from: knownOffset).isExact {
             follower.returnToEnd()
         }
     }
@@ -771,12 +777,20 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
+    /// The item with the topmost document on the screen, which is the one that the reader reads.
+    private var topmostDocument: UInt64? {
+        let top = contentOffset.y + viewport.topInset
+        let shown = layout.items(in: top..<max(top, bounds.maxY))
+        return shown.first { items[$0.id]?.content.document != nil }?.id
+    }
+
     /// Tells the follower what happened to the text of a document.
     private func noteVersion(of document: MarkdownDocument, _ number: UInt64) {
         let version = DocumentVersion(
             document: ObjectIdentifier(document),
             updates: document.storage?.layout.updateCount ?? 0,
-            resets: document.storage?.layout.resets ?? 0
+            resets: document.storage?.layout.resets ?? 0,
+            awaitsText: !document.isComplete && document.height == 0
         )
         guard let known = knownVersions.updateValue(version, forKey: number),
             known.document == version.document
@@ -787,11 +801,12 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         let hasOtherText = version.resets > known.resets
-        let isRead = layout.placeInView.text?.item == number
-        if hasOtherText, isRead {
+        let isRead = hasOtherText && topmostDocument == number
+        if isRead {
             follower.handle(.documentReplaced)
         }
-        if version.updates > known.updates || hasOtherText && !isRead {
+        let hasFirstText = known.awaitsText && !version.awaitsText
+        if version.updates > known.updates || hasFirstText || hasOtherText && !isRead {
             follower.handle(document.isComplete ? .textFinished : .textGrew)
         }
     }
@@ -1487,6 +1502,9 @@ private struct DocumentVersion {
 
     /// How many times another text took its place.
     let resets: UInt64
+
+    /// Whether it is open and has no text yet, which does not count as an update when it comes.
+    let awaitsText: Bool
 }
 
 extension MarkdownScrollView: IdleWork {

@@ -133,14 +133,35 @@ struct ScrollViewEndTests {
         #expect(abs(screen.restBelow) < 0.5)
     }
 
-    @Test("A scroll to the end shows all of a last row that is higher than its estimate")
-    func scrollToAnEstimatedEnd() async throws {
+    /// What the app does with the last row before it scrolls to the end.
+    enum LastRow: CaseIterable {
+        case comesIn, comesInBeforeTheScroll, replacesADocument
+    }
+
+    @Test(
+        "A scroll to the end shows all of a last row that is higher than its estimate",
+        arguments: LastRow.allCases
+    )
+    func scrollToAnEstimatedEnd(row: LastRow) async throws {
         let screen = try await makeScreen()
-        screen.scroll(to: 0)
-        let row = UIHostingConfiguration { Color.orange.frame(height: 240) }.margins(.all, 0)
-        let last = MarkdownScrollView.Item(id: 9, view: row, estimatedHeight: 40)
-        screen.list.apply((1...8).map { screen.item($0) } + [last])
-        await screen.settle()
+        let content = UIHostingConfiguration { Color.orange.frame(height: 240) }.margins(.all, 0)
+        let last = MarkdownScrollView.Item(id: 9, view: content, estimatedHeight: 40)
+        let others = (1...8).map { screen.item($0) }
+        if row != .comesInBeforeTheScroll {
+            screen.scroll(to: 0)
+        }
+        if row == .replacesADocument {
+            screen.list.apply(others + [screen.item(9)])
+            await screen.settle()
+        }
+        try screen.touch { recognizer, finger in
+            recognizer.touchesBegan([finger], with: UIEvent())
+            recognizer.touchesEnded([finger], with: UIEvent())
+        }
+        screen.list.apply(others + [last])
+        if row != .comesInBeforeTheScroll {
+            await screen.settle()
+        }
         screen.scroll(to: screen.list.contentSize.height - 600)
         #expect(screen.list.heights.last == 240)
         #expect(abs(screen.restBelow) < 0.5)
@@ -161,12 +182,19 @@ struct ScrollViewEndTests {
         #expect(abs(screen.restBelow) < 0.5)
     }
 
-    @Test("An open row without text moves the reader, also after a touch")
+    @Test("An open row without text moves the reader, and so does its first text after a touch")
     func emptyRowComesIn() async throws {
         let screen = try await makeScreen(isComplete: true)
         let margins = NSDirectionalEdgeInsets(top: 60, leading: 0, bottom: 60, trailing: 0)
         let row = screen.item(9, text: "", margins: margins)
         screen.list.apply((1...8).map { screen.item($0) } + [row])
+        await screen.settle()
+        #expect(abs(screen.restBelow) < 0.5)
+        try screen.touch { recognizer, finger in
+            recognizer.touchesBegan([finger], with: UIEvent())
+            recognizer.touchesEnded([finger], with: UIEvent())
+        }
+        screen.documents[9]?.append(ListScreen.text(9))
         await screen.settle()
         #expect(abs(screen.restBelow) < 0.5)
     }
