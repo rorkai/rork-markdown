@@ -2,11 +2,8 @@ package com.rork.markdown.frames
 
 import android.animation.ValueAnimator
 import android.view.Choreographer
-import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AnimationUtils
-import android.widget.FrameLayout
-import android.widget.ScrollView
 import com.rork.markdown.MarkdownDocument
 import com.rork.markdown.MarkdownScrollAdjustment
 import com.rork.markdown.MarkdownView
@@ -25,16 +22,9 @@ import kotlin.math.max
  * prepared like all others. Only the first step after a rest comes later, once a layout shows that
  * the content grew.
  */
-internal class EndScroller private constructor(private val parent: ViewGroup) :
+internal class EndScroller private constructor(private val content: ScrolledContent) :
     Choreographer.FrameCallback {
-    /** A text as a frame showed it, with its top in the scrolling view. */
-    private class ShownText(val reference: WeakReference<MarkdownDocument>, var top: Int) {
-        /** The view that shows the text now, or `null` without any. */
-        val view: MarkdownView?
-            get() = reference.get()?.shownBy
-    }
-
-    private val follower = EndFollower(parent.resources.displayMetrics.density)
+    private val follower = EndFollower(content.view.resources.displayMetrics.density)
 
     /**
      * The texts that the window showed in the latest frame, or prepared so far in this one.
@@ -47,19 +37,9 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
     private var documents = HashSet<WeakReference<MarkdownDocument>>()
     private var earlierDocuments = HashSet<WeakReference<MarkdownDocument>>()
 
-    /** The topmost row that a list showed, and its top. */
-    private var row = WeakReference<View>(null)
-    private var rowTop = 0
-
-    /** The offset of any other scrolling view. */
-    private var offset = 0
-
-    /** The time at which a fling moved the scrolling view last, in milliseconds. */
-    private var flingTime = 0L
-
     /** Whether nothing is known about the place of the content in the latest frame. */
     private var isPlaceUnknown = true
-    private var size = Size(parent)
+    private var size = content.size
 
     /** The number of texts with a finger on them. */
     private var touchedTexts = 0
@@ -85,8 +65,7 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
     /** The time of the latest step, in nanoseconds. */
     private var stepTime = 0L
 
-    private val end = ContentEnd(parent)
-    private val frameRate = FrameRate(parent)
+    private val frameRate = FrameRate(content.view)
 
     /** Whether the glide asks for its frames now. */
     private var isRateAsked = false
@@ -120,7 +99,7 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
     fun replace(document: MarkdownDocument) {
         val read =
             texts
-                .filter { it.top + (it.view?.height ?: 0) > parent.paddingTop }
+                .filter { it.top + (it.view?.height ?: 0) > 0 }
                 .minByOrNull { it.top }
         if (read?.reference === document.reference) handle(ScrollEvent.DOCUMENT_REPLACED)
     }
@@ -139,7 +118,7 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
         if (time != preparedTime || text.document?.reference in documents) {
             showsNewRows = preparedTime != 0L
             preparedTime = time
-            val wasSeen = texts.any { it.shownBy() != null }
+            val wasSeen = texts.any { content.viewOf(it) != null }
             noteChanges(time)
             step(time * NANOSECONDS_PER_MILLISECOND, wasSeen)
             notePlace()
@@ -178,9 +157,9 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
      */
     override fun doFrame(frameTimeNanos: Long) {
         isWaiting = false
-        if (parent.isAttachedToWindow) {
+        if (content.view.isAttachedToWindow) {
             val time = frameTimeNanos / NANOSECONDS_PER_MILLISECOND
-            letFling(time)
+            content.letFling(time)
             noteChanges(time)
             step(frameTimeNanos)
             notePlace()
@@ -198,84 +177,44 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
 
     /** Runs a scroll that neither the app nor the reader asked for. */
     fun scroll(work: () -> Unit) {
-        val before = move()
+        val before = content.move(texts)
         work()
-        val after = move()
+        val after = content.move(texts)
         if (before != null && after != null) noteMove(after - before) else isPlaceUnknown = true
     }
 
-    /** Notes by how much a [ScrollView] moved itself in this frame, as in a fling. */
+    /** Notes by how much a `ScrollView` moved itself in this frame, as in a fling. */
     fun noteFling(distance: Int) {
         if (distance == 0) return
         val time = AnimationUtils.currentAnimationTimeMillis()
-        flingTime = time
         scrolledTime = time
-        offset += distance
+        content.noteFling(distance, time)
         follower.handle(ScrollEvent.FLUNG, distance)
     }
 
-    /** Lets a [ScrollView] in a fling move before the content glides. */
-    private fun letFling(time: Long) {
-        if (parent !is FrameLayout) return
-        val earlier = parent.scrollY
-        ScrollAnchor.letMove(parent)
-        if (parent.scrollY != earlier) flingTime = time
-    }
-
-    /**
-     * Lets a [ScrollView] in a fling take back the step of the glide in this frame.
-     *
-     * It goes on from where it was, and can also stand still for a while before it ends. Only a step
-     * tells whether it still moves, and this way no frame shows that step.
-     *
-     * @return Whether the step was taken back.
-     */
-    private fun takeBack(time: Long): Boolean {
-        if (parent !is FrameLayout) return false
-        val place = parent.scrollY
-        ScrollAnchor.letMove(parent)
-        if (parent.scrollY == place) return false
-        flingTime = time
-        scrolledTime = time
-        follower.handle(ScrollEvent.FLUNG, parent.scrollY - place)
-        return true
-    }
-
-    /**
-     * Returns whether a move since the latest frame belongs to a fling, or to a scroll that the app
-     * animates.
-     *
-     * A [ScrollView] in a fling also moves while the window draws. A list does not tell why it moves,
-     * so all that it does without a finger on a text counts. A scroll up ends the following in any
-     * case.
-     */
-    private fun isInFling(distance: Int, time: Long): Boolean =
-        if (parent is FrameLayout) time - flingTime <= LONGEST_PAUSE else distance > 0 && touchedTexts == 0
-
     /** Notes that a layout moved the content of the scrolling view up by a distance. */
     fun noteMove(distance: Int) {
-        offset += distance
-        rowTop -= distance
+        content.noteMove(distance)
         for (text in texts) text.top -= distance
     }
 
     /**
      * Tells the follower what the reader and the app did since the latest frame.
      *
-     * A list with another size can lay out its rows from another one, which does not count as a
-     * scroll.
+     * A list that lays out its rows from another one at a new size did not scroll.
      */
     private fun noteChanges(time: Long) {
-        val hasNewSize = !size.isOf(parent)
+        val newSize = content.size
+        val hasNewSize = newSize != size
         if (hasNewSize) {
-            size = Size(parent)
+            size = newSize
             follower.handle(ScrollEvent.RESIZED)
         }
-        val distance = if (hasNewSize && parent !is FrameLayout) 0 else scrolledDistance()
+        val distance = if (hasNewSize && !content.keepsPlace) 0 else scrolledDistance()
         if (distance != 0) {
             scrolledTime = time
-            val isInFling = isInFling(distance, time)
-            follower.handle(if (isInFling) ScrollEvent.FLUNG else ScrollEvent.SCROLLED, distance)
+            val isFling = content.isFling(distance, time, isTouched = touchedTexts > 0)
+            follower.handle(if (isFling) ScrollEvent.FLUNG else ScrollEvent.SCROLLED, distance)
         }
         val isHeld = texts.any { it.view?.isTextHeld == true }
         if (isHeld != isTextHeld) {
@@ -293,31 +232,9 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
      */
     private fun scrolledDistance(): Int {
         if (isPlaceUnknown) return 0
-        val move = move() ?: -parent.height
-        return if (move < 0 && !ScrollAnchor.canScroll(parent, 1)) 0 else move
+        val move = content.move(texts) ?: -content.view.height
+        return if (move < 0 && !content.canScrollDown) 0 else move
     }
-
-    /**
-     * Returns how far the content moved up since the latest frame, or `null` if nothing is left of
-     * what the reader saw.
-     *
-     * A list has no offset. It keeps the top of its topmost row while others change their heights,
-     * so that row tells whether it moved. A list also uses the view of a row again for another one,
-     * so the topmost text that it still shows tells how far.
-     */
-    private fun move(): Int? {
-        if (parent is FrameLayout) return parent.scrollY - offset
-        val row = row.get()
-        if (row?.parent === parent && row.top == rowTop) return 0
-        val text = texts.filter { it.shownBy() != null }.minByOrNull { it.top } ?: return null
-        return text.top - text.shownBy()!!.topIn(parent)
-    }
-
-    /** Returns the view in the scrolling view that shows a text now, or `null` without any. */
-    private fun ShownText.shownBy(): MarkdownView? =
-        view?.takeIf { shown ->
-            generateSequence<Any>(shown.parent) { (it as? View)?.parent }.any { it === parent }
-        }
 
     /**
      * Scrolls as far as the follower says for this frame.
@@ -333,38 +250,45 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
         var seconds = if (stepTime == 0L) 0f else max(time - stepTime, 0) / NANOSECONDS_PER_SECOND
         stepTime = max(time, stepTime)
         follower.glides = ValueAnimator.areAnimatorsEnabled()
-        val height = max(parent.height - parent.paddingTop - parent.paddingBottom, 0)
-        end.update()
+        val height = content.height
+        content.findEnd()
         for (count in 1..MOST_STEPS) {
-            val isKnown = wasSeen || parent is FrameLayout || end.distance == 0 || follower.followsEnd
-            val distance = follower.step(end.distance, end.isExact && isKnown, height, seconds)
+            val isKnown =
+                wasSeen || content.knowsEnd || content.distance == 0 || follower.followsEnd
+            val isExact = content.isExact && isKnown
+            val distance = follower.step(content.distance, isExact, height, seconds)
             if (distance == 0) break
-            ScrollAnchor.scroll(parent, distance)
+            content.scrollBy(distance)
             frameRate.noteMove()
             val isTakenBack = takeBack(time / NANOSECONDS_PER_MILLISECOND)
-            end.update()
-            blockedFrames = if (end.distance == latestDistance) blockedFrames + 1 else 0
-            latestDistance = end.distance
+            content.findEnd()
+            blockedFrames = if (content.distance == latestDistance) blockedFrames + 1 else 0
+            latestDistance = content.distance
             if (distance < height || isTakenBack) break
             seconds = 0f
         }
         waitForFrame()
     }
 
+    /**
+     * Lets a fling take back the step of the glide in this frame.
+     *
+     * @return Whether it did.
+     */
+    private fun takeBack(time: Long): Boolean {
+        val distance = content.takeBack(time)
+        if (distance == 0) return false
+        scrolledTime = time
+        follower.handle(ScrollEvent.FLUNG, distance)
+        return true
+    }
+
     /** Notes where the content is, so that the next frame can tell whether it moved. */
     private fun notePlace() {
         isPlaceUnknown = false
-        offset = parent.scrollY
-        texts.removeAll { it.shownBy() == null }
-        for (text in texts) text.top = text.shownBy()!!.topIn(parent)
-        if (parent is FrameLayout) return
-        val topmost =
-            (0 until parent.childCount)
-                .map(parent::getChildAt)
-                .filter { it.bottom > parent.paddingTop }
-                .minByOrNull { it.top }
-        if (row.get() !== topmost) row = WeakReference(topmost)
-        rowTop = topmost?.top ?: 0
+        content.notePlace()
+        texts.removeAll { content.viewOf(it) == null }
+        for (text in texts) text.top = content.topOf(content.viewOf(text)!!)
     }
 
     /**
@@ -375,7 +299,7 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
     private fun note(text: MarkdownView) {
         val document = text.document ?: return
         if (text.scrollAdjustment != MarkdownScrollAdjustment.AUTOMATIC) return
-        texts += ShownText(document.reference, text.topIn(parent))
+        texts += ShownText(document.reference, content.topOf(text))
         documents += document.reference
         val isNew = showsNewRows && document.reference !in earlierDocuments
         if (!isNew || document.isFinished) return
@@ -396,27 +320,11 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
         Choreographer.getInstance().postFrameCallback(this)
     }
 
-    /** What a scrolling view has room for. */
-    private class Size(parent: ViewGroup) {
-        private val width = parent.width
-        private val height = parent.height
-        private val top = parent.paddingTop
-        private val bottom = parent.paddingBottom
-
-        fun isOf(parent: ViewGroup): Boolean =
-            width == parent.width &&
-                height == parent.height &&
-                top == parent.paddingTop &&
-                bottom == parent.paddingBottom
-    }
-
     companion object {
         /** The most screens by which a reader goes to the end of a list in one frame. */
         private const val MOST_STEPS = 10
         private const val MOST_BLOCKED_FRAMES = 100
 
-        /** The longest time in milliseconds for which a fling can stand still at its turning point. */
-        private const val LONGEST_PAUSE = 200L
         private const val NANOSECONDS_PER_SECOND = 1e9f
         private const val NANOSECONDS_PER_MILLISECOND = 1_000_000L
 
@@ -426,6 +334,9 @@ internal class EndScroller private constructor(private val parent: ViewGroup) :
 
         /** Returns the scroller that all texts in a scrolling view share. */
         fun sharedBy(parent: ViewGroup): EndScroller =
-            of(parent) ?: EndScroller(parent).also { parent.setTag(R.id.markdown_end_scroller, it) }
+            of(parent)
+                ?: EndScroller(ViewContent.of(parent)).also {
+                    parent.setTag(R.id.markdown_end_scroller, it)
+                }
     }
 }
