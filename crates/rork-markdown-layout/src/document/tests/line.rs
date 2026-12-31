@@ -165,6 +165,23 @@ fn text_that_a_document_keeps_at_a_new_width_stays_until_its_new_layout_is_there
 }
 
 #[test]
+fn text_of_a_document_that_keeps_every_layout_stays_at_a_new_width_too() {
+    for distance in [5.0, 125.0, 233.0] {
+        let mut page = Page::of_paragraphs(3);
+        page.scroll(1, distance);
+        let anchor = page.layout.anchor();
+        let (line, expected) = page.first_line();
+        page.set_width(NARROW, KeptFragments::All);
+        assert_near(page.layout.anchor(), anchor);
+        page.finish_every_job();
+        assert_near(page.distance_to(line), expected);
+        page.set_width(WIDE, KeptFragments::All);
+        page.finish_every_job();
+        assert_near(page.layout.anchor(), anchor);
+    }
+}
+
+#[test]
 fn an_estimated_paragraph_keeps_its_part_above_the_anchor() {
     for distance in [-4.0, 125.0] {
         let mut page = Page::of_paragraphs(3);
