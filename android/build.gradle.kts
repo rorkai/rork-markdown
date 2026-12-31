@@ -138,6 +138,7 @@ subprojects {
                     }
                     scm {
                         connection = "scm:git:https://$home.git"
+                        developerConnection = "scm:git:ssh://git@$home.git"
                         tag = provider { project.version.toString() }
                         url = "https://$home"
                     }
