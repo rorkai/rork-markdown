@@ -394,18 +394,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
         follow(change)
         showNewConfigurations(of: earlier)
-        for (number, item) in earlier where item.content.document != nil {
-            if case .view(_, let estimatedHeight, _) = items[number]?.content {
-                let height = inPixels(estimatedHeight)
-                let size = CoreCollectionLayout.Size(
-                    height: height,
-                    change: .scaled,
-                    isEstimated: true
-                )
-                setSize(size, of: number)
-                layout.setNeedsLayout(true, of: number)
-            }
-        }
+        estimateHeights(ofViewsInPlaceOf: earlier)
         updateDocuments(measuring: huggedItems.subtracting(earlierHuggedItems))
         noteVersions()
         if let anchorNumber {
@@ -774,6 +763,25 @@ package final class MarkdownScrollView: UIScrollView {
             change: change,
             isEstimated: document.storage?.layout.awaitsHeightsForWidth == true
         )
+    }
+
+    /// Gives the items that were documents and are views of the app now their estimated heights.
+    private func estimateHeights(ofViewsInPlaceOf earlier: [UInt64: Item]) {
+        let sizes = earlier.compactMap { number, item -> (UInt64, CoreCollectionLayout.Size)? in
+            guard item.content.document != nil,
+                case .view(_, let height, _) = items[number]?.content
+            else {
+                return nil
+            }
+            return (number, .init(height: inPixels(height), change: .scaled, isEstimated: true))
+        }
+        guard !sizes.isEmpty else {
+            return
+        }
+        follow(layout.setSizes(sizes))
+        for (number, _) in sizes {
+            layout.setNeedsLayout(true, of: number)
+        }
     }
 
     /// Takes the new size of an item.

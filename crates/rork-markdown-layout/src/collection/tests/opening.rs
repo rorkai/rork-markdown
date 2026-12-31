@@ -381,6 +381,30 @@ fn only_the_items_in_the_view_open_and_close_over_some_frames() {
 }
 
 #[test]
+fn every_body_opens_over_some_frames_in_a_list_that_fits_into_the_view() {
+    let mut rows = Rows::new(3, 0.0);
+    let _ = rows.layout.set_viewport(Viewport {
+        height: 2_000.0,
+        ..SCREEN
+    });
+    rows.update(&[1, 2], Some(3), true);
+    for row in [1, 2] {
+        assert_eq!(rows.shown_height(body(row)), Some(0.0));
+    }
+}
+
+#[test]
+fn a_title_whose_body_opens_off_the_screen_does_not_stay_in_later_updates() {
+    let title = SCREEN.height - 10.0;
+    let mut rows = Rows::new(6, 2.0 * (TITLE + TEXT) - title);
+    assert_near(rows.top(3), title);
+    rows.update(&[3], Some(3), true);
+    assert!(!rows.layout.has_moving_heights());
+    rows.update(&[2, 3], None, false);
+    assert_near(rows.top(3), title + 150.0);
+}
+
+#[test]
 fn a_body_that_opens_again_around_the_reader_goes_on_from_where_it_is() {
     let mut rows = Rows::new(4, 0.0);
     rows.height = 6_000.0;

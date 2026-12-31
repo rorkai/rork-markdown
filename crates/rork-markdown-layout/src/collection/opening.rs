@@ -186,7 +186,7 @@ impl CollectionLayout {
         self.change_since(earlier)
     }
 
-    /// Opens at once the new items that would lie outside the view after all others are open.
+    /// Opens at once the new items that lie outside the view after all others are open.
     ///
     /// New items have no height yet, so all of them would be in the view at the same time, also
     /// thousands of them.
@@ -198,35 +198,56 @@ impl CollectionLayout {
         };
         let offset = self.offset();
         let top = self.items[fixed].top - offset;
-        let mut first = self.items.len();
-        let mut open = |item: &mut PlacedItem, index: usize| {
-            if item.opening.is_some_and(|opening| opening.is_new()) {
-                item.opening = None;
-                first = first.min(index);
-            }
-        };
-        let mut end = self.items[fixed].outer_heights().start - offset;
-        for (index, item) in self.items.iter_mut().enumerate().skip(fixed) {
-            if end >= self.viewport.height {
-                open(item, index);
-            }
-            end += item.coming_outer_height();
-        }
-        let mut start = top;
-        for (index, item) in self.items[..fixed].iter_mut().enumerate().rev() {
-            if start <= 0.0 {
-                open(item, index);
-            }
-            start -= item.coming_outer_height();
-        }
-        if first == self.items.len() {
+        let shown = self.coming_view(fixed, offset);
+        let outside: Vec<usize> = self
+            .coming_heights()
+            .enumerate()
+            .filter(|(_, heights)| heights.end <= shown.start || heights.start >= shown.end)
+            .map(|(index, _)| index)
+            .filter(|index| {
+                let opening = self.items[*index].opening;
+                opening.is_some_and(|opening| opening.is_new())
+            })
+            .collect();
+        let Some(&first) = outside.first() else {
             return;
+        };
+        for index in outside {
+            self.items[index].opening = None;
         }
-        self.has_moving_heights = self.items.iter().any(|item| item.opening.is_some());
         self.stack(first);
         if self.held.is_some() {
             self.place = self.place_of(self.items[fixed].top - top);
         }
+        self.has_moving_heights = self.items.iter().any(|item| item.opening.is_some());
+        self.held = self.held.filter(|_| self.has_moving_heights);
+    }
+
+    /// Returns the heights that the view shows once all items are open or closed, if an item stays
+    /// where it is in the view as far as the ends of the content allow it.
+    fn coming_view(&self, fixed: usize, offset: f64) -> Range<f64> {
+        let earlier = self.items[fixed].outer_heights().start;
+        let start = self.coming_heights().nth(fixed);
+        let start = offset + start.map_or(0.0, |heights| heights.start - earlier);
+        let more: f64 = self
+            .items
+            .iter()
+            .map(|item| item.coming_outer_height() - item.shown_outer_height())
+            .sum();
+        let start = start
+            .min(self.offset_at_end(more))
+            .max(self.smallest_offset());
+        start..start + self.viewport.height
+    }
+
+    /// Returns the heights of the items with their margins once all of them are open or closed.
+    fn coming_heights(&self) -> impl Iterator<Item = Range<f64>> {
+        self.items.iter().scan(0.0, |shift, item| {
+            let start = item.outer_heights().start + *shift;
+            let height = item.coming_outer_height();
+            *shift += height - item.shown_outer_height();
+            Some(start..start + height)
+        })
     }
 
     /// Returns whether an item opens or closes, so that the host has to advance the heights in the
