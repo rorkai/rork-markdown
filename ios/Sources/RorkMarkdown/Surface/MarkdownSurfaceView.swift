@@ -73,6 +73,7 @@ package final class MarkdownSurfaceView: UIView {
             shownUpdateCount = layout?.updateCount ?? 0
             touchedTask = nil
             showsNewDocument = true
+            replacesDocumentInRow = oldValue != nil && isInRowOfList
             clearSelection()
             documentDidChange(anchorShift: change.shift, startsOver: change.removesAnchor)
         }
@@ -388,6 +389,10 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the views in the scroll view have not learned of the document yet, because it had no change
     /// there since the view got it.
     private var showsNewDocument = false
+
+    /// Whether the view got its document in place of another one while its cell showed a row of a
+    /// collection view.
+    private var replacesDocumentInRow = false
 
     /// Opens links and runs the action of tasks.
     private let tap = UITapGestureRecognizer()
@@ -882,6 +887,7 @@ package final class MarkdownSurfaceView: UIView {
                 isUpdate: isUpdate,
                 replacesText: replacesText,
                 showsOpenDocument: showsOpenDocument,
+                replacesDocumentInRow: replacesDocumentInRow,
                 waitsForRow: isInCellWithoutRow && !isInHeaderOrFooter
             )
             showsNewDocument = false
