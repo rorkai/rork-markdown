@@ -59,23 +59,23 @@ func readerAtTheEndFollows() async throws {
 
 @MainActor
 @Test(
-    "A new width keeps the paragraph at the top of the screen, or below the bar there",
+    "A new width keeps the first line on the screen in place, or below the bar there",
     arguments: [250.0, 700.0],
     [0.0, 300.0]
 )
-func newWidthKeepsTheParagraph(width: CGFloat, bar: CGFloat) async throws {
+func newWidthKeepsTheFirstLine(width: CGFloat, bar: CGFloat) async throws {
     let screen = try ListScreen(Array(1...20))
     screen.list.contentInset.top = bar
     screen.documents[5]?.append("\n\n" + ListScreen.text(5, paragraphs: 40))
     await screen.settle()
     screen.scroll(to: 3_000)
-    let earlier = try screen.top()
+    let line = try screen.list.firstLine()
+    let distance = try screen.list.distance(of: line).end
     screen.window.frame.size.width = width
     screen.list.frame.size.width = width
     screen.window.layoutIfNeeded()
     await screen.settle()
-    let now = try screen.top()
-    #expect(now.item == earlier.item && now.block == earlier.block, "\(earlier) is now \(now)")
+    #expect(abs(try screen.list.distance(of: line).end - distance) < 1)
 }
 
 @MainActor

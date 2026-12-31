@@ -443,12 +443,12 @@ struct CollectionViewWidthTests {
     }
 }
 
-/// How a collection view makes room for a keyboard.
-private enum Keyboard: CaseIterable {
-    /// The collection view gets shorter.
+/// How a list makes room for a keyboard.
+enum Keyboard: CaseIterable {
+    /// The list gets shorter.
     case height
 
-    /// The collection view gets a larger bottom inset.
+    /// The list gets a larger bottom inset.
     case inset
 }
 
