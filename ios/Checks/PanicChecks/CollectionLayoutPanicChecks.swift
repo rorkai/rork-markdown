@@ -88,8 +88,10 @@ extension PanicChecks {
                 rmd_collection_layout_set_viewport(layout, RmdViewport(), change)
             },
             CollectionCall("scroll") { (rmd_collection_layout_scroll($0, 1), true) },
-            CollectionCall("set_follows_end") {
-                (rmd_collection_layout_set_follows_end($0, false), true)
+            CollectionCall("distance_to_end") { layout in
+                var end = RmdEndDistance(height: 1, is_exact: true)
+                let status = rmd_collection_layout_distance_to_end(layout, 0, &end)
+                return (status, end.height == 0 && !end.is_exact)
             },
             CollectionCall("set_needs_layout") {
                 (rmd_collection_layout_set_needs_layout($0, 0, false), true)
