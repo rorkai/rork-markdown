@@ -2449,11 +2449,8 @@ final class ScrollAnchor {
     /// pass. A view can have moved the offset since, so the move can end at any row above the reader
     /// (iOS 27.2 simulator, 2026-12-27).
     ///
-    /// A row that ended above the screen can have a cell too, and the list need not move for it. A layout of
-    /// the app can also move the offset once for each row, and a view can scroll back between two of these
-    /// moves. The rows can therefore also start below the ones that were above the screen before the pass, or
-    /// at the first one for which the list has not moved in this pass. A scroll by the app that is only as
-    /// long as a later row grows still counts.
+    /// A row that ended above the screen before the pass can have a cell too, and the list need not move for
+    /// it. So the rows also count without such rows.
     private func isGrowth(
         _ distance: CGFloat,
         from offset: CGFloat,
@@ -2463,13 +2460,27 @@ final class ScrollAnchor {
         let earlierOffset = movesInPass?.offset ?? offset
         let top = max(offset, earlierOffset) + list.adjustedContentInset.top
         let rows = resizedRows.prefix { $0.earlierTop <= top }
+        let rowsOnScreen = rows.drop { $0.earlierBottom <= earlierOffset }
+        let distanceMoved = movesInPass?.distance ?? 0
+        return Self.isGrowth(distance, of: rows, after: distanceMoved)
+            || Self.isGrowth(distance, of: rowsOnScreen, after: distanceMoved)
+    }
+
+    /// Returns whether a distance is the growth of neighboring rows that start at the first one, or at the
+    /// first one for which the list has not moved in this pass.
+    ///
+    /// A layout of the app can move the offset once for each row, and a view can scroll back between two of
+    /// these moves. A scroll by the app that is only as long as a later row grows still counts, unless just
+    /// the document of that row grew.
+    private static func isGrowth(
+        _ distance: CGFloat,
+        of rows: ArraySlice<ChangedRow>,
+        after distanceMoved: CGFloat
+    ) -> Bool {
         var growthBefore: CGFloat = 0
         return rows.indices.contains { first in
             defer { growthBefore += rows[first].growth }
-            guard
-                rows[..<first].allSatisfy({ $0.earlierBottom <= earlierOffset })
-                    || abs(growthBefore - (movesInPass?.distance ?? 0)) < 1
-            else {
+            guard first == rows.startIndex || abs(growthBefore - distanceMoved) < 1 else {
                 return false
             }
             var growth: CGFloat = 0
