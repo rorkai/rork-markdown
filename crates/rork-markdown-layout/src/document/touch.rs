@@ -270,8 +270,8 @@ pub struct TaskReach {
 pub struct TouchedLink<'a> {
     /// The fragment that holds the link.
     pub fragment: FragmentId,
-    /// The index of the link in the text of the fragment, as [`BlockText::links`] counts it.
-    pub index: usize,
+    /// The offsets of the link in the text of the fragment, in UTF-16 code units.
+    pub range: Range<u32>,
     /// The address, with its backslash escapes and character references resolved.
     pub destination: &'a str,
     /// The parts of the link that show, line after line, from the top left corner of the document.
@@ -460,7 +460,7 @@ fn link_in<'a, T: Touchable>(
     let link = targets.links.get(index)?;
     Some(TouchedLink {
         fragment: place.id,
-        index,
+        range: link.range.clone(),
         destination: place.fragment.element.string(link.destination)?,
         frames: frames_of(place, targets, index, cards),
     })

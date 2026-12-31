@@ -38,7 +38,6 @@ package final class TableRowLayout: LayoutFragment {
 
     package let thematicBreakParagraphs: Set<Int> = []
     package let tasks: [TaskBoxSpan] = []
-    package let taskBoxes: [TaskBox] = []
     package let headings: [HeadingSpan] = []
     package let listItemStarts: [ListItemStart] = []
     package let quotedText: [QuotedText] = []

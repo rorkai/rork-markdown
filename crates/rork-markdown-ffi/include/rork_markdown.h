@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 53u
+#define RMD_ABI_VERSION 54u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -3800,6 +3800,127 @@ typedef struct {
    */
   double distance;
 } RmdQuoteRule;
+
+/**
+ * A rectangle by its edges, in points.
+ */
+typedef struct {
+  /**
+   * The left edge.
+   */
+  double left;
+  /**
+   * The top.
+   */
+  double top;
+  /**
+   * The right edge.
+   */
+  double right;
+  /**
+   * The bottom.
+   */
+  double bottom;
+} RmdFrame;
+
+/**
+ * A card at the height of a touch, or a view of the app in the place of one.
+ *
+ * A card covers the text around it and hides what the reader scrolled out of sight. Distances
+ * count from the top left corner of the document.
+ */
+typedef struct {
+  /**
+   * The fragment with the wide part of a formula on the card. Of a card with a whole block, only
+   * the id of the block counts.
+   */
+  RmdFragmentId fragment;
+  /**
+   * The index of the line that holds the part of the formula, or 0 for a whole block.
+   */
+  size_t line;
+  /**
+   * Whether the card holds a part of a formula and not a whole block.
+   */
+  bool is_formula_part;
+  /**
+   * Where the card lies, with its borders.
+   */
+  RmdFrame frame;
+  /**
+   * The left end of the columns that show the content of the card.
+   */
+  double left;
+  /**
+   * The right end of these columns.
+   */
+  double right;
+  /**
+   * How far the content moved to the left, which is negative when it moved to the right.
+   */
+  double offset;
+} RmdTouchCard;
+
+/**
+ * The link under a touch.
+ */
+typedef struct {
+  /**
+   * The fragment that holds the link. Its `version` is 0 when no link lies at the point.
+   */
+  RmdFragmentId fragment;
+  /**
+   * The offset in UTF-16 code units where the link starts in the text of the fragment.
+   */
+  uint32_t text_start;
+} RmdTouchedLink;
+
+/**
+ * How far a finger can be from the box of a task, in points.
+ */
+typedef struct {
+  /**
+   * The shortest side of the area around a box in which a touch can mean the box.
+   */
+  double shortest_side;
+  /**
+   * How far that area can reach past the left edge of the document.
+   */
+  double past_left;
+  /**
+   * How far that area can reach past the right edge of the document.
+   */
+  double past_right;
+} RmdTaskReach;
+
+/**
+ * The box of a task that a touch means.
+ */
+typedef struct {
+  /**
+   * The fragment that holds the box. Its `version` is 0 when the touch means no box.
+   */
+  RmdFragmentId fragment;
+  /**
+   * The offset in UTF-16 code units of the source where the marker of the task starts, such as
+   * `[ ]`.
+   */
+  uint32_t marker_start;
+  /**
+   * Whether the box has a check mark.
+   */
+  bool is_checked;
+  /**
+   * Where the box lies, from the top left corner of the document.
+   */
+  RmdFrame frame;
+  /**
+   * Where a touch can mean the box, from the top left corner of the document.
+   *
+   * A touch there means something else on text, on a card and closer to another box.
+   */
+  RmdFrame touch_area;
+} RmdTouchedTaskBox;
 
 /**
  * The height that the view of a code block asks for.
@@ -7961,6 +8082,63 @@ RmdStatus rmd_document_layout_card_place(const RmdDocumentLayout *layout,
                                          RmdQuoteRule *out_rules,
                                          size_t capacity,
                                          size_t *out_count);
+
+/**
+ * Finds the link whose text lies at a point of the document.
+ *
+ * `x` and `y` count in points from the top left corner of the document. The point belongs to the
+ * fragment whose box or ink holds it. Where the box of one fragment and the ink of another both do,
+ * it belongs to the ink. Where the ink of two fragments overlaps, the links of both count, those of
+ * the upper one first.
+ *
+ * `cards` holds the cards at the height of the point, and can hold others. A link that a card
+ * scrolls out of sight does not count.
+ *
+ * On `RMD_OK`, `*out_link` is the link, or has a fragment with the `version` 0 without one. On
+ * another status, it has that too. The call returns `RMD_INVALID_ARGUMENT` for null `layout` or
+ * `out_link`, for null `cards` with a nonzero count and for a coordinate that is not a number. It
+ * returns `RMD_PANIC`, `RMD_POISONED` or `RMD_RECURSIVE_CALL` as `RmdDocumentLayout` describes. It
+ * reads the cards only while it runs and keeps no pointer.
+ *
+ * # Safety
+ *
+ * `layout` is null or a document from `rmd_document_layout_create` that no other thread uses.
+ * `cards` points to `card_count` readable cards unless `card_count` is 0. `out_link` is null or
+ * points to aligned storage for an `RmdTouchedLink`, which may be uninitialized. Nothing writes the
+ * cards or uses that storage during the call, and the two do not overlap.
+ */
+RmdStatus rmd_document_layout_link_at(const RmdDocumentLayout *layout,
+                                      double x,
+                                      double y,
+                                      const RmdTouchCard *cards,
+                                      size_t card_count,
+                                      RmdTouchedLink *out_link);
+
+/**
+ * Finds the box of a task that a touch at a point of the document means.
+ *
+ * This is the closest box whose area holds the point. No box counts on text, on a link or on a
+ * card, because the reader sees something else there. The point can lie beside the document, as far
+ * as `reach` says.
+ *
+ * `cards` holds the cards at the height of the point, and can hold others. The text of a table or a
+ * code block without a card counts like any other text.
+ *
+ * `*out_task_box` and the statuses are as in `rmd_document_layout_link_at`, and a null `reach` is
+ * an invalid argument too.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_link_at`. `reach` is null or points to a readable `RmdTaskReach`,
+ * which nothing writes during the call and which does not overlap the storage of `out_task_box`.
+ */
+RmdStatus rmd_document_layout_task_box_at(const RmdDocumentLayout *layout,
+                                          double x,
+                                          double y,
+                                          const RmdTaskReach *reach,
+                                          const RmdTouchCard *cards,
+                                          size_t card_count,
+                                          RmdTouchedTaskBox *out_task_box);
 
 /**
  * Gives the code blocks their views again, after the app changed which languages it draws.

@@ -72,19 +72,6 @@ package struct PlacedFragment {
         return y < bottom
     }
 
-    /// Returns whether the ink of two fragments overlaps by more than
-    /// ``CoreBlockLayout/inkTolerance``.
-    ///
-    /// - Parameters:
-    ///   - upper: The fragment above `lower`.
-    ///   - lower: The fragment below `upper`.
-    /// - Returns: `true` when the bottom of the upper fragment's ink lies lower than the top of the
-    ///   lower fragment's ink by more than the tolerance.
-    package static func inksOverlap(upper: PlacedFragment, lower: PlacedFragment) -> Bool {
-        let (upperInk, lowerInk) = inkEdges(upper: upper, lower: lower)
-        return upperInk - lowerInk > CoreBlockLayout.inkTolerance
-    }
-
     /// Returns the bottom of the upper fragment's ink and the top of the lower fragment's ink, in
     /// points from the top of the document.
     private static func inkEdges(
@@ -175,47 +162,30 @@ package struct PlacedLink {
     }
 }
 
-/// The box of a task and where it sits in the document.
-package struct PlacedTaskBox {
+/// The box of a task that a touch means, in points from the top-left corner of the document.
+package struct PlacedTaskBox: Equatable {
+    /// The shortest side of the area that a touch needs, as Apple's Human Interface Guidelines
+    /// recommend it for a control on iOS (2026-12-26).
+    package static let shortestTouchSide: CGFloat = 44
+
     /// How far in points a touch area can reach past the left or right edge of the document.
     ///
     /// Rows often have another view 8 points beside the text, such as an avatar. Such a view keeps
     /// all of its touches.
     package static let reachPastEdge: CGFloat = 8
 
-    /// The box, with its place in the coordinates of its fragment.
-    package let box: TaskBox
+    /// The UTF-16 offset in the source text where the task's marker starts, such as `[ ]`.
+    package let markerStart: Int
 
-    /// The distance in points from the top of the document to the top of the box's fragment.
-    package let fragmentTop: CGFloat
+    /// Whether the box has a check mark.
+    package let isChecked: Bool
 
-    /// The width of the document in points.
-    package let documentWidth: CGFloat
+    /// Where the box lies.
+    package let frame: CGRect
 
-    /// The frame of the box, in points from the top-left corner of the document.
-    package var frame: CGRect {
-        box.frame.offsetBy(dx: 0, dy: fragmentTop)
-    }
-
-    /// The area in which a touch can mean the box, in points from the top-left corner of the
-    /// document.
+    /// The area in which a touch can mean the box.
     ///
-    /// It is the ``TaskBox/touchArea`` of the box, cut off where it reaches more than
-    /// ``reachPastEdge`` past the document.
-    package var touchArea: CGRect {
-        let area = box.touchArea
-        let left = max(area.minX, -Self.reachPastEdge)
-        let right = min(area.maxX, documentWidth + Self.reachPastEdge)
-        return CGRect(
-            x: left,
-            y: fragmentTop + area.minY,
-            width: max(0, right - left),
-            height: area.height
-        )
-    }
-
-    /// Returns the distance from a point of the document to the closest point of the box.
-    func distance(to point: CGPoint) -> CGFloat {
-        box.distance(to: CGPoint(x: point.x, y: point.y - fragmentTop))
-    }
+    /// It ends where the text of the item starts. A touch there means something else on text, on a
+    /// card and closer to another box.
+    package let touchArea: CGRect
 }

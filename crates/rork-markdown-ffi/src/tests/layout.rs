@@ -17,6 +17,7 @@ mod end_follower;
 mod formulas;
 mod fragment;
 mod job;
+mod touch;
 
 /// A paragraph style without a width, so that lines end only where the text ends a line, and
 /// without indents or tab stops.
