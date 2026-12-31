@@ -134,12 +134,13 @@ public class MarkdownDocument @JvmOverloads constructor(
     /**
      * The end of a call of [prepareForDisplay].
      *
-     * The document itself holds no strong reference to a loader or a highlighter, because it can
-     * outlive the screen that they belong to.
+     * The document itself holds no strong reference to a loader, a highlighter or a renderer, because
+     * it can outlive the screen that they belong to.
      */
     private class Preparation(
         val imageLoader: MarkdownImageLoader?,
         val codeHighlighter: MarkdownCodeHighlighter?,
+        val codeBlockRenderers: List<MarkdownCodeBlockRenderer<*>>,
         val callbacks: ArrayDeque<Runnable>,
     )
 
@@ -190,9 +191,10 @@ public class MarkdownDocument @JvmOverloads constructor(
     /**
      * Whether [height] can still change without another text, width or look.
      *
-     * That is so before the first layout and while other threads read or lay out some of the text.
-     * Text at the end that can still become a formula is hidden for a moment, and the height leaves
-     * it out.
+     * That is so before the first layout and while other threads read or lay out some of the text. It
+     * is also so as long as a [MarkdownCodeBlockRenderer] draws a block that has not come close to the
+     * screen yet, because only its view knows its height. Text at the end that can still become a
+     * formula is hidden for a moment, and the height leaves it out.
      *
      * @throws IllegalStateException The document is closed.
      */
@@ -200,7 +202,7 @@ public class MarkdownDocument @JvmOverloads constructor(
         get() {
             checkMainThread()
             core.requireOpen()
-            return core.layoutState >= LayoutState.ESTIMATED
+            return core.layoutState >= LayoutState.ESTIMATED || core.lacksViewHeights
         }
 
     /**
@@ -299,8 +301,8 @@ public class MarkdownDocument @JvmOverloads constructor(
      * The context, the width and the look are those that the view will have. A view with others lays
      * the text out again. If a view in a window has laid it out already, the document keeps the
      * width and the look of that view. A document that is in a view, also outside a window, keeps
-     * the loader and the highlighter of the view. An image whose size the loader does not know yet
-     * has the same place as in a view.
+     * the loader, the highlighter and the renderers of the view. An image whose size the loader does
+     * not know yet has the same place as in a view.
      *
      * [onReady] runs once for each call, after the call returned, also when nothing was left to do.
      * If the text changes before that, it waits for the new text too, and if a view shows the document,
@@ -317,6 +319,8 @@ public class MarkdownDocument @JvmOverloads constructor(
      * @param style The [MarkdownView.style] of the view.
      * @param imageLoader The [MarkdownView.imageLoader] of the view.
      * @param codeHighlighter The [MarkdownView.codeHighlighter] of the view.
+     * @param codeBlockRenderers The [MarkdownView.codeBlockRenderers] of the view. Their views get
+     *   their heights once they come close to the screen, so [height] is an estimate until then.
      * @param onReady Runs on the main thread once all of the text is laid out.
      * @throws IllegalStateException The document is closed.
      */
@@ -327,17 +331,20 @@ public class MarkdownDocument @JvmOverloads constructor(
         style: MarkdownStyle = MarkdownStyle.DEFAULT,
         imageLoader: MarkdownImageLoader? = null,
         codeHighlighter: MarkdownCodeHighlighter? = null,
+        codeBlockRenderers: List<MarkdownCodeBlockRenderer<*>> = emptyList(),
         onReady: Runnable? = null,
     ) {
         checkMainThread()
         core.requireOpen()
         val isShown = shownBy?.isAttachedToWindow == true
+        val renderers = codeBlockRenderers.toList()
         if (width > 0 && !(isShown && core.layoutState != LayoutState.MISSING)) {
             MathFont.assets = context.assets
             core.readLater()
             if (shownBy == null) {
                 core.setImageLoader(imageLoader)
                 core.highlighting.setHighlighter(codeHighlighter)
+                core.setCodeBlockRenderers(renderers)
             }
             val configuration = context.resources.configuration
             val isRightToLeft = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
@@ -347,7 +354,7 @@ public class MarkdownDocument @JvmOverloads constructor(
         }
         val callbacks = preparation?.callbacks ?: ArrayDeque()
         if (onReady != null) callbacks += onReady
-        preparation = Preparation(imageLoader, codeHighlighter, callbacks)
+        preparation = Preparation(imageLoader, codeHighlighter, renderers, callbacks)
         goOnPreparing()
     }
 
@@ -425,6 +432,7 @@ public class MarkdownDocument @JvmOverloads constructor(
         if (next.document === this) {
             core.setImageLoader(next.imageLoader)
             core.highlighting.setHighlighter(next.codeHighlighter)
+            core.setCodeBlockRenderers(next.codeBlockRenderers)
         }
     }
 

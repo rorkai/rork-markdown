@@ -312,6 +312,7 @@ internal object CoreLibrary {
      * @param step The place of a step in [FocusStep].
      * @param bottom Where the view ends in the text, below which nothing takes the focus.
      * @param cards The cards that are not at their start, as [scrolledCards] writes them.
+     * @param skipped The numbers of the stops whose views of the app take no focus, in order.
      */
     external fun documentNextFocus(
         document: Long,
@@ -322,6 +323,7 @@ internal object CoreLibrary {
         tasks: Boolean,
         images: Boolean,
         cards: ByteArray,
+        skipped: IntArray,
     ): Int
 
     /** Returns what marks the [FocusTarget] with a code, as [FocusMark] reads it. */
@@ -416,6 +418,34 @@ internal object CoreLibrary {
      * no bytes without one.
      */
     external fun documentCodeButtonAt(document: Long, x: Float, y: Float): ByteArray
+
+    /**
+     * Asks [CoreCallbacks.codeView] again which code the app draws, or shows all code in the built-in
+     * blocks.
+     */
+    external fun documentSetCodeViews(document: Long, hasCodeViews: Boolean)
+
+    /** Returns the blocks on the screen that the app draws, as [CodeViewPlace] reads them. */
+    external fun documentCodeViewsOnScreen(document: Long): ByteArray
+
+    /** Returns the blocks in some heights that the app draws, as [CodeViewPlace] reads them. */
+    external fun documentCodeViews(document: Long, top: Int, bottom: Int): ByteArray
+
+    /** Returns a block that the app draws, or no bytes once it draws the block no longer. */
+    external fun documentCodeView(document: Long, block: Long): ByteArray
+
+    /** Returns the word that names the language of a block as UTF-8, or nothing without one. */
+    external fun documentCodeLanguage(document: Long, block: Long): ByteArray
+
+    /**
+     * Takes the heights of some views at their latest width.
+     *
+     * @param heights The upper and the lower half of the id of each block and the height in pixels.
+     */
+    external fun documentSetViewHeights(document: Long, heights: IntArray)
+
+    /** Returns whether a block that the app draws has no height at the latest width. */
+    external fun documentLacksViewHeights(document: Long): Boolean
 
     /** Returns the code of a block for a copy, which is empty when the block is gone. */
     external fun documentCode(document: Long, block: Long, version: Long): ByteArray

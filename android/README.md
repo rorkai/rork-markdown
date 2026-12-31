@@ -20,6 +20,7 @@ Inside the library, the package `com.rork.markdown` holds only what an app uses.
 - `touch` scrolls wide tables and formulas under a finger, finds the links and the boxes of tasks there, and moves the focus of a keyboard through them.
 - `selection` selects text under a finger or a mouse, with the handles and the toolbar, and copies it.
 - `images` loads the images near the window through the app and draws them.
+- `views` shows the views of the app that take the place of code, and measures them ahead of the screen.
 - `accessibility` tells TalkBack what the text says, and turns formulas into words.
 - `patches` reads the changes that the parser sends while a text grows.
 

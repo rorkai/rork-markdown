@@ -82,6 +82,27 @@ internal class ContentFadesTest {
         }
     }
 
+    @Test
+    fun aViewOfTheAppFadesInWithTheTextAroundIt() = withAnimations {
+        onMainThread {
+            val view = fadingView("Swing")
+            view.codeBlockRenderers = listOf(TestBoxes)
+            view.hardwarePicture()
+            view.add("\n\n```\n```\n\nLow")
+            view.hardwarePicture()
+            fun box(): Int {
+                val picture = view.hardwarePicture()
+                val box = view.getChildAt(0)
+                return Color.red(picture.getPixel(box.width / 2, box.top + box.height / 2))
+            }
+            assertEquals(255, box())
+            time += 100
+            assertTrue(box() in 1..254)
+            time += 1_000
+            assertEquals(0, box())
+        }
+    }
+
     /** The lowest line of the view is the border, and the formula scrolls inside it. */
     @Test
     fun aWideFormulaFadesInLikeItsBox() = withAnimations {

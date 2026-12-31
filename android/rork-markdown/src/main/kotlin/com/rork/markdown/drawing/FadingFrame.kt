@@ -17,7 +17,7 @@ internal class FadingFrame(
     private val pieces: FadingPieces,
     private val now: Double,
 ) {
-    /** Returns the opacity of the card of a block, from 0 to 1. */
+    /** Returns the opacity of the card of a block or of its view of the app, from 0 to 1. */
     fun opacityOfCard(block: Long): Float = parts.cards[block]?.let { opacity(it.start) } ?: 1f
 
     /** Returns the opacity of an image, from 0 to 1. */

@@ -1,6 +1,7 @@
 package com.rork.markdown.core
 
 import android.util.Size
+import com.rork.markdown.MarkdownCodeBlockRenderer
 import com.rork.markdown.MarkdownImage
 import com.rork.markdown.MarkdownImageLoader
 import com.rork.markdown.MarkdownMathDelimiter
@@ -29,9 +30,12 @@ import com.rork.markdown.touch.FocusMark
 import com.rork.markdown.touch.FocusStep
 import com.rork.markdown.touch.FocusTarget
 import com.rork.markdown.touch.TouchedLink
+import com.rork.markdown.views.CodeViewPlace
+import com.rork.markdown.views.DrawnCode
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
+import java.util.SortedSet
 
 /** How far the layout of a document is, which the core names by its place in this list. */
 internal enum class LayoutState {
@@ -94,6 +98,12 @@ internal class CoreDocument(
     /** The loader that gave the images their sizes, and that may load them, or `null` without one. */
     val imageLoader: MarkdownImageLoader?
         get() = sizingLoader.get()
+
+    /** The renderers that draw some of the code, which a document in a `ViewModel` can outlive too. */
+    private var codeBlockRenderers = WeakReference<List<MarkdownCodeBlockRenderer<*>>>(null)
+
+    /** Whether the app draws some of the code. */
+    private var hasCodeViews = false
 
     /** The images that the core sent last. It does not send those of them again that stay. */
     private var sentImages: Map<PlacedImage.Id, MarkdownImage> = emptyMap()
@@ -275,6 +285,57 @@ internal class CoreDocument(
     }
 
     /**
+     * Shows the code that some renderers draw in their views, as soon as those have a height.
+     *
+     * The views keep their heights if the renderers equal those from before.
+     *
+     * @return Whether the text needs another layout.
+     */
+    fun setCodeBlockRenderers(renderers: List<MarkdownCodeBlockRenderer<*>>): Boolean {
+        val isSame =
+            if (renderers.isEmpty()) !hasCodeViews else renderers == codeBlockRenderers.get()
+        codeBlockRenderers = WeakReference(renderers)
+        if (isSame) return false
+        hasCodeViews = renderers.isNotEmpty()
+        call { CoreLibrary.documentSetCodeViews(it, hasCodeViews) }
+        return true
+    }
+
+    /** Returns the blocks on the screen that the app draws, from top to bottom. */
+    fun codeViewsOnScreen(): List<CodeViewPlace> =
+        CodeViewPlace.list(call(CoreLibrary::documentCodeViewsOnScreen))
+
+    /** Returns the blocks in some heights that the app draws, from top to bottom. */
+    fun codeViews(top: Int, bottom: Int): List<CodeViewPlace> =
+        CodeViewPlace.list(call { CoreLibrary.documentCodeViews(it, top, bottom) })
+
+    /** Returns a block that the app draws, or `null` once it draws the block no longer. */
+    fun codeView(block: Long): CodeViewPlace? =
+        call { CoreLibrary.documentCodeView(it, block) }.ifNotEmpty {
+            CodeViewPlace(ByteBuffer.wrap(it))
+        }
+
+    /** Returns the word that names the language of a block, or `null` without one. */
+    fun codeLanguage(block: Long): String? =
+        call { CoreLibrary.documentCodeLanguage(it, block) }.ifNotEmpty(ByteArray::decodeToString)
+
+    /**
+     * Shows the views of some blocks at their heights in pixels, by the ids of the blocks.
+     *
+     * [takeShift] tells how far the text of the reader moves.
+     */
+    fun setViewHeights(heights: List<Pair<Long, Int>>) {
+        val numbers = heights.flatMap { (block, height) ->
+            listOf((block shr Int.SIZE_BITS).toInt(), block.toInt(), height)
+        }
+        call { CoreLibrary.documentSetViewHeights(it, numbers.toIntArray()) }
+    }
+
+    /** Whether a view of the app has no height yet, which [height] then only estimates. */
+    val lacksViewHeights: Boolean
+        get() = hasCodeViews && call(CoreLibrary::documentLacksViewHeights)
+
+    /**
      * Gives the images with the address of a picture its shape, unless the app knows their size.
      *
      * @param id One of the images that [images] returned last.
@@ -355,6 +416,10 @@ internal class CoreDocument(
     var readerTop = 0
         private set
 
+    /** Whether [setVisibleArea] told what the screen shows, which it does not before a first frame. */
+    var hasVisibleArea = false
+        private set
+
     /**
      * Notes what the screen shows, where the workers then start.
      *
@@ -364,6 +429,7 @@ internal class CoreDocument(
     fun setVisibleArea(top: Int, height: Int, readerTop: Int = top) {
         call { CoreLibrary.documentSetVisibleArea(it, top, height, readerTop) }
         this.readerTop = readerTop
+        hasVisibleArea = height > 0
     }
 
     /**
@@ -569,6 +635,7 @@ internal class CoreDocument(
      * @param isComing Whether the page still scrolls to it.
      * @param bottom Where the view ends in the text, below which nothing takes the focus.
      * @param cards The cards that are not at their start, as [scrolledCards] writes them.
+     * @param skipped The numbers of the stops whose views of the app take no focus, in order.
      */
     fun nextFocus(
         focused: FocusTarget?,
@@ -578,10 +645,14 @@ internal class CoreDocument(
         tasks: Boolean,
         images: Boolean,
         cards: ByteArray,
+        skipped: SortedSet<Int>,
     ): FocusTarget? {
         val (from, number) = (focused?.code ?: -1) to step.ordinal
+        val views = skipped.toIntArray()
         val next = call {
-            CoreLibrary.documentNextFocus(it, from, isComing, number, bottom, tasks, images, cards)
+            CoreLibrary.documentNextFocus(
+                it, from, isComing, number, bottom, tasks, images, cards, views,
+            )
         }
         return if (next < 0) null else FocusTarget(next)
     }
@@ -696,7 +767,9 @@ internal class CoreDocument(
         readFirstText()
         try {
             val address = document.requireAddress()
-            return ImageSizes.use(imageLoader) { work(address) }
+            return ImageSizes.use(imageLoader) {
+                DrawnCode.use(codeBlockRenderers.get()) { work(address) }
+            }
         } finally {
             Reference.reachabilityFence(this)
         }

@@ -43,6 +43,9 @@ internal class DocumentStops(bytes: ByteArray) {
     /** The numbers of the stops and the groups outside of others, in their order. */
     val roots: List<Int>
 
+    /** The ids of the blocks of code that views of the app show, by the numbers of their stops. */
+    val codeViews: Map<Int, Long>
+
     /** The largest number of all, or -1 without any. */
     val last: Int
 
@@ -83,6 +86,7 @@ internal class DocumentStops(bytes: ByteArray) {
                 group = outer[group]
             }
         }
+        codeViews = (0 until rest.getInt()).associate { rest.getInt() to rest.getLong() }
         sorted = LongArray(count) { (stops[it].toLong() shl Int.SIZE_BITS) or it.toLong() }
         sorted.sort()
 

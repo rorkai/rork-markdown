@@ -389,21 +389,27 @@ impl<T: FragmentLines> DocumentLayout<T> {
     /// what it waits for itself, such as a view that it builds. Text whose lines the document
     /// [discarded](Self::discard_lines) keeps its height, so it does not count.
     pub fn is_height_estimated(&self, host: &mut dyn Host) -> bool {
+        self.is_text_height_estimated()
+            || (0..self.blocks.len()).any(|index| {
+                let view = self.blocks[index].view.as_ref();
+                view.filter(|view| view.is_hosted()).is_some_and(|view| {
+                    let width = self.card_column_width(index, host);
+                    view.height_at(width).is_none()
+                })
+            })
+    }
+
+    /// Returns whether [`is_height_estimated`](Self::is_height_estimated) for another reason than a
+    /// view of the app, which only a host can measure.
+    #[must_use]
+    pub fn is_text_height_estimated(&self) -> bool {
         self.text.awaited.is_some()
             || self.text.awaits_edit
             || self.waits_for_first_screen()
-            || (0..self.blocks.len()).any(|index| {
-                let block = &self.blocks[index];
-                if !block.is_in_view() && !block.is_laid_out(&self.style) {
-                    return true;
-                }
-                match block.view.as_ref().filter(|view| view.is_hosted()) {
-                    Some(view) => {
-                        let width = self.card_column_width(index, host);
-                        view.height_at(width).is_none()
-                    }
-                    None => block.estimate() > 0.0,
-                }
+            || self.blocks.iter().any(|block| {
+                let is_hosted = block.view.as_ref().is_some_and(CodeView::is_hosted);
+                !block.is_in_view() && !block.is_laid_out(&self.style)
+                    || !is_hosted && block.estimate() > 0.0
             })
     }
 

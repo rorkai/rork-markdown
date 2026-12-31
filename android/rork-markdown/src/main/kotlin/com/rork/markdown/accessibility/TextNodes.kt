@@ -10,6 +10,7 @@ import android.text.TextUtils
 import android.text.style.ClickableSpan
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -167,7 +168,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      * Follows the finger of a reader who explores the screen, and returns whether it is on a stop.
      *
      * A mouse without a screen reader sends the same events, which belong to the view then. The view
-     * can be higher than its text, and no stop is above or below that.
+     * can be higher than its text, and no stop is above or below that. A view of the app that a screen
+     * reader can read tells about the finger itself.
      */
     fun onHoverEvent(event: MotionEvent): Boolean {
         if (!manager.isEnabled || !manager.isTouchExplorationEnabled) return false
@@ -176,7 +178,9 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         val hasLeft = event.actionMasked == MotionEvent.ACTION_HOVER_EXIT || !isOnText
         val stops = if (hasLeft) null else stops()
         val index = stops?.let { core?.stopAt(x, y, view.scrolledCards()) }
-        val found = index?.let { stops.number(it) }
+        val found = index?.let { stops.number(it) }?.takeIf { number ->
+            stops.codeViews[number]?.let(::viewsIn).isNullOrEmpty()
+        }
         val earlier = hovered
         if (found != earlier) {
             hovered = found
@@ -195,7 +199,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
                 node.isFocusable = false
                 node.removeAction(AccessibilityAction.ACTION_FOCUS)
             }
-            for (number in stops?.roots.orEmpty()) node.addChild(view, idOf(number))
+            if (stops != null) node.addChildren(stops.roots, stops)
             return node
         }
         val number = numberOf(id)?.let(::described) ?: return null
@@ -212,6 +216,65 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             if (group != null) node.describe(group, stops) else node.describe(number, stops)
         return node.takeIf { isDescribed }
     }
+
+    /**
+     * Adds the nodes with some numbers.
+     *
+     * Where a view of the app shows some code and has something to say, that view takes the place of
+     * the stop.
+     */
+    private fun AccessibilityNodeInfo.addChildren(numbers: List<Int>, stops: DocumentStops) {
+        for (number in numbers) {
+            val shown = stops.codeViews[number]?.let(::viewsIn).orEmpty()
+            if (shown.isEmpty()) addChild(view, idOf(number)) else shown.forEach(::addChild)
+        }
+    }
+
+    /**
+     * Returns the views that a screen reader finds in the view of the app for a block of code, or none
+     * when there is nothing to read or to click.
+     *
+     * TalkBack gives a text without a click to the closest container that it stops at. In a
+     * `ScrollView` that is the whole content, whose charts it would read one after another before the
+     * first line of the text (TalkBack 14.2, 2026-12-31). Each of these views is therefore a stop.
+     */
+    private fun viewsIn(block: Long): List<View> {
+        val shown = view.codeViews.viewOf(block)?.takeIf { it.isReadable } ?: return emptyList()
+        val found = ArrayList<View>()
+        if (shown.isImportantForAccessibility) found += shown
+        else shown.addChildrenForAccessibility(found)
+        for (view in found) if (view.isReadable) view.isScreenReaderFocusable = true
+        return found
+    }
+
+    /**
+     * Whether a view has words or something to click, in itself or in a view inside it.
+     *
+     * A view that draws its content can have its words only in its node.
+     */
+    private val View.isReadable: Boolean
+        get() {
+            if (visibility != View.VISIBLE) return false
+            if (importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+                return false
+            }
+            val node = createAccessibilityNodeInfo()
+            val hasWords = !node.contentDescription.isNullOrEmpty() || !node.text.isNullOrEmpty()
+            val isControl = isClickable || isLongClickable || isFocusable
+            return hasWords || isControl || accessibilityNodeProvider != null ||
+                this is ViewGroup && (0 until childCount).any { getChildAt(it).isReadable }
+        }
+
+    /** The ids of the blocks of code that views of the app show, by the numbers of their stops. */
+    val codeViews: Map<Int, Long>
+        get() = stops()?.codeViews.orEmpty()
+
+    /** Returns the block of code that a view of the app shows at a stop, or `null` for any other. */
+    fun codeViewAt(number: Int): Long? = codeViews[number]
+
+    /** Returns the number of the stop of a block of code that a view of the app shows. */
+    fun stopOf(block: Long): Int? =
+        codeViews.entries.find { it.value == block }?.key
 
     /** Returns the id of the node with a number, which is negative for a section. */
     private fun idOf(number: Int): Int = if (number < 0) number - firstId else number + firstId
@@ -327,6 +390,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         isReportWaiting = false
         if (!manager.isEnabled) return
         if (focused != null && core != null && stops() == null) return
+        moveIntoCodeView()
         val focused = focused
         val stop = focused?.let(::stop)
         val mark = stop?.mark
@@ -352,6 +416,17 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         view.sendAccessibilityEventUnchecked(event)
     }
 
+    /**
+     * Moves the focus from a stop to the view of the app that took its place.
+     *
+     * The reader heard the code of a block until then, for example because they jumped to it.
+     */
+    private fun moveIntoCodeView() {
+        val block = focused?.let(::codeViewAt) ?: return
+        val shown = viewsIn(block).find { it.isReadable } ?: return
+        shown.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+    }
+
     private fun forgetFocus() {
         focused = null
         reportedFocus = null
@@ -369,7 +444,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         group: DocumentStops.Group,
         stops: DocumentStops,
     ): Boolean {
-        for (number in group.children) addChild(view, idOf(number))
+        addChildren(group.children, stops)
         when (group) {
             is DocumentStops.TextList -> {
                 className = LIST

@@ -485,6 +485,7 @@ impl<T> DocumentLayout<T> {
         let width = columns.end - columns.start;
         let view = block.view.as_ref();
         Some(CardPlace {
+            view: view.map(|view| view.serial),
             needs_height: view.is_some_and(|view| view.height_at(width).is_none()),
             insets,
             columns,

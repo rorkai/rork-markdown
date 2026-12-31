@@ -29,7 +29,10 @@ internal class FadingParts(bytes: ByteArray) {
     /** The time at which everything has faded in. */
     val end: Double = rest.getDouble()
 
-    /** The cards of tables and code by the ids of their blocks. What lies on one fades with it too. */
+    /**
+     * The cards of tables and code and the views of the app by the ids of their blocks. What lies on
+     * one fades with it too.
+     */
     val cards: Map<Long, Card> = map { rest.getLong() to Card(heights(), rest.getDouble()) }
 
     val drawings: Map<DocumentPlaces.Fragment.Id, Drawing> = map {

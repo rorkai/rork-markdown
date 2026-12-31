@@ -58,6 +58,32 @@ internal class PreparedTextTest {
         }
     }
 
+    /** Only a view knows how high it is, so the text is ready before its height is exact. */
+    @Test
+    fun aPreparedTextLeavesOutTheCodeThatTheAppDraws() {
+        val document = document("One\n\n```box\n${"code\n".repeat(40)}```\n\nTwo")
+        val renderers = listOf(TestBoxes)
+        onMainThread { document.prepare(renderers = renderers) }
+        runJobs()
+        waitForMainThread()
+        assertEquals(1, calls)
+        lateinit var view: MarkdownView
+        onMainThread {
+            assertTrue(document.isHeightEstimated)
+            assertTrue(document.core.codeViews(0, document.height).single().needsHeight)
+            view = brightView()
+            view.codeBlockRenderers = renderers
+            view.document = document
+        }
+        TestScreen(view).use { screen ->
+            screen.onScreen {
+                assertFalse(document.isHeightEstimated)
+                assertEquals(TestBoxes.HEIGHT, view.getChildAt(0).height)
+                assertEquals(0, workers.jobs.size)
+            }
+        }
+    }
+
     /** Each caller hears in a run of its own on the main thread, so the test waits for two. */
     @Test
     fun eachCallHearsOnceThatTheTextIsReady() {
@@ -303,7 +329,8 @@ internal class PreparedTextTest {
     private fun MarkdownDocument.prepare(
         width: Int = VIEW_WIDTH,
         style: MarkdownStyle = MarkdownStyle {},
-    ) = prepareForDisplay(context, width, style) { calls++ }
+        renderers: List<MarkdownCodeBlockRenderer<*>> = emptyList(),
+    ) = prepareForDisplay(context, width, style, codeBlockRenderers = renderers) { calls++ }
 
     /** Runs all jobs, and what the main thread does after them. */
     private fun runJobs() {

@@ -122,7 +122,7 @@ impl Document {
         &mut self,
         reader: Option<u32>,
         keyboard: Option<Target>,
-        listening: Listening,
+        listening: Listening<'_>,
     ) -> (Option<u32>, Option<Target>) {
         if self.waits_for_stops() {
             return (reader, keyboard);
@@ -156,7 +156,8 @@ impl Document {
     /// The number of the lists and tables comes first, and for each of them its own number, that of
     /// the list around it or -1, and then 0, the count of its items and its level for a list, or 1 and
     /// the counts of its rows and columns for a table. After the count of the stops, each has its
-    /// number and that of the list or the table around it or -1.
+    /// number and that of the list or the table around it or -1. Last come the count of the stops
+    /// that views of the app show, and the number of each with the id of its block in 64 bits.
     ///
     /// The answer is empty as long as `follow_stops` finds no text.
     fn stops(&self) -> Vec<u8> {
@@ -185,6 +186,13 @@ impl Document {
         for element in tree.elements() {
             answer.count(Some(element.number));
             answer.count(element.container);
+        }
+        let is_shown_by_app = |element: &&AccessibilityElement| is_view(element);
+        let views: Vec<_> = tree.elements().filter(is_shown_by_app).collect();
+        answer.count(Some(views.len()));
+        for element in views {
+            answer.count(Some(element.number));
+            answer.0.extend(element.fragment.block.to_be_bytes());
         }
         answer.0
     }
@@ -228,7 +236,13 @@ impl Document {
         let Some(text) = texts.text(element.fragment) else {
             return Vec::new();
         };
-        let runs = spoken_text(&source, &text, part);
+        let runs = if is_view(&element) {
+            let code = shown.layout.code(element.fragment.block);
+            let code = String::from_utf16_lossy(&code.unwrap_or_default());
+            vec![SpokenRun::Text(code)]
+        } else {
+            spoken_text(&source, &text, part)
+        };
         let mut answer = Answer::default();
         let (kind, destination) = match part.kind {
             AccessibilityKind::Text => (0, None),
@@ -336,7 +350,8 @@ impl Document {
     /// height of the finger finds.
     ///
     /// A finger on a link or an image finds that and not the text around it. In the row above code,
-    /// it finds the button or else the name of the language.
+    /// it finds the button or else the name of the language, and on a view of the app the stop of the
+    /// whole view.
     fn stop_at(&mut self, x: f64, y: f64, cards: &ScrolledCards) -> Option<usize> {
         let shown = self.shown.as_mut()?;
         let button = shown.button_at(x, y).map(|(block, _)| block);
@@ -348,6 +363,11 @@ impl Document {
             };
             let mut stops = shown.stops.tree.elements();
             return stops.position(|stop| stop.fragment.block == block && is_meant(stop));
+        }
+        let mut blocks = shown.layout.blocks_in(y..y.next_up());
+        if let Some(view) = blocks.find(|block| block.is_in_view) {
+            let mut stops = shown.stops.tree.elements();
+            return stops.position(|stop| stop.fragment.block == view.id && is_view(stop));
         }
         let placed = shown.cards_beside(cards, Some(y));
         let Stops { tree, kept } = &mut shown.stops;
@@ -455,6 +475,10 @@ impl Shown {
                 button.name
             });
         }
+        if is_view(element) {
+            let place = self.view_place(id.block)?;
+            return Some(place.frame);
+        }
         let place = self.layout.fragment(id)?;
         let fragment = place.fragment.value.as_ref()?;
         let heights = place.top..place.top + place.fragment.metrics.height;
@@ -507,6 +531,11 @@ impl Shown {
         }
         Some(lines)
     }
+}
+
+/// Returns whether a view of the app shows what a stop reads.
+pub(super) fn is_view(stop: &AccessibilityElement) -> bool {
+    stop.part.kind == AccessibilityKind::CodeView
 }
 
 /// Returns whether a stop is in the row above some code, which is no part of its text.
@@ -626,7 +655,11 @@ pub(super) unsafe extern "system" fn follow(
     unsafe {
         call(environment, |_| {
             let (reader, keyboard) = (u32::try_from(reader).ok(), Target::read(keyboard));
-            let listening = Listening { tasks, images };
+            let listening = Listening {
+                tasks,
+                images,
+                skipped_views: None,
+            };
             with_document(document, |document| {
                 let (reader, keyboard) = document.follow_stops(reader, keyboard, listening);
                 let reader = reader.unwrap_or(u32::MAX);

@@ -4,8 +4,10 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.view.FocusFinder
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.CodeRows
@@ -16,6 +18,7 @@ import com.rork.markdown.frames.bringIntoSight
 import com.rork.markdown.frames.scrollPage
 import com.rork.markdown.images.PlacedImage
 import java.nio.ByteBuffer
+import java.util.TreeSet
 
 /** Where a key moves the focus, which the core names by its place in this list. */
 internal enum class FocusStep {
@@ -122,10 +125,36 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
      * reacts there.
      *
      * A view that the app made clickable takes it as a whole, and so does one with a selection.
+     * Android asks this often, so a block of code that never came close to the screen does not count.
+     * Whether a view of the app takes the focus is known only once there is one.
      */
-    fun canTakeFocus(direction: Int): Boolean =
-        view.isFocusableInTouchMode || view.isClickable ||
-            !view.isInTouchMode && (focused != null || next(stepInto(direction)) != null)
+    fun canTakeFocus(direction: Int): Boolean {
+        if (view.isFocusableInTouchMode || view.isClickable) return true
+        if (view.isInTouchMode) return false
+        return focused != null || next(stepInto(direction), from = null, makesViews = false) != null
+    }
+
+    /**
+     * Gives the focus to a view of the app when the part to go to from a direction is one, and returns
+     * whether that is so.
+     */
+    fun focusCodeView(direction: Int, frame: Rect?): Boolean {
+        val isWhole = view.isClickable || view.textSelection.isShown || view.isInTouchMode
+        if (focused != null || isWhole) return false
+        view.beforeLayoutChange()
+        val next = next(stepInto(direction)) ?: return false
+        return codeView(next)?.takesFocus(direction, frame) == true
+    }
+
+    /** Gives the focus to a view of the app, which can be far from the screen. */
+    private fun View.takesFocus(direction: Int, frame: Rect?): Boolean {
+        if (!requestFocus(direction, frame)) return false
+        val taker = findFocus() ?: return true
+        val place = Rect().also(taker::getDrawingRect)
+        view.offsetDescendantRectToMyCoords(taker, place)
+        view.bringIntoSight(place)
+        return true
+    }
 
     /**
      * Gives the focus of the view to a part of it, or takes it from there.
@@ -144,16 +173,23 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
         }
         val isWhole = view.isClickable || view.textSelection.isShown || view.isInTouchMode
         if (focused != null || isWhole) return
-        isShowWaiting = move(stepInto(direction))
-        if (focused == null) view.post(passOn)
+        view.beforeLayoutChange()
+        val next = next(stepInto(direction))
+        if (next == null || codeView(next) != null) {
+            view.post(passOn)
+        } else {
+            focus(next)
+            isShowWaiting = true
+        }
     }
 
     /**
-     * Gives the focus to the next view outside such a group, unless the text has something to go to
-     * by now.
+     * Gives the focus to a view of the app at the start of the text, or to the next view outside such
+     * a group, unless the text has something else to go to by now.
      */
     private fun passOnFocus() {
-        if (!view.isFocused || canTakeFocus(View.FOCUS_FORWARD)) return
+        if (!view.isFocused || focusCodeView(View.FOCUS_FORWARD, null)) return
+        if (canTakeFocus(View.FOCUS_FORWARD)) return
         val below = view.rootView.getFocusables(View.FOCUS_DOWN).dropWhile { it !== view }.drop(1)
         val next = below.firstOrNull { other ->
             generateSequence(other) { it.parent as? View }.none(View::isKeyboardNavigationCluster)
@@ -197,6 +233,35 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
         }
         if (step != FocusStep.UP && step != FocusStep.DOWN) return false
         return scrollPage(step, isHeld = event.repeatCount > 0)
+    }
+
+    /**
+     * Moves the focus on from a view of the app that did not use a key.
+     *
+     * The focus goes through all that takes it in that view first. After that comes what follows the
+     * block in the text, where Android would leave out the links.
+     */
+    fun onKeyInCodeView(event: KeyEvent): Boolean {
+        val step = step(event.keyCode, event) ?: return false
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val shown = view.focusedChild ?: return false
+        val direction = direction(step)
+        val beside = viewBeside(shown.findFocus(), shown, direction)
+        if (beside != null) return beside.requestFocus(direction)
+        val stop = view.codeViews.blockOf(shown)?.let(view.textNodes::stopOf) ?: return false
+        return move(step, FocusTarget(stop shl 1))
+    }
+
+    /** Returns what takes the focus next inside a view of the app, or `null` at its end. */
+    private fun viewBeside(focused: View, shown: View, direction: Int): View? {
+        if (direction != View.FOCUS_FORWARD && direction != View.FOCUS_BACKWARD) {
+            val group = shown as? ViewGroup ?: return null
+            return FocusFinder.getInstance().findNextFocus(group, focused, direction)
+        }
+        val all = shown.getFocusables(direction)
+        val index = all.indexOf(focused)
+        if (index < 0) return null
+        return all.getOrNull(if (direction == View.FOCUS_FORWARD) index + 1 else index - 1)
     }
 
     /**
@@ -298,31 +363,61 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
      * The page can have scrolled since the latest frame, and an arrow key starts from what the reader
      * sees now.
      */
-    private fun move(step: FocusStep): Boolean {
+    private fun move(step: FocusStep, from: FocusTarget? = focused): Boolean {
         view.beforeLayoutChange()
-        val next = next(step) ?: return false
-        focused = next
+        val next = next(step, from) ?: return false
+        val shown = codeView(next)
+        if (shown != null) return shown.takesFocus(direction(step), frame = null)
+        focus(next)
+        if (!view.isFocused) view.requestFocus(direction(step))
+        return true
+    }
+
+    private fun focus(target: FocusTarget) {
+        focused = target
         isComing = true
         page = null
         showFocused()
-        view.textNodes.onKeyboardFocus(next.stop)
+        view.textNodes.onKeyboardFocus(target.stop)
         view.invalidate()
-        return true
     }
+
+    /** Returns the view of the app that shows the code of a part, or `null` for any other part. */
+    private fun codeView(target: FocusTarget): View? =
+        view.textNodes.codeViewAt(target.stop)?.let(view.codeViews::viewOf)
 
     /**
      * Returns the part that a step goes to, or `null` without one.
      *
-     * A view without a layout has no height yet, so nothing counts as below its edge.
+     * A view without a layout has no height yet, so nothing counts as below its edge. A step passes
+     * over the views of the app that take no focus.
+     *
+     * @param makesViews Whether a block of code that never had a view gets one if the step comes to
+     *   it. Otherwise the step passes over the block too.
      */
-    private fun next(step: FocusStep): FocusTarget? {
+    private fun next(
+        step: FocusStep,
+        from: FocusTarget? = focused,
+        makesViews: Boolean = true,
+    ): FocusTarget? {
         val core = core ?: return null
         view.textNodes.follow()
         val (tasks, images) = (taps.taskListener != null) to (taps.imageListener != null)
         val height = view.textY(view.height.toFloat()).toInt()
         val bottom = if (view.isLaidOut) height else Int.MAX_VALUE
         val cards = view.scrolledCards()
-        return core.nextFocus(focused, isComing, step, bottom, tasks, images, cards)
+        val isComing = isComing && from == focused
+        val views = view.textNodes.codeViews
+        val known = if (views.isEmpty()) emptyMap() else view.codeViews.focusables(core)
+        val skipped = TreeSet(views.keys.filter { !(known[views[it]] ?: makesViews) })
+        while (true) {
+            val next =
+                core.nextFocus(from, isComing, step, bottom, tasks, images, cards, skipped)
+                    ?: return null
+            val block = views[next.stop] ?: return next
+            if (view.codeViews.prepareFocus(core, block)) return next
+            skipped += next.stop
+        }
     }
 
     private fun showFocused() {
@@ -358,6 +453,17 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
                 else -> null
             }
         }
+
+        /** Returns the direction in which Android looks for the next view after a step. */
+        fun direction(step: FocusStep): Int =
+            when (step) {
+                FocusStep.FIRST, FocusStep.NEXT -> View.FOCUS_FORWARD
+                FocusStep.LAST, FocusStep.PREVIOUS -> View.FOCUS_BACKWARD
+                FocusStep.UP -> View.FOCUS_UP
+                FocusStep.DOWN -> View.FOCUS_DOWN
+                FocusStep.LEFT -> View.FOCUS_LEFT
+                FocusStep.RIGHT -> View.FOCUS_RIGHT
+            }
 
         /** Returns the step into a view whose focus comes from a direction. */
         fun stepInto(direction: Int): FocusStep =

@@ -68,6 +68,37 @@ internal class TextSelectionTest {
         }
     }
 
+    /** The word beside the block would otherwise be the closest one. */
+    @Test
+    fun aViewOfTheAppIsNoPartOfTheSelectedText() {
+        val view = viewInWindow("One two\n\n```box\ncode\n```\n\nThree")
+        view.onMain { codeBlockRenderers = listOf(TestBoxes) }
+        TestScreen(view).use { screen ->
+            screen.onScreen {
+                val (place, box) = view.line(0) to view.getChildAt(0)
+                repeat(2) { view.tap(place.left + 4, box.top + box.height / 2) }
+                assertFalse(view.hasSelection())
+                view.textSelection.selectAll()
+                assertEquals("One two\n\nThree", view.selectedText)
+            }
+        }
+    }
+
+    /** The block has no view yet, because it is far below the screen. */
+    @Test
+    fun aCopyLeavesOutTheCodeOfAViewThatNobodySaw() {
+        val text = "Text\n\n".repeat(200)
+        val view = viewInWindow("$text```box\ncode\n```\n\nEnd")
+        view.onMain { codeBlockRenderers = listOf(TestBoxes) }
+        TestScreen(view).use { screen ->
+            screen.onScreen {
+                view.textSelection.selectAll()
+                assertEquals("${text}End", view.selectedText)
+                assertEquals(0, view.childCount)
+            }
+        }
+    }
+
     @Test
     fun aWordInALinkSelectsTheWholeLink() = onMainThread {
         val view = viewOf("One [two *three* four](/a) five")
