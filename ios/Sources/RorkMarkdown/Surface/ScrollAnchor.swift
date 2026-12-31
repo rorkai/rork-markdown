@@ -1799,7 +1799,7 @@ final class ScrollAnchor {
         let distance = list.contentOffset.y - observedOffset
         let wentPastEnd =
             isScrollToEndUnfinished && isPastEnd(of: scrollView)
-            && !Self.isGrowth(
+            && !isGrowth(
                 distance,
                 ofRowsAbove: observedOffset + list.adjustedContentInset.top,
                 among: changedRows(in: list)
@@ -2415,20 +2415,28 @@ final class ScrollAnchor {
         return true
     }
 
-    /// Returns whether a move of the offset is the growth of rows that begin above the reader.
+    /// Returns whether a move of the offset is the growth of neighboring rows that begin above the reader.
     ///
     /// UIKit counts the rows from the first one on screen down to the offset at which it began its
     /// pass. A view can have moved the offset since, so the move can end at any row above the reader
     /// (iOS 27.2 simulator, 2026-12-27).
-    private static func isGrowth(
+    ///
+    /// A layout of the app can also move the offset once for each row. If a view scrolls back between
+    /// two of these moves in a turn, only the growth of a later row is left. The rows can therefore start
+    /// at any row in a turn. At any other time, the app can scroll by as much as one row grows, so they
+    /// start at the first one.
+    private func isGrowth(
         _ distance: CGFloat,
         ofRowsAbove top: CGFloat,
         among resizedRows: [ChangedRow]
     ) -> Bool {
-        var growth: CGFloat = 0
-        return resizedRows.prefix { $0.earlierTop <= top }.contains { row in
-            growth += row.growth
-            return abs(growth - distance) < 1
+        let rows = resizedRows.prefix { $0.earlierTop <= top }
+        return rows.indices.prefix(isInTurn ? rows.count : 1).contains { first in
+            var growth: CGFloat = 0
+            return rows[first...].contains { row in
+                growth += row.growth
+                return abs(growth - distance) < 1
+            }
         }
     }
 
@@ -2451,7 +2459,7 @@ final class ScrollAnchor {
         let canMoveWithText =
             placeInRow == nil && !takesNextChange && !isTouched(list) && !list.isDecelerating
         guard let observedOffset, viewWithText != nil || canMoveWithText,
-            Self.isGrowth(distance, ofRowsAbove: top, among: resizedRows)
+            isGrowth(distance, ofRowsAbove: top, among: resizedRows)
         else {
             return false
         }
