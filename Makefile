@@ -400,7 +400,7 @@ maven-repository: install-ndk
 
 android-release-archive: maven-repository
 	rm -f $(ANDROID_ARCHIVE)
-	cd $(MAVEN_REPOSITORY) && zip -q -r -X $(CURDIR)/$(ANDROID_ARCHIVE) . -x '*/maven-metadata.xml*'
+	cd $(MAVEN_REPOSITORY) && zip -q -r -X "$(CURDIR)/$(ANDROID_ARCHIVE)" . -x '*/maven-metadata.xml*'
 
 check-android-release: android-release-archive
 	mise exec -- android/scripts/check-release.sh "$(RELEASE_VERSION)" $(ANDROID_ARCHIVE)

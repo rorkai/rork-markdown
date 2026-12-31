@@ -18,6 +18,7 @@ on:
       - Makefile
       - android/*.gradle.kts
       - android/checks/**
+      - android/gradle.properties
       - android/gradle/**
       - android/rork-markdown/*
       - android/rork-markdown/src/main/**
