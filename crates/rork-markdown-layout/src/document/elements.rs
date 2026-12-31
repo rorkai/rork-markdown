@@ -187,14 +187,6 @@ impl Elements {
         direction == Some(WritingDirection::RightToLeft)
     }
 
-    /// Returns the index in the block of the record at the root of the elements.
-    pub(super) fn root_record(&self) -> usize {
-        self.items.first().map_or(0, |first| {
-            let root = first.containers.get(first.card_containers.len());
-            root.map_or(first.first_record, |root| root.record) as usize
-        })
-    }
-
     /// Returns the word that names the language of a code block.
     pub(super) fn code_language(&self) -> Option<&str> {
         self.items.first()?.code_language()

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use rork_markdown_core::only_checks_tasks;
 use rork_markdown_layout::content::DocumentContent;
 
-use super::reading::LONG_TEXT;
+use super::reading::{Difference, LONG_TEXT};
 use super::{Document, with_document};
 use crate::jni::{Environment, RawEnvironment, Reference};
 use crate::{Failure, call};
@@ -27,7 +27,8 @@ impl Document {
     /// Reads more of the text.
     ///
     /// The end of a finished text can mean something else once more follows, so the whole text is
-    /// read again then. While another thread reads a long text, what is added waits for it.
+    /// read again then, and the blocks so far stay until that is done. While another thread reads a
+    /// long text, what is added waits for it.
     pub(super) fn append(&mut self, added: &str) {
         if added.is_empty() {
             return;
@@ -37,7 +38,13 @@ impl Document {
             reading.is_finished = false;
         } else if self.parser.is_finished() || added.len() >= LONG_TEXT && self.text().is_empty() {
             let text = self.text().into_owned() + added;
-            self.read_whole(&text, false, false);
+            let shows_blocks = self.content.part_count() > 0;
+            let difference = if shows_blocks {
+                Difference::Growth
+            } else {
+                Difference::Whole
+            };
+            self.read_whole(&text, false, difference);
         } else {
             let _ = self.parser.push(added.as_bytes());
             self.holds_return = added.ends_with('\r');
@@ -67,8 +74,8 @@ impl Document {
         let only_checks_tasks = only_checks_tasks(text, &earlier);
         let added = text.strip_prefix(&*earlier);
         if let Some(reading) = &mut self.reading {
-            if reading.is_edit && !only_checks_tasks && added.is_none() {
-                return self.read_whole(text, false, false);
+            if reading.difference.keeps_blocks() && !only_checks_tasks && added.is_none() {
+                return self.read_whole(text, false, Difference::Whole);
             }
             reading.is_finished &= only_checks_tasks;
             text.clone_into(&mut reading.text);
@@ -79,7 +86,12 @@ impl Document {
             return false;
         }
         let is_finished = only_checks_tasks && self.parser.is_finished();
-        self.read_whole(text, is_finished, only_checks_tasks)
+        let difference = if only_checks_tasks {
+            Difference::Tasks
+        } else {
+            Difference::Whole
+        };
+        self.read_whole(text, is_finished, difference)
     }
 
     /// Returns where the text starts that the document hides because it can still become a formula,

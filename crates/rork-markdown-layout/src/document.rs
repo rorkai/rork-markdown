@@ -388,13 +388,23 @@ pub struct DocumentLayout<T> {
     dropped: Dropped<T>,
 }
 
+/// Where a change comes from that a document waits for with its blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AwaitedChange {
+    /// Checked or unchecked task boxes.
+    Edit,
+    /// Text at the end.
+    Growth,
+}
+
 /// How much of its text a document has.
 #[derive(Debug, Default)]
 struct TextProgress {
     /// The counts of the text whose blocks the document waits for.
     awaited: Option<TextCounts>,
-    /// Whether the next change comes from checked task boxes.
-    awaits_edit: bool,
+    /// What the next change comes from while the blocks stay until then, or `None` when nothing is
+    /// on its way.
+    awaited_change: Option<AwaitedChange>,
     has_started: bool,
     is_complete: bool,
     update_count: u64,
@@ -896,10 +906,11 @@ impl<T> DocumentLayout<T> {
         !self.queue.is_empty()
     }
 
-    /// Returns whether the document waits for its blocks or for an [edit](Self::wait_for_edit).
+    /// Returns whether the document waits for its blocks, for an [edit](Self::wait_for_edit) or for
+    /// [text at its end](Self::wait_for_growth).
     #[must_use]
     pub const fn waits_for_text(&self) -> bool {
-        self.text.awaited.is_some() || self.text.awaits_edit
+        self.text.awaited.is_some() || self.text.awaited_change.is_some()
     }
 
     /// Returns whether the document has anything for [`take_events`](Self::take_events) to take.

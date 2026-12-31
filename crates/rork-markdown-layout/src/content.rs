@@ -251,6 +251,27 @@ impl DocumentContent {
         change
     }
 
+    /// Follows a new parser that read the text so far with more at its end, as
+    /// [`update`](Self::update) does.
+    ///
+    /// The caller makes sure that the text starts with the one before. Every block above the last one
+    /// then stays with its id. It returns `None` if one of them is gone or new, because its id can
+    /// depend on how the text streamed, and if the parser has another generation. The caller then
+    /// needs a new `DocumentContent` for the text.
+    pub fn follow_growth(&mut self, parser: &mut Parser) -> Option<DocumentContentChange> {
+        if self.part_count() > 0 && parser.generation() != self.generation {
+            return None;
+        }
+        let first = self.blocks.last().map_or(0, |&(_, part)| part);
+        let last: Vec<_> = self.parts[first..].iter().map(|&(id, _)| id).collect();
+        let change = self.update(parser);
+        let stays = change.removed.iter().all(|id| last.contains(id))
+            && change.parts.iter().all(|part| {
+                part.index >= first || matches!(part.change, PartChange::Elements { .. })
+            });
+        stays.then_some(change)
+    }
+
     /// Shows a whole document as plain text in place of the blocks, after the parser failed.
     ///
     /// When the text grows, the next call takes the whole text again and splits only its last part.

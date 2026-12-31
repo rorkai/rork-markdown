@@ -61,6 +61,13 @@ impl Host {
         }
     }
 
+    /// Reads a longer text with a new parser.
+    fn go_on_with(&mut self, text: &str) -> Option<DocumentContentChange> {
+        self.parser = Parser::with_math(MathDelimiters::ALL);
+        let _ = self.parser.push(text.as_bytes());
+        self.content.follow_growth(&mut self.parser)
+    }
+
     fn contents(&self) -> Vec<PartContent> {
         self.parts
             .iter()
@@ -417,4 +424,48 @@ fn content_finds_what_differs_in_the_document_of_another_parser() {
     let change = host.content.update(&mut other);
     host.apply(&change);
     assert!(text(&host.parts.last().unwrap().1[0]).ends_with("Two"));
+}
+
+/// The end of a text can mean something else once more follows, such as a paragraph that turns into
+/// a heading.
+#[test]
+fn a_finished_text_that_goes_on_keeps_the_blocks_above_its_last_one() {
+    for (text, more) in [
+        ("One\n\nTwo", " and more\n\nThree"),
+        ("One\n\nTwo", "\n===\n\nThree"),
+        ("One\n\n- Two", "\n- Three\n\n  ```\n  code"),
+        ("One\n\n[a]: /b", " c"),
+        ("[One][a]\n\nTwo", "\n\n[a]: /b"),
+        ("One\n\n$$\nx\n\ny", "\n$$"),
+    ] {
+        let mut host = Host::of(text);
+        let _ = host.parser.finish();
+        let change = host.content.update(&mut host.parser);
+        host.apply(&change);
+
+        let whole = format!("{text}{more}");
+        let change = host.go_on_with(&whole).unwrap();
+        host.apply(&change);
+        assert_eq!(host.parts, parts(&whole), "{whole:?}");
+    }
+}
+
+#[test]
+fn a_block_above_the_last_one_that_goes_needs_new_content() {
+    let mut host = Host::of("One\n\nTwo\n\nThree");
+    assert_eq!(host.go_on_with("One"), None);
+}
+
+#[test]
+fn a_parser_of_another_generation_needs_new_content() {
+    let mut host = Host::of("");
+    let _ = host.parser.reset(2, b"One").unwrap();
+    let change = host.content.update(&mut host.parser);
+    host.apply(&change);
+    assert_eq!(host.go_on_with("One\n\nTwo"), None);
+
+    let mut host = Host::of("");
+    host.content = DocumentContent::new();
+    let _ = host.content.show_plain_text("One");
+    assert_eq!(host.go_on_with("One\n\nTwo"), None);
 }

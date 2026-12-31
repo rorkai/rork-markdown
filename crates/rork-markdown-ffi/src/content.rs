@@ -491,6 +491,57 @@ pub unsafe extern "C" fn rmd_document_content_update(
     })
 }
 
+/// Follows a new parser that read the text so far with more at its end, and returns what changed in
+/// the parts of the document.
+///
+/// The host makes sure that the text starts with the one before. Every block above the last one then
+/// stays with its id, and `*out_stays` is `true`. It is `false` if one of them is gone or new, because
+/// its id can depend on how the text streamed, and if the parser has another generation.
+/// `*out_change` then names nothing, and the host needs new content for the text.
+///
+/// The call returns the same statuses as `rmd_document_content_update`, and a panic has the same
+/// effect as there.
+///
+/// # Safety
+///
+/// As for `rmd_document_content_update`. `out_stays` is null or points to storage for a `bool`,
+/// which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_content_follow_growth(
+    content: Option<&mut RmdDocumentContent>,
+    parser: Option<&mut RmdParser>,
+    out_change: Option<&mut MaybeUninit<RmdDocumentContentChange>>,
+    out_stays: Option<&mut MaybeUninit<bool>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_change = clear(out_change, RmdDocumentContentChange::empty());
+        let out_stays = clear(out_stays, false);
+        let (Some(content), Some(parser), Some(out_change), Some(out_stays)) =
+            (content, parser, out_change, out_stays)
+        else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let change = parser.call(Function::DocumentContentFollowGrowth, |state| {
+            content.content.follow_growth(&mut state.parser)
+        });
+        match change {
+            Ok(change) => {
+                if let Some(change) = change {
+                    *out_change = content.keep(change);
+                    *out_stays = true;
+                }
+                RMD_OK
+            }
+            Err(status) => {
+                if status == RMD_PANIC {
+                    *content = RmdDocumentContent::default();
+                }
+                status
+            }
+        }
+    })
+}
+
 /// Shows a whole document as plain text in place of its blocks, after its parser failed.
 ///
 /// `bytes` holds the UTF-8 text of the document so far. When the document grows, the host passes

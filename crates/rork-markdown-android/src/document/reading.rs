@@ -21,14 +21,32 @@ use crate::{call, give};
 /// this length and 70 ms for 1 MB. A view can show a shorter text in its first frame.
 pub(super) const LONG_TEXT: usize = 40_960;
 
+/// How a text that a new parser reads differs from the one before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Difference {
+    /// All of it can be other text.
+    Whole,
+    /// Only its tasks are checked or unchecked.
+    Tasks,
+    /// More follows at its end.
+    Growth,
+}
+
+impl Difference {
+    /// Returns whether the blocks of the text before show until the new one is read.
+    pub(super) fn keeps_blocks(self) -> bool {
+        self != Self::Whole
+    }
+}
+
 /// A long text that another thread reads.
 pub(super) struct Reading {
     /// The newest text, which can differ from the one that the thread reads.
     pub(super) text: String,
     /// Whether nothing follows the newest text.
     pub(super) is_finished: bool,
-    /// Whether the text only checks tasks of the one before, whose blocks show until it is read.
-    pub(super) is_edit: bool,
+    /// How the text differs from the one before, whose blocks can show until it is read.
+    pub(super) difference: Difference,
     /// The job until a thread takes it.
     job: Option<ReadingJob>,
     /// Stops the job once the document has no use for the text.
@@ -41,8 +59,9 @@ pub struct ReadingJob {
     text: String,
     is_finished: bool,
     math: MathDelimiters,
-    /// The content before the tasks were checked, or `None` for a text that starts over.
-    edited: Option<DocumentContent>,
+    difference: Difference,
+    /// The content of the text before, or `None` for a text that starts over.
+    kept: Option<DocumentContent>,
     read: Option<ReadText>,
     /// The earlier text of the document and what else it no longer shows, which go with the job
     /// because freeing them can take long.
@@ -55,8 +74,8 @@ impl ReadingJob {
     /// Reads the text unless the document stopped the job.
     pub fn run(&mut self) {
         if !self.is_stopped.load(Ordering::Relaxed) {
-            let edited = self.edited.take();
-            let read = ReadText::new(&self.text, self.is_finished, self.math, edited);
+            let kept = self.kept.take().map(|content| (content, self.difference));
+            let read = ReadText::new(&self.text, self.is_finished, self.math, kept);
             self.read = Some(read);
         }
     }
@@ -70,36 +89,40 @@ struct ReadText {
     content: DocumentContent,
     change: DocumentContentChange,
     has_formula: bool,
-    /// Whether the change names every part of the text as new.
-    starts_over: bool,
+    /// How the text differs from the one before, which is [`Difference::Whole`] when the change
+    /// names every part as new.
+    difference: Difference,
 }
 
 impl ReadText {
-    /// Reads a text, which keeps the parts of `edited` that it does not change.
+    /// Reads a text, which keeps the parts of an earlier one that it does not change.
     ///
     /// A text that only checks tasks can also turn `[ ]: /a` into the definition of a link, which is
     /// no block. The blocks below then take the ids of those above them, so the document starts
-    /// over.
+    /// over. It does the same if a longer text gives other ids to the blocks above the last one.
     fn new(
         text: &str,
         is_finished: bool,
         math: MathDelimiters,
-        edited: Option<DocumentContent>,
+        earlier: Option<(DocumentContent, Difference)>,
     ) -> Self {
         let mut parser = Parser::with_math(math);
         let _ = parser.push(text.as_bytes());
         if is_finished {
             let _ = parser.finish();
         }
-        let kept = edited.and_then(|mut content| {
-            let change = content.update(&mut parser);
-            keeps_ids(&change).then_some((content, change))
+        let kept = earlier.and_then(|(mut content, difference)| {
+            let change = if difference == Difference::Growth {
+                content.follow_growth(&mut parser)?
+            } else {
+                Some(content.update(&mut parser)).filter(keeps_ids)?
+            };
+            Some((content, change, difference))
         });
-        let starts_over = kept.is_none();
-        let (content, change) = kept.unwrap_or_else(|| {
+        let (content, change, difference) = kept.unwrap_or_else(|| {
             let mut content = DocumentContent::new();
             let change = content.update(&mut parser);
-            (content, change)
+            (content, change, Difference::Whole)
         });
         Self {
             holds_return: !is_finished && text.ends_with('\r'),
@@ -107,7 +130,7 @@ impl ReadText {
             parser,
             content,
             change,
-            starts_over,
+            difference,
         }
     }
 }
@@ -124,32 +147,38 @@ impl Document {
     /// long.
     ///
     /// Until a long text is read, the blocks of the one before stay if the new one only checks their
-    /// tasks. Otherwise nothing shows, and the document has a height that is estimated from the
-    /// text.
+    /// tasks or goes on from their end. Otherwise nothing shows, and the document has a height that
+    /// is estimated from the text.
     ///
     /// It returns whether the document starts over.
-    pub(super) fn read_whole(&mut self, text: &str, is_finished: bool, is_edit: bool) -> bool {
+    pub(super) fn read_whole(
+        &mut self,
+        text: &str,
+        is_finished: bool,
+        difference: Difference,
+    ) -> bool {
         if text.len() < LONG_TEXT {
-            return self.read_here(text, is_finished, is_edit);
+            return self.read_here(text, is_finished, difference);
         }
-        self.read_elsewhere(text, is_finished, is_edit);
-        !is_edit
+        self.read_elsewhere(text, is_finished, difference);
+        !difference.keeps_blocks()
     }
 
     /// Reads a whole text from its start on another thread, however long it is.
-    fn read_elsewhere(&mut self, text: &str, is_finished: bool, is_edit: bool) {
+    fn read_elsewhere(&mut self, text: &str, is_finished: bool, difference: Difference) {
         let mut job = ReadingJob {
             text: text.to_owned(),
             is_finished,
             math: self.math,
-            edited: None,
+            difference,
+            kept: None,
             read: None,
             earlier: None,
             dropped: Dropped::default(),
             is_stopped: Arc::default(),
         };
-        if is_edit {
-            job.edited = Some(self.content.clone());
+        if difference.keeps_blocks() {
+            job.kept = Some(self.content.clone());
         } else {
             self.leave_text();
             let parser = mem::replace(&mut self.parser, Parser::with_math(self.math));
@@ -159,7 +188,7 @@ impl Document {
         self.reading = Some(Reading {
             text: text.to_owned(),
             is_finished,
-            is_edit,
+            difference,
             _running: RunningJob(Arc::clone(&job.is_stopped)),
             job: Some(job),
         });
@@ -176,9 +205,10 @@ impl Document {
     }
 
     /// Reads a whole text on this thread, as [`read_whole`](Self::read_whole) does.
-    fn read_here(&mut self, text: &str, is_finished: bool, is_edit: bool) -> bool {
-        let edited = is_edit.then(|| mem::take(&mut self.content));
-        self.show(ReadText::new(text, is_finished, self.math, edited))
+    fn read_here(&mut self, text: &str, is_finished: bool, difference: Difference) -> bool {
+        let keeps_blocks = difference.keeps_blocks();
+        let kept = keeps_blocks.then(|| (mem::take(&mut self.content), difference));
+        self.show(ReadText::new(text, is_finished, self.math, kept))
     }
 
     /// Lets the layout wait for the text that another thread reads, if one does.
@@ -186,9 +216,10 @@ impl Document {
         let (Some(shown), Some(reading)) = (&mut self.shown, &self.reading) else {
             return;
         };
-        if reading.is_edit {
-            shown.layout.wait_for_edit();
-            return;
+        match reading.difference {
+            Difference::Whole => {}
+            Difference::Tasks => return shown.layout.wait_for_edit(),
+            Difference::Growth => return shown.layout.wait_for_growth(),
         }
         let counts = TextCounts::from_bytes(reading.text.as_bytes());
         let mut elements = ElementLayouts::new(&mut shown.elements);
@@ -206,21 +237,22 @@ impl Document {
     /// Shows a text that a new parser read, and returns whether the document starts over.
     fn show(&mut self, read: ReadText) -> bool {
         self.reading = None;
-        if read.starts_over {
+        let starts_over = !read.difference.keeps_blocks();
+        if starts_over {
             self.leave_text();
-        } else if let Some(shown) = &mut self.shown {
+        } else if let (Some(shown), Difference::Tasks) = (&mut self.shown, read.difference) {
             shown.layout.wait_for_edit();
         }
         self.parser = read.parser;
         self.holds_return = read.holds_return;
         self.content = read.content;
         self.has_formula |= read.has_formula;
-        if read.starts_over {
+        if starts_over {
             self.forget_earlier_images();
         }
-        self.apply_to_layout(&read.change, read.starts_over);
+        self.apply_to_layout(&read.change, starts_over);
         self.prepare_first_screen();
-        read.starts_over
+        starts_over
     }
 
     /// Shows the text that a job read and then what the text got in the meantime.
@@ -233,7 +265,7 @@ impl Document {
         let (Some(read), Some(reading)) = (job.read.take(), self.reading.take()) else {
             return false;
         };
-        let starts_over = self.show(read) && reading.is_edit;
+        let starts_over = self.show(read) && reading.difference.keeps_blocks();
         let starts_over = self.set_text(&reading.text) || starts_over;
         if reading.is_finished {
             self.finish();
@@ -250,8 +282,8 @@ impl Document {
         let Some(reading) = self.reading.take() else {
             return false;
         };
-        let is_edit = reading.is_edit;
-        let starts_over = self.read_here(&reading.text, reading.is_finished, is_edit);
+        let difference = reading.difference;
+        let starts_over = self.read_here(&reading.text, reading.is_finished, difference);
         let first_screen = self.first_screen.as_mut();
         if let Some(job) = first_screen.and_then(|screen| screen.job.take()) {
             self.run_here(job);
@@ -259,7 +291,7 @@ impl Document {
         if let Some(shown) = &mut self.shown {
             shown.did_show_first_screen();
         }
-        starts_over && is_edit
+        starts_over && difference.keeps_blocks()
     }
 }
 
@@ -291,7 +323,7 @@ pub(super) unsafe extern "system" fn read_later(
         call(environment, |environment| {
             let text = text::read(environment, text)?;
             with_document(document, |document| {
-                document.read_elsewhere(&text, is_finished, false);
+                document.read_elsewhere(&text, is_finished, Difference::Whole);
                 Ok(())
             })
         });

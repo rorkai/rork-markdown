@@ -100,6 +100,7 @@ extension PanicChecks {
     private static var records: [DocumentCall] {
         [
             record("wait_for_edit") { rmd_document_layout_wait_for_edit($0.layout) },
+            record("wait_for_growth") { rmd_document_layout_wait_for_growth($0.layout) },
             record("keep_heights_off_screen") {
                 rmd_document_layout_keep_heights_off_screen($0.layout)
             },
