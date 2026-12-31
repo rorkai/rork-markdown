@@ -35,8 +35,9 @@ the transcript, so a section that opens under a tap does not move away. It start
 gets more text. If your app scrolls as it adds the content, the transcript goes where your app
 scrolls.
 
-A `LazyVStack` does not stay at its end when a row appears with an animation, because it first
-estimates the height of that row (iOS 27.2 simulator, 2026-12-24).
+A `LazyVStack` can lose its end when a row appears with an animation, because it first estimates the
+height of that row. After that, a reader at the end was above the new row in all 3 runs on the iOS
+26.5 simulator and in none of 23 on the iOS 27.2 simulator (2026-12-30).
 
 ### Use a stack that lays out every message
 
@@ -77,6 +78,32 @@ and opens at the end. That work grows with the number of messages in the stack, 
 messages first and let the reader ask for earlier ones. If your chat is in UIKit, or has to hold all
 of its messages, use a collection view as
 [Showing a Conversation in a Collection View](doc:ShowingAConversationInACollectionView) describes.
+
+### Follow the end of a lazy stack
+
+A `LazyVStack` may not have created a view for a new row below the screen yet, so a Markdown view in
+that row cannot take the reader there. If your chat needs a `LazyVStack`, add an anchor for size
+changes to the scroll view. SwiftUI then keeps a reader at the end there, and leaves a reader above
+the end in place. On the iOS 26.5 simulator, a row that appeared with an animation still ended up
+below the reader in 2 of 20 runs, each in a newly launched app (2026-12-31).
+
+```swift
+ScrollView {
+    LazyVStack(alignment: .leading, spacing: 20) {
+        ForEach(conversation.messages) { message in
+            MessageRow(message: message)
+        }
+    }
+    .padding()
+}
+.defaultScrollAnchor(.bottom, for: .initialOffset)
+.defaultScrollAnchor(.bottom, for: .sizeChanges)
+```
+
+The price is that each new line of a reply also moves the text at the end while the reader selects
+it or rests a finger on it (iOS 26.5 and 27.2 simulators, 2026-12-30). Do not add this anchor to a
+feed that loads more pages at its end, because SwiftUI would take the reader to the end of each new
+page.
 
 ### Show earlier messages
 
