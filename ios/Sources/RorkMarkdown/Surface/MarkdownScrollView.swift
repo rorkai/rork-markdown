@@ -798,6 +798,8 @@ package final class MarkdownScrollView: UIScrollView {
         moveContentAsOnePiece { [self] in
             updateViewport()
             noteScroll()
+        }
+        moveContentAsOnePiece { [self] in
             let earlierViews = contentViews
             showItems()
             if isAnimated {
@@ -909,13 +911,29 @@ package final class MarkdownScrollView: UIScrollView {
         return shown
     }
 
+    /// The heights of the content on the screen, also what an animation has not covered yet.
+    ///
+    /// The view has its final size and its final offset as soon as an animation starts. The reader
+    /// sees the content where it was before, until the animation has moved it there.
+    private var shownHeights: Range<CGFloat> {
+        let shift = layer.additiveAnimations(of: "bounds.origin").reduce(0) { sum, animation in
+            sum + ((animation.fromValue as? NSValue)?.cgPointValue.y ?? 0)
+        }
+        let growth = layer.additiveAnimations(of: "bounds.size").reduce(0) { sum, animation in
+            sum + ((animation.fromValue as? NSValue)?.cgSizeValue.height ?? 0)
+        }
+        let start = bounds.minY + shift
+        return min(start, bounds.minY)..<max(start + bounds.height + growth, bounds.maxY)
+    }
+
     /// Shows the items on the screen in views and puts the others away.
     private func showItems() {
-        var places = layout.items(in: bounds.minY..<bounds.maxY)
+        var places = layout.items(in: shownHeights)
         for number in documentViews.keys where !places.contains(where: { $0.id == number }) {
             putAwayDocumentView(of: number)
         }
-        for place in layout.farItems(beyond: bounds.height) {
+        for place in layout.farItems(beyond: bounds.height)
+        where !places.contains(where: { $0.id == place.id }) {
             if let document = items[place.id]?.content.document {
                 discardLines(of: document, at: place)
             } else {
@@ -924,7 +942,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
         while let place = places.first(where: { needsView($0.id) }) {
             showView(of: place.id)
-            places = layout.items(in: bounds.minY..<bounds.maxY)
+            places = layout.items(in: shownHeights)
         }
         if !hasOpened, !places.isEmpty, viewport.width > 0 {
             open()
@@ -935,8 +953,11 @@ package final class MarkdownScrollView: UIScrollView {
             idleQueue.add(self)
         }
         let place = layout.placeInView.text?.top ?? viewport.topInset
+        let shown = shownHeights
         for view in documentViews.values {
             view.placeInScrollView = place
+            view.shownHeightAbove = bounds.minY - shown.lowerBound
+            view.shownHeightBelow = shown.upperBound - bounds.maxY
             view.updateAfterMove()
         }
         updateSelectionDisplay()
@@ -1024,7 +1045,7 @@ package final class MarkdownScrollView: UIScrollView {
         guard !backgrounds.isEmpty || !backgroundViews.isEmpty else {
             return
         }
-        let places = layout.sections(in: bounds.minY..<bounds.maxY)
+        let places = layout.sections(in: shownHeights)
             .filter { backgrounds[$0.id] != nil }
         for number in backgroundViews.keys where !places.contains(where: { $0.id == number }) {
             if let view = backgroundViews.removeValue(forKey: number) {

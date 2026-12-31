@@ -153,6 +153,28 @@ final class TurningList {
         try list.distance(of: line)
     }
 
+    /// Returns the largest height without text on the screen where the animations start.
+    ///
+    /// - Parameter covered: The height at the lower edge that a keyboard covers there.
+    /// - Returns: The height in points.
+    func largestGapAtStart(aboveKeyboard covered: CGFloat) -> CGFloat {
+        CATransaction.flush()
+        let all = list.visibleHeightsAtStart
+        let screen = all.lowerBound...all.upperBound - covered
+        let drawn = list.documentViews.values.flatMap { view in
+            let top = list.topAtStart(of: view)
+            return (view.layer.sublayers ?? []).filter { $0.contents != nil }
+                .map { top + $0.frame.minY..<top + $0.frame.maxY }
+        }
+        var (gap, end) = (CGFloat(0), screen.lowerBound)
+        for heights in drawn.sorted(by: { $0.lowerBound < $1.lowerBound })
+        where heights.overlaps(screen.lowerBound..<screen.upperBound) {
+            gap = max(gap, heights.lowerBound - end)
+            end = max(end, heights.upperBound)
+        }
+        return max(gap, screen.upperBound - end)
+    }
+
     /// Returns how much of an item lies above the visible part, as a part of its height.
     func partAbove(ofItem id: Int) throws -> CGFloat {
         let frame = try #require(list.frame(ofItem: id))
@@ -223,7 +245,7 @@ extension MarkdownScrollView {
     }
 
     /// The heights of the content that the list shows where the animations start.
-    private var visibleHeightsAtStart: ClosedRange<CGFloat> {
+    fileprivate var visibleHeightsAtStart: ClosedRange<CGFloat> {
         let shift = layer.startOfAnimations(of: "bounds.origin", \.cgPointValue.y)
         let growth = layer.startOfAnimations(of: "bounds.size", \.cgSizeValue.height)
         let offset = bounds.minY + shift

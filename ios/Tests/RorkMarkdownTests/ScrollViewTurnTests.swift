@@ -268,6 +268,37 @@ struct ScrollViewTurnTests {
     }
 
     @Test(
+        "Text stays on the screen until an animation has moved something else there",
+        arguments: Change.allCases
+    )
+    func textStaysUntilItIsCovered(change: Change) async throws {
+        let screen = try await TurningList(rows: 40, isShort: true)
+        let covered: CGFloat = change == .keyboardCloses ? 336 : 0
+        Keyboard.inset.cover(covered, of: screen)
+        await screen.scrollToEnd()
+        let space = TurningList.margins.top + TurningList.margins.bottom + 1
+        #expect(screen.largestGapAtStart(aboveKeyboard: covered) < space)
+        screen.startAnimation {
+            switch change {
+            case .insetGrows: Keyboard.inset.cover(336, of: screen)
+            case .listShrinks: Keyboard.height.cover(336, of: screen)
+            case .keyboardCloses: Keyboard.inset.cover(-336, of: screen)
+            case .turn: screen.turn()
+            }
+        }
+        #expect(screen.largestGapAtStart(aboveKeyboard: covered) < space)
+        await screen.endAnimations()
+        screen.list.contentOffset.y -= 1
+        screen.window.layoutIfNeeded()
+        #expect(screen.list.documentViews.count < 13)
+    }
+
+    /// What moves the content of a list in an animation.
+    enum Change: CaseIterable {
+        case insetGrows, listShrinks, keyboardCloses, turn
+    }
+
+    @Test(
         "The same part of a view of the app is at the top after each turn",
         arguments: [0.1, 0.5, 0.9]
     )
