@@ -619,6 +619,9 @@ fn a_view_of_an_app_shows_closed_code_until_its_text_changes() {
     page.install_all();
     page.layout.view_is_ready(block, serial);
     assert!(page.blocks()[0].card.is_some());
+    let first = page.layout.element_beside(None, true);
+    let below = page.blocks()[1].id;
+    assert_eq!(first.map(|first| first.block), Some(below));
     page.layout
         .set_view_heights(&[(block, 64.0)], &mut page.app);
     let code = page.blocks()[0];
