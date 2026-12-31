@@ -52,9 +52,14 @@ internal class TestWorkers : LayoutWorkers {
     }
 }
 
-/** Creates a document whose layout away from the screen waits for [workers]. */
-internal fun MarkdownDocument.withWorkers(workers: LayoutWorkers): MarkdownDocument =
-    apply { core.workers = workers }
+/**
+ * Lets the layout of a document away from the screen wait for [workers], and so also the next text
+ * that is long.
+ */
+internal fun MarkdownDocument.withWorkers(workers: LayoutWorkers): MarkdownDocument = apply {
+    core.readNow()
+    core.workers = workers
+}
 
 /** Opens a window with some views below each other in a [ScrollView]. */
 internal fun TestScreen(vararg views: View): TestScreen<ScrollView> =

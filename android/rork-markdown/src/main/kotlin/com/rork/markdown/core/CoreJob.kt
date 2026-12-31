@@ -3,16 +3,16 @@ package com.rork.markdown.core
 import java.lang.ref.Reference
 
 /**
- * A part of a document that another thread lays out.
+ * A long text that another thread reads for a document, or a part of the text that it lays out.
  *
  * It shares nothing with the document that changes. The document can therefore change, close or be
  * lost to the garbage collector while the job runs. One thread at a time uses a job.
  */
-internal class LayoutJob(address: Long) : AutoCloseable {
+internal class CoreJob(address: Long) : AutoCloseable {
     private val job = CoreObject(this, address, CoreLibrary::jobFree)
     private var failure: Throwable? = null
 
-    /** Lays out the text until the document has no use for it any more. */
+    /** Does the work until the document has no use for it any more. */
     fun run() {
         failure = runCatching { call(CoreLibrary::jobRun) }.exceptionOrNull()
     }
@@ -22,9 +22,9 @@ internal class LayoutJob(address: Long) : AutoCloseable {
      *
      * It throws what [run] failed with, on the thread that uses the result.
      */
-    fun use(work: (Long) -> Unit) {
+    fun <T> use(work: (Long) -> T): T {
         failure?.let { throw it }
-        call(work)
+        return call(work)
     }
 
     /** Frees the job and its results, which can take long. Closing it again does nothing. */
@@ -32,9 +32,9 @@ internal class LayoutJob(address: Long) : AutoCloseable {
         job.close()
     }
 
-    private inline fun call(work: (Long) -> Unit) {
+    private inline fun <T> call(work: (Long) -> T): T {
         try {
-            work(job.requireAddress())
+            return work(job.requireAddress())
         } finally {
             Reference.reachabilityFence(this)
         }

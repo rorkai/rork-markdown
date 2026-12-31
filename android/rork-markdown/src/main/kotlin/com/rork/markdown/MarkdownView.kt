@@ -1225,6 +1225,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isAttachedToWindow) {
                 FirstLayoutTime.use { core.measure(fonts(), sizes, width, it) }
             } else {
+                core.readNow()
                 core.layout(fonts(), sizes, width)
             }
         isMeasured = true
@@ -1554,6 +1555,7 @@ public class MarkdownView @JvmOverloads constructor(
      * they wait for the job.
      */
     private fun layoutPicture(core: CoreDocument, canvas: Canvas): Heights {
+        if (isHardwareAccelerated) core.readNow()
         measureNewDocument(core)
         canvas.getClipBounds(visible)
         fun isWhole() = !core.needsLayout(visible.top - textTop, visible.bottom - textTop)
