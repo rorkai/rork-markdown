@@ -226,7 +226,7 @@ extension MarkdownSurfaceView {
     }
 
     /// Removes the vertical part of the new animations of the view and of the views around it.
-    func endVerticalMoves(in list: UICollectionView) {
+    func endVerticalMoves(in list: UIScrollView) {
         endGrowthFromNothing()
         for layer in sequence(first: layer, next: \.superlayer).prefix(while: { $0 !== list.layer })
         {
