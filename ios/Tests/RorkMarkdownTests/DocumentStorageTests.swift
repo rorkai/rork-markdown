@@ -228,6 +228,31 @@ func checkedTaskKeepsOtherLayouts(largeTextLength: Int) async {
 }
 
 @MainActor
+@Test(
+    "Text after the end of a complete document keeps the layouts above its last block",
+    arguments: [1, 40_960]
+)
+func textAfterTheEndKeepsOtherLayouts(largeTextLength: Int) async {
+    let document = DocumentStorage(
+        width: LayoutSample.width,
+        style: TextSize.standard.style,
+        largeTextLength: largeTextLength
+    )
+    document.update(text: "# Plan\n\nFirst step\n\nThen pay", isComplete: true)
+    _ = await shownText(of: document)
+    let earlier = document.layout.allFragments().map(\.layout)
+
+    document.update(text: "# Plan\n\nFirst step\n\nThen pay\n\nDone", isComplete: false)
+    #expect(document.layout.allFragments().first?.layout === earlier.first)
+    document.append(" at last")
+    let shown = await shownText(of: document)
+    #expect(shown == ["Plan", "First step", "Then pay", "Done at last"])
+    #expect(!document.isComplete)
+    let layouts = document.layout.allFragments().map(\.layout)
+    #expect(zip(layouts, earlier).prefix(2).allSatisfy { $0 === $1 })
+}
+
+@MainActor
 @Test("Other text that arrives while a checked task is parsed shows no old text")
 func textAfterACheckedTaskShowsNoOldText() async {
     let document = DocumentStorage(
@@ -532,7 +557,7 @@ func newerFirstScreenStaysReady() async {
     document.layout.visibleHeight = 100
     document.update(text: paragraphs(40), isComplete: true)
     await jobs.held()
-    document.update(text: paragraphs(41), isComplete: true)
+    document.update(text: "Another text\n\n" + paragraphs(40), isComplete: true)
     while !document.layout.waitsForFirstScreen {
         await Task.yield()
     }
