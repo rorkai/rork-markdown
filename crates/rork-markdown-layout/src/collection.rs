@@ -172,6 +172,8 @@ pub struct PlaceInView {
     pub text: Option<TextInView>,
     /// Whether all of the content fits between the insets.
     pub shows_all: bool,
+    /// Whether all of it has fit there since the reader or the app last scrolled.
+    pub has_shown_all: bool,
 }
 
 /// The text at the reader's place.
@@ -204,6 +206,8 @@ pub struct CollectionLayout {
     viewport: Viewport,
     place: Option<Place>,
     follows_end: bool,
+    /// Whether all of the content has fit into the view since the place was chosen.
+    has_shown_all: bool,
     /// Whether the last scroll went up.
     scrolls_up: bool,
     selection: Option<CollectionSelection>,
@@ -228,6 +232,7 @@ impl CollectionLayout {
             viewport: Viewport::default(),
             place: None,
             follows_end: true,
+            has_shown_all: true,
             scrolls_up: false,
             selection: None,
         }
@@ -273,8 +278,13 @@ impl CollectionLayout {
             content_top: -offset,
             content_end: self.height() - offset,
             text,
-            shows_all: self.largest_offset() <= self.smallest_offset(),
+            shows_all: self.shows_all(),
+            has_shown_all: self.has_shown_all,
         }
+    }
+
+    fn shows_all(&self) -> bool {
+        self.largest_offset() <= self.smallest_offset()
     }
 
     /// Returns how far down in the view the reader sees the content move since an earlier moment.
@@ -468,7 +478,7 @@ impl CollectionLayout {
             };
         }
         if self.place.is_none() && !self.items.is_empty() {
-            self.place = self.place_of(self.smallest_offset());
+            self.choose_place(self.smallest_offset());
         }
         self.change_since(earlier)
     }
@@ -558,7 +568,7 @@ impl CollectionLayout {
         } else if offset > earlier {
             self.scrolls_up = false;
         }
-        self.place = self.place_of(offset);
+        self.choose_place(offset);
     }
 
     /// Sets whether a reader at the end follows new content there.
@@ -571,8 +581,13 @@ impl CollectionLayout {
         let offset = self.offset();
         self.follows_end = follows_end;
         if follows_end || matches!(self.place, Some(Place::End)) {
-            self.place = self.place_of(offset);
+            self.choose_place(offset);
         }
+    }
+
+    fn choose_place(&mut self, offset: f64) {
+        self.place = self.place_of(offset);
+        self.has_shown_all = self.shows_all();
     }
 
     /// Returns what the reader sees at an offset, or `None` without items.
@@ -690,7 +705,10 @@ impl CollectionLayout {
         (self.offset(), self.height())
     }
 
-    fn change_since(&self, (offset, height): (f64, f64)) -> CollectionLayoutChange {
+    /// Returns what changed since an earlier state, and records whether all of the content still
+    /// fits.
+    fn change_since(&mut self, (offset, height): (f64, f64)) -> CollectionLayoutChange {
+        self.has_shown_all &= self.shows_all();
         CollectionLayoutChange {
             offset_shift: self.offset() - offset,
             earlier_height: height.total_cmp(&self.height()).is_ne().then_some(height),

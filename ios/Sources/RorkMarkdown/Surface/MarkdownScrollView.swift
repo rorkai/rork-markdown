@@ -706,12 +706,17 @@ package final class MarkdownScrollView: UIScrollView {
         isChangingSize = false
     }
 
-    /// Whether the reader sees the top of the content and did not come there from a place below that
-    /// other content above it could show again.
+    /// Whether the reader is at the top of the content.
+    ///
+    /// The view also shows the top while all of the content fits for a moment, as when a keyboard
+    /// leaves. A reader who was at a line below it or at the end stays there.
     private var isReaderAtTop: Bool {
         let top = viewport.topInset
-        return contentOffset.y == knownOffset && abs(contentOffset.y + top) < 1 / pixelScale
-            && (layout.placeInView.text?.top ?? top) < top + 1
+        guard contentOffset.y == knownOffset, abs(contentOffset.y + top) < 1 / pixelScale else {
+            return false
+        }
+        let place = layout.placeInView
+        return place.text.map { $0.top < top + 1 } ?? place.hasShownAll
     }
 
     /// Takes the size of the view and its insets.

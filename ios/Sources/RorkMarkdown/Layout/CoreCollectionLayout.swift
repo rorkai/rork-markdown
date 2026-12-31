@@ -75,6 +75,9 @@ final class CoreCollectionLayout {
 
         /// Whether all of the content fits between the insets.
         var showsAll: Bool
+
+        /// Whether all of it has fit there since the reader or the app last scrolled.
+        var hasShownAll: Bool
     }
 
     /// Where an item lies in the content.
@@ -135,7 +138,8 @@ final class CoreCollectionLayout {
             contentTop: place.content_top,
             contentEnd: place.content_end,
             text: place.has_text ? (item: place.item, top: CGFloat(place.text)) : nil,
-            showsAll: place.shows_all
+            showsAll: place.shows_all,
+            hasShownAll: place.has_shown_all
         )
     }
 
@@ -149,7 +153,8 @@ final class CoreCollectionLayout {
             text: Double(earlier.text?.top ?? 0),
             item: earlier.text?.item ?? 0,
             has_text: earlier.text != nil,
-            shows_all: earlier.showsAll
+            shows_all: earlier.showsAll,
+            has_shown_all: earlier.hasShownAll
         )
         var distance = 0.0
         _ = rmd_collection_layout_distance_moved_since(layout, earlier, &distance)

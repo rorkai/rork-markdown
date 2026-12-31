@@ -241,6 +241,8 @@ pub struct RmdPlaceInView {
     pub has_text: bool,
     /// Whether all of the content fits between the insets.
     pub shows_all: bool,
+    /// Whether all of it has fit there since the reader or the app last scrolled.
+    pub has_shown_all: bool,
 }
 
 const NO_PLACE_IN_VIEW: RmdPlaceInView = RmdPlaceInView {
@@ -250,6 +252,7 @@ const NO_PLACE_IN_VIEW: RmdPlaceInView = RmdPlaceInView {
     item: 0,
     has_text: false,
     shows_all: false,
+    has_shown_all: false,
 };
 
 /// What a call changed for the scroll view, which has to follow the content in the same frame.
@@ -599,6 +602,7 @@ pub unsafe extern "C" fn rmd_collection_layout_place_in_view(
                 item: place.text.map_or(0, |text| text.item),
                 has_text: place.text.is_some(),
                 shows_all: place.shows_all,
+                has_shown_all: place.has_shown_all,
             }
         },
     )
@@ -640,6 +644,7 @@ pub unsafe extern "C" fn rmd_collection_layout_distance_moved_since(
                     top: earlier.text,
                 }),
                 shows_all: earlier.shows_all,
+                has_shown_all: earlier.has_shown_all,
             })
         },
     )

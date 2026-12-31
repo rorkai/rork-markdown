@@ -183,6 +183,20 @@ fn content_that_fits_moves_with_its_top() {
 }
 
 #[test]
+fn the_reader_has_seen_all_until_the_content_grows_past_the_view() {
+    let mut screen = Screen::new(1..=2, 0.0);
+    let has_shown_all = |screen: &Screen| screen.layout.place_in_view().has_shown_all;
+    assert!(has_shown_all(&screen));
+    screen.set_height(1, 400.0, ContentChange::Scaled);
+    assert!(!has_shown_all(&screen));
+    screen.set_height(1, 100.0, ContentChange::Scaled);
+    assert!(screen.layout.place_in_view().shows_all);
+    assert!(!has_shown_all(&screen));
+    screen.scroll(0.0);
+    assert!(has_shown_all(&screen));
+}
+
+#[test]
 fn a_finger_at_the_end_keeps_the_text_in_place() {
     let mut screen = Screen::new(1..=9, 9.0 * 110.0 - 300.0);
     screen.layout.set_follows_end(false);

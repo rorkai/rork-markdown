@@ -201,8 +201,11 @@ struct ScrollViewTurnTests {
         }
     }
 
-    @Test("A line is back at its place after all of the text was on the screen for a moment")
-    func lineIsBackAfterAllOfTheTextFitted() async throws {
+    @Test(
+        "A place is back after all of the text was on the screen for a moment",
+        arguments: [150, nil]
+    )
+    func placeIsBackAfterAllOfTheTextFitted(offset: CGFloat?) async throws {
         let notes = (0..<16).map { "Note \($0) about the gauge." }.joined(separator: "\n\n")
         let item = MarkdownScrollView.Item(
             id: 0,
@@ -211,13 +214,16 @@ struct ScrollViewTurnTests {
         )
         let screen = try await TurningList(rows: 0, others: [item])
         Keyboard.inset.cover(336, of: screen)
-        await screen.scroll { 150 }
+        await screen.scroll { offset ?? screen.end }
         let line = try screen.firstLine()
         let distance = try screen.distance(of: line).end
         Keyboard.inset.cover(-336, of: screen)
         try #require(screen.end <= 0)
         await screen.animate { screen.turn() }
         try #require(screen.end > 0)
+        if offset == nil {
+            #expect(abs(screen.distanceFromEnd) < 1)
+        }
         await screen.animate {
             screen.turn()
             Keyboard.inset.cover(336, of: screen)

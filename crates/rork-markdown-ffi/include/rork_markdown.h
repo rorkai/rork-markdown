@@ -2771,6 +2771,10 @@ typedef struct {
    * Whether all of the content fits between the insets.
    */
   bool shows_all;
+  /**
+   * Whether all of it has fit there since the reader or the app last scrolled.
+   */
+  bool has_shown_all;
 } RmdPlaceInView;
 
 /**
