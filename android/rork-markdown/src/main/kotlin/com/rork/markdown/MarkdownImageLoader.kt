@@ -42,6 +42,45 @@ import android.util.Size
  * A picture can have fewer pixels than its place. Coil enlarges it then unless the precision is
  * `INEXACT` (Coil 3.3.0, 2026-12-29), and it would show as wide as the text.
  *
+ * Coil draws an SVG image as large as its place allows, so a badge would also show as wide as the
+ * text (Coil 3.7.0, 2026-12-31). This decoder keeps it at its own size, which it tells the view
+ * through the density of the bitmap. It needs the artifact `io.coil-kt.coil3:coil-svg`. An app
+ * without SVG badges needs neither.
+ *
+ * ```kotlin
+ * @OptIn(ExperimentalCoilApi::class)
+ * class OwnSizeSvgDecoder : Decoder.Factory {
+ *     private val svgs = SvgDecoder.Factory()
+ *
+ *     override fun create(
+ *         result: SourceFetchResult,
+ *         options: Options,
+ *         imageLoader: ImageLoader,
+ *     ): Decoder? {
+ *         val decoder = svgs.create(result, options, imageLoader) ?: return null
+ *         val density = options.context.resources.displayMetrics.density
+ *         return Decoder {
+ *             val svg = Svg.Parser.DEFAULT.parse(result.source.source().peek())
+ *             val hasSize = svg.width > 0 && svg.height > 0
+ *             val width = if (hasSize) svg.width else svg.viewBox?.width
+ *             val height = if (hasSize) svg.height else svg.viewBox?.height
+ *             if (width == null || height == null) return@Decoder decoder.decode()
+ *             val (maxWidth, maxHeight) = options.size
+ *             val size = coil3.size.Size(
+ *                 min(maxWidth.pxOrElse { Int.MAX_VALUE }, (width * density).roundToInt()),
+ *                 min(maxHeight.pxOrElse { Int.MAX_VALUE }, (height * density).roundToInt()),
+ *             )
+ *             svgs.create(result, options.copy(size = size), imageLoader)?.decode()?.also {
+ *                 val bitmap = (it.image as BitmapImage).bitmap
+ *                 bitmap.density = (bitmap.density * bitmap.width / width).roundToInt()
+ *             }
+ *         }
+ *     }
+ * }
+ *
+ * val coil = ImageLoader.Builder(context).components { add(OwnSizeSvgDecoder()) }.build()
+ * ```
+ *
  * The text decides which images it has, and an app may show text that it did not write. A request
  * tells the server that the text was opened, and the address can carry data to that server. The app
  * chooses which addresses it loads, so load only from servers that you trust.
