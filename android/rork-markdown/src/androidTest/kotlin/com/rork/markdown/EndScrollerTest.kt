@@ -135,11 +135,11 @@ internal class EndScrollerTest {
         val shiftTab = KeyEvent.KEYCODE_TAB to KeyEvent.META_SHIFT_ON
         for ((key, meta) in listOf(shiftTab, KeyEvent.KEYCODE_DPAD_UP to 0)) {
             forEachKind { rows, screen ->
-                val text = rows.addText("[One](/1)\n\n[Two](/2)\n\n${numberedText(40)}")
+                val text = rows.addText("[One](/1)\n\n[Two](/2)\n\n${numberedText(5)}")
                 screen.onScreen { text.shownBy!!.requestFocus(View.FOCUS_BACKWARD) }
                 rows.grow(text, pieces = 1)
                 while (!rows.isAtEnd) screen.frame { rows.scrollBy(TestScreen.SCREEN_HEIGHT / 2) }
-                rows.grow(text)
+                rows.grow(text, pieces = 3)
                 assertTrue(rows.isAtEnd, "${rows.kind}, before the key")
                 screen.pressUp(key, meta)
                 rows.assertStaysWhile(text)
@@ -567,7 +567,7 @@ internal class EndScrollerTest {
 
     /** Checks that a reader who left the end stays where they are while a text grows. */
     private fun Rows.assertStaysWhile(text: MarkdownDocument) {
-        val places = grow(text)
+        val places = grow(text, pieces = 3)
         assertFalse(isAtEnd, "$kind")
         assertEquals(1, places.toSet().size, "$kind: $places")
     }

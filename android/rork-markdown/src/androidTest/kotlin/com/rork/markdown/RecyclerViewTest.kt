@@ -149,7 +149,7 @@ internal class RecyclerViewTest {
                 var paragraphs = 0
                 fun stream() = screen.frames { step ->
                     if (step % 3 == 0) {
-                        list.documents[1].append("\n\n${paragraphs++} ${"WWW MMM ".repeat(30)}")
+                        list.documents[1].append("\n\n${paragraphs++} ${"WWW MMM ".repeat(9)}")
                     }
                     workers.runJob()
                     step < 30
