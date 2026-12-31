@@ -587,6 +587,9 @@ final class ScrollAnchor {
     /// The Markdown views that share the place.
     private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
 
+    /// The observations of a list for the time of a turn, in which it can have no Markdown view.
+    private var observationsInTurn: [NSKeyValueObservation] = []
+
     /// The bounds of the scroll view to which the anchors of the views that rest in hidden cells last
     /// moved.
     private var boundsOfRestingViews: CGRect?
@@ -1030,20 +1033,6 @@ final class ScrollAnchor {
         }
     }
 
-    /// Scrolls to the place in a row in a turn if the list has no Markdown view that would.
-    ///
-    /// No view reports the moves of the list then, so any move that the rows do not explain is a scroll of
-    /// the app.
-    private func returnToPlaceInRowWithoutViews(of scrollView: UIScrollView) {
-        guard views.allObjects.isEmpty, placeInRow != nil, !scrollView.isScrollAnimating else {
-            return
-        }
-        if movedWithPlaceInRow(scrollView) {
-            observedOffset = scrollView.contentOffset.y
-        }
-        _ = returnToPlaceInRow(of: scrollView)
-    }
-
     /// Scrolls to the place in a row that a move of the offset ended, if the list made the move because rows
     /// took new heights.
     ///
@@ -1079,7 +1068,43 @@ final class ScrollAnchor {
         isInTurn = true
         largestHeight = 0
         noteLargestHeight(of: scrollView)
+        if scrollView.isListOrTable {
+            watchWithoutViews(scrollView)
+        }
         endTurn(of: scrollView)
+    }
+
+    /// Watches a list as long as it has no Markdown view that does.
+    ///
+    /// A row without one can fill the screen while the rows take a new width. The last view then leaves the
+    /// list in the middle of a layout pass, and the rows go on to take their heights.
+    private func watchWithoutViews(_ list: UIScrollView) {
+        let size = list.observe(\.contentSize, options: [.prior]) { [weak self] list, change in
+            let isPrior = change.isPrior
+            MainActor.assumeIsolated {
+                guard let self, self.views.anyObject == nil else {
+                    return
+                }
+                if isPrior {
+                    self.takeUnobservedScroll(in: list)
+                }
+                self.contentSizeChanges(in: list, isPrior: isPrior)
+            }
+        }
+        let offset = list.observe(\.contentOffset, options: [.old, .new]) {
+            [weak self] list, change in
+            let moves = change.oldValue?.y != change.newValue?.y
+            MainActor.assumeIsolated {
+                guard let self, self.views.anyObject == nil else {
+                    return
+                }
+                self.moveToEstimateOfPlace(in: list)
+                if moves {
+                    self.offsetDidMove(in: list)
+                }
+            }
+        }
+        observationsInTurn = [size, offset]
     }
 
     /// Ends the turn once no document waits for a height, which gives the end back to the host.
@@ -1089,8 +1114,8 @@ final class ScrollAnchor {
     /// The views compare the heights of their rows at the same frame, and the decision comes after that.
     /// Otherwise it would wait for one more frame, and new text could move the scroll view in it.
     ///
-    /// The turn holds the place until then, because a row without a Markdown view can fill the screen and
-    /// leave no view that holds it.
+    /// The turn holds the place until then, because the list can have no Markdown view that does. The place
+    /// then takes the new width here, as it does in the layout pass of a view otherwise.
     private func endTurn(of scrollView: UIScrollView) {
         NextFrame.main.schedule { [weak scrollView] in
             Task {
@@ -1102,8 +1127,10 @@ final class ScrollAnchor {
     private func endTurnOrWait(in scrollView: UIScrollView?) {
         framesLeftInTurn -= 1
         if let scrollView {
+            if scrollView.isListOrTable, views.anyObject == nil {
+                takeNewWidth(of: scrollView)
+            }
             returnToPlaceInRowOfTable(scrollView)
-            returnToPlaceInRowWithoutViews(of: scrollView)
             if Self.heightAboveInset(of: scrollView) < largestHeight {
                 returnToPlaceBelowEnd(in: scrollView)
             }
@@ -1119,6 +1146,7 @@ final class ScrollAnchor {
             endTurn(of: scrollView)
         } else {
             isInTurn = false
+            observationsInTurn = []
             offsetsBeforeScrolls = []
             if let scrollView, scrollView is UITableView, !followsEnd {
                 take(from: scrollView)

@@ -1393,19 +1393,48 @@ func longRowStaysAtItsPartAfterTheLastDocumentLeft(comesBack: Bool) async throws
     if comesBack {
         list.addDocument()
     }
-    await showFrames(2)
     list.grow([0: 40, 1: 100], andMoveOffsetBy: 40)
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 350) < 1)
     await list.endTurn()
     #expect(abs(list.distanceFromTop(ofRow: 1) + 350) < 1)
 }
 
+/// The app adds a message, a keyboard goes away or the phone turns back before a document is on screen
+/// again.
 @MainActor
-@Test("A list without a document stays where the app scrolls it during a turn")
-func listWithoutADocumentStaysWhereTheAppScrollsItInATurn() async throws {
+@Test("A long row stays at its part if more changes in a turn of a list without a document")
+func longRowStaysAtItsPartIfMoreChangesWithoutADocument() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.movesOffsetWithHeight()
+    list.scrollToEnd(of: 1, showing: 200)
+    list.startTurn(toWidth: 480)
+    list.removeDocument()
+    list.addRow(height: 64)
+    list.grow([1: 200], andMoveOffsetBy: 0)
+    await showFrames(2)
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 300) < 1)
+    list.setSize(CGSize(width: 480, height: 580))
+    await showFrames(2)
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 300) < 1)
+    list.startTurn(toWidth: 320)
+    list.grow([1: -200], andMoveOffsetBy: 0)
+    await list.endTurn()
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 200) < 1)
+}
+
+@MainActor
+@Test(
+    "A list without a document stays where the app scrolls it during a turn",
+    arguments: [false, true]
+)
+func listWithoutADocumentStaysWhereTheAppScrollsItInATurn(turnsBack: Bool) async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd(of: 1, showing: 200)
     list.startTurn(toWidth: 480)
     list.removeDocument()
+    if turnsBack {
+        list.startTurn(toWidth: 320)
+    }
     await showFrames(2)
     list.scrollToTop(of: 1)
     await showFrames(2)
