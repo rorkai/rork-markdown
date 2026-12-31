@@ -295,7 +295,7 @@ public class MarkdownDocument @JvmOverloads constructor(
      * the colors of the highlighter.
      *
      * ```kotlin
-     * note.text.prepareForDisplay(context, width = list.width - 2 * padding, style = style)
+     * note.document.prepareForDisplay(context, width = list.width - 2 * padding, style = style)
      * ```
      *
      * The context, the width and the look are those that the view will have. A view with others lays

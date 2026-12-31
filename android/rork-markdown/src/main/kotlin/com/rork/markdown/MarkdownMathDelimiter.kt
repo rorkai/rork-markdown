@@ -41,6 +41,7 @@ public enum class MarkdownMathDelimiter {
      */
     FENCE;
 
+    /** Holds the set of every delimiter. */
     public companion object {
         /** Every delimiter. */
         @JvmField

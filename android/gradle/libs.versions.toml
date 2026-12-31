@@ -6,6 +6,7 @@ androidx-compose-newest = "1.12.1"
 androidx-recyclerview = "1.4.0"
 androidx-test-runner = "1.7.0"
 build-tools = "36.0.0"
+dokka = "2.3.1"
 junit = "6.1.3"
 kotlin = "2.2.10"
 ndk = "30.0.16248370"
@@ -24,4 +25,5 @@ kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5" }
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+dokka = { id = "org.jetbrains.dokka", version.ref = "dokka" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

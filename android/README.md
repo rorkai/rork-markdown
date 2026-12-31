@@ -29,6 +29,7 @@ Run these commands from the root of the repository.
 | Command | What it does |
 | --- | --- |
 | `make check-android` | Builds and lints the library, runs its unit tests and checks the AAR |
+| `make maven-repository` | Builds both libraries into a Maven repository in `.build/release/maven` |
 | `make demo-android` | Builds the demo app and installs it on a connected device or emulator |
 | `make benchmark-android` | Runs the benchmark app on a connected device or emulator, and removes it afterwards |
 | `make test-android` | Runs the tests on emulators, which it installs first |

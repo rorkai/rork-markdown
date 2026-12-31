@@ -17,8 +17,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  android:
+    name: Build the pages for Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: ${{ inputs.allow-failure || false }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tools that mise.toml pins
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.11.14
+      - name: Validate the Gradle wrapper and cache Gradle's downloads
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+      - name: Build the pages
+        run: make docs-android
+      - name: Keep the pages for the next job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-documentation
+          path: android/build/dokka/html/
+
   build:
     name: Build the site
+    needs: android
     runs-on: xcode-27
     timeout-minutes: 45
     continue-on-error: ${{ inputs.allow-failure || false }}
@@ -31,8 +58,13 @@ jobs:
           persist-credentials: false
       - name: Prepare the xcframework
         uses: ./.github/actions/xcframework
+      - name: Fetch the pages for Android
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-documentation
+          path: android/build/dokka/html/
       - name: Build the documentation site
-        run: make -o xcframework docs-site
+        run: make -o xcframework -o docs-android docs-site
       - name: Keep the site for the next job
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

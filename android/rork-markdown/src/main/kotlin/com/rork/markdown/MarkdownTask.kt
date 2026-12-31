@@ -54,11 +54,14 @@ public class MarkdownTask(public val markerRange: IntRange, text: String) {
             characters.isBoundary(markerRange.last + 1)
     }
 
+    /** @suppress */
     override fun equals(other: Any?): Boolean =
         other is MarkdownTask && other.textThroughMarker == textThroughMarker
 
+    /** @suppress */
     override fun hashCode(): Int = textThroughMarker.hashCode()
 
+    /** @suppress */
     override fun toString(): String =
         "MarkdownTask(markerRange=$markerRange, isChecked=$isChecked)"
 

@@ -85,11 +85,14 @@ public class MarkdownCode @JvmOverloads constructor(
     public val text: String,
     public val language: String? = null,
 ) {
+    /** @suppress */
     override fun equals(other: Any?): Boolean =
         other is MarkdownCode && other.text == text && other.language == language
 
+    /** @suppress */
     override fun hashCode(): Int = Objects.hash(text, language)
 
+    /** @suppress */
     override fun toString(): String = "MarkdownCode(text=$text, language=$language)"
 }
 
@@ -103,11 +106,14 @@ public class MarkdownCode @JvmOverloads constructor(
  * @property color An ARGB color, such as `0xFF7F52FF.toInt()`.
  */
 public class MarkdownCodeHighlight(public val range: IntRange, public val color: Int) {
+    /** @suppress */
     override fun equals(other: Any?): Boolean =
         other is MarkdownCodeHighlight && other.range == range && other.color == color
 
+    /** @suppress */
     override fun hashCode(): Int = Objects.hash(range, color)
 
+    /** @suppress */
     override fun toString(): String =
         "MarkdownCodeHighlight(range=$range, color=#%08X)".format(color)
 }

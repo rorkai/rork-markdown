@@ -202,6 +202,15 @@ public fun Markdown(
  * Markdown(note.text, isComplete = note.isComplete)
  * ```
  *
+ * The boxes of tasks react once the app passes [onTaskClick]. The composable shows what the text says,
+ * so the app changes the text there.
+ *
+ * ```kotlin
+ * var text by rememberSaveable { mutableStateOf("- [ ] Buy milk") }
+ *
+ * Markdown(text, onTaskClick = { task -> text = task.toggleIn(text) })
+ * ```
+ *
  * In a preview of Android Studio, which cannot run the library, it shows the source of the text.
  *
  * @param text The whole text so far. If it starts with the text before and that one was not

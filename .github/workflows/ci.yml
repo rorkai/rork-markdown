@@ -252,7 +252,7 @@ jobs:
           integration: ${{ matrix.suite == 'Integration' }}
       - name: Build the documentation site
         if: matrix.suite == 'Integration'
-        run: make -o xcframework docs-site
+        run: make -o xcframework docs-site-ios
       - name: Build the tests
         if: matrix.suite == 'Tests'
         run: make -o xcframework test-build CI_TESTS=1

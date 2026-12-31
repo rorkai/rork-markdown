@@ -488,8 +488,6 @@ public class MarkdownView @JvmOverloads constructor(
      *
      * It gets only addresses that the view would open, so none that is relative or that starts with
      * `file:` or `content:`.
-     *
-     * @suppress
      */
     @InternalMarkdownApi
     @get:JvmSynthetic
@@ -505,8 +503,6 @@ public class MarkdownView @JvmOverloads constructor(
      * The scrolling layout around the view when that is no view itself, or `null` otherwise.
      *
      * The view keeps the text on the screen in its place with it, as with a view that scrolls.
-     *
-     * @suppress
      */
     @InternalMarkdownApi
     @get:JvmSynthetic
@@ -528,8 +524,6 @@ public class MarkdownView @JvmOverloads constructor(
      *
      * The view asks the views around it first. Compose 1.12.1 hears that, but 1.7.0 does not
      * (2026-12-31).
-     *
-     * @suppress
      */
     @InternalMarkdownApi
     @get:JvmSynthetic
@@ -919,6 +913,7 @@ public class MarkdownView @JvmOverloads constructor(
         }
     }
 
+    /** Asks for another layout, unless a view of the app only asks for the one that it just gets. */
     override fun requestLayout() {
         if (!laysOutCodeView) super.requestLayout()
     }
