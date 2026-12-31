@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use super::next::SCREEN;
-use super::{LINE_HEIGHT, Lines, Page, assert_near, selection_of};
+use super::{LINE_HEIGHT, Lines, Page, assert_near, height, selection_of};
 use crate::document::{CodeViewKind, FragmentId, FragmentPlace, KeptFragments, VisibleAreaOptions};
 use crate::fragment::{FragmentLines, LineStart};
 
@@ -179,6 +179,48 @@ fn text_of_a_document_that_keeps_every_layout_stays_at_a_new_width_too() {
         page.finish_every_job();
         assert_near(page.layout.anchor(), anchor);
     }
+}
+
+#[test]
+fn a_reader_keeps_their_line_while_the_anchor_is_in_the_paragraph_above() {
+    let mut page = Page::of_paragraphs(3);
+    page.set_width(NARROW, KeptFragments::All);
+    page.finish_every_job();
+    page.scroll(1, 1.0);
+    let anchor = page.layout.anchor();
+    let (line, expected) = page.first_line();
+    page.set_width(WIDE, KeptFragments::All);
+    page.finish_every_job();
+    assert_near(page.distance_to(line), expected);
+    let [above, ..] = page.blocks()[..] else {
+        panic!("the document has no blocks");
+    };
+    assert!(page.layout.anchor() < above.top + above.height);
+    page.set_width(NARROW, KeptFragments::All);
+    page.finish_every_job();
+    assert_near(page.distance_to(line), expected);
+    assert_near(page.layout.anchor(), anchor);
+}
+
+#[test]
+fn a_reader_does_not_follow_a_line_below_text_without_a_layout() {
+    let text = format!("{LINES}\n\n- {}\n- Second item\n", LINES.repeat(3));
+    let mut page = Page::of(&text);
+    let list = page.blocks()[1];
+    let end = list.top + list.height;
+    page.show_area(end - 5.0..end);
+    page.layout.did_draw();
+    let [paragraph, list] = page.blocks()[..] else {
+        panic!("the document has other blocks");
+    };
+    assert_eq!((paragraph.fragment_count, list.fragment_count), (0, 1));
+    page.layout.set_visible_area(paragraph.height - 4.0, SCREEN);
+    page.set_width(NARROW, KeptFragments::All);
+    page.install(0, &height(60.0));
+    let anchor = page.layout.anchor();
+    assert!((0.0..60.0).contains(&anchor), "{anchor}");
+    page.install(1, &height(40.0));
+    assert_near(page.layout.anchor(), anchor);
 }
 
 #[test]
