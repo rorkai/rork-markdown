@@ -98,12 +98,12 @@ import kotlinx.coroutines.launch
  * and one with an open text below it therefore scrolls to them, and the composable then follows that
  * text.
  *
- * A `LazyColumn` with `reverseLayout` starts at its end. The glide begins there once the items no
- * longer fit on the screen. Until then, nothing can scroll, and they go up line by line. On Android
- * 14, a reader above the end is now and then about two lines off after the screen turned.
- *
- * A `verticalScroll` with `reverseScrolling` does not use the state yet. There, new heights still
- * move the text on the screen, after a turn the reader sees another line, and nobody follows the end.
+ * A `LazyColumn` with `reverseLayout` and a `verticalScroll` with `reverseScrolling` start at their
+ * end and count their offsets from there. An offset in such a `verticalScroll` therefore moves along
+ * when the text below the reader grows. The glide begins once the content no longer fits on the
+ * screen. Until then, nothing can scroll, and the items of such a list go up line by line. On Android
+ * 14, a reader above the end of such a list is now and then about two lines off after the screen
+ * turned.
  *
  * When the composable leaves the composition or shows another document, it frees the laid-out lines
  * of this one with [MarkdownDocument.discardContentIfPossible]. One composable or view at a time

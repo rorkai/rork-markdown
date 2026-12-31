@@ -75,7 +75,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
      * that grew, nothing takes the reader to the end again, for example when an estimated height
      * becomes exact.
      */
-    val decidesAtEnd: Boolean
+    override val decidesAtEnd: Boolean
         get() = hasGrown || isTextHeld || touches > 0
 
     /** Whether the content moves on at the start of the next frame. */

@@ -213,18 +213,6 @@ internal class ScrollStateTest {
         assertEquals(setOf(-400), reader.moves(before))
     }
 
-    /** Such a layout keeps the text below a new height by itself. */
-    @Test
-    fun aColumnThatScrollsInReverseIsLeftAlone() {
-        val reader = Reader(Layout.COLUMN, textOf(1), isReversed = true)
-        reader.show { screen ->
-            reader.rest()
-            reader.append(textOf(6, 1) + LATE_IMAGE + textOf(7, 7))
-            reader.rest()
-            reader.assertStill(reader.marks(), reader::loadImage)
-        }
-    }
-
     @Test
     fun aRowThatComesInMovesTheOthersOnlyByTheScroll() = forEachLayout { layout ->
         val reader = Reader(layout, *Array(14) { textOf(3 + it % 4, it * 7) })
@@ -345,7 +333,7 @@ internal class ScrollStateTest {
                 { it.append(more) },
                 { it.text = "Other text\n\n${texts[0]}$more" },
             )
-        for (row in if (layout == Layout.REVERSED_LIST) 1..1 else 0..1) {
+        for (row in if (layout.isFromEnd) 1..1 else 0..1) {
             val lines =
                 changes.map { change ->
                     val reader = Reader(layout, *texts)
@@ -406,11 +394,13 @@ internal class ScrollStateTest {
 
     @Test
     fun aColumnGoesToItsStartWhileAnImageLoads() {
-        assertGoesTo(Layout.COLUMN) { (it as ScrollState).scrollTo(0) }
-        for (frame in 0..1) {
-            assertGoesTo(Layout.COLUMN, frames = frame..frame) {
-                withContext(AnimationScale(frame.toFloat())) {
-                    (it as ScrollState).animateScrollTo(0)
+        for (layout in listOf(Layout.COLUMN, Layout.REVERSED_COLUMN)) {
+            assertGoesTo(layout) { (it as ScrollState).scrollTo(0) }
+            for (frame in 0..1) {
+                assertGoesTo(layout, frames = frame..frame) {
+                    withContext(AnimationScale(frame.toFloat())) {
+                        (it as ScrollState).animateScrollTo(0)
+                    }
                 }
             }
         }
@@ -432,7 +422,7 @@ internal class ScrollStateTest {
             val reader = Reader(layout, textOf(1), middle, textOf(60, 12))
             reader.show { screen ->
                 reader.rest()
-                if (layout == Layout.REVERSED_LIST) reader.scrollFromTop(600) else reader.passLateImage()
+                if (layout.isFromEnd) reader.scrollFromTop(600) else reader.passLateImage()
                 screen.onScreen {
                     reader.scope.launch(start = CoroutineStart.UNDISPATCHED) { move(reader.state) }
                     if (frame == 0) reader.loadImage()
@@ -477,9 +467,9 @@ internal class ScrollStateTest {
      * A list then drops the text if enough follows it, and a column cuts the offset off.
      */
     private fun keepLine(layout: Layout, setWidth: (Reader, Int) -> List<Map<Int, Int>>) {
-        val texts = listOf(textOf(2), textOf(90), if (layout == Layout.COLUMN) "The end." else textOf(20))
+        val texts = listOf(textOf(2), textOf(90), if (layout.isColumn) "The end." else textOf(20))
         val reader =
-            if (layout == Layout.REVERSED_LIST) {
+            if (layout.isFromEnd) {
                 Reader(layout, *texts.reversed().toTypedArray())
             } else {
                 Reader(layout, *texts.toTypedArray())
@@ -500,11 +490,16 @@ internal class ScrollStateTest {
     }
 
     /** The list lies under a bar, has padding, and shows something above the text in each item. */
-    private enum class Layout { LIST, REVERSED_LIST, COLUMN }
+    private enum class Layout(val isColumn: Boolean, val isFromEnd: Boolean) {
+        LIST(isColumn = false, isFromEnd = false),
+        REVERSED_LIST(isColumn = false, isFromEnd = true),
+        COLUMN(isColumn = true, isFromEnd = false),
+        REVERSED_COLUMN(isColumn = true, isFromEnd = true),
+    }
 
     private fun forEachLayout(test: (Layout) -> Unit) = Layout.entries.forEach(test)
 
-    /** A reversed list keeps what is below a new height by itself. */
+    /** A reversed layout keeps what is below a new height by itself. */
     private fun forEachLayoutFromTheTop(test: (Layout) -> Unit) =
         listOf(Layout.LIST, Layout.COLUMN).forEach(test)
 
@@ -512,7 +507,6 @@ internal class ScrollStateTest {
     private inner class Reader(
         val layout: Layout,
         vararg texts: String,
-        private val isReversed: Boolean = false,
         private val limit: Dp = Dp.Unspecified,
     ) : MarkdownImageLoader {
         private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -530,7 +524,7 @@ internal class ScrollStateTest {
         var width by mutableStateOf(WIDE)
 
         /** Whether the layout starts at the end of the last text. */
-        private val isFromEnd = layout == Layout.REVERSED_LIST
+        private val isFromEnd = layout.isFromEnd
 
         val upperDocument: MarkdownDocument
             get() = documents.first()
@@ -553,32 +547,30 @@ internal class ScrollStateTest {
         fun Content() {
             val list = rememberLazyListState()
             val column = rememberScrollState()
-            state = if (layout == Layout.COLUMN) column else list
+            state = if (layout.isColumn) column else list
             scope = rememberCoroutineScope()
             LaunchedEffect(Unit) { onStart(state) }
             val pixels = instrumentation.targetContext.resources.displayMetrics.density
-            val padding = if (layout == Layout.COLUMN) 0 else 120
+            val padding = if (layout.isColumn) 0 else 120
             val modifier =
                 Modifier.width((width / pixels).dp).fillMaxHeight().onPlaced {
                     top = (it.positionInWindow().y + padding * pixels).roundToInt()
                     isShown = true
                 }
-            when (layout) {
-                Layout.COLUMN ->
-                    Column(modifier.verticalScroll(column, reverseScrolling = isReversed)) {
-                        for (it in documents) Text(it)
-                    }
-                Layout.LIST,
-                Layout.REVERSED_LIST ->
-                    Column {
-                        Spacer(Modifier.height(56.dp))
-                        LazyColumn(modifier, list, PaddingValues(top = padding.dp), isFromEnd) {
-                            items(if (isFromEnd) documents.asReversed() else documents) {
-                                Spacer(Modifier.height(24.dp))
-                                Text(it)
-                            }
+            if (layout.isColumn) {
+                Column(modifier.verticalScroll(column, reverseScrolling = isFromEnd)) {
+                    for (it in documents) Text(it)
+                }
+            } else {
+                Column {
+                    Spacer(Modifier.height(56.dp))
+                    LazyColumn(modifier, list, PaddingValues(top = padding.dp), isFromEnd) {
+                        items(if (isFromEnd) documents.asReversed() else documents) {
+                            Spacer(Modifier.height(24.dp))
+                            Text(it)
                         }
                     }
+                }
             }
         }
 
@@ -625,8 +617,9 @@ internal class ScrollStateTest {
                 is LazyListState ->
                     state.requestScrollToItem(if (isFromEnd) documents.lastIndex - row else row, offset)
                 is ScrollState -> {
-                    val rows = screen.views.take(row).sumOf { it.height }
-                    state.dispatchRawDelta((rows + offset - state.value).toFloat())
+                    val top = screen.views.take(row).sumOf { it.height } + offset
+                    val value = if (isFromEnd) state.maxValue - top else top
+                    state.dispatchRawDelta((value - state.value).toFloat())
                 }
             }
         }
