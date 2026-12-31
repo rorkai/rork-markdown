@@ -340,6 +340,47 @@ fn a_long_body_that_closes_around_the_reader_goes_evenly_to_its_title() {
 }
 
 #[test]
+fn a_body_that_is_closed_first_leaves_the_reader_in_the_other_one() {
+    let mut rows = Rows::new(6, 0.0);
+    rows.height = 400.0;
+    rows.update(&[1, 2], None, false);
+    rows.layout.scroll(TITLE + 380.0);
+    rows.offset = rows.layout.offset();
+    rows.update(&[1], None, true);
+    for _ in 0..10 {
+        rows.show_frame();
+    }
+    rows.update(&[], None, true);
+    let is_closed = (0..60).any(|_| {
+        rows.show_frame();
+        rows.layout.closed_items() == [body(2)]
+    });
+    assert!(is_closed);
+    assert!(rows.layout.has_moving_heights());
+    let _ = rows.rest(1);
+    assert_near(rows.top(1), 0.0);
+}
+
+#[test]
+fn only_the_items_in_the_view_open_and_close_over_some_frames() {
+    for (offset, anchor) in [(500.0, 3), (440.0, 4)] {
+        let mut rows = Rows::new(6, offset);
+        let title = rows.top(anchor);
+        rows.update(&[1, 2, 3, 4, 5], Some(anchor), true);
+        let is_moving = |row: &u64| rows.shown_height(body(*row)) < Some(150.0);
+        assert_eq!((1..=5).filter(is_moving).collect::<Vec<_>>(), [3]);
+        assert_near(rows.top(anchor), title);
+        for top in rows.rest(anchor) {
+            assert_near(top, title);
+        }
+        rows.update(&[], Some(anchor), true);
+        let is_there = |row: &u64| rows.shown_height(body(*row)).is_some();
+        assert_eq!((1..=5).filter(is_there).collect::<Vec<_>>(), [3]);
+        assert_near(rows.top(anchor), title);
+    }
+}
+
+#[test]
 fn a_body_that_opens_again_around_the_reader_goes_on_from_where_it_is() {
     let mut rows = Rows::new(4, 0.0);
     rows.height = 6_000.0;
@@ -536,24 +577,29 @@ fn a_selection_loses_the_body_that_closes() {
 
 #[test]
 fn an_update_without_an_animation_leaves_the_rows_that_move() {
-    let mut rows = Rows::new(4, 100.0);
-    let title = rows.top(3);
-    rows.update(&[1, 2], Some(3), true);
-    rows.rest(3);
-    rows.update(&[2, 3], Some(3), true);
+    let mut rows = Rows::new(8, 0.0);
+    rows.height = 50.0;
+    for row in 1..=8 {
+        let text = size(20.0, ContentChange::Scaled);
+        let _ = rows.layout.set_size(200 + row, text);
+    }
+    rows.layout.scroll(100.0);
+    rows.offset = rows.layout.offset();
+    rows.update(&[3, 5], Some(4), true);
+    rows.rest(4);
+    let title = rows.top(4);
+    rows.update(&[4, 5], Some(4), true);
     rows.show_frame();
     rows.show_frame();
-    let (closing, opening) = (rows.shown_height(body(1)), rows.shown_height(body(3)));
-    rows.update(&[3, 4], None, false);
-    assert_eq!(rows.shown_height(body(1)), closing);
-    assert_eq!(rows.shown_height(body(2)), None);
-    assert_eq!(rows.shown_height(body(3)), opening);
-    assert_eq!(rows.shown_height(body(4)), Some(150.0));
-    for top in rows.rest(3) {
+    let shown = |rows: &Rows| [3, 4, 5, 6].map(|row| rows.shown_height(body(row)));
+    let [closing, opening, ..] = shown(&rows);
+    assert!(closing < Some(50.0) && opening > Some(0.0));
+    rows.update(&[4, 6], None, false);
+    assert_eq!(shown(&rows), [closing, opening, None, Some(50.0)]);
+    for top in rows.rest(4) {
         assert_near(top, title);
     }
-    assert_eq!(rows.shown_height(body(1)), None);
-    assert_eq!(rows.shown_height(body(3)), Some(150.0));
+    assert_eq!(shown(&rows), [None, Some(50.0), None, Some(50.0)]);
 }
 
 #[test]

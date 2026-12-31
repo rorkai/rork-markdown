@@ -589,6 +589,7 @@ impl CollectionLayout {
             self.sections[section].fit(&self.items, &self.viewport);
         }
         self.stack(first);
+        self.open_items_outside_the_view();
         self.change_since(earlier)
     }
 

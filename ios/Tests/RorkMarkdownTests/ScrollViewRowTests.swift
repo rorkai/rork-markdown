@@ -170,6 +170,26 @@ struct ScrollViewRowTests {
         #expect(count > 15 && abs(screen.restBelow) < 0.5)
     }
 
+    @Test("A keyboard that comes up while a row opens does not take the reader past the content")
+    func contentGoesOnlyToItsEnd() async throws {
+        let screen = try RowScreen(rows: 1...8, answer: 1)
+        try await screen.stream(1)
+        screen.scrollToEnd()
+        screen.apply(open: [8], anchor: "title 8")
+        for _ in 0..<3 {
+            screen.frames.show()
+        }
+        screen.list.contentInset.bottom = 300
+        screen.window.layoutIfNeeded()
+        var count = 0
+        while screen.frames.isWaiting, count < 600 {
+            try #require(screen.restBelow > -0.5)
+            screen.frames.show()
+            count += 1
+        }
+        #expect(count > 10)
+    }
+
     @Test("The text of a reader stays while the app opens and closes a row above the screen")
     func textStaysBelowARow() async throws {
         let screen = try RowScreen(rows: 1...3, answer: 20)

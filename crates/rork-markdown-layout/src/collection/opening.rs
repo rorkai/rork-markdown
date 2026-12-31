@@ -35,7 +35,7 @@ pub struct SectionsUpdate {
     ///
     /// A new item opens if its section was there before with one of the items that it has now. An item
     /// that is gone closes if its section is still there with another one. All others come and go at
-    /// once. Items that open or close already go on in any case.
+    /// once, and so does what is outside the view. Items that open or close already go on in any case.
     pub is_animated: bool,
 }
 
@@ -115,6 +115,11 @@ impl Opening {
         self.space = space;
     }
 
+    /// Whether the item has not begun to open yet.
+    fn is_new(&self) -> bool {
+        self.part == 0.0 && !self.closes
+    }
+
     fn target(&self) -> f64 {
         if self.closes { 0.0 } else { 1.0 }
     }
@@ -177,7 +182,51 @@ impl CollectionLayout {
             self.place = self.place_of(item.top - top);
         }
         self.held = held.filter(|id| self.has_moving_heights && self.indexes.contains_key(id));
+        self.open_items_outside_the_view();
         self.change_since(earlier)
+    }
+
+    /// Opens at once the new items that would lie outside the view after all others are open.
+    ///
+    /// New items have no height yet, so all of them would be in the view at the same time, also
+    /// thousands of them.
+    pub(super) fn open_items_outside_the_view(&mut self) {
+        let fixed = self.held.or(self.place.map(|place| place.id));
+        let fixed = fixed.and_then(|id| self.indexes.get(&id).copied());
+        let Some(fixed) = fixed.filter(|_| self.has_moving_heights) else {
+            return;
+        };
+        let offset = self.offset();
+        let top = self.items[fixed].top - offset;
+        let mut first = self.items.len();
+        let mut open = |item: &mut PlacedItem, index: usize| {
+            if item.opening.is_some_and(|opening| opening.is_new()) {
+                item.opening = None;
+                first = first.min(index);
+            }
+        };
+        let mut end = self.items[fixed].outer_heights().start - offset;
+        for (index, item) in self.items.iter_mut().enumerate().skip(fixed) {
+            if end >= self.viewport.height {
+                open(item, index);
+            }
+            end += item.coming_outer_height();
+        }
+        let mut start = top;
+        for (index, item) in self.items[..fixed].iter_mut().enumerate().rev() {
+            if start <= 0.0 {
+                open(item, index);
+            }
+            start -= item.coming_outer_height();
+        }
+        if first == self.items.len() {
+            return;
+        }
+        self.has_moving_heights = self.items.iter().any(|item| item.opening.is_some());
+        self.stack(first);
+        if self.held.is_some() {
+            self.place = self.place_of(self.items[fixed].top - top);
+        }
     }
 
     /// Returns whether an item opens or closes, so that the host has to advance the heights in the
@@ -200,6 +249,7 @@ impl CollectionLayout {
             return CollectionLayoutChange::default();
         }
         let earlier = self.state();
+        self.open_items_outside_the_view();
         let offset = self.offset();
         let held = self
             .held
@@ -281,7 +331,12 @@ impl CollectionLayout {
             .map(|(index, item)| (item.id, index))
             .collect();
         self.stack(0);
-        self.place = self.place_of(offset);
+        if self
+            .place
+            .is_none_or(|place| !self.indexes.contains_key(&place.id))
+        {
+            self.place = self.place_of(offset);
+        }
     }
 
     /// Returns how far the reader's place lies below the top of an item.
@@ -324,14 +379,7 @@ impl CollectionLayout {
         self.items[first..]
             .iter()
             .filter(|item| item.opening.is_some())
-            .map(|item| {
-                let height = if item.closes() {
-                    0.0
-                } else {
-                    item.rest_height()
-                };
-                height - item.shown_outer_height()
-            })
+            .map(|item| item.coming_outer_height() - item.shown_outer_height())
             .sum()
     }
 }
@@ -375,7 +423,7 @@ impl EarlierSections {
         }
     }
 
-    /// Returns the items that close in a section.
+    /// Returns the items that close in a section, as far as they are in the view.
     ///
     /// None does if the section is new or has none of its items anymore.
     pub(super) fn of(&self, section: u64, earlier: &[PlacedItem]) -> ClosingItems {
@@ -395,10 +443,13 @@ impl EarlierSections {
                 stays = true;
                 above = Some(item.id);
             } else if new_section.is_none() && (self.is_animated || item.closes()) {
-                let space = self.height - (item.outer_heights().start - self.offset);
-                let mut item = *item;
-                item.opening = Some(Opening::closing(item.opening, space.max(0.0)));
-                closing.items.push((above, item));
+                let heights = item.outer_heights();
+                let space = self.height - (heights.start - self.offset);
+                if heights.end >= self.offset && space > 0.0 {
+                    let mut item = *item;
+                    item.opening = Some(Opening::closing(item.opening, space));
+                    closing.items.entry(above).or_default().push(item);
+                }
             }
         }
         if !stays {
@@ -414,19 +465,13 @@ impl EarlierSections {
 pub(super) struct ClosingItems {
     /// Whether new items of the section open.
     pub(super) opens_new_items: bool,
-    /// The items from top to bottom, each with the item that stays above it.
-    items: Vec<(Option<u64>, PlacedItem)>,
+    /// The items from top to bottom, by the item that stays above them.
+    items: HashMap<Option<u64>, Vec<PlacedItem>>,
 }
 
 impl ClosingItems {
     /// Returns the items that close directly below another one, or at the top of the section.
     pub(super) fn below(&mut self, id: Option<u64>) -> Vec<PlacedItem> {
-        if self.items.is_empty() {
-            return Vec::new();
-        }
-        self.items
-            .extract_if(.., |(above, _)| *above == id)
-            .map(|(_, item)| item)
-            .collect()
+        self.items.remove(&id).unwrap_or_default()
     }
 }

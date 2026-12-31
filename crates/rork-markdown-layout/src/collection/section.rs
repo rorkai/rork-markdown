@@ -331,6 +331,15 @@ impl PlacedItem {
         self.opening.map_or(height, |opening| opening.shown(height))
     }
 
+    /// Returns the height with the margins that shows once the item is open or closed.
+    pub(super) fn coming_outer_height(&self) -> f64 {
+        if self.closes() {
+            0.0
+        } else {
+            self.rest_height()
+        }
+    }
+
     /// Returns the height without the margins that shows.
     pub(super) fn shown_height(&self) -> f64 {
         if self.opening.is_none() {
