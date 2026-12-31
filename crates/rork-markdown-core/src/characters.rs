@@ -4,9 +4,12 @@
 //! Character Database and of the HTML Standard's named character references. `NOTICE` names the
 //! versions and carries their licenses.
 
+mod strings;
 mod tables;
 
 use std::cmp::Ordering;
+
+use strings::{StringMap, byte_count};
 
 /// Returns the text that a named character reference stands for, or `None` when the HTML Standard
 /// defines no reference with that name.
@@ -17,12 +20,11 @@ use std::cmp::Ordering;
 /// one ends it. The text holds one or two characters.
 #[must_use]
 pub fn entity(name: &str) -> Option<&'static str> {
-    tables::ENTITIES
-        .binary_search_by(|(candidate, _)| candidate.cmp(&name))
-        .ok()
-        .and_then(|index| tables::ENTITIES.get(index))
-        .map(|(_, text)| *text)
+    ENTITIES.get(name)
 }
+
+static ENTITIES: StringMap<{ tables::ENTITIES.len() }, { byte_count(&tables::ENTITIES) }> =
+    StringMap::new(&tables::ENTITIES);
 
 /// Returns the full case folding of a character, or `None` when the character folds to itself.
 ///
@@ -31,12 +33,13 @@ pub fn entity(name: &str) -> Option<&'static str> {
 /// folds to `ss`.
 #[must_use]
 pub fn case_fold(character: char) -> Option<&'static str> {
-    tables::CASE_FOLDING
-        .binary_search_by(|(candidate, _)| candidate.cmp(&character))
-        .ok()
-        .and_then(|index| tables::CASE_FOLDING.get(index))
-        .map(|(_, folding)| *folding)
+    CASE_FOLDING.get(character.encode_utf8(&mut [0; 4]))
 }
+
+static CASE_FOLDING: StringMap<
+    { tables::CASE_FOLDING.len() },
+    { byte_count(&tables::CASE_FOLDING) },
+> = StringMap::new(&tables::CASE_FOLDING);
 
 /// Returns whether a character is a Unicode punctuation character as `CommonMark` defines one, which
 /// is any character in the general categories P and S.
@@ -201,7 +204,9 @@ fn in_ranges(ranges: &[(char, char)], character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{case_fold, entity, is_punctuation, is_whitespace, is_wide, width_in_half_ems};
+    use super::{
+        case_fold, entity, is_punctuation, is_whitespace, is_wide, tables, width_in_half_ems,
+    };
 
     #[test]
     fn a_lead_byte_without_its_continuation_bytes_counts_one_half_em() {
@@ -222,6 +227,16 @@ mod tests {
                 "U+{:04X}",
                 u32::from(character)
             );
+        }
+    }
+
+    #[test]
+    fn finds_every_entry_of_its_tables() {
+        for (name, text) in tables::ENTITIES {
+            assert_eq!(entity(name), Some(text), "{name}");
+        }
+        for (character, folding) in tables::CASE_FOLDING {
+            assert_eq!(case_fold(character.parse().unwrap()), Some(folding));
         }
     }
 
