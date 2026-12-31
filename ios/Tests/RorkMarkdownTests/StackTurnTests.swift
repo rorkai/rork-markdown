@@ -31,6 +31,21 @@ func readerAboveTheEndOfAStackStaysAboveItAfterTwoTurns() async throws {
     #expect(chat.end - chat.scrollView.contentOffset.y > 100)
 }
 
+/// The status bar covers the end of the document above in portrait.
+///
+/// That document gets shorter in landscape and taller again when the phone turns back.
+@MainActor
+@Test("A reader above the end of a stack sees the same text after the phone turns and turns back")
+func readerAboveTheEndOfAStackSeesTheSameTextAfterTwoTurns() async throws {
+    let chat = try await StackOfDocuments()
+    chat.scroll(toTopOf: 8)
+    let distance = chat.distanceBelowBar(ofDocument: 8)
+    for _ in 0..<2 {
+        await chat.turn()
+        #expect(abs(chat.distanceBelowBar(ofDocument: 8) - distance) < 1)
+    }
+}
+
 /// A SwiftUI scroll view with a stack of documents, which fills the screen of a phone.
 @MainActor
 private final class StackOfDocuments {
@@ -85,6 +100,19 @@ private final class StackOfDocuments {
 
     /// How far above the end the scroll view was after the first layout pass of the latest turn.
     private(set) var distanceAtStartOfTurn: CGFloat = 0
+
+    /// Scrolls until a document begins 10 points below the status bar.
+    func scroll(toTopOf index: Int) {
+        scrollView.contentOffset.y += distanceBelowBar(ofDocument: index) - 10
+        window.layoutIfNeeded()
+    }
+
+    /// Returns the distance from the lower edge of the status bar down to a document.
+    func distanceBelowBar(ofDocument index: Int) -> CGFloat {
+        let tops = surfaces(in: scrollView).map { $0.convert(CGPoint.zero, to: scrollView).y }
+        return tops.sorted()[index] - scrollView.contentOffset.y
+            - scrollView.adjustedContentInset.top
+    }
 
     /// Adds a line to the last document.
     func addText() async {

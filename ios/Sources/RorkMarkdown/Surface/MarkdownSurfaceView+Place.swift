@@ -334,9 +334,9 @@ extension MarkdownSurfaceView {
 
     /// Returns how far below the top of ``latestVisibleRect(of:)`` the reader's place lies.
     ///
-    /// The distance is more than 0 only while the end of shorter content keeps the offset above
-    /// the place. The anchor then stays on the text at the place, so that changes move the place
-    /// with that text. A scroll view that places the view itself knows the distance.
+    /// While the end of shorter content keeps the offset above the place, the anchor stays on the text at
+    /// the place, so that changes move the place with that text. A scroll view that places the view itself
+    /// knows the distance. In a stack, the place also lies below ``barHeightInStack``.
     private func scrollAnchorBelowTop(of layout: DocumentLayout) -> CGFloat {
         guard watchesScrollView else {
             return placeInScrollView
@@ -344,13 +344,26 @@ extension MarkdownSurfaceView {
         guard movesOffset, let scrollView, let scrollAnchor else {
             return 0
         }
-        return scrollAnchor.distanceBelowTarget(
+        let distance = scrollAnchor.distanceBelowTarget(
             in: scrollView,
             shift: pendingShift ?? 0,
             growth: pendingShift == nil
                 ? 0 : layout.height - (presentation?.height ?? layout.height),
             hasSelection: hasSelection(in: scrollView)
         )
+        return distance + barHeightInStack
+    }
+
+    /// The height of the bars that cover the top of a stack, or 0 in a list and in a scroll view that the
+    /// view does not scroll.
+    ///
+    /// UIKit moves the offset by the change of the top inset when the phone turns, so the text below the
+    /// bars stays where it is, and the text behind them does not.
+    private var barHeightInStack: CGFloat {
+        guard watchesScrollView, movesOffset, let scrollView, !scrollView.isListOrTable else {
+            return 0
+        }
+        return scrollView.adjustedContentInset.top
     }
 
     /// Returns how showing ``layout`` in place of `oldDocument` moves the reader's place.
@@ -597,7 +610,7 @@ extension MarkdownSurfaceView {
         }
         setAnchor(of: layout)
         let visible = visibleRect()
-        layout.visibleHeight = visible.height
+        layout.visibleHeight = max(0, visible.height - barHeightInStack)
         layout.scrollEndArea = scrollEndArea(of: layout)
     }
 
