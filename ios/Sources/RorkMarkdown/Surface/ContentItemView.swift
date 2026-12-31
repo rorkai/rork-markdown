@@ -79,6 +79,11 @@ final class ContentItemView: UIView {
         return true
     }
 
+    /// The width that the view measured its content at last, or `nil` before the first time.
+    var measuredWidth: CGFloat? {
+        measuredSize?.width
+    }
+
     /// Returns the height that the content needs at a width.
     func measure(at width: CGFloat) -> CGFloat {
         let size = content.systemLayoutSizeFitting(

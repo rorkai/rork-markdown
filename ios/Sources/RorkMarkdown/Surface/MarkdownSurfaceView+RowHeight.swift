@@ -262,6 +262,7 @@ extension MarkdownSurfaceView {
     func updateHeightsOffScreen() {
         if let scrollView {
             scrollAnchor?.startMovingWithVisibleText(in: scrollView)
+            scrollAnchor?.noteRowsBeforeNewHeights(in: scrollView)
         }
         UIView.performWithoutAnimation {
             enclosingCell?.invalidateIntrinsicContentSize()

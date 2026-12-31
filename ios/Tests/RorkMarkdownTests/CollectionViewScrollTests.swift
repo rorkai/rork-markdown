@@ -689,6 +689,24 @@ func scrollByTheAppStaysWhenADocumentGrowsByItsDistance() async throws {
     #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
+/// After the animation of a turn, the views ask for heights that they kept until then.
+@MainActor
+@Test("A reader keeps their text when its cell and the next one grow before the list moves")
+func readerKeepsTheirTextWhenCellsGrowBeforeTheList() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToTop(of: 2)
+    await list.stream(titled(40))
+    list.scrollToEnd(of: 2, showing: 450)
+    try #require(list.view.contentOffset.y < list.end && list.distanceFromTop(ofRow: 3) < 480)
+    let distance = list.distanceOfDocumentFromTop
+
+    var style = TextSize.standard.style
+    style.headingPadding[0].top += 40
+    await list.layoutDocument { $0.layout.setStyle(style) }
+    list.takeLateHeights(growthBelow: 30)
+    #expect(abs(list.distanceOfDocumentFromTop - distance + 40) < 1)
+}
+
 /// UIKit scrolls back to the reader's row in steps after `reloadData`.
 ///
 /// One of them can be as long as the rows below grow in the same moment (iOS 26.5 simulator, 2026-12-31).
@@ -1125,6 +1143,44 @@ func appGlidesToTheEndWhileADocumentAboveGrows(listMovesForTheRow: Bool) async t
         #expect(abs(distance - (listMovesForTheRow ? growth : 0)) < 1)
     }
     #expect(list.end - list.view.contentOffset.y < 20)
+}
+
+/// The view of the document first scrolls only to the end of the content, which does not have the new height
+/// of the row yet.
+@MainActor
+@Test("A line near the end stays in place at a new width if the layout never moves the offset")
+func lineNearTheEndStaysIfTheLayoutLeavesTheOffset() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(longParagraphs(6))
+    list.scrollToEnd(of: 2, showing: 420)
+    try #require(list.end - list.view.contentOffset.y > 20)
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.setWidth(200)
+    await list.layoutDocument { _ in }
+    list.resizeDocumentView()
+    list.grow([2: list.growthOfDocumentBeforeItsRow], andMoveOffsetBy: 0)
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+}
+
+/// A turn of the phone with the keyboard open gives a collection view two new widths.
+@MainActor
+@Test("A line below a bar stays there if a streamed document gets text between two new widths")
+func lineBelowABarStaysIfTheDocumentGetsTextBetweenTwoWidths() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.view.contentInset.top = 80
+    await list.stream(longParagraphs(20))
+    list.scrollToEnd(of: 2, showing: 1_200)
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.setWidth(280)
+    await list.change { _ in }
+    list.updateDocument(longParagraphs(21))
+    list.setWidth(240)
+    await list.change { _ in }
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
 
 /// Some layouts set the size of the content in every pass, also if it is the same.
@@ -2172,6 +2228,26 @@ private final class ListWithRowsAroundADocument {
         surface.convert(CGPoint.zero, to: view).y - view.contentOffset.y
     }
 
+    /// The position in the text of the document that is first below the bar, or `nil` without one.
+    var firstTextOnScreen: Int? {
+        let top = view.contentOffset.y + view.adjustedContentInset.top + 12
+        return surface.closestPosition(to: view.convert(CGPoint(x: 0, y: top), to: surface)).map {
+            surface.offset(from: surface.beginningOfDocument, to: $0)
+        }
+    }
+
+    /// Returns the distance of a position in the text of the document from the top of the screen.
+    func distanceFromTop(ofText offset: Int) -> CGFloat? {
+        surface.position(from: surface.beginningOfDocument, offset: offset).map {
+            surface.convert(surface.caretRect(for: $0), to: view).minY - view.contentOffset.y
+        }
+    }
+
+    /// The points that the row of the document still lacks.
+    var growthOfDocumentBeforeItsRow: CGFloat {
+        document.layout.height + heightAroundDocument - layout.heights[2]
+    }
+
     /// Gives the collection view and the document another width and leaves the rows at their
     /// heights.
     func setWidth(_ width: CGFloat) {
@@ -2432,6 +2508,22 @@ private final class ListWithRowsAroundADocument {
         view.cellForItem(at: IndexPath(item: 2, section: 0))?.frame.size.height += growth
         surface.frame.origin.y = topOfDocument
         grow([2: growth], andMoveOffsetBy: 0)
+    }
+
+    /// Lets the view ask for the new height of the document, and gives the rows their heights as UIKit does
+    /// then.
+    ///
+    /// The cells grow around their centers first. The collection view then moves its offset by the growth of
+    /// the document's row and puts the cells in their places.
+    func takeLateHeights(growthBelow: CGFloat) {
+        surface.updateHeightsOffScreen()
+        let growth = [2: document.layout.height - layout.heights[2], 3: growthBelow]
+        for (row, points) in growth {
+            view.cellForItem(at: IndexPath(item: row, section: 0))?.bounds.size.height += points
+        }
+        grow(growth, andMoveOffsetBy: growth[2] ?? 0)
+        resizeDocumentView()
+        window.layoutIfNeeded()
     }
 
     /// Gives the view of the document no height, as a cell does before its first layout pass.

@@ -152,23 +152,25 @@ pub use layout::{
     RmdLayoutCallbacks, RmdLayoutFragment, RmdLayoutFragmentContents, RmdLayoutJob, RmdLayoutStyle,
     RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart,
     RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdMakeFragmentCallback, RmdMargins,
-    RmdOutline, RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPlacedBlock,
-    RmdPlacedFragment, RmdPoint, RmdQuote, RmdQuoteRule, RmdQuoteStyle, RmdQuotedText,
-    RmdRecentLayouts, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdScrollPosition, RmdSection,
-    RmdSectionPlace, RmdSelectedItem, RmdSelectionRect, RmdShouldContinueCallback,
-    RmdSimplification, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback,
-    RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs, RmdTabAlignment, RmdTabStop,
-    RmdTextAttachment, RmdTextExtent, RmdTextFonts, RmdTextFormula, RmdTextHeading, RmdTextLink,
-    RmdTextPosition, RmdTextRange, RmdTextRun, RmdTextShape, RmdTextSources,
-    RmdTextSourcesCallback, RmdTextStyle, RmdThematicBreak, RmdVariation, RmdViewHeight,
-    RmdViewport, RmdVisibleArea, RmdVisibleAreaOptions, RmdWritingDirection,
+    RmdOutline, RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPlaceInView,
+    RmdPlacedBlock, RmdPlacedFragment, RmdPoint, RmdQuote, RmdQuoteRule, RmdQuoteStyle,
+    RmdQuotedText, RmdRecentLayouts, RmdRect, RmdRectangleKind, RmdReleaseCallback,
+    RmdScrollPosition, RmdSection, RmdSectionPlace, RmdSelectedItem, RmdSelectionRect,
+    RmdShouldContinueCallback, RmdSimplification, RmdSizedFontCallback, RmdSpan,
+    RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun, RmdStyledParagraphs,
+    RmdTabAlignment, RmdTabStop, RmdTextAttachment, RmdTextExtent, RmdTextFonts, RmdTextFormula,
+    RmdTextHeading, RmdTextLink, RmdTextPosition, RmdTextRange, RmdTextRun, RmdTextShape,
+    RmdTextSources, RmdTextSourcesCallback, RmdTextStyle, RmdThematicBreak, RmdVariation,
+    RmdViewHeight, RmdViewport, RmdVisibleArea, RmdVisibleAreaOptions, RmdWritingDirection,
     rmd_attributed_text_contents, rmd_attributed_text_create, rmd_attributed_text_free,
-    rmd_collection_layout_create, rmd_collection_layout_end_selection,
-    rmd_collection_layout_far_items, rmd_collection_layout_free, rmd_collection_layout_items_in,
+    rmd_collection_layout_create, rmd_collection_layout_distance_moved_since,
+    rmd_collection_layout_end_selection, rmd_collection_layout_far_items,
+    rmd_collection_layout_free, rmd_collection_layout_items_in,
     rmd_collection_layout_keep_selection, rmd_collection_layout_next_item,
     rmd_collection_layout_offset, rmd_collection_layout_offset_of_item,
-    rmd_collection_layout_place, rmd_collection_layout_position_order,
-    rmd_collection_layout_scroll, rmd_collection_layout_sections_in, rmd_collection_layout_select,
+    rmd_collection_layout_place, rmd_collection_layout_place_in_view,
+    rmd_collection_layout_position_order, rmd_collection_layout_scroll,
+    rmd_collection_layout_sections_in, rmd_collection_layout_select,
     rmd_collection_layout_select_all, rmd_collection_layout_selected_items,
     rmd_collection_layout_selection, rmd_collection_layout_selection_in_item,
     rmd_collection_layout_set_follows_end, rmd_collection_layout_set_needs_layout,
@@ -289,7 +291,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 47_u32;
+pub const RMD_ABI_VERSION: u32 = 48_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -486,6 +488,8 @@ enum Function {
     CollectionLayoutScroll,
     CollectionLayoutSetFollowsEnd,
     CollectionLayoutSetNeedsLayout,
+    CollectionLayoutPlaceInView,
+    CollectionLayoutDistanceMovedSince,
     CollectionLayoutOffset,
     CollectionLayoutOffsetOfItem,
     CollectionLayoutPlace,
@@ -1250,6 +1254,10 @@ impl Function {
             Self::CollectionLayoutScroll => "rmd_collection_layout_scroll",
             Self::CollectionLayoutSetFollowsEnd => "rmd_collection_layout_set_follows_end",
             Self::CollectionLayoutSetNeedsLayout => "rmd_collection_layout_set_needs_layout",
+            Self::CollectionLayoutPlaceInView => "rmd_collection_layout_place_in_view",
+            Self::CollectionLayoutDistanceMovedSince => {
+                "rmd_collection_layout_distance_moved_since"
+            }
             Self::CollectionLayoutOffset => "rmd_collection_layout_offset",
             Self::CollectionLayoutOffsetOfItem => "rmd_collection_layout_offset_of_item",
             Self::CollectionLayoutPlace => "rmd_collection_layout_place",

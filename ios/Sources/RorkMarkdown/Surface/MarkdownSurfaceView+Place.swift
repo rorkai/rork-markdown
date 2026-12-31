@@ -108,9 +108,10 @@ extension MarkdownSurfaceView {
     /// end of the content is not known before.
     ///
     /// A cell can take the height later than its view, and the content later than the cell. If the
-    /// reader follows the end, the views then scroll again once the content has grown. They must not
-    /// scroll again before, because a table view that inserts rows ignores the scroll and still asks
-    /// for another layout pass. A hidden cell does not count, because the content may never grow for it.
+    /// reader follows the end, or if their place is still below it, the views then scroll again once
+    /// the content has grown. They must not scroll again before, because a table view that inserts rows
+    /// ignores the scroll and still asks for another layout pass. A hidden cell does not count, because
+    /// the content may never grow for it.
     func performPendingScroll() {
         let hasHeight = hasDocumentHeight && scrollAnchor?.awaitsContentSize != true
         guard let shift = pendingShift, hasHeight || scrollsBeforeRowHasHeight(by: shift) else {
@@ -125,8 +126,8 @@ extension MarkdownSurfaceView {
                 hasSelection: hasSelection(in: scrollView)
             )
             anchorBeforeGrowth?.scrolledDistance += distance
-            if scrollAnchor.followsEnd, hasGrowthBeforeContent, enclosingCell?.isHidden != true,
-                !isInCellWithoutRow
+            if scrollAnchor.followsEnd || scrollAnchor.isPlaceBelowEnd(of: scrollView),
+                hasGrowthBeforeContent, enclosingCell?.isHidden != true, !isInCellWithoutRow
             {
                 scrollAnchor.scrollsAfterContentGrows = true
             }
@@ -335,10 +336,10 @@ extension MarkdownSurfaceView {
     ///
     /// The distance is more than 0 only while the end of shorter content keeps the offset above
     /// the place. The anchor then stays on the text at the place, so that changes move the place
-    /// with that text. A scroll view that places the view itself has the place below its top inset.
+    /// with that text. A scroll view that places the view itself knows the distance.
     private func scrollAnchorBelowTop(of layout: DocumentLayout) -> CGFloat {
         guard watchesScrollView else {
-            return scrollView?.adjustedContentInset.top ?? 0
+            return placeInScrollView
         }
         guard movesOffset, let scrollView, let scrollAnchor else {
             return 0
@@ -377,6 +378,7 @@ extension MarkdownSurfaceView {
             return (-oldDocument.height, false)
         }
         layout.anchor = layout.height + place - oldDocument.height
+        layout.isAnchorBelowBar = false
         layout.anchorOwner = self
         return (layout.height - oldDocument.height, false)
     }
@@ -440,6 +442,7 @@ extension MarkdownSurfaceView {
     func setAnchor(toOffset offset: CGFloat, in scrollView: UIScrollView) {
         let shift = (pendingShift ?? 0) + distanceScrolledBeforeCell
         layout?.anchor = offset - topBeforeGrowth(in: scrollView) + shift
+        layout?.isAnchorBelowBar = false
     }
 
     /// The top of the view in the content of a scroll view before its cell got content of another
@@ -633,6 +636,7 @@ extension MarkdownSurfaceView {
             return
         }
         layout.anchor = latestVisibleRect(of: layout).minY + scrollAnchorBelowTop(of: layout)
+        layout.isAnchorBelowBar = false
     }
 
     /// Where a view is in a cell of a collection view, and the offset of the collection view.

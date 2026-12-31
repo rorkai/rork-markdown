@@ -1,6 +1,7 @@
 package com.rork.markdown.compose
 
 import android.net.Uri
+import android.view.View
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -14,6 +15,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toComposeRect
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.AndroidUriHandler
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -157,13 +159,19 @@ public fun Markdown(
     val layout = remember(scrollState, window) { TextInLayout.of(scrollState, window) }
     LaunchedEffect(layout) { layout?.followScrolls() }
     val sight = remember { BringIntoViewRequester() }
+    val measured = remember { MeasuredView() }
     val scope = rememberCoroutineScope()
     AndroidView(
         factory = { context -> MarkdownView(context) },
-        modifier = modifier.onPlaced { layout?.onPlaced(it) }.bringIntoViewRequester(sight),
+        modifier =
+            modifier
+                .onPlaced { layout?.onPlaced(it) }
+                .bringIntoViewRequester(sight)
+                .then(measured.modifier),
         onReset = MarkdownView::letGoOfDocument,
         onRelease = MarkdownView::letGoOfDocument,
         update = { view ->
+            measured.view = view
             if (view.document !== document) view.letGoOfDocument()
             view.style = style
             view.isTextSelectable = isTextSelectable
@@ -267,6 +275,23 @@ public fun Markdown(
         onTaskClick = onTaskClick,
         onImageClick = onImageClick,
     )
+}
+
+/**
+ * The view of a composable, which Android measures again whenever the text asked for that.
+ *
+ * A list prepares an item before it shows, in the view of an item that left. Compose 1.12.1 can lay
+ * out the parent of the view before it measures it, and Android then forgets that the text asked
+ * (2026-12-31). The item would come in with the height of the earlier text.
+ */
+private class MeasuredView {
+    var view: MarkdownView? = null
+
+    val modifier: Modifier = Modifier.layout { measurable, constraints ->
+        view?.let { if (it.isLayoutRequested) (it.parent as? View)?.forceLayout() }
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
 }
 
 /** Takes the document away from a view that no longer shows it, and frees its lines. */

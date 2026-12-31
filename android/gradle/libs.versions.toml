@@ -2,7 +2,7 @@
 agp = "9.5.3"
 androidx-activity = "1.9.3"
 androidx-compose = "1.7.0"
-androidx-compose-demo = "1.12.1"
+androidx-compose-newest = "1.12.1"
 androidx-recyclerview = "1.4.0"
 androidx-test-runner = "1.7.0"
 build-tools = "36.0.0"
@@ -13,7 +13,7 @@ ndk = "30.0.16248370"
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 androidx-compose-foundation = { module = "androidx.compose.foundation:foundation", version.ref = "androidx-compose" }
-androidx-compose-foundation-demo = { module = "androidx.compose.foundation:foundation", version.ref = "androidx-compose-demo" }
+androidx-compose-foundation-newest = { module = "androidx.compose.foundation:foundation", version.ref = "androidx-compose-newest" }
 androidx-recyclerview = { module = "androidx.recyclerview:recyclerview", version.ref = "androidx-recyclerview" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }

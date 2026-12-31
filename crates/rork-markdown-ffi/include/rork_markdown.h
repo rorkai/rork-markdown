@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 47u
+#define RMD_ABI_VERSION 48u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -2735,6 +2735,47 @@ typedef struct {
    */
   bool is_right_to_left;
 } RmdViewport;
+
+/**
+ * Where the content lies in the scroll view at one moment, as distances in points from the top edge
+ * of the view.
+ *
+ * A host gets it from `rmd_collection_layout_place_in_view` before the scroll view gets another
+ * size, and `rmd_collection_layout_distance_moved_since` takes it.
+ */
+typedef struct {
+  /**
+   * The top of the content.
+   */
+  double content_top;
+  /**
+   * The end of the content.
+   */
+  double content_end;
+  /**
+   * The text at the reader's place, or 0 without one.
+   *
+   * It lies at the top inset, or below it while an end of the content keeps the view from
+   * scrolling that far.
+   */
+  double text;
+  /**
+   * The id of the item that holds the text or lies below it, or 0 without a text.
+   */
+  uint64_t item;
+  /**
+   * Whether the reader's place is a text, which it is not for a reader at the end.
+   */
+  bool has_text;
+  /**
+   * Whether all of the content fits between the insets.
+   */
+  bool shows_all;
+  /**
+   * Whether all of it has fit there since the reader or the app last scrolled.
+   */
+  bool has_shown_all;
+} RmdPlaceInView;
 
 /**
  * Where in the scroll view a scroll to an item puts it, together with its margins.
@@ -6441,6 +6482,43 @@ RmdStatus rmd_collection_layout_set_needs_layout(const RmdCollectionLayout *layo
  * `out_offset` is null or points to aligned storage for a `double`, which may be uninitialized.
  */
 RmdStatus rmd_collection_layout_offset(const RmdCollectionLayout *layout, double *out_offset);
+
+/**
+ * Gives where the content and the reader's place lie in the scroll view now.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_place` is null and `RMD_POISONED`
+ * after a panic. Any other status than `RMD_OK` leaves zeros in `*out_place`.
+ *
+ * # Safety
+ *
+ * `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+ * `out_place` is null or points to aligned storage for an `RmdPlaceInView`, which may be
+ * uninitialized.
+ */
+RmdStatus rmd_collection_layout_place_in_view(const RmdCollectionLayout *layout,
+                                              RmdPlaceInView *out_place);
+
+/**
+ * Gives how far down in the scroll view the reader sees the content move since an earlier moment,
+ * in points.
+ *
+ * The text at the reader's place moves with the top inset, or farther when an end of the content
+ * comes into the view. For a reader at the end, the end moves with the lower edge of the visible
+ * part. Content that fits into the view at both moments moves with its top. A host that animates a
+ * new size puts everything at its new place at once and then slides the content by this distance.
+ *
+ * The distance means nothing if the reader or the app scrolled in between. The call returns
+ * `RMD_INVALID_ARGUMENT` when `layout` or `out_distance` is null and `RMD_POISONED` after a panic.
+ * Any other status than `RMD_OK` leaves `*out_distance` at 0.
+ *
+ * # Safety
+ *
+ * `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
+ * `out_distance` is null or points to aligned storage for a `double`, which may be uninitialized.
+ */
+RmdStatus rmd_collection_layout_distance_moved_since(const RmdCollectionLayout *layout,
+                                                     RmdPlaceInView earlier,
+                                                     double *out_distance);
 
 /**
  * Gives the offset that shows an item, as far as the ends of the content allow it.
