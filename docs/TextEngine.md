@@ -822,7 +822,7 @@ Only iOS needs the exception for a document that gets another text. A table view
 
 On Android and in the internal scroll view on iOS, the rule is about the topmost document on the screen, which is the one that the reader reads. A document below it that gets another text counts like one that grows.
 
-A `RecyclerView` chooses the target when it lays out the last row, up to one screen before that row shows. The text can grow until then, and the host learns of the end only once the row shows. If a text grew during such a scroll, it therefore counts even if it stops up to a quarter of a screen above the first end that the host knew.
+A `RecyclerView` chooses the target when it lays out the last row, up to one screen before that row shows. The text can grow until then, and the host learns of the end only once the row shows. If a text grew during such a scroll, it therefore counts even if it stops up to a quarter of a screen above the first end that the host knew. A busy device can draw a frame late, so up to one second between the text and the scroll is no rest.
 
 `smoothScrollToPosition` of a `ListView` can stop for good before its target if rows get higher in the first frames that show them, also in a list without any Markdown (Android 10 and 16 emulators, 2026-12-31). `setSelection` has no such problem, because it goes there at once.
 

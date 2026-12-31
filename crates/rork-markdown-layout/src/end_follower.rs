@@ -67,7 +67,8 @@ const LANDING_RATE: f64 = 20.0;
 /// turns around.
 const LONGEST_PAUSE: f64 = 0.2;
 
-/// The longest time between two frames of one fling, in seconds.
+/// The longest time between two frames of one fling, or between the frame before a fling and its
+/// first one, in seconds.
 ///
 /// A busy device can draw a frame late. After a longer time, the content rested in between.
 const LONGEST_FRAME: f64 = 1.0;
@@ -266,10 +267,10 @@ impl Fling {
         end: EndDistance,
         height: f64,
     ) -> Option<Self> {
-        if !self.is_new && seconds > LONGEST_FRAME {
-            return None;
-        }
-        if self.is_new && seconds > LONGEST_PAUSE {
+        if seconds > LONGEST_FRAME {
+            if !self.is_new {
+                return None;
+            }
             self.unseen_growth = 0.0;
             self.has_text = changes.has_text;
         }
