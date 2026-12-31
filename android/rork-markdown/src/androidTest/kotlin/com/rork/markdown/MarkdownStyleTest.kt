@@ -11,22 +11,27 @@ import android.os.Build
 import android.os.LocaleList
 import android.util.TypedValue
 import android.widget.TextView
+import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.core.CoreLibrary
 import com.rork.markdown.text.AppTypefaces
 import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.Face
 import com.rork.markdown.text.FontState
+import com.rork.markdown.text.SharedFonts
 import com.rork.markdown.text.Typefaces
 import java.io.File
+import java.lang.ref.WeakReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlin.test.fail
 import org.junit.Assume.assumeTrue
 
 internal class MarkdownStyleTest {
+    private val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+
     /** A property that an app can set, with the name of its part. */
     private class Property(val name: String, val type: Class<*>) {
         fun set(builder: MarkdownStyle.Builder, value: Any) {
@@ -152,14 +157,70 @@ internal class MarkdownStyleTest {
             view.layoutAt().picture()
             assertTrue(isInMemory())
         }
-        repeat(100) {
-            if (!isInMemory()) return
-            Runtime.getRuntime().gc()
-            Runtime.getRuntime().runFinalization()
-            onMainThread { viewAt(fontScale = 1f).layoutAt() }
-            drawOtherText()
+        assertTrue(leavesTheMemory(::isInMemory))
+    }
+
+    /** To read the fonts again takes most of a frame. */
+    @Test
+    fun theFontsOfTheAppStayWithTheStyle() {
+        val style = stylesWithAFontOfTheApp().first()
+        onMainThread {
+            val view = viewAt(fontScale = 1f)
+            view.style = style
+            view.layoutAt()
         }
-        fail("Something keeps the font.")
+        repeat(5) { collectGarbage() }
+        val languages = resources.configuration.locales
+        assertTrue(fontsOf(style, languages).call(CoreLibrary::fontStateFontCount) > 0)
+    }
+
+    /** An app has a style that it does not show right now, such as one for the dark theme. */
+    @Test
+    fun otherLanguagesReplaceTheFontsOfEveryStyleWithATypeface() {
+        val (light, dark) = stylesWithAFontOfTheApp()
+        val earlier = passingFontsOf(dark, LocaleList.forLanguageTags("en"))
+        val fonts = fontsOf(light, LocaleList.forLanguageTags("ja"))
+        assertTrue(leavesTheMemory { earlier.get() != null })
+        assertSame(fonts, fontsOf(dark, LocaleList.forLanguageTags("ja")))
+    }
+
+    /** Returns two styles with the same typeface, which no other test has. */
+    private fun stylesWithAFontOfTheApp(): List<MarkdownStyle> {
+        val typeface = AppTypefaces.all.first { (name) -> name == "created" }.second
+        return listOf(Color.BLACK, Color.WHITE).map {
+            MarkdownStyle {
+                text.typeface = typeface
+                text.color = it
+            }
+        }
+    }
+
+    private fun fontsOf(style: MarkdownStyle, languages: LocaleList): FontState =
+        DocumentStyle(resources, style, isRightToLeft = false).fonts.state(languages)
+
+    /**
+     * Returns the fonts of a style without keeping them.
+     *
+     * A debug build keeps what a function read until the function returns, so this is one of its own.
+     */
+    private fun passingFontsOf(style: MarkdownStyle, languages: LocaleList) =
+        WeakReference(fontsOf(style, languages))
+
+    /** Returns whether something is gone after the garbage collector ran often enough. */
+    private fun leavesTheMemory(isInMemory: () -> Boolean): Boolean {
+        repeat(100) {
+            if (!isInMemory()) return true
+            collectGarbage()
+        }
+        return !isInMemory()
+    }
+
+    /** Frees what nothing keeps, also in the core, which waits for the next object. */
+    private fun collectGarbage() {
+        Runtime.getRuntime().gc()
+        Runtime.getRuntime().runFinalization()
+        onMainThread { viewAt(fontScale = 1f).layoutAt() }
+        drawOtherText()
     }
 
     /** Draws so much text that Android drops the fonts from its caches that it used before. */
@@ -227,7 +288,7 @@ internal class MarkdownStyleTest {
     fun manySizesDoNotFillTheCore() = onMainThread {
         val view = viewAt(fontScale = 1f)
         view.layoutAt()
-        val earlier = FontState.shared(view.resources.configuration.locales, emptySet())
+        val earlier = SharedFonts.of(emptySet()).state(view.resources.configuration.locales)
         var size = 100f
         while (!earlier.isFull) earlier.addFont(Typefaces.SANS_SERIF, 400, false, size++)
         val fontCount = earlier.call(CoreLibrary::fontStateFontCount)

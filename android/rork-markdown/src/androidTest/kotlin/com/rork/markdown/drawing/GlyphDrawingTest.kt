@@ -15,7 +15,7 @@ import com.rork.markdown.ink
 import com.rork.markdown.layoutAt
 import com.rork.markdown.onMainThread
 import com.rork.markdown.picture
-import com.rork.markdown.text.FontState
+import com.rork.markdown.text.SharedFonts
 import com.rork.markdown.text.Sample
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -36,7 +36,7 @@ internal class GlyphDrawingTest {
             val core = view.layoutAt().document!!.core
             val fragment = core.places(0, view.height).fragments.single()
             val (glyphs, characters) = listOf(false, true).map { drawsText ->
-                val fonts = FontState.shared(view.resources.configuration.locales, emptySet())
+                val fonts = SharedFonts.of(emptySet()).state(view.resources.configuration.locales)
                 val colors = DocumentColors(view.context, MarkdownStyle.DEFAULT, contrast = 0f)
                 val picture = Bitmap.createBitmap(view.width, fragment.height, Bitmap.Config.ARGB_8888)
                 val player = DrawingPlayer(fonts, colors, drawsText)
