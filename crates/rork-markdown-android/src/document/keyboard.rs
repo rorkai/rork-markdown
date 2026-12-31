@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use rork_markdown_core::RecordKind;
 use rork_markdown_layout::accessibility::{AccessibilityElement, AccessibilityKind};
 use rork_markdown_layout::document::{self, FragmentId, PlacedCard};
 use rork_markdown_layout::focus::{ArrowKey, next_part};
@@ -134,7 +135,8 @@ impl Document {
     /// text that shows nothing until then.
     ///
     /// `is_coming` says that the page still scrolls to the focused target, so that an arrow key goes
-    /// on from there.
+    /// on from there. The text there can have no layout yet, and the key then goes through it in its
+    /// order.
     fn focus_after(
         &self,
         focused: Option<Target>,
@@ -162,7 +164,10 @@ impl Document {
                     .map(|(target, _)| target);
             }
             Step::Arrow(key) => {
-                return shown.focus_beside(focused, key, &screen, listening, cards);
+                let beside = shown.focus_beside(focused, key, &screen, listening, cards);
+                let coming = focused.filter(|_| is_coming);
+                return beside
+                    .or_else(|| shown.focus_without_layout(coming?, key, &screen, listening));
             }
             Step::Next => ArrowKey::Down,
             Step::Previous => ArrowKey::Up,
@@ -362,6 +367,62 @@ impl Shown {
             bottom: screen.end,
         };
         next_part(&frames, focused, key, &screen).map(|next| targets[next])
+    }
+
+    /// Returns the target that follows another one in the text, or the one before it for a key that
+    /// goes up, if one of the two has no layout.
+    ///
+    /// Only the estimated heights of its element are known of such a target. The search leaves out the
+    /// box of the same task and the cells of the same row, which are beside the focused target. It
+    /// goes half a screen past what the reader will see, as [`next_part`] does, and finds nothing in a
+    /// higher element that holds both targets, because they can be far apart there.
+    fn focus_without_layout(
+        &self,
+        focused: Target,
+        key: ArrowKey,
+        screen: &Range<f64>,
+        listening: Listening<'_>,
+    ) -> Option<Target> {
+        let mut targets = self.targets(listening);
+        let is_focused = |(target, _): &(Target, _)| *target == focused;
+        let is_beside = |first: &AccessibilityElement, second: &AccessibilityElement| {
+            first.number == second.number
+                || first.fragment == second.fragment && self.is_row(first.fragment)
+        };
+        let ((_, from), (next, stop)) = match key {
+            ArrowKey::Down => {
+                let from = targets.find(is_focused)?;
+                (from, targets.find(|(_, stop)| !is_beside(from.1, stop))?)
+            }
+            ArrowKey::Up => {
+                let from = targets.rfind(is_focused)?;
+                (from, targets.rfind(|(_, stop)| !is_beside(from.1, stop))?)
+            }
+            ArrowKey::Left | ArrowKey::Right => return None,
+        };
+        let has_layout = |target, stop| !self.frames_of(target, stop, &[]).is_empty();
+        if has_layout(focused, from) && has_layout(next, stop) {
+            return None;
+        }
+        let is_same_element = from.fragment == stop.fragment;
+        let from = self.heights_of_target(focused, from);
+        let heights = self.heights_of_target(next, stop);
+        let reach = (screen.end - screen.start) / 2.0;
+        if is_same_element && heights.end - heights.start > reach {
+            return None;
+        }
+        let is_near = if key == ArrowKey::Down {
+            heights.start < screen.end.max(from.end) + reach
+        } else {
+            heights.end > screen.start.min(from.start) - reach
+        };
+        is_near.then_some(next)
+    }
+
+    /// Returns whether an element is a row of a table.
+    fn is_row(&self, id: FragmentId) -> bool {
+        let block = self.layout.block(id.block);
+        block.is_some_and(|block| block.kind == Some(RecordKind::Table))
     }
 
     /// Returns the heights of an element, or those of its block while it has no layout and when a view
