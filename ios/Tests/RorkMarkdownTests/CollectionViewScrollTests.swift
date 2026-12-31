@@ -689,6 +689,35 @@ func scrollByTheAppStaysWhenADocumentGrowsByItsDistance() async throws {
     #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
+/// UIKit scrolls back to the reader's row in steps after `reloadData`.
+///
+/// One of them can be as long as the rows below grow in the same moment (iOS 26.5 simulator, 2026-12-31).
+@MainActor
+@Test("A scroll away from a document stays when a row below grows by the same distance")
+func scrollAwayFromADocumentStaysWhenARowBelowGrowsByItsDistance() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToTop(of: 3)
+    list.view.contentOffset.y -= 600
+    await list.stream(titled(41))
+    let offset = list.view.contentOffset.y
+
+    list.grow([3: 1_000], andMoveOffsetBy: 1_000)
+    #expect(abs(list.view.contentOffset.y - offset - 1_000) < 1)
+}
+
+/// UIKit scrolls back to the reader's row later, once the rows on the way have their heights.
+@MainActor
+@Test("A reload with a new row does not take a list to its end as its rows grow")
+func reloadWithANewRowDoesNotTakeAListToItsEnd() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+
+    await list.reloadData(addingRowWithHeight: 300)
+    list.returnToPlace()
+    #expect(list.view.contentOffset.y < list.end - 1)
+}
+
 @MainActor
 @Test(
     "A reader inside a document stays there when another view shows the start of the same document",
@@ -2220,6 +2249,24 @@ private final class ListWithRowsAroundADocument {
     func scrollToEndOfEstimates(losing height: CGFloat) {
         layout.heights[3] -= height
         view.contentOffset.y = layout.collectionViewContentSize.height - view.bounds.height
+    }
+
+    /// Reloads the list with one more empty row below the others.
+    ///
+    /// If rows size themselves, UIKit forgets their heights then and goes to the top. It estimates each row at
+    /// 52 points until the rows take their heights again, so all of them fit on the screen.
+    func reloadData(addingRowWithHeight height: CGFloat) async {
+        let heights = layout.heights + [height]
+        layout.heights = heights.map { _ in 52 }
+        var snapshot = source.snapshot()
+        snapshot.appendItems([heights.count - 1])
+        view.contentOffset.y = 0
+        await source.applySnapshotUsingReloadData(snapshot)
+        window.layoutIfNeeded()
+        layout.heights = heights
+        layout.invalidateLayout()
+        window.layoutIfNeeded()
+        resizeDocumentView()
     }
 
     /// Adds an empty row with a height below the others, right after the first row has grown by some points.

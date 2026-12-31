@@ -102,6 +102,11 @@ A new row with a finished text does not move the reader, as in any list of UIKit
 the list has grown since they last touched it. A finished text that your app replaces while they
 read it at the end counts too. To show a new row, scroll to it, and the views then follow its text.
 
+To load older messages above the reader, apply their snapshot with an animation. If your data source
+takes no snapshots, call `insertItems(at:)`. Both keep the text where it is. After a snapshot without
+an animation, or after `reloadData()`, the reader sees another message. A list of labels does the
+same in all four cases (iOS 26.5 and 27.2 simulators, 2026-12-31).
+
 In a `UITableView`, the views only follow the end, once the reader or your app has scrolled to it. A
 chat that is too short to scroll stays at its top as a reply grows past the bottom edge. The table
 view sets the content offset in all other cases, and a new width can move the text on the screen.
