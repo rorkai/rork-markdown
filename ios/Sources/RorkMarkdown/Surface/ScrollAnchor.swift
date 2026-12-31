@@ -135,6 +135,10 @@ final class ScrollAnchor {
     private struct AnchorBeforeMove {
         var distance: CGFloat
         let offset: CGFloat
+
+        /// The offset of the scroll view before the move, which UIKit goes back to if it undoes the move.
+        let offsetOfScrollView: CGFloat
+
         let followsEnd: Bool
         let takesNextChange: Bool
         weak var viewWithText: MarkdownSurfaceView?
@@ -609,6 +613,7 @@ final class ScrollAnchor {
         isAboveEndAfterTouch = false
         movedToEndInBounce = false
         followsOtherContent = false
+        firstRowBeforeEstimates = nil
         pendingLayout = nil
         takeUnobservedScroll(in: scrollView)
         largestOffsetOfReader = scrollView.contentOffset.y
@@ -1813,6 +1818,7 @@ final class ScrollAnchor {
         return AnchorBeforeMove(
             distance: distance,
             offset: offset,
+            offsetOfScrollView: observedOffset,
             followsEnd: followsEnd,
             takesNextChange: takesNextChange,
             viewWithText: view,
@@ -2056,6 +2062,9 @@ final class ScrollAnchor {
                 offset = earlier.offset + earlier.distance
                 followsEnd = earlier.followsEnd
                 if isMoveForRows {
+                    if isInTurn {
+                        noteMove(from: earlier.offsetOfScrollView, in: list)
+                    }
                     rowsAtEnd = earlier.rowsAtEnd
                     isAboveNewRows = earlier.isAboveNewRows && !followsOtherContent
                 }
@@ -2307,21 +2316,23 @@ final class ScrollAnchor {
     /// the end then.
     ///
     /// A SwiftUI `List` estimates a row that takes the place of another one with an animation, and every
-    /// row if the app adds one without an animation. It first moves the offset up to the end of these
+    /// row if the app adds one without an animation. It can also estimate every row again when the phone
+    /// has turned back (iOS 27.2 simulator, 2026-12-31). It first moves the offset up to the end of these
     /// estimates. Once it knows the heights, it puts the rows back where they were on screen, and that is
     /// above the end if a row has grown (iOS 27.2 simulator, 2026-12-30). If the app has scrolled, the rows
     /// are somewhere else.
     private func movedWithEstimates(_ scrollView: UIScrollView) -> Bool {
         let earlierRow = firstRowBeforeEstimates
         firstRowBeforeEstimates = nil
-        guard followsEnd, followsOtherContent, let list = scrollView as? UICollectionView,
-            let observedOffset, !isTouched(list), !list.isDecelerating
+        guard followsEnd, let list = scrollView as? UICollectionView, let observedOffset,
+            !isTouched(list), !list.isDecelerating
         else {
             return false
         }
         let hasPutRowsBack = earlierRow.map { Self.isInPlace($0, in: list) } ?? false
         if !hasPutRowsBack {
-            guard list.contentOffset.y < observedOffset, Self.isAtEndOfEstimates(list),
+            guard followsOtherContent || isInTurn, list.contentOffset.y < observedOffset,
+                Self.isAtEndOfEstimates(list),
                 let row = Self.firstRow(below: observedOffset, in: list)
             else {
                 return false
