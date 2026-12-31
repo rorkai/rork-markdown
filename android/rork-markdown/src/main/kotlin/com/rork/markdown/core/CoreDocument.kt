@@ -207,8 +207,9 @@ internal class CoreDocument(
     /**
      * Shows a whole text in place of the one so far.
      *
-     * The blocks keep their layout if the text only grew or only checks tasks. The workers read any
-     * other long text, and [onTextRead] follows. Until then, the document has an estimated height.
+     * The blocks keep their layout if the text only grew or only checks tasks. The workers read a
+     * long text unless it goes on from an open one, and [onTextRead] follows. Until then, the
+     * document shows the blocks that stay, or it has an estimated height.
      *
      * A shorter text can end above a reader who was in the one before. They would then count as
      * below the document, and all that is added in the same frame would push them on. The document

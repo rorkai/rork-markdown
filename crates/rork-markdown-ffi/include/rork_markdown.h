@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 49u
+#define RMD_ABI_VERSION 50u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -5542,6 +5542,28 @@ RmdStatus rmd_document_content_update(RmdDocumentContent *content,
                                       RmdDocumentContentChange *out_change);
 
 /**
+ * Follows a new parser that read the text so far with more at its end, and returns what changed in
+ * the parts of the document.
+ *
+ * The host makes sure that the text starts with the one before. Every block above the last one then
+ * stays with its id, and `*out_stays` is `true`. It is `false` if one of them is gone or new, because
+ * its id can depend on how the text streamed, and if the parser has another generation.
+ * `*out_change` then names nothing, and the host needs new content for the text.
+ *
+ * The call returns the same statuses as `rmd_document_content_update`, and a panic has the same
+ * effect as there.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_content_update`. `out_stays` is null or points to storage for a `bool`,
+ * which may be uninitialized.
+ */
+RmdStatus rmd_document_content_follow_growth(RmdDocumentContent *content,
+                                             RmdParser *parser,
+                                             RmdDocumentContentChange *out_change,
+                                             bool *out_stays);
+
+/**
  * Shows a whole document as plain text in place of its blocks, after its parser failed.
  *
  * `bytes` holds the UTF-8 text of the document so far. When the document grows, the host passes
@@ -7044,6 +7066,19 @@ RmdStatus rmd_document_layout_wait_for_blocks(const RmdDocumentLayout *layout,
  * `layout` is null or a document from `rmd_document_layout_create` that no other thread uses.
  */
 RmdStatus rmd_document_layout_wait_for_edit(const RmdDocumentLayout *layout);
+
+/**
+ * Tells the document that the next change comes from more text at the end, which the host reads
+ * together with all of the text before it.
+ *
+ * The blocks stay until then, and the height counts as an estimate. The call returns the same
+ * statuses as `rmd_document_layout_wait_for_edit`.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_wait_for_edit`.
+ */
+RmdStatus rmd_document_layout_wait_for_growth(const RmdDocumentLayout *layout);
 
 /**
  * Lays out the document again at a width in points and in a style.

@@ -30,8 +30,10 @@ public struct MarkdownScrollAdjustment: Equatable, Sendable {
     ///
     /// In a `UITableView`, the Markdown views only follow the end, once the reader or your app has
     /// scrolled to it. A scroll view with too little content to scroll therefore stays at its top
-    /// as a document grows past the bottom edge. In all other cases the views leave the content
-    /// offset to the table view, which sets it as its rows change their heights.
+    /// as a document grows past the bottom edge. When the table view takes a new width, for example
+    /// because the phone turns, they also keep the text at the top of the visible area in place. In
+    /// all other cases the views leave the content offset to the table view, which sets it as its rows
+    /// change their heights.
     public static let automatic = MarkdownScrollAdjustment(moves: .all)
 
     /// The Markdown views move the scroll view to keep the reader's text in place, and your app moves it

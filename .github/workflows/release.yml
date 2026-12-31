@@ -7,6 +7,10 @@ on:
         description: Version to publish from main, such as 0.1.0 or 0.1.0-beta.1
         required: true
         type: string
+      android:
+        description: Android too. Its libraries are built, checked and signed, but not uploaded yet.
+        default: false
+        type: boolean
   pull_request:
     paths:
       - Makefile
@@ -99,6 +103,41 @@ jobs:
           ios: ${{ matrix.ios }}
       - name: Build and launch an empty app that depends on the version
         run: scripts/check-release.sh "$VERSION" "$ARCHIVE" "$SIMULATOR"
+
+  android:
+    name: Android
+    if: inputs.android
+    uses: ./.github/workflows/android-release.yml
+    with:
+      version: ${{ inputs.version }}
+
+  sign-android:
+    name: Sign the Android libraries
+    needs: [build, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    env:
+      ANDROID_ARCHIVE: .build/release/rork-markdown-android.zip
+      CHECKSUM: ${{ needs.android.outputs.checksum }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the archive
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.ANDROID_ARCHIVE }}
+          key: android-release-${{ github.run_id }}-${{ needs.android.outputs.checksum }}
+          fail-on-cache-miss: true
+      - name: Sign every file in the archive
+        env:
+          SIGNING_KEY: ${{ secrets.MAVEN_SIGNING_KEY }}
+          SIGNING_PASSPHRASE: ${{ secrets.MAVEN_SIGNING_PASSPHRASE }}
+        run: |
+          echo "$CHECKSUM  $ANDROID_ARCHIVE" | shasum -a 256 --check
+          android/scripts/sign-release.sh "$ANDROID_ARCHIVE" "$RUNNER_TEMP/signed.zip"
 
   publish:
     name: Publish the release

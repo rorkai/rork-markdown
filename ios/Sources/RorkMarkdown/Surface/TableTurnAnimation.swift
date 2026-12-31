@@ -33,14 +33,17 @@ extension UIScrollView {
     }
 }
 
-/// Moves the content of a collection view as one piece while UIKit animates the view to another
-/// width.
-extension UICollectionView {
+/// Moves the content of a collection view or a table view as one piece while UIKit animates the view to
+/// another width.
+extension UIScrollView {
     /// Removes the vertical part of UIKit's new animations of the rows and of the content offset.
     ///
     /// That includes the rows that leave the screen in the turn, which `visibleCells` leaves out.
     func endVerticalMovesOfRows() {
-        for case let row as UICollectionReusableView in subviews {
+        for row in subviews
+        where row is UICollectionReusableView || row is UITableViewCell
+            || row is UITableViewHeaderFooterView
+        {
             row.layer.endVerticalMovesOfContent()
         }
         layer.endVerticalMoves(of: ["bounds.origin"])

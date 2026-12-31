@@ -185,6 +185,43 @@ internal class KeyboardFocusTest {
         }
     }
 
+    /**
+     * Tab goes to a link far below the screen, and the arrow key follows before a worker laid out the
+     * text there. The link can also end a paragraph that is too long for the main thread.
+     */
+    @Test
+    fun anArrowKeyGoesOnFromALinkWhoseTextHasNoLayoutYet() {
+        val (gap, words) = "\n\nText".repeat(200) to " Some more text".repeat(400)
+        val (tab, down) = KeyEvent.KEYCODE_TAB to KeyEvent.KEYCODE_DPAD_DOWN
+        val back = listOf(tab, down, KeyEvent.KEYCODE_DPAD_UP)
+        val links = "[two](/2)\n\n[three](/3)"
+        val table = "| [two](/2) | [beside](/b) |\n|--|--|\n| [three](/3) | Text |"
+        for ((text, keys, stop) in listOf(
+            Triple("$gap\n\n$links", listOf(tab, down), "three"),
+            Triple("$gap\n\n$links", back, "two"),
+            Triple("$words $links", listOf(tab, down), "three"),
+            Triple("$words $links", back, "two"),
+            Triple("$words $links", listOf(tab, KeyEvent.KEYCODE_DPAD_UP), "two"),
+            Triple("$gap\n\n$table", listOf(tab, down), "three"),
+            Triple("$gap\n\n$links$gap", listOf(tab, down, down), "three"),
+        )) {
+            val workers = TestWorkers()
+            val view = view("")
+            onMainThread {
+                view.document = MarkdownDocument("[one](/1)$text").withWorkers(workers)
+            }
+            keyboardScreen(view).use { screen ->
+                screen.onScreen {
+                    view.requestFocus(View.FOCUS_FORWARD)
+                    for (key in keys) view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                    while (workers.runJob()) Unit
+                }
+                screen.rest()
+                assertEquals(stop, screen.focus(view))
+            }
+        }
+    }
+
     /** An arrow key looks half a screen ahead, where the first view does not take the focus. */
     @Test
     fun anArrowKeyPassesViewsBelowTheScreenThatTakeNoFocus() {

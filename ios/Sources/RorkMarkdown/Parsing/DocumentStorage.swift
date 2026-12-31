@@ -115,21 +115,25 @@ package final class DocumentStorage {
             }
         }
 
-        /// Reads an edited text with a new parser, and compares its blocks with those that the
-        /// content has.
+        /// Reads a text that keeps blocks of the one before with a new parser, and compares its
+        /// blocks with those that the content has.
         ///
         /// - Parameters:
-        ///   - text: The whole text after the edit.
+        ///   - text: The whole text after the change.
         ///   - isComplete: Whether the text is final.
         ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
-        /// - Returns: What the edit changed in the parts of the document.
+        ///   - goesOn: Whether the text goes on from the end of the one before, and otherwise it
+        ///     only checks tasks.
+        /// - Returns: What changed in the parts of the document, or `nil` if a longer text gives
+        ///   other ids to its blocks. The text needs a new parser and new content then.
         /// - Throws: ``CoreParser/Failure`` if the core fails. The text needs a new parser and new
         ///   content then.
-        func readEdit(
+        func read(
             _ text: String,
             isComplete: Bool,
-            mathDelimiters: MarkdownMathDelimiters
-        ) throws(CoreParser.Failure) -> DocumentContentChange {
+            mathDelimiters: MarkdownMathDelimiters,
+            goesOn: Bool
+        ) throws(CoreParser.Failure) -> DocumentContentChange? {
             try reading.withLock { reading throws(CoreParser.Failure) in
                 let parser = try CoreParser(mathDelimiters: mathDelimiters)
                 try parser.append(text[...])
@@ -137,7 +141,9 @@ package final class DocumentStorage {
                     try parser.finish()
                 }
                 reading.parser = parser
-                return try reading.content.update(to: parser)
+                return goesOn
+                    ? try reading.content.followGrowth(to: parser)
+                    : try reading.content.update(to: parser)
             }
         }
 
@@ -194,9 +200,9 @@ package final class DocumentStorage {
     /// when no parse runs there.
     private var textAfterParse: (text: String, isComplete: Bool)?
 
-    /// Whether the parse that runs off the main actor reads an edit, so that the layout still shows
-    /// the blocks from before it.
-    private var isParsingEdit = false
+    /// Whether the layout still shows the blocks from before the text that is parsed off the main
+    /// actor, because that text only checks tasks or goes on from their end.
+    private var keepsBlocksWhileParsing = false
 
     /// Creates an empty document.
     ///
@@ -262,10 +268,12 @@ package final class DocumentStorage {
     /// Text that starts with the previous text, compared by its UTF-8 bytes, appends only what it
     /// adds. Text that only checks or unchecks task boxes, as ``isEdit(_:of:)`` tells, changes only
     /// the blocks that differ. A complete document stays complete then, and also if it gets the
-    /// same text again. Other text, or more text after a complete document, replaces the document.
+    /// same text again. More text after a complete document can change what its end means, so the
+    /// whole text is parsed again, and the blocks above the last one stay. Other text replaces the
+    /// document.
     ///
-    /// If other text arrives while a long document with changed task boxes is parsed, that parse no
-    /// longer counts, so that the blocks on screen go at once.
+    /// If other text arrives while a long document is parsed whose earlier blocks are still on
+    /// screen, that parse no longer counts, so that those blocks go at once.
     ///
     /// - Parameters:
     ///   - text: The whole text of the document so far.
@@ -278,13 +286,13 @@ package final class DocumentStorage {
             if !goesOn {
                 replacementCount += 1
             }
-            guard isParsingEdit, !goesOn else {
+            guard keepsBlocksWhileParsing, !goesOn else {
                 textAfterParse = (text, isComplete || isEdit && latest.isComplete)
                 return
             }
             textAfterParse = nil
             generation += 1
-            readWhole(text, isComplete: isComplete, editing: nil)
+            readWhole(text, isComplete: isComplete, keeping: nil)
             return
         }
         let shownLength = self.text.utf8.count
@@ -307,9 +315,15 @@ package final class DocumentStorage {
             follow(text[text.utf8.index(text.startIndex, offsetBy: shownLength)...])
             releaseParsedBlocks()
         } else if coreWithBlocks != nil, Self.isEdit(text, of: self.text) {
-            readWhole(text, isComplete: isComplete || self.isComplete, editing: editedText)
+            readWhole(
+                text,
+                isComplete: isComplete || self.isComplete,
+                keeping: earlierText(before: .tasks)
+            )
+        } else if startsWithText, shownLength > 0 {
+            readWhole(text, isComplete: isComplete, keeping: earlierText(before: .growth))
         } else {
-            readWhole(text, isComplete: isComplete, editing: nil)
+            readWhole(text, isComplete: isComplete, keeping: nil)
         }
     }
 
@@ -321,7 +335,7 @@ package final class DocumentStorage {
     ///   - text: The whole text so far, which is not empty.
     ///   - isComplete: Whether the text is final.
     func readOffMainActor(_ text: String, isComplete: Bool) {
-        parseOffMainActor(text, isComplete: isComplete, editing: nil)
+        parseOffMainActor(text, isComplete: isComplete, keeping: nil)
     }
 
     /// Shows finished text that ``prepare(_:mathDelimiters:in:style:)`` parsed and laid out.
@@ -373,7 +387,7 @@ package final class DocumentStorage {
             text,
             isComplete: true,
             mathDelimiters: mathDelimiters,
-            editing: nil
+            keeping: nil
         )
         guard !Task.isCancelled, let change = parsed.change else {
             return nil
@@ -399,10 +413,10 @@ package final class DocumentStorage {
     /// - Parameters:
     ///   - text: The whole text.
     ///   - isComplete: Whether the text is final.
-    ///   - editedText: The text that `text` is an edit of, or `nil` if it is no edit.
-    private func readWhole(_ text: String, isComplete: Bool, editing editedText: EditedText?) {
+    ///   - earlierText: The text whose blocks stay, or `nil` if `text` takes the place of all blocks.
+    private func readWhole(_ text: String, isComplete: Bool, keeping earlierText: EarlierText?) {
         guard text.utf8.count < largeTextLength else {
-            parseOffMainActor(text, isComplete: isComplete, editing: editedText)
+            parseOffMainActor(text, isComplete: isComplete, keeping: earlierText)
             return
         }
         self.text = text
@@ -412,7 +426,7 @@ package final class DocumentStorage {
                 text,
                 isComplete: isComplete,
                 mathDelimiters: mathDelimiters,
-                editing: editedText
+                keeping: earlierText
             )
         )
         releaseParsedBlocks()
@@ -560,26 +574,26 @@ package final class DocumentStorage {
 
     /// Parses the whole text with a new parser off the main actor, and shows it once it is ready.
     ///
-    /// The layout keeps the blocks that it has while an edit is read, and otherwise a height
-    /// estimated from the text. Text that arrives before the parse ends shows after it, as an
-    /// append or in place of it.
+    /// The layout keeps the blocks of an earlier text that stay until the parse ends, and otherwise
+    /// a height estimated from the text. Text that arrives before then shows after it, as an append
+    /// or in place of it.
     ///
     /// - Parameters:
     ///   - text: The whole text.
     ///   - isComplete: Whether the text is final.
-    ///   - editedText: The text that `text` is an edit of, or `nil` if it is no edit.
+    ///   - earlierText: The text whose blocks stay, or `nil` if `text` takes the place of all blocks.
     private func parseOffMainActor(
         _ text: String,
         isComplete: Bool,
-        editing editedText: EditedText?
+        keeping earlierText: EarlierText?
     ) {
         let generation = generation
         textAfterParse = (text, isComplete)
-        isParsingEdit = editedText != nil
-        if isParsingEdit {
-            layout.waitForEdit()
-        } else {
-            layout.waitForBlocks(of: text)
+        keepsBlocksWhileParsing = earlierText != nil
+        switch earlierText?.difference ?? .whole {
+        case .whole: layout.waitForBlocks(of: text)
+        case .tasks: layout.waitForEdit()
+        case .growth: layout.waitForGrowth()
         }
         guard self.generation == generation else {
             return
@@ -590,7 +604,7 @@ package final class DocumentStorage {
                     text,
                     isComplete: isComplete,
                     mathDelimiters: mathDelimiters,
-                    editing: editedText
+                    keeping: earlierText
                 )
             }
             if let self, self.generation == generation {
@@ -606,13 +620,15 @@ package final class DocumentStorage {
     struct ParsedText: Sendable {
         fileprivate var core: Core?
 
-        /// The parts of the text that changed, which are all parts unless the text is an edit.
+        /// The parts of the text that changed, which are all parts for ``Difference/whole``.
         ///
         /// It is `nil` when the core failed for the plain text too.
         var change: DocumentContentChange?
 
-        /// Whether the text is an edit, so that the parts that did not change stay.
-        var isEdit = false
+        /// How the text differs from the one before it.
+        ///
+        /// Unless it is ``Difference/whole``, the parts that did not change stay.
+        var difference = Difference.whole
     }
 
     @concurrent
@@ -620,14 +636,27 @@ package final class DocumentStorage {
         _ text: String,
         isComplete: Bool,
         mathDelimiters: MarkdownMathDelimiters,
-        editing editedText: EditedText?
+        keeping earlierText: EarlierText?
     ) async -> ParsedText {
-        read(text, isComplete: isComplete, mathDelimiters: mathDelimiters, editing: editedText)
+        read(text, isComplete: isComplete, mathDelimiters: mathDelimiters, keeping: earlierText)
     }
 
-    /// The text before an edit.
-    private struct EditedText: Sendable {
+    /// How a text that a new parser reads differs from the one before it.
+    enum Difference: Sendable {
+        /// All of it can be other text.
+        case whole
+        /// Only its tasks are checked or unchecked.
+        case tasks
+        /// More follows at its end.
+        case growth
+    }
+
+    /// The text before one that keeps its blocks.
+    private struct EarlierText: Sendable {
         let core: Core
+
+        /// How the new text differs from this one.
+        let difference: Difference
 
         /// The text if another document can have the same core, or `nil` if none has.
         let sharedText: String?
@@ -647,13 +676,15 @@ package final class DocumentStorage {
         }
     }
 
-    /// The text that the document shows, for an edit of it, or `nil` if the core has no blocks of
-    /// it.
+    /// Returns the text that the document shows, for a new one that keeps its blocks, or `nil` if
+    /// the core has no blocks of it.
     ///
     /// Only finished text can have come with a core that other documents have.
-    private var editedText: EditedText? {
+    private func earlierText(before difference: Difference) -> EarlierText? {
         let isShared = isComplete && !isKnownUniquelyReferenced(&core)
-        return coreWithBlocks.map { EditedText(core: $0, sharedText: isShared ? text : nil) }
+        return coreWithBlocks.map {
+            EarlierText(core: $0, difference: difference, sharedText: isShared ? text : nil)
+        }
     }
 
     /// Reads the whole text with a new parser.
@@ -662,24 +693,25 @@ package final class DocumentStorage {
     ///   - text: The whole text.
     ///   - isComplete: Whether the text is final.
     ///   - mathDelimiters: The TeX delimiters that the parser reads as math.
-    ///   - editedText: The text that `text` is an edit of, or `nil` to read the text with new
-    ///     content.
-    /// - Returns: The parser and the content with the parts that an edit changed, or with all parts
-    ///   if the text is no edit. The parts are plain text when the core fails.
+    ///   - earlierText: The text whose blocks stay, or `nil` to read the text with new content.
+    /// - Returns: The parser and the content with the parts that changed since the earlier text, or
+    ///   with all parts without one. The parts are plain text when the core fails.
     private nonisolated static func read(
         _ text: String,
         isComplete: Bool,
         mathDelimiters: MarkdownMathDelimiters,
-        editing editedText: EditedText?
+        keeping earlierText: EarlierText?
     ) -> ParsedText {
-        if let editedCore = try? editedText?.makeOwnCore(mathDelimiters: mathDelimiters),
-            let change = try? editedCore.readEdit(
+        if let earlierText,
+            let core = try? earlierText.makeOwnCore(mathDelimiters: mathDelimiters),
+            let change = try? core.read(
                 text,
                 isComplete: isComplete,
-                mathDelimiters: mathDelimiters
+                mathDelimiters: mathDelimiters,
+                goesOn: earlierText.difference == .growth
             )
         {
-            return ParsedText(core: editedCore, change: change, isEdit: true)
+            return ParsedText(core: core, change: change, difference: earlierText.difference)
         }
         guard let core = try? Core(mathDelimiters: mathDelimiters),
             let change = try? core.read(text[...], endOf: text, isComplete: isComplete)
@@ -705,7 +737,7 @@ package final class DocumentStorage {
     /// Text keeps waiting until the parsed blocks show, so that the newest text wins even when
     /// it arrives from a change handler that showing them calls.
     private func show(_ read: ParsedText, of text: String, isComplete: Bool) {
-        isParsingEdit = false
+        keepsBlocksWhileParsing = false
         self.text = text
         self.isComplete = isComplete
         show(read)
@@ -760,21 +792,21 @@ package final class DocumentStorage {
 
     /// Shows a document that a new parser read.
     ///
-    /// An edit keeps the blocks that it did not change, and any other text takes the place of all
-    /// blocks that the layout has.
+    /// A text that only checks tasks or goes on from the one before keeps the blocks that it did not
+    /// change, and any other text takes the place of all blocks that the layout has.
     private func show(_ read: ParsedText) {
         core = read.core
-        if read.isEdit {
-            layout.waitForEdit()
-        } else {
-            generation += 1
+        switch read.difference {
+        case .whole: generation += 1
+        case .tasks: layout.waitForEdit()
+        case .growth: break
         }
         guard let change = read.change else {
             waitingStart = nil
             layout.startOver()
             return
         }
-        show(change, startsOver: !read.isEdit)
+        show(change, startsOver: read.difference == .whole)
     }
 
     /// Shows what changed in the parts of the document, and limits the time that text at its end

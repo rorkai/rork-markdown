@@ -106,6 +106,37 @@ Scroll in the handler that adds the item. A `LaunchedEffect` also runs after the
 
 If your app follows the end itself, choose what it leaves to the composable with `scrollAdjustment`.
 
+## Lay out a text before it shows
+
+The composable lays out what the screen shows first, and other threads the rest. Until they are done, the height of a long text is an estimate. To have a text ready before, give its document the width and the look that the composable will have. A document keeps its layout, so do this only for the texts that come next, such as the items below the screen.
+
+```kotlin
+@Composable
+fun PreparedNotes(documents: List<MarkdownDocument>, style: MarkdownStyle) {
+    val context = LocalContext.current
+    val padding = with(LocalDensity.current) { 16.dp.roundToPx() }
+    val state = rememberLazyListState()
+    LaunchedEffect(documents, style) {
+        snapshotFlow {
+            val layout = state.layoutInfo
+            layout.viewportSize.width to layout.visibleItemsInfo.lastOrNull()?.index
+        }.collect { (width, last) ->
+            val next = if (last == null) emptyList() else documents.drop(last + 1).take(5)
+            for (document in next) {
+                document.prepareForDisplay(context, width - 2 * padding, style)
+            }
+        }
+    }
+    LazyColumn(state = state) {
+        items(documents) { document ->
+            Markdown(document, Modifier.padding(16.dp), style, scrollState = state)
+        }
+    }
+}
+```
+
+If your composable has an image loader, a highlighter or renderers for code, pass them too. Once other threads have laid out the text, the composable draws it in its first frame at its exact height. Only a block of code that your own composable shows gets its height later, once it comes close to the screen.
+
 ## Change the look
 
 The text follows the text size of the reader. Its colors come from the Android theme of the activity and not from a `MaterialTheme`, so pass those in a [MarkdownStyle][com.rork.markdown.MarkdownStyle]. A style can also change the typefaces, the sizes and the spacing of each part, and everything that it leaves out stays as it is.
@@ -144,7 +175,7 @@ Until the code of a block is complete, the built-in block shows it. Pass `isStre
 
 ## Show images
 
-The library loads nothing from the network, so an image shows its alternative text until you pass a [MarkdownImageLoader][com.rork.markdown.MarkdownImageLoader] as `imageLoader`. Its page has a loader for Coil that you can copy, and shows how to load an image with Glide. An app that loads images from the network also needs the permission `android.permission.INTERNET`.
+The library loads nothing from the network, so an image shows its alternative text until you pass a [MarkdownImageLoader][com.rork.markdown.MarkdownImageLoader] as `imageLoader`. Its page has a loader for Coil that you can copy, and shows how to load an image with Glide. An app that loads images from the network also needs the permission `android.permission.INTERNET`. If your texts show badges that are SVG images, take the decoder on that page as well, and give `CoilImages` the `ImageLoader` that has it.
 
 ```kotlin
 val context = LocalContext.current

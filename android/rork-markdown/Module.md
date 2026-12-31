@@ -127,6 +127,20 @@ list.scrollToPosition(documents.lastIndex)
 
 If your app follows the end itself, choose what it leaves to the view with [scrollAdjustment][com.rork.markdown.MarkdownView.scrollAdjustment].
 
+## Lay out a text before it shows
+
+A view lays out what the screen shows first, and other threads the rest. Until they are done, the height of a long text is an estimate. To have a text ready before, give its document the width and the look that the view will have. A document keeps its layout, so do this only for the texts that come next, such as the rows below the screen.
+
+```kotlin
+val next = layoutManager.findLastVisibleItemPosition() + 1
+val width = list.width - 2 * padding
+for (document in documents.drop(next).take(5)) {
+    document.prepareForDisplay(context, width, style)
+}
+```
+
+The list has a width after its first layout. Call this then, and again when the reader scrolls. If your view has an image loader, a highlighter or renderers for code, pass them too. Once other threads have laid out the text, the view draws it in its first frame at its exact height. Only a block of code that your own view shows gets its height later, once it comes close to the screen.
+
 ## Change the look
 
 The colors come from the Android theme, and the text follows the text size of the reader. A [MarkdownStyle][com.rork.markdown.MarkdownStyle] changes the typefaces, the sizes, the colors and the spacing of each part. Everything that it leaves out stays as it is.
@@ -169,7 +183,7 @@ Until the code of a block is complete, the built-in block shows it. To show the 
 
 ## Show images
 
-The library loads nothing from the network, so an image shows its alternative text until you set a [MarkdownImageLoader][com.rork.markdown.MarkdownImageLoader]. Its page has a loader for Coil that you can copy, and shows how to load an image with Glide. An app that loads images from the network also needs the permission `android.permission.INTERNET`.
+The library loads nothing from the network, so an image shows its alternative text until you set a [MarkdownImageLoader][com.rork.markdown.MarkdownImageLoader]. Its page has a loader for Coil that you can copy, and shows how to load an image with Glide. An app that loads images from the network also needs the permission `android.permission.INTERNET`. If your texts show badges that are SVG images, take the decoder on that page as well, and give `CoilImages` the `ImageLoader` that has it.
 
 ```kotlin
 markdownView.imageLoader = CoilImages(context, coil)

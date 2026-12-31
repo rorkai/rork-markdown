@@ -147,7 +147,9 @@ impl Document {
 
     /// Returns whether another thread reads a text that shows nothing until then.
     pub(super) fn waits_for_stops(&self) -> bool {
-        self.reading.as_ref().is_some_and(|text| !text.is_edit)
+        self.reading
+            .as_ref()
+            .is_some_and(|text| !text.difference.keeps_blocks())
     }
 
     /// Returns how the stops lie in each other, as the latest [`follow_stops`](Self::follow_stops)

@@ -192,15 +192,16 @@ extension MarkdownSurfaceView {
     /// The method does nothing if the app scrolls in the turn, because the content then moves away
     /// from the line.
     func replaceAnimationsOfRows() {
-        guard let list = scrollView as? UICollectionView, let layout, let scrollAnchor else {
+        guard let list = scrollView, list.isListOrTable, let layout, let scrollAnchor else {
             return
         }
+        scrollAnchor.returnToPlaceInRowOfTable(list)
         let line = convert(CGPoint(x: 0, y: layout.anchor), to: list).y
         let distance = line - list.contentOffset.y - scrollAnchor.distanceAtEarlierWidth
         if startsTurnAtScrollAnchor {
             scrollAnchor.endVerticalMoves(in: list)
             list.slideContent(by: distance)
-        } else if startsTurnAtEnd {
+        } else if startsTurnAtEnd, let list = list as? UICollectionView {
             scrollAnchor.endVerticalMoves(in: list)
             scrollAnchor.slideToEnd(of: list)
         } else if takesHeightsAtOnce, !list.startsWidthAnimation, movesOffset {
@@ -215,18 +216,21 @@ extension MarkdownSurfaceView {
             takesHeightsAtOnce && (layout.isHeightEstimated || rowHeightCheck.isPending)
     }
 
-    /// Whether the view is in a collection view that takes a new width or that UIKit animates to one.
+    /// Whether the view is in a collection view that takes a new width or that UIKit animates to one, or
+    /// in a table view that keeps a line of a document in place in such a turn.
     ///
-    /// The first width of a view in a row that the app adds is no new width of the collection view.
+    /// The first width of a view in a row that the app adds is no new width of the list.
     var listTakesNewWidth: Bool {
-        guard let list = scrollView as? UICollectionView else {
+        guard let list = scrollView, list.isListOrTable, let scrollAnchor,
+            !(list is UITableView) || scrollAnchor.keepsPlaceInTurn(of: list)
+        else {
             return false
         }
-        return list.animatesWidth || scrollAnchor?.isSettlingAtNewWidth == true
+        return list.animatesWidth || scrollAnchor.isSettlingAtNewWidth
     }
 
     /// Removes the vertical part of the new animations of the view and of the views around it.
-    func endVerticalMoves(in list: UICollectionView) {
+    func endVerticalMoves(in list: UIScrollView) {
         endGrowthFromNothing()
         for layer in sequence(first: layer, next: \.superlayer).prefix(while: { $0 !== list.layer })
         {
