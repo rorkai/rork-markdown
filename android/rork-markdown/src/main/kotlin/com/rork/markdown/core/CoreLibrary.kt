@@ -127,6 +127,15 @@ internal object CoreLibrary {
 
     external fun documentShowWaitingText(document: Long)
 
+    /** Lets another thread read the first text of a document, for which it then has a reading. */
+    external fun documentReadLater(document: Long, text: ByteArray, isFinished: Boolean)
+
+    /** Lets jobs lay out all of a document in a [DocumentStyle] at a width in pixels. */
+    external fun documentPrepare(document: Long, fonts: Long, style: FloatArray, width: Int)
+
+    /** Returns how far the layout is, as the place of a value in [LayoutState]. */
+    external fun documentLayoutState(document: Long): Int
+
     /** Lays out all of a document at a width in pixels, and returns its height in pixels. */
     external fun documentLayout(document: Long, fonts: Long, style: FloatArray, width: Int): Int
 
