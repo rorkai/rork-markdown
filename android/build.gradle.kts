@@ -8,39 +8,53 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
 }
 
-/** Names the tests that failed on an emulator, which Gradle writes only into its report. */
+/**
+ * Names the tests on an emulator that failed, and those that took the most time.
+ *
+ * Gradle writes both only into its report. The times show what to change when CI gets slow.
+ */
 @DisableCachingByDefault(because = "It only writes to the log.")
-abstract class LogFailedTests : DefaultTask() {
+abstract class LogTests : DefaultTask() {
     @get:Internal
     abstract val results: DirectoryProperty
 
     @TaskAction
     fun log() {
         val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        val device = results.get().asFile.name
+        val times = ArrayList<Pair<String, Double>>()
         for (file in results.asFileTree.matching { include("TEST-*.xml") }) {
-            for (failure in parser.parse(file).getElementsByTagName("failure").elements()) {
+            val document = parser.parse(file)
+            for (test in document.getElementsByTagName("testcase").elements()) {
+                times += test.testName to (test.getAttribute("time").toDoubleOrNull() ?: 0.0)
+            }
+            for (failure in document.getElementsByTagName("failure").elements()) {
                 val test = failure.parentNode as Element
-                logger.error(
-                    "${results.get().asFile.name}: ${test.getAttribute("classname")}." +
-                        "${test.getAttribute("name")} failed\n${failure.textContent.trimEnd()}\n",
-                )
+                logger.error("$device: ${test.testName} failed\n${failure.textContent.trimEnd()}\n")
             }
         }
+        logger.lifecycle("$device: ${times.size} tests took ${times.sumOf { it.second }.toInt()} s.")
+        for ((name, time) in times.sortedByDescending { it.second }.take(10)) {
+            logger.lifecycle("$time s for $name")
+        }
     }
+
+    private val Element.testName: String
+        get() = "${getAttribute("classname")}.${getAttribute("name")}"
 
     private fun NodeList.elements(): List<Element> = (0 until length).map { item(it) as Element }
 }
 
 subprojects {
     for (level in listOf(36, 34, 29)) {
-        val logFailedTests =
-            tasks.register<LogFailedTests>("logFailedTestsOnApi$level") {
+        val logTests =
+            tasks.register<LogTests>("logTestsOnApi$level") {
                 results =
                     layout.buildDirectory.dir(
                         "outputs/androidTest-results/managedDevice/debug/api$level",
                     )
             }
         tasks.named { it == "api${level}DebugAndroidTest" }
-            .configureEach { finalizedBy(logFailedTests) }
+            .configureEach { finalizedBy(logTests) }
     }
 }
