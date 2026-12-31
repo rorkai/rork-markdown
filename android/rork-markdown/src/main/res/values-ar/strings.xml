@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">الكتلة النصية المقتبسة</string>
     <string name="markdown_copied">تم النسخ</string>
+    <string name="markdown_copy_link">نسخ الرابط</string>
     <string name="markdown_link">رابط</string>
+    <string name="markdown_open_link">فتح الرابط</string>
+    <string name="markdown_share_link">مشاركة…</string>
     <string name="markdown_text_too_long_to_copy">هذا النص أطول من أن يُنسخ.</string>
 </resources>

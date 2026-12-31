@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">블록 인용</string>
     <string name="markdown_copied">복사됨</string>
+    <string name="markdown_copy_link">링크 복사하기</string>
     <string name="markdown_link">링크</string>
+    <string name="markdown_open_link">링크 열기</string>
+    <string name="markdown_share_link">공유…</string>
     <string name="markdown_text_too_long_to_copy">이 텍스트는 너무 길어서 복사할 수 없습니다.</string>
 </resources>

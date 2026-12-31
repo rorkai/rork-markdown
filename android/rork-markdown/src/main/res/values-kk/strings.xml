@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">Цитаталар блогы</string>
     <string name="markdown_copied">Көшірілді</string>
+    <string name="markdown_copy_link">Сілтемені көшіру</string>
     <string name="markdown_link">Сілтеме</string>
+    <string name="markdown_open_link">Сілтемені ашу</string>
+    <string name="markdown_share_link">Бөлісу…</string>
     <string name="markdown_text_too_long_to_copy">Бұл мәтін көшіру үшін тым ұзын.</string>
 </resources>

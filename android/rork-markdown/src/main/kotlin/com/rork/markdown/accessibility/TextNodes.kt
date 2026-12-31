@@ -27,6 +27,7 @@ import com.rork.markdown.selection.CopyFormat
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.copyText
 import com.rork.markdown.selection.frameOnScreen
+import com.rork.markdown.touch.LinkPress
 import com.rork.markdown.touch.TextTaps
 import kotlin.math.max
 
@@ -229,6 +230,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         return when (action) {
             AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> focus(number)
             AccessibilityNodeInfo.ACTION_CLICK -> click(number)
+            AccessibilityNodeInfo.ACTION_LONG_CLICK -> openLinkMenu(number)
             AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY ->
                 step(number, action, arguments, isForward = true)
             AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY ->
@@ -388,6 +390,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (clickOn(stop, place) != null) {
             isClickable = true
             addAction(AccessibilityAction.ACTION_CLICK)
+        }
+        if (stop.destination != null && view.isEnabled) {
+            isLongClickable = true
+            addAction(AccessibilityAction.ACTION_LONG_CLICK)
         }
         if (stop.canCopy && canSelect) {
             val label = view.context.getString(android.R.string.copy)
@@ -587,6 +593,25 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         val document = view.document
         click()
         if (view.document === document) send(number, AccessibilityEvent.TYPE_VIEW_CLICKED)
+        return true
+    }
+
+    /**
+     * Returns the address of the link with the focus while a screen reader takes the touches, or
+     * `null` for any other stop.
+     *
+     * A double tap that holds then reaches the view as a press on the middle of the stop. If the link
+     * goes on in another line, that point can lie beside it.
+     */
+    fun focusedLink(): String? {
+        if (!manager.isTouchExplorationEnabled || !view.isEnabled) return null
+        return focused?.let(::stop)?.destination
+    }
+
+    private fun openLinkMenu(number: Int): Boolean {
+        val destination = stop(number)?.destination?.takeIf { view.isEnabled } ?: return false
+        if (!view.linkMenu.open(LinkPress(destination))) return false
+        send(number, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
         return true
     }
 

@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">Blokcitaat</string>
     <string name="markdown_copied">Gekopieerd</string>
+    <string name="markdown_copy_link">Kopieer link</string>
     <string name="markdown_link">Link</string>
+    <string name="markdown_open_link">Open link</string>
+    <string name="markdown_share_link">Deel…</string>
     <string name="markdown_text_too_long_to_copy">Deze tekst is te lang om te kopiëren.</string>
 </resources>

@@ -1,6 +1,8 @@
 package com.rork.markdown.compose
 
 import android.net.Uri
+import android.view.ContextMenu
+import android.view.MotionEvent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +26,7 @@ import com.rork.markdown.MarkdownMathDelimiter
 import com.rork.markdown.MarkdownSelectionAction
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.MarkdownStyle
+import com.rork.markdown.R
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -194,6 +197,17 @@ internal class MarkdownTest {
             screen.views.forEach(screen::tapStartOf)
             screen.waitUntil("The taps do not arrive.") { taps.size >= expected.size }
             assertEquals(expected, taps)
+
+            var menu: ContextMenu? = null
+            val last = screen.views.last()
+            taps.clear()
+            screen.onScreen { last.setOnCreateContextMenuListener { opened, _, _ -> menu = opened } }
+            screen.touchStartOf(last, MotionEvent.ACTION_DOWN)
+            screen.waitUntil("No menu opens.") { menu != null }
+            screen.touchStartOf(last, MotionEvent.ACTION_UP)
+            screen.onScreen { menu!!.performIdentifierAction(R.id.markdown_open_link, 0) }
+            screen.onScreen { menu!!.close() }
+            assertEquals(expected.takeLast(2), taps)
         }
     }
 

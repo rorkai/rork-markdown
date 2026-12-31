@@ -41,6 +41,8 @@ mod jni;
 #[cfg(target_os = "android")]
 mod job;
 #[cfg(target_os = "android")]
+mod link_address;
+#[cfg(target_os = "android")]
 mod ndk;
 mod parser;
 #[cfg(target_os = "android")]
@@ -88,6 +90,7 @@ unsafe extern "system" fn JNI_OnLoad(machine: *mut VirtualMachine, _reserved: *m
             environment.register(CORE_LIBRARY, &document::images::functions())?;
             environment.register(CORE_LIBRARY, &document::selection::functions())?;
             environment.register(CORE_LIBRARY, &job::functions())?;
+            environment.register(CORE_LIBRARY, &link_address::functions())?;
             // SAFETY: The environment belongs to `machine`.
             unsafe { callbacks::Callbacks::register(machine, &environment) }?;
         }

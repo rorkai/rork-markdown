@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">Citata</string>
     <string name="markdown_copied">Nukopijuota</string>
+    <string name="markdown_copy_link">Kopijuoti nuorodą</string>
     <string name="markdown_link">Nuoroda</string>
+    <string name="markdown_open_link">Atidaryti nuorodą</string>
+    <string name="markdown_share_link">Bendrinti…</string>
     <string name="markdown_text_too_long_to_copy">Šis tekstas per ilgas kopijuoti.</string>
 </resources>

@@ -106,11 +106,11 @@ import com.rork.markdown.MarkdownView
  *   differs colors all code again.
  * @param contentTransition How the content that the text gains shows. With
  *   [MarkdownContentTransition.FADE_IN], the words of a text fade in while it arrives.
- * @param onLinkClick Runs first when the reader taps a link, and returns whether the app handled
- *   it. If not, an address that is relative or starts with `file:` or `content:` does nothing, and
- *   any other goes to the `LocalUriHandler` of the app. If that handler throws an
- *   [IllegalArgumentException], the tap does nothing. In place of an [AndroidUriHandler], which is
- *   the default of Compose, the link opens as in a [MarkdownView].
+ * @param onLinkClick Runs first when the reader taps a link or opens it from its menu, and returns
+ *   whether the app handled it. If not, an address that is relative or starts with `file:` or
+ *   `content:` does nothing, and any other goes to the `LocalUriHandler` of the app. If that handler
+ *   throws an [IllegalArgumentException], nothing happens. In place of an [AndroidUriHandler], which
+ *   is the default of Compose, the link opens as in a [MarkdownView].
  * @param onTaskClick Runs when the reader taps the box of a task, or `null` for boxes that do not
  *   react. The app changes the text itself, for example with [MarkdownTask.toggleIn].
  * @param onImageClick Runs when the reader taps an image that is in no link.
@@ -191,8 +191,8 @@ public fun Markdown(
  *   differs colors all code again.
  * @param contentTransition How the content that the text gains shows. With
  *   [MarkdownContentTransition.FADE_IN], the words of a text fade in while it arrives.
- * @param onLinkClick Runs when the reader taps a link, and returns whether the app handled it. The
- *   other variant describes what happens to a link that it did not handle.
+ * @param onLinkClick Runs when the reader taps a link or opens it from its menu, and returns whether
+ *   the app handled it. The other variant describes what happens to a link that it did not handle.
  * @param onTaskClick Runs when the reader taps the box of a task, or `null` for boxes that do not
  *   react. The app changes the text itself, for example with [MarkdownTask.toggleIn].
  * @param onImageClick Runs when the reader taps an image that is in no link.

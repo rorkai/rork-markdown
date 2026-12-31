@@ -35,6 +35,20 @@ internal fun Context.openLink(address: Uri) {
         Intent(Intent.ACTION_VIEW, address)
             .addCategory(Intent.CATEGORY_BROWSABLE)
             .putExtra(Browser.EXTRA_APPLICATION_ID, packageName)
+    start(intent)
+}
+
+/**
+ * Lets the reader pick an app that gets the address of a link as text, or does nothing for an address
+ * that is too long for Android to pass on.
+ */
+internal fun Context.shareLink(destination: String) {
+    val intent =
+        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, destination)
+    start(Intent.createChooser(intent, null))
+}
+
+private fun Context.start(intent: Intent) {
     if (activity() == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         startActivity(intent)
