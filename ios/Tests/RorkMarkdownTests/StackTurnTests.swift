@@ -72,7 +72,7 @@ private final class StackOfDocuments {
         controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         controller.additionalSafeAreaInsets = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
         window.layoutIfNeeded()
-        scrollView = try #require(Self.scrollView(in: controller.view))
+        scrollView = try #require(firstView(UIScrollView.self, in: controller.view))
         await settle()
         try #require(end > 1_000)
     }
@@ -112,9 +112,5 @@ private final class StackOfDocuments {
             await Task {}.value
         }
         window.layoutIfNeeded()
-    }
-
-    private static func scrollView(in view: UIView) -> UIScrollView? {
-        (view as? UIScrollView) ?? view.subviews.lazy.compactMap { scrollView(in: $0) }.first
     }
 }
