@@ -352,6 +352,15 @@ final class ScrollAnchor {
     /// The width of the scroll view that the place belongs to, or `nil` for a new place.
     private var width: CGFloat?
 
+    /// The width of the content that the place belongs to.
+    private var contentWidth: CGFloat = 0
+
+    /// Whether the content of a stack has got another width and the scroll view has then moved above the
+    /// end.
+    ///
+    /// That is a scroll by the reader or the app if the scroll view does not get another width too.
+    private var isAboveEndBeforeNewWidth = false
+
     /// The height of the scroll view that the place belongs to.
     private var height: CGFloat = 0
 
@@ -674,6 +683,8 @@ final class ScrollAnchor {
     func takeNewWidth(of scrollView: UIScrollView) {
         if width.map({ $0 != scrollView.bounds.width }) ?? false {
             startTurn(of: scrollView)
+        } else if isAboveEndBeforeNewWidth {
+            take(from: scrollView)
         }
         guard isAtOtherWidth(than: scrollView) else {
             noteSize(of: scrollView)
@@ -967,7 +978,7 @@ final class ScrollAnchor {
     /// Starts a turn, which lasts until the documents have their heights for the new width and UIKit has
     /// finished its animation.
     private func startTurn(of scrollView: UIScrollView) {
-        if leavesEndToHost, !scrollView.isListOrTable {
+        if !scrollView.isListOrTable {
             returnToEnd()
         }
         framesLeftInTurn = Self.mostFramesAfterTurn
@@ -1328,6 +1339,7 @@ final class ScrollAnchor {
         lookForPlaceInRow(of: scrollView)
         noteMoveToEarlyEnd(in: scrollView)
         guard !isResizing, !isScrolling, !isAtOtherWidth(than: scrollView),
+            !movedInTurnOfStack(scrollView),
             !movedWithNewHeight(of: scrollView), !movedWithPlaceInRow(scrollView),
             !movedWithRowHeights(scrollView), !movedForNewRows(scrollView),
             !movedWithEstimates(scrollView),
@@ -1372,6 +1384,41 @@ final class ScrollAnchor {
             lastEnd = offset
             returnToEnd()
         }
+    }
+
+    /// Returns whether the offset of a scroll view with a stack has moved because the phone turns, and not
+    /// because the reader or the app has scrolled.
+    ///
+    /// SwiftUI gives the content its new width first. Then it changes the insets, and UIKit moves the
+    /// offset by the change of the top inset. A `LazyVStack` also moves the offset by itself, because it
+    /// estimates its rows again. A reader who follows the end leaves it by none of these moves.
+    ///
+    /// The content can also get another width without a turn, as a text grows. A drag then counts at once.
+    /// After any other move, the next layout pass finds the scroll view at its earlier width, and
+    /// ``takeNewWidth(of:)`` takes the place from it.
+    ///
+    /// When the phone turns back, the scroll view gets taller before the documents do. UIKit then moves the
+    /// offset up to the end that the content has at that moment (iOS 26.5 and 27.2 simulators,
+    /// 2026-12-30). A reader just above the end is not at the end by that, so the place stays where it was
+    /// until the documents have their heights.
+    ///
+    /// Every view reports each move. After the first report the offset has not moved any more, so the
+    /// other reports change nothing.
+    private func movedInTurnOfStack(_ scrollView: UIScrollView) -> Bool {
+        guard !scrollView.isListOrTable, let width, let observedOffset else {
+            return false
+        }
+        let isMovedByReader = isTouched(scrollView) || scrollView.isDecelerating
+        guard
+            width != scrollView.bounds.width
+                || contentWidth != scrollView.contentSize.width && !isMovedByReader
+        else {
+            return false
+        }
+        let end = Self.end(of: scrollView, growth: 0)
+        isAboveEndBeforeNewWidth = followsEnd && scrollView.contentOffset.y < end - 1
+        let isMoveToEnd = observedOffset > end && abs(scrollView.contentOffset.y - end) < 0.5
+        return followsEnd || scrollView.contentOffset.y == observedOffset || isMoveToEnd
     }
 
     /// Returns whether UIKit has moved the offset for a new height of a collection view in a turn, and
@@ -1440,6 +1487,8 @@ final class ScrollAnchor {
         width = scrollView.bounds.width
         height = scrollView.bounds.height
         heightAboveInset = Self.heightAboveInset(of: scrollView)
+        contentWidth = scrollView.contentSize.width
+        isAboveEndBeforeNewWidth = false
     }
 
     private static func heightAboveInset(of scrollView: UIScrollView) -> CGFloat {
@@ -1923,7 +1972,9 @@ final class ScrollAnchor {
         if growth != 0 {
             isScrollToEndUnfinished =
                 isScrollToEndUnfinished && scrollView.contentOffset.y >= end - 1
-            if scrollsAfterContentGrows || isSettlingAtNewWidth || keepsEndAtNewWidth {
+            if scrollsAfterContentGrows || isSettlingAtNewWidth || keepsEndAtNewWidth
+                || isInTurn && !scrollView.isListOrTable
+            {
                 scrollsAfterContentGrows = false
                 returnToEnd()
             } else if followsOtherContent {
@@ -2796,8 +2847,8 @@ final class ScrollAnchor {
     /// change of a document sets the place.
     func takeUnobservedScroll(in scrollView: UIScrollView) {
         if let observedOffset, scrollView.contentOffset.y != observedOffset,
-            !isAtOtherWidth(than: scrollView), !undidMove(scrollView, isReported: false),
-            !movedForNewRows(scrollView)
+            !isAtOtherWidth(than: scrollView), !movedInTurnOfStack(scrollView),
+            !undidMove(scrollView, isReported: false), !movedForNewRows(scrollView)
         {
             take(from: scrollView)
         }

@@ -4,12 +4,12 @@ Show a chat transcript that opens at its latest message.
 
 ## Overview
 
-Put the messages of a conversation in a `VStack` inside a `ScrollView`, and give the scroll view
-a bottom anchor for its initial offset. The transcript then opens at the latest message. While a
-reply streams in, each ``Markdown`` view keeps the transcript at its end if the reader is there,
-and otherwise keeps the text that the reader sees in place. In the examples, `Conversation` is an
-observable model of your app that holds the messages, and `MessageRow` shows one of them, with a
-``Markdown`` view for each reply.
+Put the messages of a conversation in a `VStack` inside a `ScrollView`, and give the scroll view a
+bottom anchor for its initial offset. The transcript then opens at the latest message. While a reply
+streams in, each ``Markdown`` view keeps the transcript at its end if the reader is there, and
+otherwise keeps the text that the reader sees in place. A reader at the end also stays there when
+the phone turns. In the examples, `Conversation` is an observable model of your app that holds the
+messages, and `MessageRow` shows one of them, with a ``Markdown`` view for each reply.
 
 ```swift
 struct TranscriptView: View {

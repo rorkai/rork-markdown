@@ -204,6 +204,76 @@ func contentBelowATextThatHasNotChangedDoesNotScroll() async throws {
 }
 
 @MainActor
+@Test("Content that gets taller while the phone turns keeps a reader at the end there")
+func contentThatGrowsInATurnKeepsTheReaderAtTheEnd() async throws {
+    let chat = try await PulledChat()
+    chat.touchDown()
+    chat.lift(decelerates: false)
+    chat.scrollView.frame.size.width = 400
+    chat.layoutSurface()
+    chat.addContentBelow(50)
+
+    #expect(chat.scrollView.contentOffset.y == chat.end)
+}
+
+@MainActor
+@Test("A scroll of the app away from the end counts after the content got wider as a text grew")
+func scrollAwayFromTheEndOfWiderContentIsNotUndone() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 30)
+    chat.scrollView.contentSize.width += 40
+    chat.scrollView.contentOffset.y = chat.end - 200
+    let offset = chat.scrollView.contentOffset.y
+    await chat.stream(paragraphs: 40)
+
+    #expect(chat.scrollView.contentOffset.y == offset)
+}
+
+@MainActor
+@Test("A scroll of the app to the end counts after the content got wider as a text grew")
+func scrollToTheEndOfWiderContentIsFollowed() async throws {
+    let chat = try await PulledChat()
+    chat.scrollView.contentOffset.y = chat.end - 200
+    await chat.stream(paragraphs: 30)
+    chat.scrollView.contentSize.width += 40
+    chat.scrollView.contentOffset.y = chat.end
+    await chat.stream(paragraphs: 40)
+
+    #expect(chat.scrollView.contentOffset.y == chat.end)
+}
+
+@MainActor
+@Test("A reader just above the end stays there if UIKit moves them to the end as the phone turns")
+func readerWhomUIKitMovesToTheEndInATurnStaysAboveIt() async throws {
+    let chat = try await PulledChat()
+    await chat.stream(paragraphs: 30)
+    let offset = chat.end - 10
+    chat.scrollView.contentOffset.y = offset
+    chat.scrollView.contentSize.width += 40
+    chat.scrollView.contentInset.bottom = -20
+    chat.scrollView.contentOffset.y = chat.end - 20
+    chat.scrollView.frame.size.width += 40
+    chat.layoutSurface()
+    await chat.stream(paragraphs: 40)
+
+    #expect(chat.scrollView.contentOffset.y == offset)
+}
+
+@MainActor
+@Test("A finger that lifts after the content got wider and taller than its drag keeps following")
+func liftedFingerReturnsToTheEndOfWiderContent() async throws {
+    let chat = try await PulledChat()
+    let end = chat.end
+    chat.touchDown()
+    await chat.stream(paragraphs: 40, scrolls: false)
+    chat.scrollView.contentSize.width += 40
+    chat.scrollView.contentOffset.y = end + 50
+    chat.lift(decelerates: false)
+
+    #expect(chat.scrollView.contentOffset.y == chat.end)
+}
+
+@MainActor
 @Test("Content that loads below a text that replaced another leaves the reader where they are")
 func contentBelowATextThatReplacedAnotherDoesNotScroll() async throws {
     let chat = try await PulledChat()
