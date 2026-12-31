@@ -162,8 +162,9 @@ pub struct EndFollower {
     changes: Changes,
     fling: Option<Fling>,
     way: Way,
-    /// Whether the view got another size while the reader was above the end, and nobody scrolled and no
-    /// text grew since. If they are at the end next, only the size took them there.
+    /// Whether the view got another size while the reader was above the end, and its rows do not all
+    /// have their heights at that size yet. If the reader is at the end next, only the size took them
+    /// there, unless somebody scrolled or a text grew since.
     has_other_size: bool,
     /// The height that the scrolling view showed in the latest step.
     height: f64,
@@ -539,7 +540,7 @@ impl EndFollower {
         if is_resized && self.place == Place::AtEnd && self.activity == Activity::Nothing {
             self.place = Place::AtEarlierEnd;
         }
-        if is_resized && self.place == Place::Above && !has_text && !has_scrolled {
+        if is_resized && self.place != Place::AtEnd && !has_text && !has_scrolled {
             self.has_other_size = true;
         }
         let growth = end.height - earlier.height;
@@ -582,6 +583,7 @@ impl EndFollower {
         if !self.follows() || has_scrolled {
             self.motion.stop();
             self.note_end(end);
+            self.has_other_size &= !end.is_exact;
             return 0.0;
         }
         let distance = if goes_at_once || !self.glides {

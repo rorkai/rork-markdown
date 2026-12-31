@@ -267,6 +267,19 @@ struct ScrollViewEndTests {
         #expect((screen.restBelow > 100) == atTheTop)
     }
 
+    @Test("A long finished row that the parser reads off the main actor does not move the reader")
+    func longFinishedRowComesIn() async throws {
+        let screen = try await makeScreen(isComplete: true)
+        let offset = screen.list.contentOffset.y
+        let long = ListScreen.text(9, paragraphs: 800)
+        try #require(long.utf8.count > 40_960)
+        let row = screen.item(9, text: long, isComplete: true)
+        screen.list.apply((1...8).map { screen.item($0) } + [row])
+        await screen.settle()
+        #expect(screen.restBelow > 1_000)
+        #expect(screen.list.contentOffset.y == offset)
+    }
+
     /// Returns a screen with eight documents whose reader has scrolled to the end.
     private func makeScreen(isComplete: Bool = false) async throws -> ListScreen {
         let screen = try ListScreen([])

@@ -789,7 +789,7 @@ package final class MarkdownScrollView: UIScrollView {
         let version = DocumentVersion(
             document: ObjectIdentifier(document),
             updates: document.storage?.layout.updateCount ?? 0,
-            resets: document.storage?.layout.resets ?? 0,
+            replacements: document.storage?.replacementCount ?? 0,
             awaitsText: !document.isComplete && document.height == 0
         )
         guard let known = knownVersions.updateValue(version, forKey: number),
@@ -800,7 +800,7 @@ package final class MarkdownScrollView: UIScrollView {
             }
             return
         }
-        let hasOtherText = version.resets > known.resets
+        let hasOtherText = version.replacements > known.replacements
         let isRead = hasOtherText && topmostDocument == number
         if isRead {
             follower.handle(.documentReplaced)
@@ -1501,7 +1501,7 @@ private struct DocumentVersion {
     let updates: UInt64
 
     /// How many times another text took its place.
-    let resets: UInt64
+    let replacements: UInt64
 
     /// Whether it is open and has no text yet, which does not count as an update when it comes.
     let awaitsText: Bool

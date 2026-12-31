@@ -25,6 +25,12 @@ package final class DocumentStorage {
     /// Whether the parser has ended the document.
     package private(set) var isComplete = false
 
+    /// How many times another text took the place of the text before it.
+    ///
+    /// A text that goes on from the one before it does not count, and neither do checked or unchecked
+    /// task boxes.
+    private(set) var replacementCount: UInt64 = 0
+
     /// The TeX delimiters that the parser reads as math.
     private let mathDelimiters: MarkdownMathDelimiters
 
@@ -268,7 +274,11 @@ package final class DocumentStorage {
     package func update(text: String, isComplete: Bool) {
         if let latest = textAfterParse {
             let isEdit = Self.isEdit(text, of: latest.text)
-            guard isParsingEdit, !isEdit, !Self.utf8(of: text, startsWith: latest.text[...]) else {
+            let goesOn = isEdit || Self.utf8(of: text, startsWith: latest.text[...])
+            if !goesOn {
+                replacementCount += 1
+            }
+            guard isParsingEdit, !goesOn else {
                 textAfterParse = (text, isComplete || isEdit && latest.isComplete)
                 return
             }
@@ -282,6 +292,9 @@ package final class DocumentStorage {
         let startsWithText = Self.utf8(of: text, startsWith: self.text[...])
         if startsWithText, length == shownLength, self.isComplete || !isComplete {
             return
+        }
+        if !startsWithText, !Self.isContinuation(text, of: self.text) {
+            replacementCount += 1
         }
         layout.preparedText = nil
         let isOpen = startsWithText && !self.isComplete
