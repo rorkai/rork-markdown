@@ -27,7 +27,6 @@ internal class ImageShapesTest {
     private val loader = TestLoader()
     private val workers = TestWorkers()
 
-    /** The view draws nothing before Android 12. */
     @Test
     fun aBoxTakesTheShapeOfItsPicture() {
         loader.sizes["known"] = Size(50, 40)

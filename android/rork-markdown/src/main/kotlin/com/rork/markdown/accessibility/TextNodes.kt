@@ -27,6 +27,7 @@ import com.rork.markdown.selection.CopyFormat
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.copyText
 import com.rork.markdown.selection.frameOnScreen
+import com.rork.markdown.touch.LinkPress
 import com.rork.markdown.touch.TextTaps
 import kotlin.math.max
 
@@ -184,12 +185,13 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             return node
         }
         val number = numberOf(id)?.let(::described) ?: return null
-        val group = stops?.group(number)
-        if (stops == null || group == null && stops.index(number) == null) return null
         val node = newNode(view, id)
         node.packageName = view.context.packageName
         node.isEnabled = view.isEnabled
         node.isImportantForAccessibility = true
+        if (stops == null) return node.takeIf { it.describeWaiting(number) }
+        val group = stops.group(number)
+        if (group == null && stops.index(number) == null) return null
         val parent = stops.parent(number)
         if (parent == null) node.setParent(view) else node.setParent(view, idOf(parent))
         val isDescribed =
@@ -214,8 +216,23 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      */
     private fun described(number: Int): Int? = if (number == reportedFocus) focused else number
 
+    /**
+     * Describes the stop with the focus while another thread reads a long text, and returns whether
+     * it is that stop.
+     *
+     * The node says nothing and takes no room, as the view shows nothing then. Without a node the
+     * focus would be gone before the text is there.
+     */
+    private fun AccessibilityNodeInfo.describeWaiting(number: Int): Boolean {
+        if (core == null || number != focused) return false
+        setParent(view)
+        isAccessibilityFocused = true
+        return true
+    }
+
     override fun findFocus(focus: Int): AccessibilityNodeInfo? {
-        if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || stops() == null) return null
+        if (focus != AccessibilityNodeInfo.FOCUS_ACCESSIBILITY || core == null) return null
+        stops()
         return focused?.let { createAccessibilityNodeInfo(idOf(it)) }
     }
 
@@ -229,6 +246,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         return when (action) {
             AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> focus(number)
             AccessibilityNodeInfo.ACTION_CLICK -> click(number)
+            AccessibilityNodeInfo.ACTION_LONG_CLICK -> openLinkMenu(number)
             AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY ->
                 step(number, action, arguments, isForward = true)
             AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY ->
@@ -239,7 +257,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         }
     }
 
-    /** Returns the stops of the text, where the focus moves on if its stop is gone. */
+    /**
+     * Returns the stops of the text, where the focus moves on if its stop is gone, or `null` without
+     * a text and while another thread reads a long one.
+     */
     private fun stops(): DocumentStops? {
         val core = core ?: return null
         stops?.let { return it }
@@ -272,11 +293,13 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     /**
      * Sends what waits, unless the reader turned the screen reader off in the meantime, because
      * Android throws for an event that nobody asked for.
+     *
+     * If the stop with the focus waits for a long text, the report comes with that text.
      */
     private fun report() {
         isReportWaiting = false
         if (!manager.isEnabled) return
-        if (focused != null) stops()
+        if (focused != null && core != null && stops() == null) return
         val focused = focused
         val stop = focused?.let(::stop)
         val mark = stop?.mark
@@ -388,6 +411,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (clickOn(stop, place) != null) {
             isClickable = true
             addAction(AccessibilityAction.ACTION_CLICK)
+        }
+        if (stop.destination != null && view.isEnabled) {
+            isLongClickable = true
+            addAction(AccessibilityAction.ACTION_LONG_CLICK)
         }
         if (stop.canCopy && canSelect) {
             val label = view.context.getString(android.R.string.copy)
@@ -587,6 +614,25 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         val document = view.document
         click()
         if (view.document === document) send(number, AccessibilityEvent.TYPE_VIEW_CLICKED)
+        return true
+    }
+
+    /**
+     * Returns the address of the link with the focus while a screen reader takes the touches, or
+     * `null` for any other stop.
+     *
+     * A double tap that holds then reaches the view as a press on the middle of the stop. If the link
+     * goes on in another line, that point can lie beside it.
+     */
+    fun focusedLink(): String? {
+        if (!manager.isTouchExplorationEnabled || !view.isEnabled) return null
+        return focused?.let(::stop)?.destination
+    }
+
+    private fun openLinkMenu(number: Int): Boolean {
+        val destination = stop(number)?.destination?.takeIf { view.isEnabled } ?: return false
+        if (!view.linkMenu.open(LinkPress(destination))) return false
+        send(number, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
         return true
     }
 

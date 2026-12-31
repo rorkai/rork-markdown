@@ -28,7 +28,7 @@ import java.nio.ByteBuffer
  * while it loads, so their names and types match those in `crates/rork-markdown-android`.
  *
  * A parser, a font state, a document and a job are addresses of Rust objects. Only [CoreParser],
- * [FontState], [CoreDocument] and [LayoutJob] call the functions that take them, because an address
+ * [FontState], [CoreDocument] and [CoreJob] call the functions that take them, because an address
  * that was freed crashes the process.
  */
 internal object CoreLibrary {
@@ -106,7 +106,11 @@ internal object CoreLibrary {
     /** Returns the whole text of a document as UTF-8. */
     external fun documentText(document: Long): ByteArray
 
-    /** Replaces the whole text of a document, and returns whether the document starts over. */
+    /**
+     * Replaces the whole text of a document, and returns whether the document starts over.
+     *
+     * After this and after [documentAppend], [documentTakeReading] can have a job.
+     */
     external fun documentSetText(document: Long, text: ByteArray): Boolean
 
     /** Returns where text starts that stays hidden, as [documentAppend] does. */
@@ -297,10 +301,26 @@ internal object CoreLibrary {
      */
     external fun textBeside(text: ByteArray, offset: Int, unit: Int, isForward: Boolean): Long
 
-    /** Returns the address of a job for [LayoutJob], or 0 when the document needs none now. */
+    /** Returns the address of a [CoreJob] that lays out text, or 0 when none is needed now. */
     external fun documentTakeJob(document: Long): Long
 
-    external fun documentInstall(document: Long, job: Long)
+    /**
+     * Returns the address of a [CoreJob] that reads a long text, or 0 when none waits for a thread.
+     */
+    external fun documentTakeReading(document: Long): Long
+
+    /**
+     * Takes the results of a [CoreJob] after it ran.
+     *
+     * Returns whether blocks go that showed until now, because the document starts over.
+     */
+    external fun documentInstall(document: Long, job: Long): Boolean
+
+    /** Returns whether another thread reads the text. */
+    external fun documentIsReading(document: Long): Boolean
+
+    /** Reads the text in place of the other thread, and returns what [documentInstall] does. */
+    external fun documentReadNow(document: Long): Boolean
 
     external fun fadesCreate(): Long
 
@@ -409,6 +429,9 @@ internal object CoreLibrary {
     external fun highlightColor(highlight: Long, colors: ByteArray)
 
     external fun highlightFree(highlight: Long)
+
+    /** Returns the text that shows the address of a link, as UTF-8. */
+    external fun shownAddress(address: ByteArray): ByteArray
 
     external fun jobRun(job: Long)
 

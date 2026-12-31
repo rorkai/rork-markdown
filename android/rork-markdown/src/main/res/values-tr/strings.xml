@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">Blok Alıntı</string>
     <string name="markdown_copied">Kopyalandı</string>
+    <string name="markdown_copy_link">Bağlantıyı Kopyala</string>
     <string name="markdown_link">Bağlantı</string>
+    <string name="markdown_open_link">Bağlantıyı Aç</string>
+    <string name="markdown_share_link">Paylaş…</string>
     <string name="markdown_text_too_long_to_copy">Bu metin kopyalanamayacak kadar uzun.</string>
 </resources>

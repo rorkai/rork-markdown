@@ -24,6 +24,7 @@ import com.rork.markdown.accessibility.TextNodes
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.core.checkMainThread
 import com.rork.markdown.drawing.ContentFades
+import com.rork.markdown.drawing.ContrastSetting
 import com.rork.markdown.drawing.DocumentColors
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.DocumentRenderer
@@ -45,6 +46,7 @@ import com.rork.markdown.text.DocumentStyle
 import com.rork.markdown.text.FontState
 import com.rork.markdown.text.MathFont
 import com.rork.markdown.touch.CardScroll
+import com.rork.markdown.touch.LinkMenu
 import com.rork.markdown.touch.TextTaps
 import com.rork.markdown.touch.activity
 import kotlin.math.ceil
@@ -114,6 +116,11 @@ import kotlin.math.min
  * boxes of tasks such as `- [ ] Buy milk` react to a tap once the app sets a listener with
  * [setOnTaskClickListener], and images without a link with [setOnImageClickListener].
  *
+ * A long press or a right click on a link opens the context menu of the view. It shows the address and
+ * has entries that open, copy and share it, and one that selects the text of the link if the reader
+ * can select text. An app adds entries as in any other view, and [LinkContextMenuInfo] tells it the
+ * link. In a `ListView`, the listener for long clicks on the rows comes before this menu.
+ *
  * The row above a block of code names its language, such as "JavaScript" for `js`, and has a button
  * that copies the code. After a tap, the button shows a check mark for a while. A style leaves the
  * row out when [MarkdownStyle.CodeBlockStyle.isHeaderVisible] is `false` in it. The code has one
@@ -130,10 +137,12 @@ import kotlin.math.min
  *
  * TalkBack reads the text part by part, such as a paragraph, an item of a list, a cell of a table, a
  * link or a formula. A double tap on a link, a task, an image or the button above code does what a
- * tap does without TalkBack, and every part with a text of its own has the action "Copy" while the
- * reader can select text. The words "Link", "Blockquote" and "Copied" come from the string resources
- * `markdown_link`, `markdown_blockquote` and `markdown_copied`, which an app can replace. A formula
- * reads in Russian beside Russian text and in English beside any other.
+ * tap does without TalkBack, and a double tap that holds opens the menu of a link. Every part with a
+ * text of its own has the action "Copy" while the reader can select text. The words "Link",
+ * "Blockquote" and "Copied" come from the string resources `markdown_link`, `markdown_blockquote` and
+ * `markdown_copied`, which an app can replace. The entries for a link are `markdown_open_link`,
+ * `markdown_copy_link` and `markdown_share_link`. A formula reads in Russian beside Russian text and
+ * in English beside any other.
  */
 public class MarkdownView @JvmOverloads constructor(
     context: Context,
@@ -161,13 +170,15 @@ public class MarkdownView @JvmOverloads constructor(
 
     private val scrollAnchor = ScrollAnchor(this)
     private val cardScroll = CardScroll(this)
-    private val textTaps = TextTaps(this)
+    internal val textTaps = TextTaps(this)
+    internal val linkMenu = LinkMenu(this, textTaps)
     private val documentImages = DocumentImages(ImageEvents())
     internal val contentFades = ContentFades(this)
     internal val textSelection = TextSelection(this)
+    private val contrast = ContrastSetting(context, ::followStyle)
 
     /** What a screen reader reads. */
-    private val textNodes = TextNodes(this, textTaps)
+    internal val textNodes = TextNodes(this, textTaps)
     private val afterLayout = ViewTreeObserver.OnGlobalLayoutListener(::finishLayout)
     private val beforeDrawing = ViewTreeObserver.OnPreDrawListener(::prepareFrame)
 
@@ -548,7 +559,7 @@ public class MarkdownView @JvmOverloads constructor(
     /** Handles the taps on the links of a [MarkdownView]. */
     public fun interface OnLinkClickListener {
         /**
-         * Runs on the main thread when the reader taps a link.
+         * Runs on the main thread when the reader taps a link or opens it from its menu.
          *
          * The [uri] is what the text has, so it can be relative, such as `notes/today.md`, and a
          * text from someone else can hold any address.
@@ -563,6 +574,31 @@ public class MarkdownView @JvmOverloads constructor(
          */
         public fun onLinkClick(view: MarkdownView, uri: Uri): Boolean
     }
+
+    /**
+     * Tells the listener of a context menu that the menu belongs to a link of a [MarkdownView].
+     *
+     * The view opens the menu for other places too, such as a right click on text, and the listener
+     * then gets no info of this type.
+     *
+     * ```kotlin
+     * markdownView.setOnCreateContextMenuListener { menu, _, info ->
+     *     if (info !is MarkdownView.LinkContextMenuInfo) return@setOnCreateContextMenuListener
+     *     menu.add("Save for later").setOnMenuItemClickListener {
+     *         savedLinks.add(info.uri)
+     *         true
+     *     }
+     * }
+     * ```
+     */
+    public class LinkContextMenuInfo
+    internal constructor(
+        /**
+         * The address of the link as the text has it, so it can be relative, and a text from someone
+         * else can hold any address.
+         */
+        public val uri: Uri,
+    ) : ContextMenu.ContextMenuInfo
 
     /**
      * Handles the taps on the images of a [MarkdownView] that are in no link.
@@ -831,7 +867,8 @@ public class MarkdownView @JvmOverloads constructor(
         val isOnCard = !isSelecting && !isMouseDrag && cardScroll.onTouchEvent(event)
         val isTextTap = !isSelecting && textTaps.onTouchEvent(event, cardScroll.canBeTap)
         val isOnTarget = textTaps.isPressed
-        if (textSelection.onTouchEvent(event, cardScroll.canBeTap, isOnTarget)) return true
+        val link = textTaps.pressedLink ?: textTaps.rightClickedLink(event)
+        if (textSelection.onTouchEvent(event, cardScroll.canBeTap, isOnTarget, link)) return true
         if (cardScroll.canBeTap && textTaps.canBeClick && !isTextTap) {
             val isTaken = isOnCard || textTaps.isPressed || textSelection.waitsForTouch
             return super.onTouchEvent(event) || isTaken
@@ -899,11 +936,18 @@ public class MarkdownView @JvmOverloads constructor(
         if (!isFocused) textSelection.clear()
     }
 
-    /** Adds "Copy" and "Select all" to the menu of a right click on the text. */
+    /** Adds the entries for a link, or "Copy" and "Select all" after a right click on other text. */
     override fun onCreateContextMenu(menu: ContextMenu) {
         super.onCreateContextMenu(menu)
-        textSelection.onCreateContextMenu(menu)
+        if (!linkMenu.addTo(menu)) textSelection.onCreateContextMenu(menu)
     }
+
+    /** Returns a [LinkContextMenuInfo] for the menu of a link. */
+    override fun getContextMenuInfo(): ContextMenu.ContextMenuInfo? = linkMenu.info
+
+    /** Opens the menu of a link as a dialog, and any other at a point of the view. */
+    override fun showContextMenu(x: Float, y: Float): Boolean =
+        if (linkMenu.info != null) showContextMenu() else super.showContextMenu(x, y)
 
     /** Copies the selected text with the Copy key of a keyboard. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
@@ -1027,6 +1071,7 @@ public class MarkdownView @JvmOverloads constructor(
         viewTreeObserver.addOnGlobalLayoutListener(afterLayout)
         viewTreeObserver.addOnPreDrawListener(beforeDrawing)
         findStart()
+        contrast.follow(true)
         if (resources.configuration.diff(settings) != 0) readSettings()
     }
 
@@ -1041,6 +1086,7 @@ public class MarkdownView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnGlobalLayoutListener(afterLayout)
         viewTreeObserver.removeOnPreDrawListener(beforeDrawing)
+        contrast.follow(false)
         textTaps.cancel()
         textSelection.clear()
         document?.apply {
@@ -1183,6 +1229,7 @@ public class MarkdownView @JvmOverloads constructor(
             if (isAttachedToWindow) {
                 FirstLayoutTime.use { core.measure(fonts(), sizes, width, it) }
             } else {
+                core.readNow()
                 core.layout(fonts(), sizes, width)
             }
         isMeasured = true
@@ -1512,6 +1559,7 @@ public class MarkdownView @JvmOverloads constructor(
      * they wait for the job.
      */
     private fun layoutPicture(core: CoreDocument, canvas: Canvas): Heights {
+        if (isHardwareAccelerated) core.readNow()
         measureNewDocument(core)
         canvas.getClipBounds(visible)
         fun isWhole() = !core.needsLayout(visible.top - textTop, visible.bottom - textTop)
@@ -1632,7 +1680,7 @@ public class MarkdownView @JvmOverloads constructor(
     /** Returns what draws the text, which only a view in a window keeps for its next frames. */
     private fun renderer(): DocumentRenderer =
         renderer
-            ?: DocumentRenderer(fonts(), DocumentColors(context, style)).also {
+            ?: DocumentRenderer(fonts(), DocumentColors(context, style, contrast.level)).also {
                 if (isAttachedToWindow) renderer = it
             }
 

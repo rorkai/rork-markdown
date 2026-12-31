@@ -272,6 +272,6 @@ internal class LayoutJobTest {
 
     private companion object {
         val TEXT =
-            (1..200).joinToString("\n\n") { "Paragraph $it " + "with some words ".repeat(20) }
+            (1..50).joinToString("\n\n") { "Paragraph $it " + "with some words ".repeat(20) }
     }
 }

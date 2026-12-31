@@ -3,8 +3,10 @@ package com.rork.markdown.touch
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.net.Uri
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.ViewConfiguration
@@ -44,6 +46,10 @@ internal class TextTaps(private val view: MarkdownView) {
     /** The link under the finger, or `null` when it is on none or moved away. */
     private var link: TouchedLink? = null
 
+    /** The press on the link, or `null` when the finger is on none or moved away. */
+    var pressedLink: LinkPress? = null
+        private set
+
     /** The revision of the layout in which the link has its frames. */
     private var linkRevision = 0L
 
@@ -78,7 +84,7 @@ internal class TextTaps(private val view: MarkdownView) {
                 startX = event.rawX
                 startY = event.rawY
                 val isMainButton = event.buttonState and OTHER_BUTTONS == 0
-                if (isMainButton) press(event.x, event.y)
+                if (isMainButton) press(event)
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (hasMoved(event)) leave()
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> leave()
@@ -137,6 +143,7 @@ internal class TextTaps(private val view: MarkdownView) {
     fun cancel() {
         if (link != null || image != null) view.invalidate()
         link = null
+        pressedLink = null
         image = null
         codeButtons.pressed = null
         if (isOnTask) view.document?.core?.pressTask(null)
@@ -204,11 +211,13 @@ internal class TextTaps(private val view: MarkdownView) {
             }
     }
 
-    private fun press(x: Float, y: Float) {
+    private fun press(event: MotionEvent) {
         val core = view.document?.core ?: return
+        val (x, y) = event.x to event.y
         codeButtons.pressed = codeButtons.at(x, y)
         if (codeButtons.pressed != null) return
         link = linkAt(x, y)
+        pressedLink = heldLink(event) ?: link?.pressedBy(event)
         if (link == null) image = imageAt(x, y)
         if (link != null || image != null) {
             linkRevision = core.revision
@@ -220,6 +229,31 @@ internal class TextTaps(private val view: MarkdownView) {
         val markerStart = taskAt(x, y) ?: return
         core.pressTask(markerStart)
         isOnTask = true
+    }
+
+    /** Returns the link that a right click is on, or `null` for any other touch. */
+    fun rightClickedLink(event: MotionEvent): LinkPress? {
+        val isRightClick = event.buttonState and MotionEvent.BUTTON_SECONDARY != 0
+        val isClick = isRightClick && event.actionMasked == MotionEvent.ACTION_DOWN
+        if (!isClick || !view.isEnabled) return null
+        return linkAt(event.x, event.y)?.pressedBy(event)
+    }
+
+    /** Returns whether a link is still where the reader pressed it, as a text can change since. */
+    fun isOn(press: LinkPress): Boolean {
+        val place = press.place ?: return false
+        return linkAt(place.x, place.y)?.destination == press.destination
+    }
+
+    /** Returns the link that a double tap of a screen reader holds, which only a finger can do. */
+    private fun heldLink(event: MotionEvent): LinkPress? {
+        if (event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER) return null
+        return view.textNodes.focusedLink()?.let(::LinkPress)
+    }
+
+    private fun TouchedLink.pressedBy(event: MotionEvent): LinkPress {
+        val isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
+        return LinkPress(destination, PointF(event.x, event.y), isMouse)
     }
 
     /** Returns the link at a point of the view, unless its address is empty. */

@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">Khối trích dẫn</string>
     <string name="markdown_copied">Đã sao chép</string>
+    <string name="markdown_copy_link">Sao chép liên kết</string>
     <string name="markdown_link">Liên kết</string>
+    <string name="markdown_open_link">Mở liên kết</string>
+    <string name="markdown_share_link">Chia sẻ…</string>
     <string name="markdown_text_too_long_to_copy">Văn bản này quá dài để sao chép.</string>
 </resources>

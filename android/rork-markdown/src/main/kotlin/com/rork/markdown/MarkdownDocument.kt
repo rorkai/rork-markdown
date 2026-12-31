@@ -22,6 +22,10 @@ import java.lang.ref.WeakReference
  *
  * An app that lets the reader change the text, such as a note, sets the whole [text] instead.
  *
+ * A text of 40 KB or more that is there at once, such as a saved note, is read on another thread.
+ * Nothing shows until then, and the view has a height that is estimated from the text. All
+ * properties and functions go on as if the text were read already.
+ *
  * A document holds no `Context`, so an app can keep it in a `ViewModel` while the screen turns, and
  * the next view can show the reader the same line, as [MarkdownView] explains. The width and the
  * look of the text come from the view, and one view at a time shows a document.
@@ -104,6 +108,7 @@ public class MarkdownDocument @JvmOverloads constructor(
                 mathDelimiters,
                 beforeLayoutChange = { view.get()?.beforeLayoutChange() },
                 onLayoutChanged = { view.get()?.onLayoutChanged() },
+                onTextRead = ::showText,
             )
         append(text)
     }
@@ -126,6 +131,9 @@ public class MarkdownDocument @JvmOverloads constructor(
      *   not exact in a long text, whose height is an estimate at first. A table, code or a formula
      *   that scrolled sideways starts at its beginning again.
      *
+     * Another thread reads a text of 40 KB or more from its start. If only tasks changed, the text
+     * from before stays on the screen until then.
+     *
      * The same text changes only [isFinished].
      *
      * Reading the property after the text changed makes a new string of the whole text. Half of an
@@ -146,12 +154,7 @@ public class MarkdownDocument @JvmOverloads constructor(
             view.get()?.beforeLayoutChange()
             val startsOver = core.setText(takeWholeEmoji(value))
             wholeText = null
-            if (startsOver) {
-                endWait()
-                cardOffsets.clear()
-                view.get()?.startOver()
-            }
-            follow(core.hiddenStart)
+            showText(startsOver)
         }
 
     /**
@@ -261,6 +264,16 @@ public class MarkdownDocument @JvmOverloads constructor(
         val end = if (text.lastOrNull()?.isHighSurrogate() == true) text.length - 1 else text.length
         firstHalf = text.substring(end)
         return text.substring(0, end)
+    }
+
+    /** Shows a text that the core read, whose blocks can take the place of others. */
+    private fun showText(startsOver: Boolean) {
+        if (startsOver) {
+            endWait()
+            cardOffsets.clear()
+            view.get()?.startOver()
+        }
+        follow(core.hiddenStart)
     }
 
     private fun read(text: String) {

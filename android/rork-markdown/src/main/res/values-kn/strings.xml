@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">ಬ್ಲಾಕ್‌ಕೋಟ್</string>
     <string name="markdown_copied">ಕಾಪಿ ಮಾಡಲಾಗಿದೆ</string>
+    <string name="markdown_copy_link">ಲಿಂಕ್ ಅನ್ನು ಕಾಪಿ ಮಾಡಿ</string>
     <string name="markdown_link">ಲಿಂಕ್</string>
+    <string name="markdown_open_link">ಲಿಂಕ್ ಅನ್ನು ತೆರೆಯಿರಿ</string>
+    <string name="markdown_share_link">ಹಂಚಿಕೊಳ್ಳಿ…</string>
     <string name="markdown_text_too_long_to_copy">ಈ ಪಠ್ಯವು ಕಾಪಿ ಮಾಡಲು ತುಂಬಾ ಉದ್ದವಾಗಿದೆ.</string>
 </resources>

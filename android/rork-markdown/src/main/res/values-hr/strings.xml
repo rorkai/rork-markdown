@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">Dugi citat</string>
     <string name="markdown_copied">Kopirano</string>
+    <string name="markdown_copy_link">Kopiraj link</string>
     <string name="markdown_link">Link</string>
+    <string name="markdown_open_link">Otvori link</string>
+    <string name="markdown_share_link">Dijeli…</string>
     <string name="markdown_text_too_long_to_copy">Ovaj je tekst predug za kopiranje.</string>
 </resources>

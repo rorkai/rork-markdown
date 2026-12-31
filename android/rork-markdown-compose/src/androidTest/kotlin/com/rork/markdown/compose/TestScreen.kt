@@ -85,10 +85,14 @@ internal class TestScreen(private val content: @Composable () -> Unit) : AutoClo
 
     /** Taps the start of the text in a view, with touches that the window passes on. */
     fun tapStartOf(view: MarkdownView) = onScreen {
+        touchStartOf(view, MotionEvent.ACTION_DOWN)
+        touchStartOf(view, MotionEvent.ACTION_UP)
+    }
+
+    /** Passes one touch at the start of the text in a view on to the window. */
+    fun touchStartOf(view: MarkdownView, action: Int) = onScreen {
         val (left, top) = view.place()
-        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            touch(action, left + INSET, top + INSET)
-        }
+        touch(action, left + INSET, top + INSET)
     }
 
     /** Passes one touch of a finger on to the window. */

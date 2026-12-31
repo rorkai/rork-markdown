@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">Bloco de citação</string>
     <string name="markdown_copied">Copiado</string>
+    <string name="markdown_copy_link">Copiar Link</string>
     <string name="markdown_link">Link</string>
+    <string name="markdown_open_link">Abrir Link</string>
+    <string name="markdown_share_link">Compartilhar…</string>
     <string name="markdown_text_too_long_to_copy">Este texto é longo demais para ser copiado.</string>
 </resources>

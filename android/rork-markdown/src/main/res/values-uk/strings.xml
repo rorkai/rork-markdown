@@ -2,6 +2,9 @@
 <resources>
     <string name="markdown_blockquote">Блок цитати</string>
     <string name="markdown_copied">Скопійовано</string>
+    <string name="markdown_copy_link">Скопіювати посилання</string>
     <string name="markdown_link">Посилання</string>
+    <string name="markdown_open_link">Відкрити посилання</string>
+    <string name="markdown_share_link">Поширити…</string>
     <string name="markdown_text_too_long_to_copy">Цей текст задовгий для копіювання.</string>
 </resources>
