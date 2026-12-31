@@ -64,13 +64,21 @@ func reloadWithFinishedDocumentsLeavesTheReaderInPlace() async throws {
 }
 
 @MainActor
-@Test("A reader of a grown text goes to the new end if the app reloads the list with a new row")
-func reloadAfterAGrowingTextTakesTheReaderAlong() async throws {
+@Test(
+    "A reader of a grown text goes to the new end if the app reloads the list with new rows",
+    arguments: [1, 6],
+    [false, true]
+)
+func reloadAfterAGrowingTextTakesTheReaderAlong(rowCount: Int, isAtRest: Bool) async throws {
     let list = try await ListOfDocuments(kind: .collectionView)
     let document = MarkdownDocument(isComplete: false)
     await list.addRows([document]) { $0.scrollToEnd() }
     try await list.write(document)
-    await list.addRows([MarkdownDocument(paragraphs(2))], reloadsData: true)
+    if isAtRest {
+        try await list.finishAnimations()
+    }
+    let added = (0..<rowCount).map { _ in MarkdownDocument(paragraphs(2)) }
+    await list.addRows(added, reloadsData: true)
 
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
@@ -401,6 +409,18 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         }
         scroll(view)
         await settle()
+    }
+
+    /// Waits until the animations of earlier updates no longer move a row.
+    ///
+    /// `reloadData` keeps the cells that such an animation moves and hides all others (iOS 26.5 and 27.2
+    /// simulators, 2026-12-31).
+    func finishAnimations() async throws {
+        let cells = { [view] in view.subviews.filter { $0 is UICollectionViewCell } }
+        for _ in 0..<600 where cells().contains(where: { $0.layer.animationKeys() != nil }) {
+            await settle()
+        }
+        try #require(cells().allSatisfy { $0.layer.animationKeys() == nil })
     }
 
     /// Gives the list another width.
