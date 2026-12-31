@@ -438,7 +438,7 @@ impl Page {
             self.style = Arc::new(style(line_height));
         }
         let is_new_width = width.total_cmp(&self.layout.width()).is_ne();
-        let next = self.next_fragment();
+        let next = self.next_fragment(content);
         let follows_text = if kept == KeptFragments::All {
             is_new_width && !next.is_ok_and(|next| next.is_none())
         } else {
@@ -640,23 +640,23 @@ impl Page {
     /// Returns the element that holds the anchor or comes next, or `None` if it has no fragment.
     ///
     /// A document that keeps its fragments at a new width has no line to follow in such an element.
-    fn next_fragment(&self) -> Result<Option<FragmentId>, HiddenAnchor> {
+    fn next_fragment(&self, content: &DocumentContent) -> Result<Option<FragmentId>, HiddenAnchor> {
         if self.platform.draws_tall_ink || !self.has_ends_in_order() {
             return Err(HiddenAnchor);
         }
         let anchor = self.layout.anchor();
         let mut blocks = self.layout.blocks();
-        let Some(block) = blocks.find(|block| block.top + block.height > anchor) else {
-            return Err(HiddenAnchor);
-        };
+        let block = blocks
+            .find(|block| block.top + block.height > anchor && !is_marker(content, block.index))
+            .ok_or(HiddenAnchor)?;
         let mut fragments = self.layout.fragments(0.0..f64::INFINITY);
-        let next = fragments.find(|place| {
+        let fragment = fragments.find(|place| {
             place.id.block == block.id && place.top + place.fragment.metrics.height > anchor
         });
         let follows_estimate = |place: &FragmentPlace<'_, Drawing>| {
             place.id.element > 0 && place.id.element == block.first_fragment && place.top > anchor
         };
-        Ok(next
+        Ok(fragment
             .filter(|place| !follows_estimate(place))
             .map(|place| place.id))
     }
