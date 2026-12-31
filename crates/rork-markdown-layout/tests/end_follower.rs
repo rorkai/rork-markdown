@@ -1178,18 +1178,23 @@ fn a_reader_at_the_end_is_there_again_in_another_view() {
 }
 
 #[test]
-fn other_content_moves_the_reader_after_a_text_and_not_after_a_touch() {
+fn other_content_moves_the_reader_while_a_text_grows_and_until_a_touch_after_it() {
     let mut screen = Screen::new(0.0);
     screen.play(Frame);
     assert!(!screen.follower.follows_other_content());
     screen.play(Text(24.0));
     screen.play(Frame);
     assert!(screen.follower.follows_other_content());
-    for event in [Touched, LetGo] {
-        screen.play(Event(event));
-        screen.play(Frame);
-        assert!(!screen.follower.follows_other_content());
-    }
+    screen.play(Event(Touched));
+    assert!(!screen.follower.follows_other_content());
+    screen.play(Event(LetGo));
+    assert!(screen.follower.follows_other_content());
+    screen.play(Event(TextFinished));
+    assert!(screen.follower.follows_other_content());
+    screen.play(Event(Touched));
+    screen.play(Event(LetGo));
+    screen.play(Frame);
+    assert!(!screen.follower.follows_other_content());
     assert!(screen.follower.follows_end());
     screen.play(Text(24.0));
     assert!(screen.follower.follows_other_content());

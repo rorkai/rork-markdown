@@ -404,6 +404,7 @@ struct ScrollViewRowTests {
         screen.frames.showAll()
         for reducesMotion in [false, true] {
             screen.list.reducesMotion = { reducesMotion }
+            try screen.touch()
             for height in [180, 80] as [CGFloat] {
                 let title = screen.top("title 20")
                 try #require(title > 0 && abs(screen.restBelow) < 0.5)
@@ -421,9 +422,10 @@ struct ScrollViewRowTests {
     }
 
     @Test("A view that changes its height under a finger stays there, also at the end")
-    func viewStaysUnderTheFinger() throws {
+    func viewStaysUnderTheFinger() async throws {
         let screen = try RowScreen(rows: 1...20, answer: 1)
         let picture = screen.showPicture(in: 20)
+        await screen.finish()
         screen.scrollToEnd()
         let title = screen.top("title 20")
         try screen.touch()
@@ -765,6 +767,12 @@ private final class RowScreen {
         answer.append("\n\n" + ListScreen.text(9, paragraphs: paragraphs))
         await answer.storage?.layout.waitForLayout()
         window.layoutIfNeeded()
+    }
+
+    /// Ends the answer.
+    func finish() async {
+        answer.finish()
+        await settle()
     }
 
     /// Waits until every document has its exact height and nothing moves.

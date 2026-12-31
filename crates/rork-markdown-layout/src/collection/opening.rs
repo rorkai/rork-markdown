@@ -29,7 +29,7 @@ pub struct CollectionUpdate {
     ///
     /// Without one, the item of an earlier update stays as long as heights change. If there is none,
     /// or if the collection does not have the item before and after, the text at the reader's place
-    /// stays. Other sizes also leave the item of an earlier update in place as long as that lasts.
+    /// stays. An item that came with other sizes gives way to one that came with sections meanwhile.
     pub anchor: Option<u64>,
     /// Whether heights change over some frames.
     ///
@@ -194,6 +194,17 @@ fn spring(distance: f64, speed: f64, seconds: f64) -> (f64, f64) {
     (distance, (speed - rate * push * seconds) * decay)
 }
 
+/// Returns the largest height of an item that somebody can see while its height changes.
+///
+/// Above an item that stays, the lower edge of the item stays and all of it comes past.
+pub(super) fn space_of(item: &PlacedItem, index: usize, fixed: Option<usize>, end: f64) -> f64 {
+    if fixed.is_some_and(|fixed| index < fixed) {
+        f64::INFINITY
+    } else {
+        end - item.outer_heights().start
+    }
+}
+
 impl CollectionLayout {
     /// Takes the sections with their items in their order, and opens and closes items as the update
     /// says.
@@ -213,6 +224,7 @@ impl CollectionLayout {
         let earlier = self.state();
         let offset = self.offset();
         let held = update.anchor.or(self.held);
+        self.is_held_for_sizes &= update.anchor.is_none();
         let anchor = held.and_then(|id| Some((id, self.item(id)?.top - offset)));
         let place_in_closing = self.place.and_then(|place| {
             let index = *self.indexes.get(&place.id)?;
@@ -341,6 +353,8 @@ impl CollectionLayout {
         let held = self
             .held
             .and_then(|id| Some((id, self.item(id)?.top - offset)));
+        let fixed = held.and_then(|(id, _)| self.indexes.get(&id).copied());
+        let end = offset + self.viewport.height;
         let seconds = seconds.clamp(0.0, LONGEST_STEP);
         let mut first = self.items.len();
         for (index, item) in self.items.iter_mut().enumerate() {
@@ -348,6 +362,7 @@ impl CollectionLayout {
                 continue;
             }
             first = first.min(index);
+            item.follow_height(space_of(item, index, fixed, end));
             item.lag.advance(seconds);
             if let Some(place) = &mut self.place
                 && place.id == item.id

@@ -8248,8 +8248,8 @@ RmdStatus rmd_end_follower_follows_end(const RmdEndFollower *follower,
                                        bool *out_follows_end);
 
 /**
- * Gives whether other content than text moves the reader with the end too, because a text grew since
- * the last touch.
+ * Gives whether other content than text moves the reader with the end too, because a text still grows
+ * or has grown since the last touch.
  *
  * The call returns the same statuses as `rmd_end_follower_follows_end`, and leaves
  * `*out_follows_other_content` false in the same cases.

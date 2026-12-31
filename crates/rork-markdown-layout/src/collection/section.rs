@@ -417,6 +417,7 @@ impl PlacedItem {
     /// shows follows over some frames.
     pub(super) fn set_size(&mut self, size: &ItemSize, space: Option<f64>) {
         let earlier = self.shown_outer_height();
+        let has_other_height = size.height.total_cmp(&self.height).is_ne();
         if size.height < self.height || size.content == ContentChange::Scaled {
             self.kept_width = 0.0;
         } else if size.height > self.height
@@ -431,10 +432,18 @@ impl PlacedItem {
             .and_then(|extent| extent.within(self.content_width));
         match space {
             Some(space) => self.lag.note_change(earlier, self.settled_height(), space),
-            None if self.shown_outer_height().total_cmp(&earlier).is_ne() => {
-                self.lag = Lag::default();
-            }
+            None if has_other_height => self.lag = Lag::default(),
             None => {}
+        }
+    }
+
+    /// Goes on from the height that shows after a scroll, if the height still changes.
+    ///
+    /// `space` is the largest height of the item that somebody can see now.
+    pub(super) fn follow_height(&mut self, space: f64) {
+        if !self.lag.is_at_rest() {
+            let shown = self.shown_outer_height();
+            self.lag.note_change(shown, self.settled_height(), space);
         }
     }
 

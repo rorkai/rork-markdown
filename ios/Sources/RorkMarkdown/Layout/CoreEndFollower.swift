@@ -72,8 +72,8 @@ final class CoreEndFollower {
         return followsEnd
     }
 
-    /// Whether other content than text moves the reader with the end too, because a text grew since
-    /// the last touch.
+    /// Whether other content than text moves the reader with the end too, because a text still grows
+    /// or has grown since the last touch.
     var followsOtherContent: Bool {
         var followsOtherContent = false
         _ = rmd_end_follower_follows_other_content(follower, &followsOtherContent)

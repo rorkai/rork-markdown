@@ -1724,24 +1724,25 @@ package final class MarkdownScrollView: UIScrollView {
         setSize(size, of: number, anchor: anchor, isAnimated: takesTime)
     }
 
-    /// Returns the item that stays where it is when a view above it gets another height, or `nil` if the
-    /// text at the top of the screen does.
+    /// Returns the item that stays where it is when a view gets another height, or `nil` if the text at
+    /// the top of the screen does, below the view or once the view is above it.
     ///
     /// A reader at the end stays there while a text grows. A person who taps a button at the lower end of
     /// a view, which then gets lower, sees the button and what follows stay, and the rest comes down.
+    /// Otherwise the view itself stays with its upper edge.
     private func itemThatStays(below number: UInt64, ofHeight height: CGFloat) -> UInt64? {
-        guard let index = index(of: number), index + 1 < order.count,
-            let frame = layout.place(of: number)?.frame
-        else {
-            return nil
-        }
-        if follower.followsOtherContent {
+        if follower.followsOtherContent, order.last != number {
             return order.last
         }
-        let next = order[index + 1]
-        let isAroundTheTop = frame.minY < bounds.minY + viewport.topInset
-        let isBelowShown = isVisible(layout.place(of: next)?.frame)
-        return isAroundTheTop && height < frame.height && isBelowShown ? next : nil
+        guard let place = layout.place(of: number), isVisible(place.shownFrame) else {
+            return nil
+        }
+        guard height < place.frame.height, place.frame.minY < bounds.minY + viewport.topInset,
+            let next = index(of: number).map({ $0 + 1 }), next < order.count
+        else {
+            return number
+        }
+        return isVisible(layout.place(of: order[next])?.frame) ? order[next] : nil
     }
 
     private func putAwayContentView(of number: UInt64) {

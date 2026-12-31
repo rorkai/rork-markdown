@@ -748,7 +748,9 @@ fn an_item_that_changes_at_once_ends_the_motion_of_an_earlier_change() {
     rows.update(&[2], None, false);
     rows.set_height(body(2), 200.0);
     rows.show_frame();
-    for height in [50.0, 120.0] {
+    for height in [50.0, 120.0, 600.0] {
+        rows.set_height(body(2), 900.0);
+        rows.show_frame();
         let change = rows
             .layout
             .set_size(body(2), size(height, ContentChange::Scaled));
@@ -813,7 +815,43 @@ fn a_large_change_above_an_item_that_stays_ends_without_a_jump() {
     let title = rows.top(4);
     rows.set_height_around(4, 2_000.0, Some(204));
     let tops = rows.rest(4);
+    assert!(tops.len() < 45, "{}", tops.len());
     assert_moves_evenly(&tops, title - 1_960.0 - tops[0]);
+}
+
+#[test]
+fn a_scroll_shows_more_of_an_item_that_gets_higher() {
+    let mut rows = Rows::new(4, 200.0);
+    rows.update(&[2], None, false);
+    rows.change_below(body(2), 2_000.0);
+    for _ in 0..3 {
+        rows.show_frame();
+    }
+    rows.layout.scroll(rows.offset + 60.0);
+    rows.offset = rows.layout.offset();
+    let tops = rows.rest(202);
+    let last = tops.iter().rfind(|&&top| top < SCREEN.height);
+    assert!(last > Some(&(SCREEN.height - 20.0)), "{last:?}");
+}
+
+#[test]
+fn an_item_that_gets_higher_again_stays_in_place_of_the_next_one() {
+    let mut rows = Rows::new(6, 0.0);
+    rows.change_below(201, 500.0);
+    let _ = rows.rest(2);
+    rows.layout.scroll(TITLE + 350.0);
+    rows.offset = rows.layout.offset();
+    let next = rows.top(2);
+    rows.set_height_around(201, 80.0, Some(2));
+    for _ in 0..4 {
+        rows.show_frame();
+        assert_near(rows.top(2), next);
+    }
+    let top = rows.top(201);
+    rows.set_height_around(201, 700.0, Some(201));
+    for shown in rows.rest(201) {
+        assert_near(shown, top);
+    }
 }
 
 #[test]

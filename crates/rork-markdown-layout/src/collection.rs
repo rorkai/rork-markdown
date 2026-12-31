@@ -55,6 +55,7 @@ use std::ops::Range;
 pub use copy::CopiedItems;
 pub use opening::CollectionUpdate;
 use opening::EarlierSections;
+use opening::space_of;
 pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
 use section::{PlacedItem, PlacedSection};
 pub use selection::{CollectionPosition, CollectionSelection, ItemPosition};
@@ -222,8 +223,10 @@ pub struct CollectionLayout {
     selection: Option<CollectionSelection>,
     /// Whether an item opens or closes.
     has_moving_heights: bool,
-    /// The item that stays where the reader sees it while others open and close.
+    /// The item that stays where the reader sees it while heights change.
     held: Option<u64>,
+    /// Whether other sizes named the item that stays, and not an update of the sections.
+    is_held_for_sizes: bool,
     /// The items that closed in the latest step.
     closed_items: Vec<u64>,
 }
@@ -248,6 +251,7 @@ impl CollectionLayout {
             selection: None,
             has_moving_heights: false,
             held: None,
+            is_held_for_sizes: false,
             closed_items: Vec::new(),
         }
     }
@@ -576,7 +580,10 @@ impl CollectionLayout {
     ) -> CollectionLayoutChange {
         let earlier = self.state();
         let offset = self.offset();
-        let held = self.held.or(update.anchor);
+        let is_replaced = self.is_held_for_sizes && (update.is_animated || update.anchor.is_some());
+        let earlier_held = self.held.filter(|_| !is_replaced);
+        let held = earlier_held.or(update.anchor);
+        self.is_held_for_sizes |= earlier_held.is_none();
         let anchor = held.and_then(|id| Some((id, self.item(id)?.top - offset)));
         let fixed = anchor.and_then(|(id, _)| self.indexes.get(&id).copied());
         let end = offset + self.viewport.height;
@@ -588,11 +595,7 @@ impl CollectionLayout {
             };
             let item = &mut self.items[index];
             let earlier_height = item.height;
-            let space = if fixed.is_some_and(|fixed| index < fixed) {
-                f64::INFINITY
-            } else {
-                end - item.outer_heights().start
-            };
+            let space = space_of(item, index, fixed, end);
             item.set_size(&size, update.is_animated.then_some(space));
             self.has_moving_heights |= item.moves();
             changed_sections.insert(item.section);
