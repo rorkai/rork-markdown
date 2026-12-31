@@ -142,7 +142,7 @@ final class ScrollAnchor {
         /// The frame that the row with the text had before the move, or `nil` if no row showed one.
         let rowWithText: CGRect?
 
-        let isTextBelowBar: Bool
+        let isAnchorBelowBar: Bool
         let anchor: CGFloat
         let rowCount: Int
         var followedRow: IndexPath?
@@ -419,20 +419,16 @@ final class ScrollAnchor {
     /// would go up and back in every update. The update that ends the document does not count,
     /// because an app can add a row of buttons with it. The cell centers them too, and an offset
     /// taken then would be wrong once the cell has its height.
-    private weak var viewWithText: MarkdownSurfaceView? {
-        didSet {
-            if viewWithText == nil {
-                isTextBelowBar = false
-            }
-        }
-    }
+    private weak var viewWithText: MarkdownSurfaceView?
 
     /// Whether the text that the place moves with is the one at the lower edge of the bar that covers
     /// the top of a collection view, and not the one behind the bar.
     ///
     /// The reader sees no text behind a bar. At a new width, the bar can get another height too, as
     /// a status bar does when the phone turns.
-    private var isTextBelowBar = false
+    private var isTextBelowBar: Bool {
+        viewWithText?.layout?.isAnchorBelowBar ?? false
+    }
 
     /// The height of the bar at the top of a collection view when the place last saw it at ``width``,
     /// or 0 for any other scroll view.
@@ -486,7 +482,7 @@ final class ScrollAnchor {
         ofTextIn view: MarkdownSurfaceView,
         in scrollView: UIScrollView
     ) -> CGFloat {
-        let isBelowBar = viewWithText === view && isTextBelowBar
+        let isBelowBar = view.layout?.isAnchorBelowBar == true
         return view.offsetOfScrollAnchor(in: scrollView)
             - (isBelowBar ? Self.barHeight(of: scrollView) : 0)
     }
@@ -732,7 +728,7 @@ final class ScrollAnchor {
             offset =
                 nearest.view.offsetOfScrollAnchor(in: scrollView) - Self.barHeight(of: scrollView)
             viewWithText = followsEnd ? nil : nearest.view
-            isTextBelowBar = viewWithText != nil && scrollView is UICollectionView
+            nearest.view.layout?.isAnchorBelowBar = scrollView is UICollectionView
             rowCount = Self.rowCount(of: scrollView)
             followedRow = nil
             nearest.view.returnToScrollAnchor()
@@ -1116,7 +1112,7 @@ final class ScrollAnchor {
 
     /// Returns the distance from the anchor of a view down to the lower edge of a bar with a height.
     private func distanceToText(of view: MarkdownSurfaceView, from barHeight: CGFloat) -> CGFloat {
-        viewWithText === view && isTextBelowBar ? 0 : barHeight
+        view.layout?.isAnchorBelowBar == true ? 0 : barHeight
     }
 
     /// Returns whether the place moves with the text of a view.
@@ -1189,7 +1185,6 @@ final class ScrollAnchor {
 
     private func startMovingWithText(of view: MarkdownSurfaceView, in scrollView: UIScrollView) {
         viewWithText = view
-        isTextBelowBar = false
         rowCount = Self.rowCount(of: scrollView)
         followedRow = nil
         view.setAnchor(toOffset: offsetBeforeGrowth, in: scrollView)
@@ -1802,7 +1797,7 @@ final class ScrollAnchor {
             takesNextChange: takesNextChange,
             viewWithText: view,
             rowWithText: view?.enclosingCell?.frame,
-            isTextBelowBar: isTextBelowBar,
+            isAnchorBelowBar: view?.layout?.isAnchorBelowBar ?? false,
             anchor: view?.layout?.anchor ?? 0,
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount,
             followedRow: viewWithText == nil ? nil : followedRow,
@@ -2046,7 +2041,7 @@ final class ScrollAnchor {
                 }
                 takesNextChange = earlier.takesNextChange
                 viewWithText = earlier.viewWithText
-                isTextBelowBar = earlier.isTextBelowBar
+                viewWithText?.layout?.isAnchorBelowBar = earlier.isAnchorBelowBar
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
                 followedRow = earlier.followedRow
