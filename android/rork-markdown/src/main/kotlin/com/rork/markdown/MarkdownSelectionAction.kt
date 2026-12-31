@@ -25,10 +25,13 @@ public class MarkdownSelectionAction(
  * @property markdown The same text as Markdown, as [MarkdownView.selectedMarkdown] gives it.
  */
 public class MarkdownSelection(public val text: String, public val markdown: String) {
+    /** @suppress */
     override fun equals(other: Any?): Boolean =
         other is MarkdownSelection && other.text == text && other.markdown == markdown
 
+    /** @suppress */
     override fun hashCode(): Int = Objects.hash(text, markdown)
 
+    /** @suppress */
     override fun toString(): String = "MarkdownSelection(text=$text, markdown=$markdown)"
 }

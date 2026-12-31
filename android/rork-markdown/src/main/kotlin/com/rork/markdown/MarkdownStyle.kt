@@ -50,11 +50,14 @@ import com.rork.markdown.text.StyleValues
  * In Kotlin, the function [MarkdownStyle] makes a style. In Java, [Builder] does.
  */
 public class MarkdownStyle private constructor(internal val parts: Builder) {
+    /** @suppress */
     override fun equals(other: Any?): Boolean =
         this === other || (other is MarkdownStyle && other.parts.values == parts.values)
 
+    /** @suppress */
     override fun hashCode(): Int = parts.values.hashCode()
 
+    /** @suppress */
     override fun toString(): String = "MarkdownStyle(${parts.values.filterNot { it.value.isEmpty }})"
 
     /**
@@ -62,6 +65,12 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
      *
      * Each part of a text has an object here, whose properties are `null` until the app sets them.
      * Such a property keeps the look that a view has without a style.
+     *
+     * ```java
+     * MarkdownStyle.Builder builder = new MarkdownStyle.Builder();
+     * builder.getText().setSize(17f);
+     * markdownView.setStyle(builder.build());
+     * ```
      */
     public class Builder public constructor() {
         /** Everything that is set, by the names of the parts. */
@@ -514,7 +523,7 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
         /** The space above and below a formula in dp, inside the box. It is 4 without a style. */
         public var verticalPadding: Float? by values.distance()
 
-        /** The space below that in dp, instead of [Builder.blockSpacing]. */
+        /** The space below the box in dp, instead of [Builder.blockSpacing]. */
         public var blockSpacing: Float? by values.distance()
     }
 
@@ -532,10 +541,11 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
         /** The space above and below a line in dp, which is 12 without a style. */
         public var verticalPadding: Float? by values.distance()
 
-        /** The space below that in dp, instead of [Builder.blockSpacing]. */
+        /** The space in dp that comes after the [verticalPadding], instead of [Builder.blockSpacing]. */
         public var blockSpacing: Float? by values.distance()
     }
 
+    /** Holds the style that a view has at first. */
     public companion object {
         /** The number of levels of lists that can have a look of their own. */
         internal const val LIST_LEVELS = 10

@@ -7,8 +7,6 @@ import com.rork.markdown.InternalMarkdownApi
  * The content of a [ScrollingLayout], which all texts in that layout share.
  *
  * All calls come on the main thread. Heights and distances are in pixels.
- *
- * @suppress
  */
 @InternalMarkdownApi
 public interface ScrolledLayout {
@@ -75,11 +73,7 @@ public interface ScrolledLayout {
     @JvmSynthetic
     public fun scrolledDistance(): Int
 
-    /**
-     * Something that takes the content to its end.
-     *
-     * @suppress
-     */
+    /** Something that takes the content to its end. */
     @InternalMarkdownApi
     public interface Follower {
         /**
