@@ -198,8 +198,14 @@ final class ScrollAnchor {
     /// reader end the wait, because the views then no longer scroll to the end.
     var scrollsAfterContentGrows = false
 
-    /// Whether the views were asked to scroll to the end and none of them has done it yet.
-    private var isReturnToEndPending = false
+    /// When the views were last asked to scroll to the end, or `nil` if one of them has scrolled since.
+    private var returnToEndTime: CFTimeInterval?
+
+    /// The longest time that the views wait for a list to come back from past its end.
+    ///
+    /// UIKit's animation back to the end takes a quarter of a second (iOS 26.5 simulator, 2026-12-31). An app
+    /// can also keep a list past its end on purpose, and a display link must not run for as long as it does.
+    private static let longestReturnToEnd: CFTimeInterval = 0.5
 
     /// Whether a list or a table view has taken a new width and the main actor has not finished
     /// that work.
@@ -347,6 +353,9 @@ final class ScrollAnchor {
     private final class RowOnScreen {
         let indexPath: IndexPath
         let distanceFromTop: CGFloat
+
+        /// When the place took note of the row.
+        let time = CACurrentMediaTime()
 
         init(indexPath: IndexPath, distanceFromTop: CGFloat) {
             self.indexPath = indexPath
@@ -620,7 +629,9 @@ final class ScrollAnchor {
     ///     when a touch lands in it.
     func add(_ view: MarkdownSurfaceView, in scrollView: UIScrollView) {
         views.add(view)
-        if isReturnToEndPending, followsEnd {
+        if followsEnd, let returnToEndTime,
+            CACurrentMediaTime() - returnToEndTime < Self.longestReturnToEnd
+        {
             view.returnToScrollAnchor()
         }
         let recognizers = scrollView.gestureRecognizers ?? []
@@ -710,7 +721,7 @@ final class ScrollAnchor {
         guard followsEnd else {
             return
         }
-        isReturnToEndPending = true
+        returnToEndTime = CACurrentMediaTime()
         returnToPlace()
     }
 
@@ -2680,14 +2691,17 @@ final class ScrollAnchor {
     /// rows back in that pass.
     ///
     /// The pass runs after the display links of its frame, so the row stays for one frame more. A list that is
-    /// past its end has still to come back, so the row stays until then.
+    /// past its end has still to come back, so the row stays until then, but no longer than
+    /// ``longestReturnToEnd`` and only in a window.
     private func forgetAfterNextFrame(_ row: RowOnScreen, in list: UICollectionView) {
         NextFrame.main.schedule { [weak self, weak list] in
             NextFrame.main.schedule { [weak self, weak list] in
                 guard let self, rowBeforeEstimates === row else {
                     return
                 }
-                guard let list, followsEnd, isPastEnd(of: list) else {
+                guard let list, list.window != nil, followsEnd, isPastEnd(of: list),
+                    CACurrentMediaTime() - row.time < Self.longestReturnToEnd
+                else {
                     rowBeforeEstimates = nil
                     return
                 }
@@ -3209,7 +3223,7 @@ final class ScrollAnchor {
     ///   - shift: The distance that the changes moved the text at the anchor.
     ///   - hasSelection: Whether the reader has selected text, which ends following the end.
     func scroll(_ scrollView: UIScrollView, by shift: CGFloat, hasSelection: Bool) {
-        isReturnToEndPending = false
+        returnToEndTime = nil
         takeUnobservedScroll(in: scrollView)
         followsEnd = followsEnd && !hasSelection
         guard movesOffset(of: scrollView, hasSelection: hasSelection) else {
