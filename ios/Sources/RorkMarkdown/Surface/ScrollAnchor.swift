@@ -1731,10 +1731,12 @@ final class ScrollAnchor {
         viewWithText = view
         rowCount = Self.rowCount(of: scrollView)
         followedRow = nil
-        view.setAnchor(
-            toOffset: offsetBeforeGrowth(ofRowWith: view, in: scrollView),
-            in: scrollView
+        let distanceMoved = Self.distanceMoved(
+            byRowWith: view,
+            in: scrollView,
+            since: notedRows(in: scrollView)
         )
+        view.setAnchor(toOffset: offsetBeforeGrowth + distanceMoved, in: scrollView)
     }
 
     /// Makes the place an offset again if it moved with the text of a view.
@@ -2555,21 +2557,30 @@ final class ScrollAnchor {
         guard let view = firstViewWithVisibleText(in: scrollView) else {
             return nil
         }
-        let isInFirstRow = (view.enclosingCell?.frame.minY).map { $0 <= offset + top + 1 } ?? false
-        let place = offsetBeforeGrowth(ofRowWith: view, in: scrollView) + top
+        let distanceMoved = Self.distanceMoved(
+            byRowWith: view,
+            in: scrollView,
+            since: notedRows(in: scrollView)
+        )
+        let isInFirstRow =
+            (view.enclosingCell?.frame.minY).map { $0 - distanceMoved <= offset + top + 1 } ?? false
+        let place = offsetBeforeGrowth + distanceMoved + top
         return isInFirstRow || view.distanceOfText(below: place, in: scrollView) == 0 ? view : nil
     }
 
     /// Returns the Markdown view whose text a reader at the place saw first below the top of the
     /// visible area, or `nil` if the reader saw no document.
     private func firstViewWithVisibleText(in scrollView: UIScrollView) -> MarkdownSurfaceView? {
-        let top = scrollView.adjustedContentInset.top
+        let top = offsetBeforeGrowth + scrollView.adjustedContentInset.top
+        let earlierRows = notedRows(in: scrollView)
         let distances = views.allObjects.compactMap { view in
-            view.distanceOfText(
-                below: offsetBeforeGrowth(ofRowWith: view, in: scrollView) + top,
-                in: scrollView
+            let distanceMoved = Self.distanceMoved(
+                byRowWith: view,
+                in: scrollView,
+                since: earlierRows
             )
-            .map { (view: view, distance: $0) }
+            return view.distanceOfText(below: top + distanceMoved, in: scrollView)
+                .map { (view: view, distance: $0) }
         }
         return distances.min { $0.distance < $1.distance }?.view
     }
@@ -2580,28 +2591,19 @@ final class ScrollAnchor {
         views.allObjects.reduce(offset) { $0 - $1.distanceScrolledBeforeCell }
     }
 
-    /// Returns the offset at which a row lies now as it lay at the place before its rows had to grow.
-    private func offsetBeforeGrowth(
-        ofRowWith view: MarkdownSurfaceView,
-        in scrollView: UIScrollView
-    ) -> CGFloat {
-        offsetBeforeGrowth + distanceMovedBeforeOffset(ofRowWith: view, in: scrollView)
-    }
-
-    /// Returns the points by which the row of a view has moved down since ``rowsBeforeNewHeights``, or 0 if no
-    /// rows are noted.
+    /// Returns the points by which the row of a view has moved down since some rows were noted, or 0 if its row
+    /// is not among them.
     ///
     /// Without an animation, UIKit gives a cell its new height around its center before it moves the offset. The
     /// cell takes its new place only after that (iOS 26.5 and 27.2 simulators, 2027-01-01).
-    private func distanceMovedBeforeOffset(
-        ofRowWith view: MarkdownSurfaceView,
-        in scrollView: UIScrollView
+    private static func distanceMoved(
+        byRowWith view: MarkdownSurfaceView,
+        in scrollView: UIScrollView,
+        since earlierRows: [IndexPath: CGRect]?
     ) -> CGFloat {
-        guard let list = scrollView as? UICollectionView, let rowsBeforeNewHeights,
-            rowsBeforeNewHeights.count == Self.rowCount(of: list),
+        guard let earlierRows, let list = scrollView as? UICollectionView,
             let cell = view.enclosingCell as? UICollectionViewCell,
-            let indexPath = list.indexPath(for: cell),
-            let earlier = rowsBeforeNewHeights.frames[indexPath]
+            let earlier = list.indexPath(for: cell).flatMap({ earlierRows[$0] })
         else {
             return 0
         }
@@ -2625,9 +2627,7 @@ final class ScrollAnchor {
     /// Returns the rows on screen, from top to bottom, that have another height in the layout that the
     /// collection view shows next.
     private func changedRows(in list: UICollectionView) -> [ChangedRow] {
-        let noted = rowsBeforeNewHeights.flatMap {
-            $0.count == Self.rowCount(of: list) ? $0.frames : nil
-        }
+        let noted = notedRows(in: list)
         return list.visibleCells
             .compactMap { cell -> ChangedRow? in
                 guard let indexPath = list.indexPath(for: cell),
@@ -2665,6 +2665,13 @@ final class ScrollAnchor {
 
     /// How often a cell was told without an animation to measure its content again.
     private var newHeightCount = 0
+
+    /// Returns the frames in ``rowsBeforeNewHeights``, or `nil` if the list has another number of rows since.
+    private func notedRows(in scrollView: UIScrollView) -> [IndexPath: CGRect]? {
+        rowsBeforeNewHeights.flatMap {
+            $0.count == Self.rowCount(of: scrollView) ? $0.frames : nil
+        }
+    }
 
     /// Notes the frames of the rows on screen before a view tells its cell without an animation to measure its
     /// content again.
