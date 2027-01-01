@@ -4,7 +4,7 @@ import UIKit
 
 @testable @_spi(TextEngine) import RorkMarkdown
 
-/// The last rows take their heights only on screen, and the bar at the bottom comes after the scroll.
+/// The last three rows take their heights only on screen, and the bar at the bottom comes after the scroll.
 ///
 /// None of this is a scroll of the reader. In a list with a few rows, UIKit gives a row the cell of another one
 /// right after the scroll.
@@ -22,7 +22,7 @@ import UIKit
 func openedListStaysAtItsEnd(_ opened: OpenedList) async throws {
     let window = try makeWindow()
     let page = PageWithList(opened)
-    await page.layoutRows(opened.rowCount - 4, compatibleWith: window.traitCollection)
+    await page.layoutRows(opened.rowCount - 3, compatibleWith: window.traitCollection)
     window.rootViewController = page
     window.isHidden = false
     page.list.contentInset.bottom = 34
@@ -132,8 +132,9 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
                 compatibleWith: traitCollection
             )
         }
+        let appearance = MarkdownView().configuration.appearance(compatibleWith: traitCollection)
         for document in documents.dropFirst(max(0, count)) {
-            document.storage?.layout.synchronousBudget = .zero
+            document.setAppearance(appearance).layout.synchronousBudget = .zero
         }
     }
 
