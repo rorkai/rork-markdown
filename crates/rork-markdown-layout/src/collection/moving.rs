@@ -262,24 +262,28 @@ impl CollectionLayout {
         let section = &self.sections[index];
         let items = section.items.clone();
         let columns = section.shown_columns();
+        let moves = !section.edges.left.is_at_rest()
+            || !section.edges.right.is_at_rest()
+            || items
+                .clone()
+                .any(|item| !self.items[item].translation.x.is_at_rest());
         let left = |layout: &Self, item: usize| {
             layout.content_left(&layout.items[item], &layout.sections[index])
         };
-        let lefts: Vec<(usize, f64)> = items
-            .filter(|&item| !self.items[item].translation.x.is_at_rest())
-            .map(|item| {
-                let distance = self.items[item].translation.x.points();
-                (item, left(self, item) + distance)
-            })
+        let lefts: Vec<f64> = items
+            .clone()
+            .filter(|_| moves)
+            .map(|item| left(self, item) + self.items[item].translation.x.points())
             .collect();
         let section = &mut self.sections[index];
         section.fit(&self.items, &self.viewport);
-        let right = section.left + section.width;
-        if !section.edges.left.is_at_rest() || !section.edges.right.is_at_rest() {
-            section.edges.left.start(columns.start - section.left);
-            section.edges.right.start(columns.end - right);
+        if !moves {
+            return;
         }
-        for (item, shown) in lefts {
+        let right = section.left + section.width;
+        section.edges.left.start(columns.start - section.left);
+        section.edges.right.start(columns.end - right);
+        for (item, shown) in items.zip(lefts) {
             let distance = shown - left(self, item);
             self.items[item].translation.x.start(distance);
         }

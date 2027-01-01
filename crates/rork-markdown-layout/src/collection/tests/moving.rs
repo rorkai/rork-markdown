@@ -792,8 +792,6 @@ fn a_row_goes_to_the_other_side_with_its_box() {
 
 #[test]
 fn a_box_that_goes_to_the_other_side_learns_its_width_on_the_way() {
-    let mut layout = CollectionLayout::new();
-    let _ = layout.set_viewport(SCREEN);
     let item = Item {
         id: 1,
         estimated_height: 50.0,
@@ -829,20 +827,23 @@ fn a_box_that_goes_to_the_other_side_learns_its_width_on_the_way() {
         let section = layout.sections_in(0.0..1.0).next();
         [item, section.map(|place| place.left)].map(|left| left.unwrap_or(f64::NAN))
     };
-    show(&mut layout, HorizontalAlignment::Leading, 200.0);
-    let _ = layout.set_size(1, sized(150.0));
-    show(&mut layout, HorizontalAlignment::Trailing, 300.0);
-    let _ = layout.set_size(1, sized(100.0));
-    let mut earlier = [0.0; 2];
-    while layout.is_animating() {
-        let now = lefts(&layout);
-        for (now, earlier) in now.into_iter().zip(earlier) {
-            assert!(now >= earlier && now < earlier + 30.0, "{earlier}, {now}");
+    for maximum_width in [300.0, 400.0] {
+        let mut layout = CollectionLayout::new();
+        let _ = layout.set_viewport(SCREEN);
+        show(&mut layout, HorizontalAlignment::Leading, 200.0);
+        let _ = layout.set_size(1, sized(150.0));
+        show(&mut layout, HorizontalAlignment::Trailing, maximum_width);
+        let _ = layout.set_size(1, sized(100.0));
+        let mut earlier = [0.0; 2];
+        while layout.is_animating() {
+            let now = lefts(&layout);
+            assert_near(now[0], now[1]);
+            assert!(now[0] >= earlier[0] && now[0] < earlier[0] + 30.0);
+            earlier = now;
+            let _ = layout.advance_animation(FRAME);
         }
-        earlier = now;
-        let _ = layout.advance_animation(FRAME);
-    }
-    for left in lefts(&layout) {
-        assert_near(left, 300.0);
+        for left in lefts(&layout) {
+            assert_near(left, 300.0);
+        }
     }
 }
