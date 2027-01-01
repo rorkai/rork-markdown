@@ -32,9 +32,11 @@ extension UIScrollView {
             && indexPath.item < rowCount(ofSection: indexPath.section)
     }
 
-    /// Returns whether the section of an index path has a row after it.
+    /// Returns whether a row comes after an index path, in its section or in a later one.
     func hasRow(after indexPath: IndexPath) -> Bool {
         hasRow(at: IndexPath(item: indexPath.item + 1, section: indexPath.section))
+            || (0..<numberOfRowSections).dropFirst(indexPath.section + 1)
+                .contains { rowCount(ofSection: $0) > 0 }
     }
 
     /// The cells of rows that the scroll view holds, without a layout pass.

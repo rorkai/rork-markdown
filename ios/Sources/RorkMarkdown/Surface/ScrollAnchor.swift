@@ -2964,7 +2964,7 @@ final class ScrollAnchor {
     /// the row that was there at that moment.
     private func noteReload(of scrollView: UIScrollView) {
         guard let row = rowOfReader,
-            row.cell.flatMap({ scrollView.indexPathOfRow(in: $0) }) == nil
+            row.cell.flatMap({ scrollView.indexPathOfRow(in: $0) }) != row.indexPath
         else {
             return
         }
