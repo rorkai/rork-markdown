@@ -239,7 +239,15 @@ extension MarkdownSurfaceView {
     }
 
     /// Notes where the view is before a document in its cell grows.
+    ///
+    /// A collection view can give a cell the height of its next row before the app gives it the document of
+    /// that row. The cell never takes another height then, so the growth of the view would count for as long as
+    /// the cell shows the row. While a cell shows no row, its views therefore note nothing.
     func noteAnchorBeforeGrowth(in cell: UIView) {
+        guard !isInCellWithoutRow else {
+            anchorBeforeGrowth = nil
+            return
+        }
         guard bounds.height > 0 else {
             return
         }
