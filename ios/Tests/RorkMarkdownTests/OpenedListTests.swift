@@ -58,6 +58,34 @@ func readerInARowWithAGrowingTextKeepsTheirPlace(cells: CellKind) async throws {
     #expect(abs(page.list.contentOffset.y - offset) < 1)
 }
 
+/// Only the space below the text of the first row is on screen, so the reader has not seen its new lines.
+///
+/// SwiftUI gives the text its new height before the list moves for it. All rows are on screen from the start,
+/// because a list without an app measures its rows only a few times.
+@MainActor
+@Test("A reader just below a text that grows keeps their place")
+func readerBelowAGrowingTextKeepsTheirPlace() async throws {
+    let window = try makeWindow()
+    let page = PageWithList(
+        OpenedList(cells: .document, rowCount: 2, lineCount: 18, hasTextBehindBar: true)
+    )
+    await page.layoutRows(2, compatibleWith: window.traitCollection)
+    window.rootViewController = page
+    window.isHidden = false
+    page.list.contentInset.bottom = 600
+    await page.settle()
+    let row = try #require(page.list.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)))
+    page.list.contentOffset.y = row.frame.maxY - page.list.contentInset.top - 4
+    await page.settle()
+    let offset = page.list.contentOffset.y
+    let height = page.list.contentSize.height
+    await page.growText(ofRow: 0)
+
+    let growth = page.list.contentSize.height - height
+    try #require(growth > 40)
+    #expect(abs(page.list.contentOffset.y - offset - growth) < 1)
+}
+
 /// A list whose app scrolls to the end as the list appears.
 struct OpenedList {
     let cells: CellKind
@@ -66,12 +94,16 @@ struct OpenedList {
     /// The lines in each row.
     var lineCount = 8
     var usesFlowLayout = false
+
+    /// Whether the cells let the text pass behind the status bar, as the article on collection views shows it.
+    var hasTextBehindBar = false
 }
 
 /// A page whose list scrolls to its end as it appears, as the article on collection views shows it.
 private final class PageWithList: UIViewController, UICollectionViewDataSource {
     let list: UICollectionView
     private let cells: CellKind
+    private let hasTextBehindBar: Bool
     private let documents: [MarkdownDocument]
 
     /// Creates the page.
@@ -80,6 +112,7 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
     /// gets taller as it takes its height.
     init(_ opened: OpenedList) {
         cells = opened.cells
+        hasTextBehindBar = opened.hasTextBehindBar
         let text = String(repeating: "electroencephalographically ", count: opened.lineCount)
         documents = (0..<opened.rowCount).map {
             MarkdownDocument("Row \($0) " + text, isComplete: false)
@@ -107,7 +140,10 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
     override func viewDidLoad() {
         super.viewDidLoad()
         list.register(MarkdownCell.self, forCellWithReuseIdentifier: "view")
-        list.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "hosted")
+        list.register(
+            hasTextBehindBar ? HostedCell.self : UICollectionViewListCell.self,
+            forCellWithReuseIdentifier: "hosted"
+        )
         list.dataSource = self
         list.contentInsetAdjustmentBehavior = .never
         list.contentInset.top = 62
@@ -178,6 +214,13 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
             cell.contentConfiguration = UIHostingConfiguration { Markdown(document) }
         }
         return cell
+    }
+}
+
+/// A cell in which SwiftUI does not move the text away from the status bar.
+private final class HostedCell: UICollectionViewListCell {
+    override var safeAreaInsets: UIEdgeInsets {
+        .zero
     }
 }
 

@@ -442,22 +442,30 @@ extension MarkdownSurfaceView {
         sequence(first: self as UIView, next: \.superview).contains(where: \.isHidden)
     }
 
-    /// The distance from a content offset down to the first text of the document before the rows on
-    /// screen got other heights, or `nil` if the reader saw none of the document there or below.
+    /// Returns the distance from a content offset down to the first text of the document before the rows on
+    /// screen got other heights.
     ///
-    /// Text that the document got since its cell took its height does not count, because the reader
+    /// Text that the document got since its row took its height does not count, because the reader
     /// has not seen it yet.
     ///
     /// Text that does not belong to its row there, as ``isTextInRow(at:)`` tells, does not count either.
+    ///
+    /// - Parameters:
+    ///   - offset: The content offset before the change of the row.
+    ///   - scrollView: The scroll view.
+    ///   - change: What has changed in the row of the view before the content of the scroll view has.
+    /// - Returns: The distance, or `nil` if the reader saw none of the document there or below.
     func distanceOfText(
         below offset: CGFloat,
-        in scrollView: UIScrollView
+        in scrollView: UIScrollView,
+        change: ScrollAnchor.RowChange = .init()
     ) -> CGFloat? {
+        let offset = offset + change.distance
         guard window != nil, ownsAnchor, !isInHiddenView, isTextInRow(at: offset) else {
             return nil
         }
-        let top = topBeforeGrowth(in: scrollView)
-        let bottom = top + bounds.height - growthBeforeCell
+        let top = topBeforeGrowth(in: scrollView, change: change)
+        let bottom = top + heightBeforeGrowth(change: change)
         guard offset < bottom, top < offset + scrollView.bounds.height else {
             return nil
         }
@@ -485,16 +493,41 @@ extension MarkdownSurfaceView {
 
     /// Sets the document's anchor to the text that was at a content offset before the rows on
     /// screen got other heights.
-    func setAnchor(toOffset offset: CGFloat, in scrollView: UIScrollView) {
+    ///
+    /// - Parameters:
+    ///   - offset: The content offset before the change of the row.
+    ///   - scrollView: The scroll view.
+    ///   - change: What has changed in the row of the view before the content of the scroll view has.
+    func setAnchor(
+        toOffset offset: CGFloat,
+        in scrollView: UIScrollView,
+        change: ScrollAnchor.RowChange
+    ) {
         let shift = (pendingShift ?? 0) + distanceScrolledBeforeCell
-        layout?.anchor = offset - topBeforeGrowth(in: scrollView) + shift
+        let place = offset + change.distance
+        layout?.anchor = place - topBeforeGrowth(in: scrollView, change: change) + shift
         layout?.isAnchorBelowBar = false
     }
 
-    /// The top of the view in the content of a scroll view before its cell got content of another
+    /// Returns the top of the view in the content of a scroll view before its cell got content of another
     /// height.
-    private func topBeforeGrowth(in scrollView: UIScrollView) -> CGFloat {
-        convert(CGPoint.zero, to: scrollView).y - moveInCell
+    private func topBeforeGrowth(
+        in scrollView: UIScrollView,
+        change: ScrollAnchor.RowChange
+    ) -> CGFloat {
+        let top = convert(CGPoint.zero, to: scrollView).y
+        guard change.hasNewHeight, let anchorBeforeGrowth, let cell = enclosingCell else {
+            return top - moveInCell
+        }
+        return top - (convert(CGPoint.zero, to: cell).y - anchorBeforeGrowth.top)
+    }
+
+    /// Returns the height of the view before its cell got content of another height.
+    private func heightBeforeGrowth(change: ScrollAnchor.RowChange) -> CGFloat {
+        guard change.hasNewHeight, let anchorBeforeGrowth else {
+            return bounds.height - growthBeforeCell
+        }
+        return anchorBeforeGrowth.height
     }
 
     /// The content offset at which the document is where it was when the view last set its anchor.

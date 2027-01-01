@@ -1731,12 +1731,12 @@ final class ScrollAnchor {
         viewWithText = view
         rowCount = Self.rowCount(of: scrollView)
         followedRow = nil
-        let distanceMoved = Self.distanceMoved(
-            byRowWith: view,
+        let change = Self.changeOfRow(
+            with: view,
             in: scrollView,
             since: notedRows(in: scrollView)
         )
-        view.setAnchor(toOffset: offsetBeforeGrowth + distanceMoved, in: scrollView)
+        view.setAnchor(toOffset: offsetBeforeGrowth, in: scrollView, change: change)
     }
 
     /// Makes the place an offset again if it moved with the text of a view.
@@ -2557,15 +2557,20 @@ final class ScrollAnchor {
         guard let view = firstViewWithVisibleText(in: scrollView) else {
             return nil
         }
-        let distanceMoved = Self.distanceMoved(
-            byRowWith: view,
+        let change = Self.changeOfRow(
+            with: view,
             in: scrollView,
             since: notedRows(in: scrollView)
         )
         let isInFirstRow =
-            (view.enclosingCell?.frame.minY).map { $0 - distanceMoved <= offset + top + 1 } ?? false
-        let place = offsetBeforeGrowth + distanceMoved + top
-        return isInFirstRow || view.distanceOfText(below: place, in: scrollView) == 0 ? view : nil
+            (view.enclosingCell?.frame.minY).map { $0 - change.distance <= offset + top + 1 }
+            ?? false
+        let distance = view.distanceOfText(
+            below: offsetBeforeGrowth + top,
+            in: scrollView,
+            change: change
+        )
+        return isInFirstRow || distance == 0 ? view : nil
     }
 
     /// Returns the Markdown view whose text a reader at the place saw first below the top of the
@@ -2574,12 +2579,8 @@ final class ScrollAnchor {
         let top = offsetBeforeGrowth + scrollView.adjustedContentInset.top
         let earlierRows = notedRows(in: scrollView)
         let distances = views.allObjects.compactMap { view in
-            let distanceMoved = Self.distanceMoved(
-                byRowWith: view,
-                in: scrollView,
-                since: earlierRows
-            )
-            return view.distanceOfText(below: top + distanceMoved, in: scrollView)
+            let change = Self.changeOfRow(with: view, in: scrollView, since: earlierRows)
+            return view.distanceOfText(below: top, in: scrollView, change: change)
                 .map { (view: view, distance: $0) }
         }
         return distances.min { $0.distance < $1.distance }?.view
@@ -2591,23 +2592,35 @@ final class ScrollAnchor {
         views.allObjects.reduce(offset) { $0 - $1.distanceScrolledBeforeCell }
     }
 
-    /// Returns the points by which the row of a view has moved down since some rows were noted, or 0 if its row
-    /// is not among them.
+    /// What has changed in a row since the rows on screen were noted.
     ///
     /// Without an animation, UIKit gives a cell its new height around its center before it moves the offset. The
     /// cell takes its new place only after that (iOS 26.5 and 27.2 simulators, 2027-01-01).
-    private static func distanceMoved(
-        byRowWith view: MarkdownSurfaceView,
+    struct RowChange {
+        /// The points by which the row has moved down.
+        var distance: CGFloat = 0
+
+        /// Whether the cell has another height.
+        var hasNewHeight = false
+    }
+
+    /// Returns what has changed in the row of a view since some rows were noted, or no change if its row is not
+    /// among them.
+    private static func changeOfRow(
+        with view: MarkdownSurfaceView,
         in scrollView: UIScrollView,
         since earlierRows: [IndexPath: CGRect]?
-    ) -> CGFloat {
+    ) -> RowChange {
         guard let earlierRows, let list = scrollView as? UICollectionView,
             let cell = view.enclosingCell as? UICollectionViewCell,
             let earlier = list.indexPath(for: cell).flatMap({ earlierRows[$0] })
         else {
-            return 0
+            return RowChange()
         }
-        return cell.frame.minY - earlier.minY
+        return RowChange(
+            distance: cell.frame.minY - earlier.minY,
+            hasNewHeight: abs(cell.bounds.height - earlier.height) >= 0.5
+        )
     }
 
     /// A row that has another height in the layout than before.
