@@ -276,6 +276,13 @@ impl TextElement {
         }
     }
 
+    /// Returns whether the element holds an image and is no row of a table.
+    #[must_use]
+    pub fn has_images_outside_tables(&self) -> bool {
+        let root = self.records.first();
+        self.has_images && root.is_some_and(|root| root.kind != RecordKind::Table)
+    }
+
     /// Returns a string that a record of the element references, or `None` when no record can.
     #[must_use]
     pub fn string(&self, index: u32) -> Option<&str> {
