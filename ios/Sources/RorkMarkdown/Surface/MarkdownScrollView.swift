@@ -129,6 +129,10 @@ package final class MarkdownScrollView: UIScrollView {
     private var sectionIDs = NumberedIDs()
     private var latestNumber: UInt64 = 0
 
+    /// How many times the view got sections, which tells whether the app gave it some while it made a
+    /// view.
+    private var updateCount = 0
+
     /// The sections as the core has them, without those that close.
     private var placedSections: [CoreCollectionLayout.Section] = []
 
@@ -439,6 +443,7 @@ package final class MarkdownScrollView: UIScrollView {
         animatingDifferences: Bool = false,
         anchor: AnyHashable? = nil
     ) {
+        updateCount += 1
         updateViewport()
         noteScroll()
         let earlierEnd = layout.distanceToEnd(from: contentOffset.y).height
@@ -1984,8 +1989,8 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Fades in the view of a new item if it does not open in an animation.
     private func fadeIn(_ number: UInt64) {
-        guard fadingItems.remove(number) != nil,
-            let view = view(of: number)
+        guard let view = view(of: number),
+            fadingItems.remove(number) != nil
         else {
             return
         }
@@ -2141,19 +2146,29 @@ package final class MarkdownScrollView: UIScrollView {
     }
 
     /// Makes the view of the app for an item and gives the item its height.
+    ///
+    /// The code of the app can apply other sections meanwhile. The item can then be gone, have a view or
+    /// show something else, so the next search for items without a view decides again.
     private func showView(_ configuration: any UIContentConfiguration, of number: UInt64) {
-        let index = spareContentViews.lastIndex { $0.reuse(for: configuration) }
-        let view = index.map { spareContentViews.remove(at: $0) } ?? ContentItemView(configuration)
+        let earlierUpdates = updateCount
+        let view = newContentView(for: configuration)
+        guard updateCount == earlierUpdates else {
+            keepForOtherItems(view)
+            return
+        }
         view.onHeightChange = { [weak self] height, isSeen in
             self?.setHeight(ofViewIn: number, to: height, isSeen: isSeen)
         }
         contentViews[number] = view
+        layout.setNeedsLayout(false, of: number)
         add(view)
         if layout.selection != nil {
             setNeedsSelectionLayout()
         }
-        layout.setNeedsLayout(false, of: number)
         let height = view.measure(at: layout.place(of: number)?.frame.width ?? 0)
+        guard contentViews[number] === view else {
+            return
+        }
         place(view, of: number)
         setHeight(ofViewIn: number, to: height)
     }
@@ -2215,6 +2230,22 @@ package final class MarkdownScrollView: UIScrollView {
         guard let view = contentViews.removeValue(forKey: number) else {
             return
         }
+        keepForOtherItems(view)
+        layout.setNeedsLayout(true, of: number)
+    }
+
+    /// Returns a view that shows a configuration, and uses one again that no item needs.
+    private func newContentView(for configuration: any UIContentConfiguration) -> ContentItemView {
+        guard let index = spareContentViews.lastIndex(where: { $0.supports(configuration) }) else {
+            return ContentItemView(configuration)
+        }
+        let view = spareContentViews.remove(at: index)
+        view.reuse(for: configuration)
+        return view
+    }
+
+    /// Hides a view of the app until another item needs one.
+    private func keepForOtherItems(_ view: ContentItemView) {
         view.isHidden = true
         view.highlightColor = nil
         view.onHeightChange = nil
@@ -2222,7 +2253,6 @@ package final class MarkdownScrollView: UIScrollView {
         if spareContentViews.count > Self.maximumSpareContentViews {
             spareContentViews.removeFirst().removeFromSuperview()
         }
-        layout.setNeedsLayout(true, of: number)
     }
 }
 

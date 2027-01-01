@@ -86,6 +86,32 @@ struct ScrollViewUpdateTests {
         #expect(first.list.heights[0] > height + 20)
     }
 
+    @Test(
+        "An update while the list makes the view of an item shows the latest items",
+        arguments: [false, true]
+    )
+    func updateWhileViewIsMade(keepsItem: Bool) throws {
+        let screen = try ListScreen([])
+        let box = MarkdownScrollView.Item(
+            id: 1,
+            view: BoxConfiguration(height: 80),
+            estimatedHeight: 30
+        )
+        let item = MarkdownScrollView.Item(
+            id: 1,
+            view: BoxConfiguration(height: 40) {
+                screen.list.apply([screen.item(2)] + (keepsItem ? [box] : []))
+            },
+            estimatedHeight: 30
+        )
+        screen.list.apply([item, screen.item(2)])
+        screen.window.layoutIfNeeded()
+        let views = screen.list.subviews.compactMap { $0 as? ContentItemView }
+            .filter { !$0.isHidden }
+        #expect(views.map(\.frame) == (keepsItem ? [screen.list.frame(ofItem: 1)] : []))
+        #expect(screen.list.frame(ofItem: 1)?.height == (keepsItem ? 80 : nil))
+    }
+
     private func settle(_ screen: ListScreen) async {
         for _ in 0..<4 {
             for case let view as MarkdownSurfaceView in screen.list.subviews {
@@ -212,9 +238,11 @@ private struct Row {
 
 private struct BoxConfiguration: UIContentConfiguration {
     let height: CGFloat
+    var onMake: () -> Void = {}
 
     func makeContentView() -> any UIView & UIContentView {
-        BoxView(self)
+        onMake()
+        return BoxView(self)
     }
 
     func updated(for state: any UIConfigurationState) -> Self {
