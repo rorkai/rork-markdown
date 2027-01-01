@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 59u
+#define RMD_ABI_VERSION 60u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -8695,6 +8695,31 @@ RmdStatus rmd_end_follower_step(const RmdEndFollower *follower,
                                 double height,
                                 double seconds,
                                 double *out_distance);
+
+/**
+ * Gives how far the host scrolls in this frame on the way to an item that the app scrolls to, which is
+ * a whole number of pixels.
+ *
+ * The content moves as it does to the end. It glides over the last two screens, and goes there at once
+ * from farther away or for a reader who turned animations off. The host reports the start with
+ * `RMD_SCROLL_EVENT_ROW_OPENED`, and calls this in each frame before `rmd_end_follower_step` until it is
+ * there. After a touch or another scroll, the next call starts from rest.
+ *
+ * `distance` is how far down the item is in this frame, or a negative distance up, and so is
+ * `*out_distance`. `height` and `seconds` are those of `rmd_end_follower_step`.
+ *
+ * The call returns the same statuses as `rmd_end_follower_step`. Any other status than `RMD_OK` leaves
+ * `*out_distance` at 0.
+ *
+ * # Safety
+ *
+ * As for `rmd_end_follower_step`.
+ */
+RmdStatus rmd_end_follower_step_to_item(const RmdEndFollower *follower,
+                                        double distance,
+                                        double height,
+                                        double seconds,
+                                        double *out_distance);
 
 /**
  * Gives whether the reader follows the end, so that they are there again in a view of another size.

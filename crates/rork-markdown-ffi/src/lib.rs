@@ -221,14 +221,15 @@ pub use layout::{
     rmd_dropped_layouts_release_next, rmd_end_follower_create, rmd_end_follower_follows_end,
     rmd_end_follower_follows_other_content, rmd_end_follower_free, rmd_end_follower_handle,
     rmd_end_follower_needs_frame, rmd_end_follower_return_to_end, rmd_end_follower_set_glides,
-    rmd_end_follower_stays_at_end, rmd_end_follower_step, rmd_fades_areas, rmd_fades_create,
-    rmd_fades_forget, rmd_fades_free, rmd_fades_start, rmd_fades_update, rmd_font_state_add_font,
-    rmd_font_state_create, rmd_font_state_free, rmd_font_state_set_break_iterator,
-    rmd_font_state_set_fallback_provider, rmd_grapheme_cluster_ends, rmd_image_sizes_box,
-    rmd_image_sizes_free, rmd_image_sizes_in_document, rmd_image_sizes_with_picture,
-    rmd_layout_fragment_contents, rmd_layout_fragment_decorations, rmd_layout_fragment_free,
-    rmd_layout_fragment_paragraph, rmd_layout_fragment_right_of_lines, rmd_layout_job_free,
-    rmd_layout_job_run, rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
+    rmd_end_follower_stays_at_end, rmd_end_follower_step, rmd_end_follower_step_to_item,
+    rmd_fades_areas, rmd_fades_create, rmd_fades_forget, rmd_fades_free, rmd_fades_start,
+    rmd_fades_update, rmd_font_state_add_font, rmd_font_state_create, rmd_font_state_free,
+    rmd_font_state_set_break_iterator, rmd_font_state_set_fallback_provider,
+    rmd_grapheme_cluster_ends, rmd_image_sizes_box, rmd_image_sizes_free,
+    rmd_image_sizes_in_document, rmd_image_sizes_with_picture, rmd_layout_fragment_contents,
+    rmd_layout_fragment_decorations, rmd_layout_fragment_free, rmd_layout_fragment_paragraph,
+    rmd_layout_fragment_right_of_lines, rmd_layout_job_free, rmd_layout_job_run,
+    rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
     rmd_recent_layouts_create, rmd_recent_layouts_free, rmd_selected_texts_create,
     rmd_selected_texts_free, rmd_touched_text_free,
 };
@@ -309,7 +310,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 59_u32;
+pub const RMD_ABI_VERSION: u32 = 60_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -521,6 +522,7 @@ enum Function {
     EndFollowerHandle,
     EndFollowerReturnToEnd,
     EndFollowerStep,
+    EndFollowerStepToItem,
     EndFollowerFollowsEnd,
     EndFollowerFollowsOtherContent,
     EndFollowerStaysAtEnd,
@@ -1324,6 +1326,7 @@ impl Function {
             Self::EndFollowerHandle => "rmd_end_follower_handle",
             Self::EndFollowerReturnToEnd => "rmd_end_follower_return_to_end",
             Self::EndFollowerStep => "rmd_end_follower_step",
+            Self::EndFollowerStepToItem => "rmd_end_follower_step_to_item",
             Self::EndFollowerFollowsEnd => "rmd_end_follower_follows_end",
             Self::EndFollowerFollowsOtherContent => "rmd_end_follower_follows_other_content",
             Self::EndFollowerStaysAtEnd => "rmd_end_follower_stays_at_end",

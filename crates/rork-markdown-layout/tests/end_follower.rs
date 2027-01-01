@@ -1202,6 +1202,76 @@ fn a_scroll_up_ends_the_way_to_the_end() {
 }
 
 #[test]
+fn an_item_and_the_end_are_reached_with_the_same_motion() {
+    for distance in [20_000.0, 1_000.0, 300.0, 4.0] {
+        let mut to_end = Screen::new(distance);
+        to_end.play(Event(SentToEnd));
+        to_end.play(Rest);
+        for direction in [1.0, -1.0] {
+            let mut follower = EndFollower::new(UNITS);
+            follower.handle(RowOpened);
+            let mut left = direction * distance;
+            for frame in &to_end.moves[1..] {
+                let step = follower.step_to_item(left, HEIGHT, FRAME);
+                assert_eq!(step.abs(), *frame);
+                left -= step;
+                assert_eq!(follower.step(end_below(left), HEIGHT, FRAME), 0.0);
+            }
+            assert_eq!(left, 0.0);
+        }
+    }
+}
+
+#[test]
+fn a_way_of_two_screens_ends_although_their_height_is_no_sum_of_pixels() {
+    let pixel = 1.0 / 3.0;
+    let units = Units { point: 1.0, pixel };
+    let height = 600.0 + pixel;
+    let target = 5_297.0;
+    for is_to_the_end in [true, false] {
+        let mut follower = EndFollower::new(units);
+        follower.handle(if is_to_the_end { SentToEnd } else { RowOpened });
+        let mut offset = 0.0;
+        let mut frames = 0;
+        while target - offset > pixel / 2.0 {
+            let end = EndDistance {
+                height: target - offset,
+                is_exact: true,
+            };
+            offset += if is_to_the_end {
+                follower.step(end, height, FRAME)
+            } else {
+                follower.step_to_item(target - offset, height, FRAME)
+            };
+            frames += 1;
+            assert!(frames < 200, "{offset}");
+        }
+    }
+}
+
+#[test]
+fn a_touch_and_a_change_of_direction_start_the_way_to_an_item_from_rest() {
+    let mut follower = EndFollower::new(UNITS);
+    let first = follower.step_to_item(600.0, HEIGHT, FRAME);
+    follower.handle(TextGrew);
+    assert!(follower.step_to_item(600.0, HEIGHT, FRAME) > first);
+    assert_eq!(follower.step_to_item(-600.0, HEIGHT, FRAME), -first);
+    assert!(follower.step_to_item(-600.0, HEIGHT, FRAME) < -first);
+    follower.handle(Touched);
+    assert_eq!(follower.step_to_item(-600.0, HEIGHT, FRAME), -first);
+
+    follower.set_glides(false);
+    assert_eq!(follower.step_to_item(-600.0, HEIGHT, FRAME), -600.0);
+}
+
+fn end_below(distance: f64) -> EndDistance {
+    EndDistance {
+        height: 5_000.0 + distance,
+        is_exact: true,
+    }
+}
+
+#[test]
 fn a_new_size_can_bring_the_reader_to_the_end() {
     let mut screen = Screen::new(100.0);
     screen.play(Event(Resized));

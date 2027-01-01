@@ -104,6 +104,17 @@ impl Units {
     fn whole(self, height: f64) -> f64 {
         (height.max(0.0) / self.pixel + 0.001).floor() * self.pixel
     }
+
+    /// Returns whether the content goes to the last two screens of a way at once, which takes at least
+    /// one pixel.
+    fn is_far(self, left: f64, height: f64) -> bool {
+        left - FARTHEST_GLIDE * height > self.pixel / 2.0
+    }
+
+    /// Returns the whole number of pixels that is closest to a height.
+    fn nearest(self, height: f64) -> f64 {
+        (height / self.pixel).round() * self.pixel
+    }
 }
 
 /// How far the end of the content is below what the screen shows.
@@ -181,6 +192,15 @@ pub struct EndFollower {
     /// Whether a text grew before the latest step, and how far it moved the end away.
     had_text: bool,
     growth: f64,
+    motion: Motion,
+    /// The motion to an item that the app scrolls to, or `None` while it scrolls to none.
+    item_motion: Option<ItemMotion>,
+}
+
+/// The motion of the content to an item that the app scrolls to.
+#[derive(Clone, Copy, Debug)]
+struct ItemMotion {
+    is_down: bool,
     motion: Motion,
 }
 
@@ -429,6 +449,7 @@ impl EndFollower {
             had_text: false,
             growth: 0.0,
             motion: Motion::REST,
+            item_motion: None,
         }
     }
 
@@ -488,6 +509,15 @@ impl EndFollower {
     /// frame if [`needs_frame`](Self::needs_frame) returns `true` afterwards. It makes no difference
     /// whether it reports a scroll before or after a text that grew.
     pub fn handle(&mut self, event: ScrollEvent) {
+        if !matches!(
+            event,
+            ScrollEvent::LetGo
+                | ScrollEvent::TextGrew
+                | ScrollEvent::TextFinished
+                | ScrollEvent::Resized
+        ) {
+            self.item_motion = None;
+        }
         match event {
             ScrollEvent::Touched => {
                 self.hold.is_touched = true;
@@ -613,7 +643,7 @@ impl EndFollower {
         } else {
             0.0
         };
-        let is_far = end.height > FARTHEST_GLIDE * height;
+        let is_far = self.units.is_far(end.height, height);
         let goes_at_once = self.place == Place::AtEnd
             && Self::is_away(end)
             && (is_resized || !is_sent && (self.way != Way::Glide || is_far));
@@ -655,6 +685,49 @@ impl EndFollower {
             fling.past_end += distance;
         }
         distance
+    }
+
+    /// Returns how far the host scrolls in this frame on the way to an item that the app scrolls to,
+    /// which is a whole number of pixels.
+    ///
+    /// The content moves as it does to the end. It glides over the last two screens, and goes there at
+    /// once from farther away or for a reader who turned animations off. The host reports the start as
+    /// [`ScrollEvent::RowOpened`], and calls this in each frame before [`step`](Self::step) until it is
+    /// there. After a touch or another scroll, the next call starts from rest. The reader follows the
+    /// end afterwards only if the item took them there.
+    ///
+    /// `distance` is how far down the item is in this frame, or a negative distance up. `height` and
+    /// `seconds` are those of [`step`](Self::step). The result is never more than the distance.
+    pub fn step_to_item(&mut self, distance: f64, height: f64, seconds: f64) -> f64 {
+        let is_down = distance > 0.0;
+        let left = self.units.nearest(distance.abs());
+        let height = self.units.whole(height);
+        let mut motion = self
+            .item_motion
+            .filter(|latest| latest.is_down == is_down)
+            .map_or(Motion::REST, |latest| latest.motion);
+        let moved = if !self.glides || left == 0.0 {
+            motion = Motion::REST;
+            left
+        } else if self.units.is_far(left, height) {
+            motion = Motion::REST;
+            self.units.whole(left - FARTHEST_GLIDE * height)
+        } else {
+            let end = EndDistance {
+                height: left,
+                is_exact: true,
+            };
+            let seconds = seconds.clamp(0.0, LONGEST_STEP);
+            motion.step(end, seconds, self.units)
+        };
+        self.item_motion = Some(ItemMotion { is_down, motion });
+        if moved == 0.0 {
+            return 0.0;
+        }
+        let moved = if is_down { moved } else { -moved };
+        self.fling = None;
+        self.scrolled(moved, !is_down);
+        moved
     }
 
     /// Returns whether the host has to draw another frame, because the content still moves or a text

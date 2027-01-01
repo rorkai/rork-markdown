@@ -267,6 +267,9 @@ public final class MarkdownScrollView: UIScrollView {
     /// Whether the follower knows that text is selected.
     private var hasSelection = false
 
+    /// The selection that stays while the app takes the reader to the end, or `nil` once it changes.
+    private var passedSelection: CoreCollectionLayout.Selection?
+
     /// Decides whether the reader goes to the end after the content changed.
     private lazy var follower = CoreEndFollower(pixel: 1 / pixelScale)
 
@@ -1141,6 +1144,7 @@ public final class MarkdownScrollView: UIScrollView {
         prepareScroll()
         follower.handle(.sentToEnd)
         hasSelection = false
+        passedSelection = layout.selection
         let isAnimated = animated && isShown
         if isAnimated {
             animatedScroll = .toEnd
@@ -1172,11 +1176,7 @@ public final class MarkdownScrollView: UIScrollView {
         prepareScroll()
         let isAnimated = animated && isShown
         follower.handle(.rowOpened)
-        itemScroll = ItemScroll(
-            to: number,
-            at: position,
-            isAnimated: isAnimated && !reducesMotion()
-        )
+        itemScroll = ItemScroll(item: number, position: position, isGliding: isAnimated)
         animatedScroll = isAnimated ? .toItem : nil
         show(scrollAtOnce: !isAnimated)
     }
@@ -1410,10 +1410,12 @@ public final class MarkdownScrollView: UIScrollView {
         }
     }
 
+    /// Scrolls for the layout or the follower, which UIKit tells the app during the call.
     private func moveOffset(to offset: CGFloat) {
+        let isMoving = isMovingOffset
         isMovingOffset = true
         contentOffset.y = offset
-        isMovingOffset = false
+        isMovingOffset = isMoving
     }
 
     private func showLaterContentHeight() {
@@ -1442,7 +1444,7 @@ public final class MarkdownScrollView: UIScrollView {
     private func noteScroll() {
         noteTouch()
         let distance = contentOffset.y - knownOffset
-        guard distance != 0 else {
+        guard distance != 0, !isMovingOffset else {
             return
         }
         keepsFocusVisible = false
@@ -1460,7 +1462,10 @@ public final class MarkdownScrollView: UIScrollView {
 
     /// Tells the follower whether text is selected, which keeps the text where it is.
     func noteSelection() {
-        let hasSelectionNow = layout.selection != nil
+        if layout.selection != passedSelection {
+            passedSelection = nil
+        }
+        let hasSelectionNow = layout.selection != nil && passedSelection == nil
         if hasSelection != hasSelectionNow {
             hasSelection = hasSelectionNow
             follower.handle(hasSelection ? .textSelected : .selectionEnded)
@@ -1548,6 +1553,7 @@ public final class MarkdownScrollView: UIScrollView {
     /// Moves on everything that moves by itself, up to the time of this frame.
     private func moveOn(asksForPass: Bool) {
         let seconds = secondsSinceLastFrame()
+        follower.glides = !reducesMotion()
         advanceAnimation(by: seconds, asksForPass: asksForPass)
         moveToItem(by: seconds)
         followEnd(by: seconds)
@@ -1555,22 +1561,26 @@ public final class MarkdownScrollView: UIScrollView {
 
     /// Moves the content to the item that the app scrolls to, or a part of the way in this frame.
     private func moveToItem(by seconds: CFTimeInterval) {
-        guard var scroll = itemScroll, viewport.width > 0 else {
+        guard let scroll = itemScroll, viewport.width > 0, !(scroll.isGliding && isHeld) else {
             return
         }
         guard let offset = layout.offset(ofItem: scroll.item, at: scroll.position) else {
             itemScroll = nil
             return
         }
-        let step = scroll.step(
-            over: (offset * pixelScale).rounded() / pixelScale - contentOffset.y,
-            inViewOfHeight: max(1, viewport.height - viewport.topInset - viewport.bottomInset),
-            seconds: seconds,
-            pixel: 1 / pixelScale
-        )
-        itemScroll = scroll
-        if step != 0 {
+        let distance = (offset * pixelScale).rounded() / pixelScale - contentOffset.y
+        var step = distance
+        if scroll.isGliding {
+            step = follower.step(
+                toItemAt: distance,
+                height: viewport.height - viewport.topInset - viewport.bottomInset,
+                seconds: seconds
+            )
+            itemScroll?.isGliding = abs(distance - step) > 0.5 / pixelScale
+        } else {
             follower.handle(.scrolled(step))
+        }
+        if step != 0 {
             moveContent(by: step)
         }
     }
@@ -1598,7 +1608,7 @@ public final class MarkdownScrollView: UIScrollView {
         let isOver =
             switch animatedScroll {
             case .toItem: itemScroll == nil
-            case .toEnd: !follower.needsFrame
+            case .toEnd: !isHeld && !follower.needsFrame
             case nil: false
             }
         if isOver {
@@ -1609,7 +1619,6 @@ public final class MarkdownScrollView: UIScrollView {
 
     /// Moves a reader who follows the end there, or a part of the way in this frame.
     private func followEnd(by seconds: CFTimeInterval) {
-        follower.glides = !reducesMotion()
         let end = layout.distanceToEnd(from: contentOffset.y)
         let distance = follower.step(
             to: end,
@@ -1622,7 +1631,7 @@ public final class MarkdownScrollView: UIScrollView {
         }
         let isMoving =
             moved < end.height && follower.needsFrame || layout.isAnimating
-            || itemScroll?.isGliding == true && viewport.width > 0
+            || itemScroll?.isGliding == true && viewport.width > 0 && !isHeld
         if isMoving, !waitsForFrame, window != nil {
             waitsForFrame = true
             nextFrame { [weak self] time in
@@ -1662,6 +1671,7 @@ public final class MarkdownScrollView: UIScrollView {
     private func moveContent(by distance: CGFloat) {
         if distance != 0 {
             showLaterContentHeight()
+            layout.scroll(to: contentOffset.y + distance)
             moveOffset(to: contentOffset.y + distance)
             knownOffset = contentOffset.y
         }
@@ -1775,7 +1785,7 @@ public final class MarkdownScrollView: UIScrollView {
                 steps += 1
             }
         }
-        if itemScroll?.isGliding == false, viewport.width > 0 {
+        if itemScroll?.isGliding == false, viewport.width > 0, !layout.isAnimating {
             itemScroll = nil
         }
         fadingItems = []
@@ -2540,6 +2550,21 @@ public final class MarkdownScrollView: UIScrollView {
             spareContentViews.removeFirst().removeFromSuperview()
         }
     }
+}
+
+/// A scroll to an item that the app asked for.
+///
+/// Items on the way get their heights only as they come near the screen, so the view looks for the item
+/// again in each frame.
+private struct ItemScroll {
+    let item: UInt64
+    let position: UICollectionView.ScrollPosition
+
+    /// Whether the content is still on its way in an animation.
+    ///
+    /// Otherwise it goes to the item at once, also while the item opens or the rows on the screen take
+    /// other heights.
+    var isGliding: Bool
 }
 
 /// Where the app scrolls to with an animation.

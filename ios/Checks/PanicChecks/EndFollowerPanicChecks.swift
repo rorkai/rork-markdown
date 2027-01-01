@@ -44,6 +44,11 @@ extension PanicChecks {
                 let status = rmd_end_follower_step(follower, end, 600, 0, &distance)
                 return (status, distance == 0)
             },
+            FollowerCall("step_to_item") { follower in
+                var distance = 1.0
+                let status = rmd_end_follower_step_to_item(follower, 100, 600, 0, &distance)
+                return (status, distance == 0)
+            },
             question("follows_end") { rmd_end_follower_follows_end($0, $1) },
             question("follows_other_content") {
                 rmd_end_follower_follows_other_content($0, $1)

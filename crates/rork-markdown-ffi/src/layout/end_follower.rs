@@ -253,6 +253,51 @@ pub unsafe extern "C" fn rmd_end_follower_step(
     })
 }
 
+/// Gives how far the host scrolls in this frame on the way to an item that the app scrolls to, which is
+/// a whole number of pixels.
+///
+/// The content moves as it does to the end. It glides over the last two screens, and goes there at once
+/// from farther away or for a reader who turned animations off. The host reports the start with
+/// `RMD_SCROLL_EVENT_ROW_OPENED`, and calls this in each frame before `rmd_end_follower_step` until it is
+/// there. After a touch or another scroll, the next call starts from rest.
+///
+/// `distance` is how far down the item is in this frame, or a negative distance up, and so is
+/// `*out_distance`. `height` and `seconds` are those of `rmd_end_follower_step`.
+///
+/// The call returns the same statuses as `rmd_end_follower_step`. Any other status than `RMD_OK` leaves
+/// `*out_distance` at 0.
+///
+/// # Safety
+///
+/// As for `rmd_end_follower_step`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_end_follower_step_to_item(
+    follower: Option<&RmdEndFollower>,
+    distance: f64,
+    height: f64,
+    seconds: f64,
+    out_distance: Option<&mut MaybeUninit<f64>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_distance = clear(out_distance, 0.0);
+        let (Some(follower), Some(out_distance)) = (follower, out_distance) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        if ![distance, height, seconds]
+            .iter()
+            .all(|number| number.is_finite())
+        {
+            return RMD_INVALID_ARGUMENT;
+        }
+        write(
+            follower.run(Function::EndFollowerStepToItem, |follower| {
+                follower.step_to_item(distance, height, seconds)
+            }),
+            out_distance,
+        )
+    })
+}
+
 /// Gives whether the reader follows the end, so that they are there again in a view of another size.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `follower` or `out_follows_end` is null and

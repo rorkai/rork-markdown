@@ -146,7 +146,9 @@ struct ScrollViewScrollTests {
     func readerEndsTheScroll(isToTheEnd: Bool) throws {
         let screen = try makeScreen()
         let list = screen.list
-        list.scrollToItem(30, at: .top, animated: false)
+        for id in [28, 30] {
+            list.scrollToItem(id, at: .top, animated: false)
+        }
         list.delegate = scrolls
         if isToTheEnd {
             list.scrollToEnd(animated: true)
@@ -160,6 +162,90 @@ struct ScrollViewScrollTests {
         _ = screen.offsetsUntilRest()
         #expect(list.contentOffset.y == offset)
         #expect(scrolls.count == 0)
+    }
+
+    @Test(
+        "A scroll of the app waits for the finger that holds the content",
+        arguments: [true, false]
+    )
+    func scrollWaitsForTheFinger(isToTheEnd: Bool) throws {
+        let screen = try makeScreen()
+        let list = screen.list
+        list.scrollToItem(74, at: .top, animated: false)
+        list.delegate = scrolls
+        let recognizer = try #require(
+            list.gestureRecognizers?.compactMap { $0 as? TouchDownRecognizer }.first
+        )
+        let touch = UITouch()
+        recognizer.touchesBegan([touch], with: UIEvent())
+        let offset = list.contentOffset.y
+        if isToTheEnd {
+            list.scrollToEnd(animated: true)
+        } else {
+            list.scrollToItem(70, at: .top, animated: true)
+        }
+        _ = screen.offsetsUntilRest()
+        #expect(list.contentOffset.y == offset)
+        #expect(scrolls.count == 0)
+
+        recognizer.touchesEnded([touch], with: UIEvent())
+        _ = screen.offsetsUntilRest()
+        #expect(
+            isToTheEnd
+                ? abs(screen.restBelow) < 0.5
+                : list.frame(ofItem: 70)?.minY == list.contentOffset.y
+        )
+        #expect(scrolls.count == 1)
+    }
+
+    @Test("Older items that come in during a scroll of the app do not end it")
+    func updateDuringAScroll() throws {
+        let screen = try makeScreen()
+        let list = screen.list
+        list.scrollToItem(30, at: .top, animated: false)
+        var hasOlderItems = false
+        scrolls.onScroll = {
+            if !hasOlderItems {
+                hasOlderItems = true
+                let older = (100..<110).map(Self.row)
+                list.apply([.init(id: 0, items: older + screen.rows)], animatingDifferences: false)
+            }
+        }
+        list.delegate = scrolls
+        list.scrollToItem(33, at: .top, animated: true)
+        _ = screen.offsetsUntilRest()
+        #expect(hasOlderItems)
+        #expect(list.frame(ofItem: 33)?.minY == list.contentOffset.y)
+        #expect(scrolls.count == 1)
+    }
+
+    @Test("The same sections again do not hold a reader with selected text above the end")
+    func updateWithASelection() async throws {
+        let screen = try ListScreen(Array(1...12))
+        await screen.settle()
+        screen.list.selectAll(nil)
+        screen.window.layoutIfNeeded()
+        screen.list.scrollToEnd(animated: true)
+        screen.frames.show()
+        screen.show(Array(1...12))
+        _ = screen.offsetsUntilRest()
+        #expect(abs(screen.restBelow) < 0.5)
+        #expect(screen.list.layout.selection != nil)
+    }
+
+    @Test("A row that opens stays at its position until all of it shows", arguments: [true, false])
+    func openingRowStaysAtItsPosition(isAnimated: Bool) throws {
+        let screen = try makeScreen()
+        let list = screen.list
+        list.scrollToItem(30, at: .top, animated: false)
+        var rows = screen.rows
+        rows.insert(Self.row(100), at: 33)
+        list.apply([.init(id: 0, items: rows)])
+        list.scrollToItem(100, at: .bottom, animated: isAnimated)
+        _ = screen.offsetsUntilRest()
+        let frame = try #require(list.frame(ofItem: 100))
+        #expect(frame.height == Self.rowHeight)
+        #expect(abs(frame.maxY - list.contentOffset.y - list.bounds.height) < 0.5)
     }
 
     @Test("A list scrolls to an item before it has a size")
@@ -266,6 +352,11 @@ extension ListScreen {
 /// Counts the animated scrolls that are over.
 private final class FinishedScrolls: NSObject, UIScrollViewDelegate {
     private(set) var count = 0
+    var onScroll: () -> Void = {}
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        onScroll()
+    }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         count += 1

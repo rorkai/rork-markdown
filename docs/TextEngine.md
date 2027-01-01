@@ -864,6 +864,8 @@ A `RecyclerView` chooses the target when it lays out the last row, up to one scr
 
 The content moves like a critically damped spring, which never goes past the end. A text arrives in lines, and a spring that aims at the end would slow down before each new one. While a text grows, the module therefore measures the speed of the end and aims ahead of it, so the content trails a fast text by about one line at a steady speed. Once the text ends, the spring gets shorter and the content comes to rest. If the end is more than two screens away, or the reader has turned animations off, the content goes there at once.
 
+A scroll of the app to an item uses the same spring, up and down. The host looks for the item in each frame, because the rows on the way get their heights only then, and the module says how far to go in that frame. From more than two screens away, the content first goes to two screens before the item at once. `scrollToItem(_:at:animated:)` of `MarkdownScrollView` on iOS works this way.
+
 This table shows the motion for lines of 45 characters and 24 points, on a screen with three pixels to a point that shows 60 frames a second. The numbers come from the module and not from a device. The last row is a text of 500 characters a second that arrives in pieces of 250.
 
 | Characters a second | Largest change between two frames, at once | Largest change between two frames, gliding | Frames without a move, at once | Frames without a move, gliding | Average distance to the end, gliding |

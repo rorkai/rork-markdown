@@ -92,8 +92,8 @@ func addNote(from pieces: some AsyncSequence<String, any Error>) async throws {
 
 ``MarkdownScrollView/scrollToEnd(animated:)`` shows the end with all margins below it. The reader then
 follows the text that grows there, until they scroll up or select text. Leave the call out for an item
-that the reader didn't add, such as a note from another person. It then stays below the screen and
-doesn't interrupt someone who reads further up.
+that the reader didn't add, such as a note from another person, so that it doesn't interrupt someone
+who reads further up.
 
 ``MarkdownScrollView/scrollToItem(_:at:animated:)`` shows an item, such as the one that a search found.
 An item far away has an estimated height, and the view corrects its way as it learns the real ones.

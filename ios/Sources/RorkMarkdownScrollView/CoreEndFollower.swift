@@ -122,6 +122,23 @@ final class CoreEndFollower {
         _ = rmd_end_follower_return_to_end(follower)
     }
 
+    /// Returns how far to scroll in this frame on the way to an item that the app scrolls to.
+    ///
+    /// - Parameters:
+    ///   - distance: How far down the item is in this frame, or a negative distance up.
+    ///   - height: The height of the part of the scroll view that no bar covers.
+    ///   - seconds: The time since the frame of the call before.
+    /// - Returns: A whole number of pixels, which is never more than the distance.
+    func step(
+        toItemAt distance: CGFloat,
+        height: CGFloat,
+        seconds: CFTimeInterval
+    ) -> CGFloat {
+        var step = 0.0
+        _ = rmd_end_follower_step_to_item(follower, distance, height, seconds, &step)
+        return step
+    }
+
     /// Returns how far to scroll down in this frame.
     ///
     /// - Parameters:
