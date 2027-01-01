@@ -938,6 +938,8 @@ A row fades only if all of its section comes or goes. A body that opens below it
 
 A selection stays as long as its start lies above its end. If a row with one of its ends goes, that end moves to the closest row that is left in the selection. The selection ends if nothing is left in it, if its ends change their order, or if another text takes the place of the one that holds one of them. After Select All, the other text is selected too.
 
+The core keeps a list of what moves, and a frame of the animation looks at nothing else. The median frame takes 0.2 to 0.4 ms of the main thread with 100 rows and with 10,000. The update before it still looks at every row. It takes about 1 ms with 100 rows, 4 to 8 ms with 1,000 and 60 to 85 ms with 10,000 (release build on the iOS 27.2 simulator, 2027-01-01).
+
 ### Reading with VoiceOver
 
 VoiceOver reads the internal scroll view on iOS item by item, and inside a document as [Selection, hit testing and accessibility](#selection-hit-testing-and-accessibility) describes. A view that adopts `UITextInput` counts as one element as soon as an assistive technology runs, so the scroll view says that it is none (iOS 27.2, 2026-12-31). A view of the app keeps its own elements and its own words.
