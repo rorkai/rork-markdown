@@ -30,6 +30,29 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         gestureRecognizers = Set(surface.gestureRecognizers ?? []).subtracting(others)
     }
 
+    /// Keeps the click that UIKit is about to deliver from every other gesture recognizer of the view.
+    ///
+    /// The text interaction would otherwise select the word and open the edit menu over this menu.
+    /// The view cannot refuse its recognizers in `gestureRecognizerShouldBegin(_:)`, because UIKit
+    /// asks about them only for the first click (iPadOS 27.2, 2027-01-01).
+    ///
+    /// A disabled recognizer gets no new touches. UIKit delivers the click before the main queue
+    /// runs its next block, which enables the recognizers again. A recognizer whose gesture has
+    /// begun stays enabled, because disabling it would cancel the gesture.
+    func takeClick() {
+        let others = (surface?.gestureRecognizers ?? []).filter {
+            $0.isEnabled && $0.state == .possible && !gestureRecognizers.contains($0)
+        }
+        for recognizer in others {
+            recognizer.isEnabled = false
+        }
+        DispatchQueue.main.async {
+            for recognizer in others {
+                recognizer.isEnabled = true
+            }
+        }
+    }
+
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
@@ -276,5 +299,15 @@ private final class SharedAddress: NSObject, UIActivityItemSource {
         metadata.url = item as? URL
         metadata.title = title
         return metadata
+    }
+}
+
+extension UIEvent {
+    /// Whether the event is a click or a touch that opens a context menu at once.
+    ///
+    /// UIKit opens one for the secondary button of a pointer, and for every click and touch while the
+    /// Control key is down (iPadOS 27.2, 2027-01-01).
+    var isSecondaryClick: Bool {
+        type == .touches && (buttonMask.contains(.secondary) || modifierFlags.contains(.control))
     }
 }
