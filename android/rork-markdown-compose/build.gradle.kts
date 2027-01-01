@@ -12,7 +12,11 @@ android {
 
     defaultConfig {
         minSdk = 29
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.rork.markdown.TestRunner"
+    }
+
+    sourceSets.named("androidTest") {
+        kotlin.directories.add("../rork-markdown/src/sharedTest/kotlin")
     }
 
     buildFeatures {

@@ -22,6 +22,8 @@ extension TextTouchTests {
             await screen.endAnimations()
 
             field.height = 90
+            screen.window.layoutIfNeeded()
+            #expect(!screen.list.layout.hasMovingHeights)
             await screen.settle()
             #expect(abs(try screen.endOfField - (640 - 336 - 8)) < 1)
 

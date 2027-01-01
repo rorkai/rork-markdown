@@ -129,6 +129,7 @@ android {
     }
 
     sourceSets.named("androidTest") {
+        kotlin.directories.add("src/sharedTest/kotlin")
         assets.directories.add(repository.dir("crates/rork-markdown-android/tables").asFile.path)
         assets.directories.add(repository.dir("fixtures").asFile.path)
     }

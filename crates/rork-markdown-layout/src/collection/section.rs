@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::opening::Opening;
+use super::opening::{Lag, Opening};
 use super::{ContentChange, ItemSize, Viewport, is_length, length};
 use crate::geometry::Extent;
 
@@ -272,6 +272,8 @@ pub(super) struct PlacedItem {
     pub(super) is_estimated: bool,
     /// How much of the item shows, or `None` for all of it.
     pub(super) opening: Option<Opening>,
+    /// How far what shows is behind the latest height.
+    pub(super) lag: Lag,
 }
 
 impl PlacedItem {
@@ -288,6 +290,7 @@ impl PlacedItem {
             needs_layout: true,
             is_estimated: true,
             opening: None,
+            lag: Lag::default(),
         }
     }
 
@@ -320,6 +323,11 @@ impl PlacedItem {
         self.opening.is_some_and(|opening| opening.closes)
     }
 
+    /// Whether the height that shows changes in the next frame.
+    pub(super) fn moves(&self) -> bool {
+        self.opening.is_some() || !self.lag.is_at_rest()
+    }
+
     /// Returns the height of the whole item with its margins.
     pub(super) fn rest_height(&self) -> f64 {
         self.margins.top + self.height + self.margins.bottom
@@ -327,6 +335,11 @@ impl PlacedItem {
 
     /// Returns the height with the margins that shows.
     pub(super) fn shown_outer_height(&self) -> f64 {
+        self.lag.shown(self.settled_height())
+    }
+
+    /// Returns the height with the margins that shows once the item has taken its latest height.
+    fn settled_height(&self) -> f64 {
         let height = self.rest_height();
         self.opening.map_or(height, |opening| opening.shown(height))
     }
@@ -342,12 +355,20 @@ impl PlacedItem {
 
     /// Returns the height without the margins that shows.
     pub(super) fn shown_height(&self) -> f64 {
-        if self.opening.is_none() {
+        if !self.moves() {
             return self.height;
         }
-        (self.shown_outer_height() - self.margins.top)
+        let shown = self.shown_outer_height() - self.margins.top;
+        shown
             .min(self.height)
+            .max(shown - self.margins.bottom)
             .max(0.0)
+    }
+
+    /// Returns how far below the top of the item the reader's place can lie, which is where the next
+    /// item begins.
+    pub(super) fn lowest_distance(&self) -> f64 {
+        self.outer_heights().end - self.top
     }
 
     /// Returns the lower edge of what shows.
@@ -390,7 +411,13 @@ impl PlacedItem {
         }
     }
 
-    pub(super) fn set_size(&mut self, size: &ItemSize) {
+    /// Takes a new size.
+    ///
+    /// With a `space`, which is the largest height of the item that somebody can see, the height that
+    /// shows follows over some frames.
+    pub(super) fn set_size(&mut self, size: &ItemSize, space: Option<f64>) {
+        let earlier = self.shown_outer_height();
+        let has_other_height = size.height.total_cmp(&self.height).is_ne();
         if size.height < self.height || size.content == ContentChange::Scaled {
             self.kept_width = 0.0;
         } else if size.height > self.height
@@ -403,6 +430,21 @@ impl PlacedItem {
         self.extent = size
             .extent
             .and_then(|extent| extent.within(self.content_width));
+        match space {
+            Some(space) => self.lag.note_change(earlier, self.settled_height(), space),
+            None if has_other_height => self.lag = Lag::default(),
+            None => {}
+        }
+    }
+
+    /// Goes on from the height that shows after a scroll, if the height still changes.
+    ///
+    /// `space` is the largest height of the item that somebody can see now.
+    pub(super) fn follow_height(&mut self, space: f64) {
+        if !self.lag.is_at_rest() {
+            let shown = self.shown_outer_height();
+            self.lag.note_change(shown, self.settled_height(), space);
+        }
     }
 
     /// Returns the left edge and the width of the item in the box of its section, and the left edge
