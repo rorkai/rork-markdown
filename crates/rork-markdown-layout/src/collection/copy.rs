@@ -33,9 +33,7 @@ impl CopiedItems {
 
     /// Adds the selected part of a document.
     pub fn push_document(&mut self, text: CopiedText) {
-        if text.has_text() {
-            self.items.push(CopiedItem::Document(text));
-        }
+        self.items.push(CopiedItem::Document(text));
     }
 
     /// Adds the text that stands for a view of the app.
@@ -46,16 +44,23 @@ impl CopiedItems {
         }
     }
 
-    /// Returns whether several items have text.
-    const fn goes_on(&self) -> bool {
-        self.items.len() > 1
+    /// Returns the items that have text.
+    fn items_with_text(&self) -> Vec<&CopiedItem> {
+        let items = self.items.iter();
+        items
+            .filter(|item| match item {
+                CopiedItem::Document(text) => text.has_text(),
+                CopiedItem::View(_) => true,
+            })
+            .collect()
     }
 
     /// Returns the selection as [plain text](excerpt::plain_text).
     #[must_use]
     pub fn plain_text(&self) -> String {
-        let goes_on = self.goes_on();
-        let items = self.items.iter().map(|item| match item {
+        let items = self.items_with_text();
+        let goes_on = items.len() > 1;
+        let items = items.into_iter().map(|item| match item {
             CopiedItem::Document(text) => text.plain_text_that_goes_on(goes_on),
             CopiedItem::View(text) => text.clone(),
         });
@@ -69,10 +74,11 @@ impl CopiedItems {
     /// Markdown would join, as `CommonMark` advises.
     #[must_use]
     pub fn markdown(&self) -> String {
-        let goes_on = self.goes_on();
+        let items = self.items_with_text();
+        let goes_on = items.len() > 1;
         let mut markdown = String::new();
         let mut above = None;
-        for item in &self.items {
+        for item in items {
             let (text, first, last) = match item {
                 CopiedItem::Document(text) => {
                     let [first, last] = text.outer_blocks();
@@ -98,11 +104,12 @@ impl CopiedItems {
     /// Returns the selection as [HTML](excerpt::html), or `None` when it has no formatting.
     #[must_use]
     pub fn html(&self) -> Option<String> {
-        let goes_on = self.goes_on();
-        if let ([CopiedItem::View(_)], false) = (&self.items[..], goes_on) {
+        let items = self.items_with_text();
+        let goes_on = items.len() > 1;
+        if let [CopiedItem::View(_)] = items[..] {
             return None;
         }
-        let items = self.items.iter().filter_map(|item| match item {
+        let items = items.into_iter().filter_map(|item| match item {
             CopiedItem::Document(text) => text.html_that_goes_on(goes_on),
             CopiedItem::View(text) => Some(excerpt::html_of_text(text)),
         });

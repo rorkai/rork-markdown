@@ -284,7 +284,7 @@ extension MarkdownSurfaceView {
     ///
     /// The height can be that of a document in the cell or of other content, such as a row of
     /// buttons.
-    private var moveInCell: CGFloat {
+    var moveInCell: CGFloat {
         guard let cell = enclosingCell else {
             return 0
         }
@@ -446,11 +446,17 @@ extension MarkdownSurfaceView {
     ///
     /// Text that the document got since its cell took its height does not count, because the reader
     /// has not seen it yet.
+    ///
+    /// A cell can also take a lower height before its content does, as it can when it comes on screen at a new
+    /// width. The text then ends below the row for a moment. If the row ends above the offset, that text does
+    /// not count either, because it moves back into the row.
     func distanceOfText(
         below offset: CGFloat,
         in scrollView: UIScrollView
     ) -> CGFloat? {
-        guard window != nil, ownsAnchor, !isInHiddenView, !isInCellWithoutRow else {
+        guard window != nil, ownsAnchor, !isInHiddenView, !isInCellWithoutRow,
+            enclosingCell.map({ $0.frame.maxY > offset }) ?? true
+        else {
             return nil
         }
         let top = topBeforeGrowth(in: scrollView)

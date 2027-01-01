@@ -351,6 +351,25 @@ extension MarkdownScrollView: TouchedTextView, UITextInteractionDelegate {
 }
 
 extension MarkdownScrollView: @MainActor UIEditMenuInteractionDelegate {
+    /// Returns the app's menu for the selected text, or `nil` for the menu of the system.
+    ///
+    /// UIKit asks for it after its own gestures that select text.
+    package func editMenu(
+        for textRange: UITextRange,
+        suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        menuOfSelection(suggestedActions)
+    }
+
+    /// Returns the same menu after a drag of a handle, for which the view shows the menu itself.
+    package func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction,
+        menuFor configuration: UIEditMenuConfiguration,
+        suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        menuOfSelection(suggestedActions)
+    }
+
     package func editMenuInteraction(
         _ interaction: UIEditMenuInteraction,
         targetRectFor configuration: UIEditMenuConfiguration

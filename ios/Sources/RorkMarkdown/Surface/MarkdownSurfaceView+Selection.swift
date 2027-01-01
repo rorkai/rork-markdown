@@ -84,7 +84,8 @@ extension MarkdownSurfaceView {
         }
         return VisibleLink(
             destination: placed.destination,
-            frames: visibleFrames(of: areas(of: placed.link.frames, in: placed.fragment))
+            frames: visibleFrames(of: areas(of: placed.link.frames, in: placed.fragment)),
+            onOpen: onOpenLink
         )
     }
 
