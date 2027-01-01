@@ -226,7 +226,6 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
                 ),
                 rmd_display_list_line_group_count(displayList, &count),
                 rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length),
-                rmd_display_list_closest_position(displayList, RmdPoint(x: 1, y: 1), &position),
                 rmd_display_list_caret_rect(displayList, position, &caret),
                 rmd_display_list_selection_rects(
                     displayList,

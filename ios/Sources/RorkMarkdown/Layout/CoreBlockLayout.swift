@@ -398,8 +398,8 @@ package final class CoreBlockLayout: LayoutFragment {
     /// Returns the heights that the carets, the selection rectangles and the link frames of a line
     /// cover.
     ///
-    /// These are the heights that the line holds, as ``offset(closestTo:)`` describes, or the
-    /// line's box when the ink of other lines covers all of it.
+    /// These are the heights that the line holds, as ``heldLine(at:of:)`` describes, or the line's
+    /// box when the ink of other lines covers all of it.
     ///
     /// - Parameter line: An index in ``lines``.
     /// - Returns: Distances in points from the top of the block.
@@ -409,8 +409,8 @@ package final class CoreBlockLayout: LayoutFragment {
         return held.isEmpty ? box.minY..<max(box.minY, box.maxY) : held
     }
 
-    /// Returns the heights where a point finds a line, as ``offset(closestTo:)`` describes, which
-    /// are empty when the ink of other lines covers the line.
+    /// Returns the heights where a point finds a line, as ``heldLine(at:of:)`` describes, which are
+    /// empty when the ink of other lines covers the line.
     private func heldHeights(ofLine line: Int) -> Range<CGFloat> {
         let held = fragment.lines[line].held
         return held.start..<held.end
@@ -1232,108 +1232,6 @@ package final class CoreBlockLayout: LayoutFragment {
         return context.convertToUserSpace(CGPoint(x: device.x, y: device.y.rounded())).y
     }
 
-    /// Returns the paragraph that holds the caret positions of a UTF-16 offset of ``text``, with
-    /// the offset in the paragraph's text.
-    ///
-    /// The offset after a paragraph's separator belongs to the next paragraph, and the end of the
-    /// text to the last paragraph.
-    private func paragraphPosition(of offset: Int) -> (paragraph: Int, offset: Int)? {
-        guard !paragraphs.isEmpty else {
-            return nil
-        }
-        let index = max(0, paragraphs.partitioningIndex { $0.start > offset } - 1)
-        return (index, min(offset, textLength) - paragraphs[index].start)
-    }
-
-    /// Returns the UTF-16 offset in ``text`` of the caret position nearest to a point.
-    ///
-    /// The point's height picks the line that holds it, or the nearest line. A line holds the
-    /// heights of its ink and the rest of its box. Where the ink of a line reaches into the box of
-    /// another line, the line whose ink it is holds those heights. Where the ink of two lines
-    /// overlaps by more than ``inkTolerance``, as that of box-drawing characters does, each line
-    /// holds its box there. The core then finds the caret on that line nearest the point's x, at a
-    /// height that lies above the next line of the paragraph where the boxes of the two lines
-    /// overlap.
-    ///
-    /// - Parameter point: A point in the block's coordinates.
-    /// - Returns: An offset from 0 to ``textLength``.
-    package func offset(closestTo point: CGPoint) -> Int {
-        guard let line = heldLine(at: point.y, of: onlyStack) else {
-            return 0
-        }
-        return offset(closestTo: point, foundOnLine: line)
-    }
-
-    /// Returns the offset of the caret position nearest to a point on the line that
-    /// ``heldLine(at:of:)`` finds for its height.
-    func offset(closestTo point: CGPoint, foundOnLine line: Int) -> Int {
-        let text = stack(ofLine: line).text
-        return coreOffset(closestTo: point.x, onLine: line)
-            ?? (point.y < lines[line].bounds.minY ? text.lowerBound : text.upperBound)
-    }
-
-    /// Returns the offset whose caret lies nearest a horizontal place on a line.
-    ///
-    /// The core finds the caret as ``offset(closestTo:)`` does, on the line itself, so a move by
-    /// lines counts every line whatever ink reaches into it. The offset's caret lies on the line,
-    /// as ``offset(_:keptOnLine:startingAt:)`` keeps it, unless the line starts inside a
-    /// character and holds nothing after it. The offset is then the character's end, whose caret
-    /// lies at the start of the next line unless the text ends there.
-    ///
-    /// - Parameters:
-    ///   - x: A distance in points from the left of the block.
-    ///   - line: An index in ``lines``.
-    /// - Returns: An offset from 0 to ``textLength``.
-    package func offset(closestTo x: CGFloat, onLine line: Int) -> Int {
-        guard lines.indices.contains(line) else {
-            return line < 0 ? 0 : textLength
-        }
-        let start = start(ofLine: line)
-        return offset(
-            coreOffset(closestTo: x, onLine: line) ?? start,
-            keptOnLine: line,
-            startingAt: start
-        )
-    }
-
-    /// Returns the character under a point, or the one nearest to it on the line that holds the
-    /// point.
-    ///
-    /// The point's height picks the line as ``offset(closestTo:)`` describes. Of the characters
-    /// on that line, the point finds the one whose selection spans its x. A point inside a run
-    /// that goes against the direction of its paragraph thus finds the letter under it, which an
-    /// offset's caret alone cannot tell, because an offset where the direction changes has a
-    /// caret at each end of the run. A point beside the line's text finds the nearer of the two
-    /// characters around the caret nearest to it.
-    ///
-    /// - Parameter point: A point in the block's coordinates.
-    /// - Returns: The offsets of the character, or `nil` if ``text`` is empty.
-    package func characterRange(at point: CGPoint) -> Range<Int>? {
-        characterRange(at: point, in: onlyStack)
-    }
-
-    /// Returns the character on the lines of a stack that is under a point or nearest to it, as
-    /// ``characterRange(at:)`` finds it, or `nil` if the stack has no text.
-    func characterRange(at point: CGPoint, in stack: LineStack) -> Range<Int>? {
-        guard !stack.text.isEmpty, let index = heldLine(at: point.y, of: stack) else {
-            return nil
-        }
-        let textStart = paragraphStart(ofLine: index)
-        let clusters = visibleClusters(ofLine: index)
-        if let spanning = clusters.first(where: { $0.extent.contains(point.x) }) {
-            return characterRange(containing: textStart + spanning.textRange.lowerBound)
-        }
-        func distance(to range: Range<Int>) -> CGFloat {
-            clusters.covered(by: (range.lowerBound - textStart)..<(range.upperBound - textStart))
-                .map { max(0, $0.extent.lowerBound - point.x, point.x - $0.extent.upperBound) }
-                .min() ?? .infinity
-        }
-        let caret = offset(closestTo: point.x, onLine: index)
-        return [caret, caret - 1].filter(stack.text.contains)
-            .map { characterRange(containing: $0) }
-            .min { distance(to: $0) < distance(to: $1) }
-    }
-
     /// Returns the grapheme clusters of a line without the character that ends it, unless that belongs
     /// to a formula.
     private func visibleClusters(ofLine index: Int) -> [CoreDisplayList.GraphemeEdges] {
@@ -1376,14 +1274,19 @@ package final class CoreBlockLayout: LayoutFragment {
             }
     }
 
-    /// Returns the card on the line that a height finds, as ``offset(closestTo:)`` describes, or
-    /// `nil` when that line has none.
+    /// Returns the card on the line that a height finds, as ``heldLine(at:of:)`` describes, or `nil`
+    /// when that line has none.
     package func formulaCard(at y: CGFloat) -> FormulaCard? {
         formulaCards.isEmpty ? nil : heldLine(at: y, of: onlyStack).flatMap(formulaCard(onLine:))
     }
 
-    /// Returns the index of the line of a stack that holds a height, as ``offset(closestTo:)``
-    /// describes, or `nil` without lines.
+    /// Returns the index of the line of a stack that holds a height, or of the nearest line, or `nil`
+    /// without lines.
+    ///
+    /// A line holds the heights of its ink and the rest of its box. Where the ink of a line reaches
+    /// into the box of another line, the line whose ink it is holds those heights. Where the ink of
+    /// two lines overlaps by more than ``inkTolerance``, as that of box-drawing characters does, each
+    /// line holds its box there.
     func heldLine(at y: CGFloat, of stack: LineStack) -> Int? {
         guard let first = stack.lines.first, let last = stack.lines.last else {
             return nil
@@ -1395,80 +1298,6 @@ package final class CoreBlockLayout: LayoutFragment {
         }
         let nearest = min(max(y, lines[first].bounds.minY), lines[last].bounds.maxY - 0.5)
         return min(stack.lines.partitioningIndex { lines[$0].bounds.maxY > nearest }, last)
-    }
-
-    /// Returns the offset whose caret the core puts nearest a horizontal place on a line, or
-    /// `nil` if the core finds none.
-    ///
-    /// The core finds the edges of a formula that it typesets. An offset that it finds inside the
-    /// source of another formula moves to the formula's nearer end, which the offsets tell for a
-    /// formula that wraps.
-    private func coreOffset(closestTo x: CGFloat, onLine index: Int) -> Int? {
-        let paragraphIndex = fragment.lines[index].paragraph
-        let paragraph = paragraphs[Int(paragraphIndex)]
-        let line = coreLine(at: index)
-        let coreTop = CGFloat(line.top)
-        var coreBottom = coreTop + CGFloat(line.height)
-        if index + 1 < lines.count, fragment.lines[index + 1].paragraph == paragraphIndex {
-            coreBottom = min(coreBottom, CGFloat(coreLine(at: index + 1).top))
-        }
-        let coreY = (coreTop + max(coreTop, coreBottom)) / 2
-        let point = CGPoint(x: x - fragment.lines[index].x_offset, y: coreY)
-        guard let position = try? paragraph.displayList.closestPosition(to: point) else {
-            return nil
-        }
-        let text = stack(ofLine: index).text
-        let offset = min(
-            max(text.lowerBound, paragraph.start + position.offset),
-            text.upperBound
-        )
-        guard let formula = formulas(in: offset..<(offset + 1)).first?.range,
-            formula.lowerBound < offset
-        else {
-            return offset
-        }
-        let isNearStart: Bool
-        if lineIndices(holding: formula) == index...index,
-            case let extents = horizontalExtents(
-                of: formula,
-                onLine: index,
-                characters: self.text as NSString
-            ),
-            let left = extents.first?.lowerBound, let right = extents.last?.upperBound
-        {
-            let start = caretRect(at: formula.lowerBound).minX
-            isNearStart = (x - left < right - x) == (start - left < right - start)
-        } else {
-            isNearStart = offset - formula.lowerBound < formula.upperBound - offset
-        }
-        return isNearStart ? formula.lowerBound : formula.upperBound
-    }
-
-    /// Returns the caret at a UTF-16 offset of ``text``, as tall as the heights that
-    /// ``heights(ofLine:)`` gives for the line that holds it.
-    ///
-    /// The offset's caret comes from the core, at the start edge of the text after the offset, on
-    /// the last line that starts at or before the offset.
-    ///
-    /// - Parameter offset: An offset from 0 to ``textLength``.
-    /// - Returns: A rectangle 2 points wide in the block's coordinates.
-    package func caretRect(at offset: Int) -> CGRect {
-        guard let position = paragraphPosition(of: max(0, offset)),
-            let caret = try? paragraphs[position.paragraph].displayList.caretRect(
-                for: CoreDisplayList.TextPosition(offset: position.offset)
-            ),
-            let index = line(containing: min(max(0, offset), textLength))
-        else {
-            let line = lines.last?.bounds ?? .zero
-            return CGRect(x: line.maxX, y: line.minY, width: 2, height: line.height)
-        }
-        let heights = heights(ofLine: index)
-        return CGRect(
-            x: caret.minX + fragment.lines[index].x_offset,
-            y: heights.lowerBound,
-            width: 2,
-            height: heights.upperBound - heights.lowerBound
-        )
     }
 
     /// Returns the rectangles that a selection of a range of ``text`` covers on the lines whose

@@ -671,10 +671,12 @@ private func newWidthKeepsTheLineBelowTheAnchor(place: AnchorPlace) async throws
     let wide = layout.allFragments()[1]
     let distance = place.distance(in: wide.layout)
     let line = wide.layout.lines.firstIndex { $0.bounds.minY >= distance }
-    let lineStart = line.map { wide.layout.offset(closestTo: 0, onLine: $0) }
-    func textTop(in paragraph: any LayoutFragment) -> CGFloat {
-        lineStart.map { paragraph.caretRect(at: $0).minY } ?? paragraph.height
+    let lineStart = line.map { wide.layout.start(ofLine: $0) }
+    func textTop(in paragraph: PlacedFragment) -> CGFloat {
+        lineStart.map { layout.text(of: paragraph).caretRect(at: $0).minY }
+            ?? paragraph.layout.height
     }
+    let wideTop = textTop(in: wide)
     let anchor = wide.top + distance
     ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
     jobs.isHolding = true
@@ -684,8 +686,8 @@ private func newWidthKeepsTheLineBelowTheAnchor(place: AnchorPlace) async throws
     layout.ensureLayout(in: layout.anchor..<(layout.anchor + 400), followsAnchor: true)
     let narrow = try #require(layout.allFragments().first { $0.id == wide.id })
     try #require(narrow.layout.height > wide.layout.height * 1.5)
-    let newDistance = narrow.top + textTop(in: narrow.layout) - layout.anchor
-    #expect(abs(newDistance - (textTop(in: wide.layout) - distance)) < 1)
+    let newDistance = narrow.top + textTop(in: narrow) - layout.anchor
+    #expect(abs(newDistance - (wideTop - distance)) < 1)
 }
 
 /// The caret of a line starts below the ink that reaches into it from above, its box does not.
@@ -889,11 +891,12 @@ func paragraphAboveTheReadersLineTakesItsNewHeight() async throws {
     await layout.waitForLayout()
     layout.didDraw()
     let narrow = layout.allFragments()[1]
-    let lineStart = narrow.layout.offset(closestTo: 0, onLine: 1)
+    let lineStart = narrow.layout.start(ofLine: 1)
     let anchor = narrow.top + 2
     func distance() throws -> CGFloat {
         let paragraph = try #require(layout.allFragments().first { $0.id == narrow.id })
-        return paragraph.top + paragraph.layout.caretRect(at: lineStart).minY - layout.anchor
+        let caret = layout.text(of: paragraph).caretRect(at: lineStart)
+        return paragraph.top + caret.minY - layout.anchor
     }
     ensureLayoutAsAView(layout, in: anchor..<(anchor + 400))
     let expected = try distance()

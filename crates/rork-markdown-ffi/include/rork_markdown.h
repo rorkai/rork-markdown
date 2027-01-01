@@ -1585,20 +1585,6 @@ typedef struct {
 } RmdParagraphStyle;
 
 /**
- * A point in a paragraph's coordinates, in points from its top left corner, with y growing down.
- */
-typedef struct {
-  /**
-   * The distance from the paragraph's left edge.
-   */
-  float x;
-  /**
-   * The distance from the paragraph's top.
-   */
-  float y;
-} RmdPoint;
-
-/**
  * Which of the two caret positions of an offset a text position means, with the names of
  * `NSTextSelection.Affinity`.
  *
@@ -6293,33 +6279,6 @@ RmdStatus rmd_display_list_line_group_bytes(const RmdDisplayList *display_list,
                                             size_t index,
                                             const uint8_t **out_bytes,
                                             size_t *out_len);
-
-/**
- * Finds the text position whose caret lies nearest a point.
- *
- * The point's height picks a line, the one whose band holds it, or the first or last line when the
- * point lies above or below them all. A line's band reaches from the top of its box to the top of
- * the next line, or to the bottom of its box for the last line. The caret on that line nearest the
- * point's x wins. When several lie as near, the smallest offset wins, and of one offset's two
- * positions the downstream one does. At the end of a line that wraps, the position is upstream,
- * because only that position puts its caret on the line. No position falls inside a formula, and a
- * point over a formula gives the nearer of the formula's outer edges that its line holds, or the
- * formula's start when the line holds neither. A display list without lines gives offset 0,
- * downstream.
- *
- * The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_position` is null, and
- * when a coordinate of the point is not a number. It borrows `display_list` only while it runs.
- * A panic leaves `*out_position` at offset 0, downstream.
- *
- * # Safety
- *
- * `display_list` is null or a display list from the core that is not being freed. `out_position`
- * is null or points to aligned storage for a text position, which may be uninitialized and which
- * nothing else reads or writes during the call.
- */
-RmdStatus rmd_display_list_closest_position(const RmdDisplayList *display_list,
-                                            RmdPoint point,
-                                            RmdTextPosition *out_position);
 
 /**
  * Returns the caret of a text position, a rectangle 0 points wide that crosses its line's band

@@ -170,12 +170,13 @@ func openFormulaEndsOnItsLine() async throws {
         await makeMathStorage("Let \\(x + y", isComplete: false),
     ].map(\.layout)
     #expect(layouts.map { $0.allFragments().first?.layout.lines.count } == [1, 1])
-    let layout = try #require(layouts[0].allFragments().first?.layout)
+    let text = layouts[0].text(of: try #require(layouts[0].allFragments().first))
+    let layout = text.layout
     let formula = try #require(layout.formulas.first?.range)
     let frame = try #require(layout.selectionRects(in: formula).first?.rect)
     for place in [0.2, 0.8] {
         let point = CGPoint(x: frame.minX + place * frame.width, y: frame.midY)
-        #expect(layout.characterRange(at: point) == formula)
+        #expect(text.characterRange(at: point) == formula)
     }
 }
 
@@ -211,17 +212,19 @@ func tapFindsTheNearerEndOfAFormula() async throws {
         ("> $$x + y + z$$\n> next", false, 0.3), ("> \\(x+👍🏽\\)\n> next", true, 0.3),
         ("Let \\(x+👍🏽\\)שלום", true, 0.3), ("שלום \\(abc👍🏽abc\\) סוף", true, 0.7),
     ]
-    for (text, showsSource, start) in samples {
-        let layout = try #require(await makeMathStorage(text).layout.allFragments().first?.layout)
+    for (sample, showsSource, start) in samples {
+        let document = await makeMathStorage(sample).layout
+        let text = document.text(of: try #require(document.allFragments().first))
+        let layout = text.layout
         #expect(layout.formulas.first?.showsSource == showsSource)
         let formula = try #require(layout.formulas.first?.range)
         let frame = layout.selectionRects(in: formula).reduce(CGRect.null) { $0.union($1.rect) }
         for (place, end) in [(start, formula.lowerBound), (1 - start, formula.upperBound)] {
             let point = CGPoint(x: frame.minX + place * frame.width, y: frame.midY)
-            #expect(layout.offset(closestTo: point) == end)
-            #expect(layout.characterRange(at: point) == formula)
+            #expect(text.offset(closestTo: point) == end)
+            #expect(text.characterRange(at: point) == formula)
         }
-        let carets = [formula.lowerBound, formula.upperBound].map { layout.caretRect(at: $0).minX }
+        let carets = [formula.lowerBound, formula.upperBound].map { text.caretRect(at: $0).minX }
         #expect((carets[0] < frame.midX) == (start < 0.5))
         #expect((carets[1] > frame.midX) == (start < 0.5))
     }

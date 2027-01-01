@@ -42,9 +42,13 @@ private func glyphCount(of row: TableRowLayout) -> Int {
 @MainActor
 private func carets(
     around formula: FormulaAttachment,
-    in row: TableRowLayout
+    inRow index: Int,
+    of layout: DocumentLayout
 ) -> (before: CGRect, after: CGRect) {
-    (row.caretRect(at: formula.range.lowerBound), row.caretRect(at: formula.range.upperBound))
+    let row = layout.text(of: layout.allFragments()[index])
+    return (
+        row.caretRect(at: formula.range.lowerBound), row.caretRect(at: formula.range.upperBound)
+    )
 }
 
 @MainActor
@@ -61,11 +65,12 @@ func columnsHoldTheirFormulas(size: TextSize) async throws {
         """
     let whole = rows(of: await makeMathLayout(text, width: 10_000, size: size))
     for width in [LayoutSample.width, 160] {
-        let table = rows(of: await makeMathLayout(text, width: width, size: size))
+        let layout = await makeMathLayout(text, width: width, size: size)
+        let table = rows(of: layout)
         try #require(table.count == 3)
         let column = table[0].columns.widths[0]
         let formula = try #require(table[1].formulas.first)
-        let (before, after) = carets(around: formula, in: table[1])
+        let (before, after) = carets(around: formula, inRow: 1, of: layout)
         #expect(before.minY == after.minY)
         #expect(after.minX - before.minX > 60)
         #expect(after.minX - before.minX <= column)
@@ -85,12 +90,13 @@ func headerFormulaWraps(separator: String) async throws {
     let sum = (1...12).map { "x_{\($0)}" }.joined(separator: separator)
     let whole = rows(of: await makeMathLayout("| $\(sum)$ |\n| --- |", width: 2_000))
     let text = "| $\(sum)$ | What to know about this long sum of its twelve terms |\n| --- | --- |"
-    let wrapped = try #require(rows(of: await makeMathLayout(text)).first)
+    let layout = await makeMathLayout(text)
+    let wrapped = try #require(rows(of: layout).first)
     let wholeWidth = try #require(whole.first).columns.widths[0]
     #expect(!wrapped.columns.scrolls)
     #expect(wrapped.columns.widths[0] < wholeWidth)
     let formula = try #require(wrapped.formulas.first)
-    let (before, after) = carets(around: formula, in: wrapped)
+    let (before, after) = carets(around: formula, inRow: 0, of: layout)
     #expect(before.minY < after.minY)
 }
 

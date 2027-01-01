@@ -8,7 +8,8 @@ extension TestDocument {
         parts.flatMap { $0.elements(from: 0) }
     }
 
-    /// Lays out the document as a view does, and returns its fragments from top to bottom.
+    /// Lays out the document as a view does, and returns its fragments from top to bottom with the
+    /// document that placed them.
     ///
     /// - Parameters:
     ///   - style: The style of the document.
@@ -16,15 +17,15 @@ extension TestDocument {
     ///   - fonts: The font state of every text.
     ///   - imageRenderer: The renderer that gives the boxes of images their sizes.
     ///   - simplification: How much of its style the text gives up.
-    /// - Returns: The fragments, one for each of ``elements``.
+    /// - Returns: The document and its fragments, one for each of ``elements``.
     /// - Throws: ``RefusedText`` when the core leaves out an element.
-    func fragments(
+    func laidOut(
         style: LayoutStyle,
         width: CGFloat,
         fonts: CoreFontState,
         imageRenderer: ImageRenderer? = nil,
         simplification: CoreBlockLayout.Simplification = .none
-    ) throws -> [PlacedFragment] {
+    ) throws -> (document: CoreDocumentLayout, fragments: [PlacedFragment]) {
         let callbacks = LayoutCallbacks { $0 == simplification ? fonts : nil }
         callbacks.documentImageRenderer = imageRenderer
         let layout = CoreDocumentLayout(
@@ -41,7 +42,45 @@ extension TestDocument {
         guard fragments.count == elements.count else {
             throw RefusedText()
         }
-        return fragments
+        return (layout, fragments)
+    }
+
+    /// Lays out the document as ``laidOut(style:width:fonts:imageRenderer:simplification:)`` does, and
+    /// returns its fragments alone.
+    func fragments(
+        style: LayoutStyle,
+        width: CGFloat,
+        fonts: CoreFontState,
+        imageRenderer: ImageRenderer? = nil,
+        simplification: CoreBlockLayout.Simplification = .none
+    ) throws -> [PlacedFragment] {
+        try laidOut(
+            style: style,
+            width: width,
+            fonts: fonts,
+            imageRenderer: imageRenderer,
+            simplification: simplification
+        ).fragments
+    }
+
+    /// Lays out the document as ``laidOut(style:width:fonts:imageRenderer:simplification:)`` does, and
+    /// returns its texts from top to bottom.
+    @MainActor
+    func texts(
+        style: LayoutStyle = TextSize.standard.style,
+        width: CGFloat = LayoutSample.width,
+        fonts: CoreFontState,
+        imageRenderer: ImageRenderer? = nil,
+        simplification: CoreBlockLayout.Simplification = .none
+    ) throws -> [PlacedText] {
+        let (layout, fragments) = try laidOut(
+            style: style,
+            width: width,
+            fonts: fonts,
+            imageRenderer: imageRenderer,
+            simplification: simplification
+        )
+        return fragments.map { PlacedText($0, of: layout) }
     }
 }
 
@@ -51,7 +90,7 @@ struct RefusedText: Error {}
 extension CoreBlockLayout {
     /// Lays out every element of a document without tables, from top to bottom.
     ///
-    /// ``TestDocument/fragments(style:width:fonts:imageRenderer:simplification:)`` describes the
+    /// ``TestDocument/laidOut(style:width:fonts:imageRenderer:simplification:)`` describes the
     /// parameters.
     static func layouts(
         of document: TestDocument,

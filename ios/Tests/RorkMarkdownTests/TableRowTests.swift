@@ -25,6 +25,13 @@ private struct TableSample {
         self.width = width
     }
 
+    /// Lays out every row of the table, and returns the text of each of them.
+    @MainActor
+    func texts() throws -> (columns: TableColumns, rows: [PlacedText]) {
+        let rows = try document.texts(style: style, width: width, fonts: CoreFontState())
+        return (try #require(rows.first?.layout as? TableRowLayout).columns, rows)
+    }
+
     /// Lays out every row of the table.
     func layouts() throws -> (columns: TableColumns, rows: [TableRowLayout]) {
         let fragments = try document.fragments(style: style, width: width, fonts: CoreFontState())
@@ -75,6 +82,7 @@ private func streamedTable(_ steps: [String]) async throws -> [[TableRowLayout]]
 
 private let sentence = "A long sentence that needs more than one line in every column of a phone"
 
+@MainActor
 @Test("A caret and a selection stay in the column of their cell")
 func rowPlacesOffsetsInColumns() throws {
     let sample = TableSample(
@@ -87,22 +95,24 @@ func rowPlacesOffsetsInColumns() throws {
         """,
         width: 700
     )
-    let (columns, rows) = try sample.layouts()
-    #expect(rows.map(\.text)[3] == "\tlink and code\tשלום")
-    for row in rows {
+    let (columns, texts) = try sample.texts()
+    #expect(texts[3].layout.text == "\tlink and code\tשלום")
+    for text in texts {
+        let row = text.layout
         let ends = row.text.utf16.enumerated().filter { $0.element == 0x09 }.map(\.offset)
         for offset in 0...row.textLength {
             let column = ends.count { $0 < offset }
             let left = columns.textEdge(ofColumn: column) - TableSample.padding.left
             let right = left + columns.widths[column] + 24
-            let caret = row.caretRect(at: offset)
+            let caret = text.caretRect(at: offset)
             #expect((left...right).contains(caret.midX), "\(offset) in \(row.text)")
             let isBoundary =
                 offset == row.textLength
                 || row.characterRange(containing: offset).lowerBound == offset
             if isBoundary {
                 let point = CGPoint(x: caret.midX, y: caret.midY)
-                let found = row.caretRect(at: row.offset(closestTo: point))
+                let closest = try #require(text.caret(closestTo: point))
+                let found = text.caretRect(at: closest.offset, isUpstream: closest.isUpstream)
                 #expect(abs(found.midX - caret.midX) < 1, "\(offset) in \(row.text)")
                 #expect(found.midY == caret.midY, "\(offset) in \(row.text)")
             }
@@ -198,6 +208,7 @@ func linksStayInTheirColumn() throws {
     #expect(links.map { text.substring(with: NSRange($0.range)) } == links.map(\.text))
 }
 
+@MainActor
 @Test(
     "Spaces at the end of a line keep their background and their caret in the column",
     arguments: [
@@ -216,16 +227,18 @@ func spacesStayInTheirColumn(
         "| A | B |\n|\(sample.alignment)|---|\n| \(sample.cell) | b |",
         width: 190
     )
-    let (columns, rows) = try table.layouts()
-    let row = rows[1]
+    let (columns, texts) = try table.texts()
+    let text = texts[1]
+    let row = text.layout
     let left = columns.textEdge(ofColumn: 0)
     let right = left + columns.widths[0]
     let column = left - 0.01...right + 0.01
-    let caret = row.caretRect(at: sample.caret).midX
+    let caret = text.caretRect(at: sample.caret).minX
     #expect(column.contains(caret), "The caret stands at \(caret), not in \(column).")
-    let found = row.offset(closestTo: CGPoint(x: caret, y: row.lines[0].bounds.midY))
-    #expect(abs(row.caretRect(at: found).midX - caret) < 0.01)
-    #expect(row.offset(closestTo: caret, onLine: 0) == found)
+    let point = CGPoint(x: caret, y: row.lines[0].bounds.midY)
+    let closest = try #require(text.caret(closestTo: point))
+    let found = text.caretRect(at: closest.offset, isUpstream: closest.isUpstream)
+    #expect(abs(found.minX - caret) < 0.01)
     let frames = row.rectangles(lines: 0..<1, scale: 2).filter { $0.kind == .background }
         .map(\.frame)
     #expect(!frames.isEmpty)
@@ -246,6 +259,7 @@ func spacesStayInTheirColumn(
     #expect(bounds.minX > left - 1 && bounds.maxX < right + 1, "The row draws at \(bounds).")
 }
 
+@MainActor
 @Test(
     "A touch at the edge of a column finds the end of the line that it is on"
 )
@@ -255,14 +269,14 @@ func touchesAtAnEdgeStayOnTheirLine() throws {
         "| A | B |\n|--:|---|\n| \(word) | b |",
         width: 165
     )
-    let (columns, rows) = try table.layouts()
-    let row = rows[1]
+    let (columns, texts) = try table.texts()
+    let row = texts[1].layout
     let edge = columns.textEdge(ofColumn: 0) + columns.widths[0]
     let wrappedLines = 0..<row.lines.count - 2
     #expect(!wrappedLines.isEmpty)
     for line in wrappedLines {
         let touch = CGPoint(x: edge, y: row.lines[line].bounds.midY)
-        #expect(row.offset(closestTo: touch) == row.start(ofLine: line + 1))
+        #expect(texts[1].offset(closestTo: touch) == row.start(ofLine: line + 1))
     }
 }
 
@@ -530,7 +544,7 @@ func tableWithTooMuchToMeasureWaits() {
     }
 }
 
-@Test("A row that the core could not lay out answers points and offsets")
+@Test("A row that the core could not lay out answers ranges and heights")
 func rowWithoutLines() throws {
     let sample = TableSample("| A | B |\n|---|---|")
     let row = TableRowLayout(
@@ -541,9 +555,6 @@ func rowWithoutLines() throws {
         height: 20
     )
     #expect(row.height == 20)
-    #expect(row.offset(closestTo: CGPoint(x: 100, y: 10)) == 0)
-    #expect(row.caretRect(at: 0).minX.isFinite)
-    #expect(row.characterRange(at: CGPoint(x: 100, y: 10)) == nil)
     #expect(row.selectionRects(in: 0..<1).isEmpty)
     #expect(row.lineIndices(drawingIn: 0..<20, placedAt: 0).isEmpty)
 }

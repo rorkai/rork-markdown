@@ -41,7 +41,7 @@ private func parts(of layout: DocumentLayout) -> [Part] {
             isMarker: fragment.isMarker,
             top: fragment.top,
             height: fragment.layout.height,
-            caretAtEnd: fragment.layout.caretRect(at: fragment.layout.textLength),
+            caretAtEnd: layout.text(of: fragment).caretRect(at: fragment.layout.textLength),
             card: cards.first { $0.id == fragment.card }?.frame
         )
     }
@@ -126,7 +126,7 @@ func nestedTableStartsAtTheText(size: TextSize) async throws {
         let card = try #require(cards(of: layout).first)
         let above = try #require(layout.allFragments().first)
         let offset = (above.layout.text as NSString).range(of: "Text").location
-        let start = above.layout.caretRect(at: offset).minX
+        let start = layout.text(of: above).caretRect(at: offset).minX
         #expect(abs(card.frame.minX - start) <= 1, "\(text)")
         #expect(card.frame.maxX > layout.width - 2 && card.frame.maxX <= layout.width)
         #expect(card.content.lowerBound == card.frame.minX)
@@ -142,7 +142,7 @@ func narrowNestedTableLiesBesideItsText() async throws {
         let layout = await makeStorage("- \(text)\n\n  | \(header) |\n  | --- |\n  | 1 |").layout
         let card = try #require(cards(of: layout).first)
         let above = try #require(layout.allFragments().first)
-        let start = above.layout.caretRect(at: "•\t".utf16.count).minX
+        let start = layout.text(of: above).caretRect(at: "•\t".utf16.count).minX
         let edge = text == "Text" ? card.frame.minX : card.frame.maxX
         #expect(abs(edge - start) <= 1)
         #expect(card.frame.width < layout.width / 2)

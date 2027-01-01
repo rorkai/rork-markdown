@@ -36,7 +36,7 @@ use rork_markdown_layout::font_state::{
     self, CheckedLineGroups, DisplayList, FontFallback, FontState, Host, ParagraphFormula,
     ParagraphText,
 };
-use rork_markdown_layout::geometry::{Affinity, LineGroups, Point, Position, Rect};
+use rork_markdown_layout::geometry::{Affinity, LineGroups, Position, Rect};
 use rork_markdown_layout::language::Languages;
 use rork_markdown_layout::shape::{FeatureSetting, FontInstance, FontMatrix, FontMetrics};
 use rork_markdown_layout::typesetter::{
@@ -876,16 +876,6 @@ pub struct RmdTextPosition {
     pub affinity: RmdAffinity,
 }
 
-/// A point in a paragraph's coordinates, in points from its top left corner, with y growing down.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[repr(C)]
-pub struct RmdPoint {
-    /// The distance from the paragraph's left edge.
-    pub x: f32,
-    /// The distance from the paragraph's top.
-    pub y: f32,
-}
-
 /// A rectangle in a paragraph's coordinates, in points from its top left corner, with y growing
 /// down.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1583,62 +1573,6 @@ pub unsafe extern "C" fn rmd_display_list_line_group_bytes(
         panic_if_selected(Function::DisplayListLineGroupBytes);
         *out_bytes = line_group.as_ptr();
         *out_len = line_group.len();
-        RMD_OK
-    })
-}
-
-/// Finds the text position whose caret lies nearest a point.
-///
-/// The point's height picks a line, the one whose band holds it, or the first or last line when the
-/// point lies above or below them all. A line's band reaches from the top of its box to the top of
-/// the next line, or to the bottom of its box for the last line. The caret on that line nearest the
-/// point's x wins. When several lie as near, the smallest offset wins, and of one offset's two
-/// positions the downstream one does. At the end of a line that wraps, the position is upstream,
-/// because only that position puts its caret on the line. No position falls inside a formula, and a
-/// point over a formula gives the nearer of the formula's outer edges that its line holds, or the
-/// formula's start when the line holds neither. A display list without lines gives offset 0,
-/// downstream.
-///
-/// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_position` is null, and
-/// when a coordinate of the point is not a number. It borrows `display_list` only while it runs.
-/// A panic leaves `*out_position` at offset 0, downstream.
-///
-/// # Safety
-///
-/// `display_list` is null or a display list from the core that is not being freed. `out_position`
-/// is null or points to aligned storage for a text position, which may be uninitialized and which
-/// nothing else reads or writes during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_display_list_closest_position(
-    display_list: Option<&RmdDisplayList>,
-    point: RmdPoint,
-    out_position: Option<&mut MaybeUninit<RmdTextPosition>>,
-) -> RmdStatus {
-    guarded(RMD_PANIC, || {
-        let out_position = clear(out_position, RmdTextPosition::default());
-        let (Some(display_list), Some(out_position)) = (display_list, out_position) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        if point.x.is_nan() || point.y.is_nan() {
-            return RMD_INVALID_ARGUMENT;
-        }
-        panic_if_selected(Function::DisplayListClosestPosition);
-        let point = Point {
-            x: point.x,
-            y: point.y,
-        };
-        if let Some(position) = CheckedLineGroups::new(&display_list.display_list)
-            .geometry()
-            .closest_position(point)
-        {
-            *out_position = RmdTextPosition {
-                offset: position.offset,
-                affinity: match position.affinity {
-                    Affinity::Downstream => RMD_AFFINITY_DOWNSTREAM,
-                    Affinity::Upstream => RMD_AFFINITY_UPSTREAM,
-                },
-            };
-        }
         RMD_OK
     })
 }

@@ -9,6 +9,9 @@ struct MatchedBlock {
     let name: String
     let textKit: TextKitLayout
     let core: CoreBlockLayout
+
+    /// The document of the core that holds ``core``, and its fragment there.
+    let place: (document: CoreDocumentLayout, fragment: PlacedFragment)
 }
 
 /// Returns the blocks of samples whose lines both layouts break and stack alike.
@@ -25,13 +28,15 @@ func matchedBlocks(
     var matched: [MatchedBlock] = []
     var unmatched = 0
     for sample in samples {
-        let layouts = try CoreBlockLayout.layouts(
-            of: sample.document,
+        let (document, fragments) = try sample.document.laidOut(
             style: style,
             width: LayoutSample.width,
             fonts: fonts
         )
-        for (index, (element, core)) in zip(sample.document.elements, layouts).enumerated() {
+        for (index, (element, fragment)) in zip(sample.document.elements, fragments).enumerated() {
+            guard let core = fragment.layout as? CoreBlockLayout else {
+                throw RefusedText()
+            }
             let textKit = try TextKitLayout(
                 element: element,
                 style: style,
@@ -42,7 +47,12 @@ func matchedBlocks(
                 continue
             }
             matched.append(
-                MatchedBlock(name: "\(sample.name) block \(index)", textKit: textKit, core: core)
+                MatchedBlock(
+                    name: "\(sample.name) block \(index)",
+                    textKit: textKit,
+                    core: core,
+                    place: (document, fragment)
+                )
             )
         }
     }
@@ -500,30 +510,29 @@ func coreQuoteRuleEndsInItsTile(pointSize: CGFloat) throws {
     }
 }
 
+@MainActor
 @Test("A caret lies on the line that holds its offset when tall marks reach above a blank line")
 func coreCaretStaysOnItsLine() throws {
     let marked = "A" + String(repeating: "\u{0301}", count: 10)
-    let layout = try coreLayout(
-        of: TestDocument([.paragraph([.text("a\u{2028}\u{2028}" + marked)])]),
-        fonts: CoreFontState()
-    )
+    let document = TestDocument([.paragraph([.text("a\u{2028}\u{2028}" + marked)])])
+    let text = try document.texts(fonts: CoreFontState())[0]
+    let layout = text.layout
     try #require(layout.lines.count == 3)
     try #require(layout.heights(ofLine: 2).lowerBound < layout.lines[1].bounds.maxY)
-    #expect(layout.caretRect(at: 3).minY == layout.heights(ofLine: 2).lowerBound)
-    #expect(layout.caretRect(at: 2).minY == layout.heights(ofLine: 1).lowerBound)
+    #expect(text.caretRect(at: 3).minY == layout.heights(ofLine: 2).lowerBound)
+    #expect(text.caretRect(at: 2).minY == layout.heights(ofLine: 1).lowerBound)
 }
 
+@MainActor
 @Test("A move by lines keeps its offset on a line whose sinking marks cover the blank line below")
 func coreLineMoveStaysBesideCoveredBlankLine() throws {
     let marked = "ag" + String(repeating: "\u{0316}", count: 8)
-    let layout = try coreLayout(
-        of: TestDocument([.paragraph([.text("ab\u{2028}\(marked)\u{2028}\u{2028}ab")])]),
-        fonts: CoreFontState()
-    )
-    try #require(layout.lines.count == 4)
-    let caret = layout.caretRect(at: 4)
-    try #require(caret.midY >= layout.heights(ofLine: 2).lowerBound)
-    #expect(layout.offset(closestTo: caret.midX, onLine: 1) == 4)
+    let document = TestDocument([.paragraph([.text("ab\u{2028}\(marked)\u{2028}\u{2028}ab")])])
+    let text = try document.texts(fonts: CoreFontState())[0]
+    try #require(text.layout.lines.count == 4)
+    let caret = text.caretRect(at: 4)
+    try #require(caret.midY >= text.layout.heights(ofLine: 2).lowerBound)
+    #expect(text.offset(belowLineOf: 1) == 4)
 }
 
 @Test("A character of the core is a grapheme cluster that the core keeps whole")
@@ -539,6 +548,7 @@ func coreCharactersAreItsClusters() throws {
     #expect(rects.contains { $0.rect.width > 0 })
 }
 
+@MainActor
 @Test(
     "A hit test on the first line finds its start after a lone line separator",
     arguments: [TextSize.standard.style.body.font.pointSize, 48]
@@ -546,12 +556,9 @@ func coreCharactersAreItsClusters() throws {
 func coreHitTestStaysOnItsLine(pointSize: CGFloat) throws {
     var style = TextSize.standard.style
     style.body.font = .systemFont(ofSize: pointSize)
-    let layout = try coreLayout(
-        of: TestDocument([.paragraph([.text("\u{2028}")])]),
-        style: style,
-        fonts: CoreFontState()
-    )
-    #expect(layout.offset(closestTo: .zero) == 0)
+    let document = TestDocument([.paragraph([.text("\u{2028}")])])
+    let text = try document.texts(style: style, fonts: CoreFontState())[0]
+    #expect(text.offset(closestTo: .zero) == 0)
 }
 
 @Test("A selection of text in both directions starts with the rectangle that holds its start")
@@ -831,6 +838,7 @@ private func compareCoverage(_ parts: [LinePart], _ expected: [LinePart]) -> Com
 /// what TextKit 2's frames cover, however many frames there are, because callers only test points
 /// against the frames and unite them. The comparison runs at the standard text size for the reason
 /// that ``coreDrawsBlocksLikeTextKit()`` gives.
+@MainActor
 @Test("The core's carets, hit tests, selections and links match TextKit 2's in matched blocks")
 func coreGeometryMatchesTextKit() throws {
     let (matched, _) = try matchedBlocks(
@@ -852,6 +860,7 @@ func coreGeometryMatchesTextKit() throws {
     }
     for block in matched {
         let core = block.core
+        let placed = PlacedText(block.place.fragment, of: block.place.document)
         let textKit = block.textKit
         let coreLines = LineHeights(heights: core.lines.indices.map(core.heights))
         let textKitLines = LineHeights(
@@ -882,7 +891,7 @@ func coreGeometryMatchesTextKit() throws {
                 ? composedSequence(at: start).lowerBound..<start : nil
         }
         for (position, offset) in boundaries.enumerated() {
-            let caret = core.caretRect(at: offset)
+            let caret = placed.caretRect(at: offset)
             checkHeights(of: [caret], "caret")
             let expected = textKit.caretRect(at: offset)
             if abs(caret.minY - expected.minY) <= 0.01, abs(caret.maxY - expected.maxY) <= 0.01 {
@@ -923,10 +932,13 @@ func coreGeometryMatchesTextKit() throws {
         for (index, line) in core.lines.enumerated() {
             for x in stride(from: 0.5, through: core.width - 0.5, by: 3) {
                 let point = CGPoint(x: x, y: line.bounds.midY)
-                let offset = core.offset(closestTo: point)
+                guard let offset = placed.offset(closestTo: point) else {
+                    record("hit", .unexplained, "\(block.name) hit at \(point): none")
+                    continue
+                }
                 let expected = textKit.offset(closestTo: point)
-                let found = core.caretRect(at: offset)
-                let other = core.caretRect(at: expected)
+                let found = placed.caretRect(at: offset)
+                let other = placed.caretRect(at: expected)
                 let matches =
                     offset == expected
                     || textKitLines.line(of: textKit.caretRect(at: expected)) != index

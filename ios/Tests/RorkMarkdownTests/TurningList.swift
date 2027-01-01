@@ -197,8 +197,7 @@ extension MarkdownScrollView {
     /// The first characters of a line.
     struct Line {
         fileprivate let item: UInt64
-        fileprivate let fragment: LayoutFragmentID
-        fileprivate let start: Int
+        fileprivate let place: DocumentTextPosition
     }
 
     /// The distance of a line from an edge of the view where the animations start and where they
@@ -219,8 +218,9 @@ extension MarkdownScrollView {
             for fragment in text.fragments(in: CGRect(x: 0, y: top, width: 1, height: 400)) {
                 let lines = fragment.layout.lines
                 if let index = lines.firstIndex(where: { fragment.top + $0.bounds.minY >= top }) {
-                    let start = fragment.layout.offset(closestTo: 0, onLine: index)
-                    return Line(item: item.id, fragment: fragment.id, start: start)
+                    let start = fragment.layout.start(ofLine: index)
+                    let place = DocumentTextPosition(fragment: fragment.id, offset: start)
+                    return Line(item: item.id, place: place)
                 }
             }
         }
@@ -232,10 +232,7 @@ extension MarkdownScrollView {
     /// Returns the distance of a line from the top of the list.
     func distance(of line: Line) throws -> Distance {
         let view = try #require(documentViews[line.item])
-        let fragment = try #require(
-            view.layout?.allFragments().first { $0.id == line.fragment }
-        )
-        let top = fragment.top + fragment.layout.caretRect(at: line.start).minY
+        let top = try #require(view.layout?.caretRect(at: line.place)).minY
         return Distance(
             start: topAtStart(of: view) + top - visibleHeightsAtStart.lowerBound,
             end: view.frame.minY + top - contentOffset.y

@@ -115,14 +115,6 @@ package final class TableRowLayout: LayoutFragment {
         column(at: range.lowerBound) != column(at: range.upperBound)
     }
 
-    private func cell(ofLine line: Int) -> LineStack? {
-        cells[safe: max(0, cells.partitioningIndex { $0.lines.lowerBound > line } - 1)]
-    }
-
-    private func cell(nearestTo x: CGFloat) -> LineStack? {
-        cells[safe: columns.column(nearestTo: x, among: cells.count)]
-    }
-
     /// The number of cells, which is at most the number of the table's columns.
     package var cellCount: Int { cells.count }
 
@@ -193,82 +185,8 @@ package final class TableRowLayout: LayoutFragment {
         return found
     }
 
-    /// Returns the offset of the caret position nearest to a point, in the column nearest to it.
-    package func offset(closestTo point: CGPoint) -> Int {
-        guard let cell = cell(nearestTo: point.x), let line = block.heldLine(at: point.y, of: cell)
-        else {
-            return 0
-        }
-        let offset = block.offset(closestTo: point, foundOnLine: line)
-        return self.offset(offset, orLastOffsetOnLine: line, of: cell, closestTo: point.x)
-    }
-
-    /// Returns an offset of a cell, or the last one on its line when ``caretRect(at:)`` moves the
-    /// caret there to the edge of the column and so closer to a horizontal place.
-    ///
-    /// The end of a line that wraps is also the start of the next line, where its caret stands. Such
-    /// an offset stays as it is.
-    private func offset(
-        _ offset: Int,
-        orLastOffsetOnLine line: Int,
-        of cell: LineStack,
-        closestTo x: CGFloat
-    ) -> Int {
-        let caret = cell.movedIntoColumn(block.caretRect(at: offset).midX)
-        let edges = [cell.columns.lowerBound, cell.columns.upperBound].filter {
-            abs($0 - x) < abs(caret - x)
-        }
-        guard !edges.isEmpty, block.line(ofCaretAt: offset) == line else {
-            return offset
-        }
-        var last = cell.text.upperBound
-        if line + 1 < cell.lines.upperBound {
-            last = min(last, block.start(ofLine: line + 1))
-            last = block.characterRange(containing: max(0, last - 1)).lowerBound
-        }
-        let lastCaret = block.caretRect(at: last).midX
-        let edge = cell.movedIntoColumn(lastCaret)
-        return edge != lastCaret && edges.contains(edge) ? last : offset
-    }
-
     package func start(ofLine line: Int) -> Int {
         block.start(ofLine: line)
-    }
-
-    package func offset(closestTo x: CGFloat, onLine line: Int) -> Int {
-        guard let cell = cell(ofLine: line) else {
-            return 0
-        }
-        return offset(
-            block.offset(closestTo: x, onLine: line),
-            orLastOffsetOnLine: line,
-            of: cell,
-            closestTo: x
-        )
-    }
-
-    /// Returns the line above or below a line in the same cell, so that a caret that leaves the
-    /// cell moves on to the next row.
-    package func line(besideLine line: Int, below: Bool) -> Int? {
-        let target = below ? line + 1 : line - 1
-        return cell(ofLine: line)?.lines.contains(target) == true ? target : nil
-    }
-
-    package func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int? {
-        let lines = cell(nearestTo: x)?.lines
-        return fromAbove ? lines?.first : lines?.last
-    }
-
-    /// Returns the caret at an offset, which stays in the column of its cell.
-    ///
-    /// After white space that reaches past the column's edge, the caret stands at that edge.
-    package func caretRect(at offset: Int) -> CGRect {
-        guard let cell = cell(at: offset) else {
-            return CGRect(x: 0, y: 0, width: 2, height: height)
-        }
-        let offset = min(max(cell.text.lowerBound, offset), cell.text.upperBound)
-        let caret = block.caretRect(at: offset)
-        return caret.offsetBy(dx: cell.movedIntoColumn(caret.midX) - caret.midX, dy: 0)
     }
 
     package func heights(ofLine line: Int) -> Range<CGFloat> {
@@ -355,12 +273,6 @@ package final class TableRowLayout: LayoutFragment {
             return offset..<offset + 1
         }
         return block.characterRange(containing: offset)
-    }
-
-    /// Returns the character under a point or the one nearest to it in the nearest column, or `nil`
-    /// when the cell there is empty.
-    package func characterRange(at point: CGPoint) -> Range<Int>? {
-        cell(nearestTo: point.x).flatMap { block.characterRange(at: point, in: $0) }
     }
 
     package func characters(

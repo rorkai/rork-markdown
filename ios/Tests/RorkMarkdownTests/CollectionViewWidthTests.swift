@@ -781,10 +781,9 @@ private final class ListOfDocuments {
     /// A line in the document of a row.
     struct Line {
         let row: Int
-        let fragment: LayoutFragmentID
 
-        /// The offset in the fragment's text where the line starts.
-        let start: Int
+        /// The place where the line starts.
+        let place: DocumentTextPosition
     }
 
     let view: ScrolledCollectionView
@@ -941,8 +940,9 @@ private final class ListOfDocuments {
         for fragment in layout.fragments(in: CGRect(x: 0, y: place, width: 1, height: 200)) {
             let lines = fragment.layout.lines
             if let line = lines.firstIndex(where: { fragment.top + $0.bounds.minY >= place }) {
-                let start = fragment.layout.offset(closestTo: 0, onLine: line)
-                return Line(row: row, fragment: fragment.id, start: start)
+                let start = fragment.layout.start(ofLine: line)
+                let place = DocumentTextPosition(fragment: fragment.id, offset: start)
+                return Line(row: row, place: place)
             }
         }
         return nil
@@ -952,11 +952,11 @@ private final class ListOfDocuments {
     /// animations of both begin and where they end, or `nil` if the line is not laid out.
     func distanceFromTop(of line: Line) -> (atStart: CGFloat, atEnd: CGFloat)? {
         guard let surface = surface(ofRow: line.row), let top = top(ofRow: line.row),
-            let fragment = surface.layout?.allFragments().first(where: { $0.id == line.fragment })
+            let caret = surface.layout?.caretRect(at: line.place)
         else {
             return nil
         }
-        let distance = fragment.top + fragment.layout.caretRect(at: line.start).minY
+        let distance = caret.minY
         return (
             topAtStart(of: surface) + distance - visibleAreaAtStart.lowerBound,
             top + distance - view.contentOffset.y

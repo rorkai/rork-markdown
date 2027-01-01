@@ -479,10 +479,9 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
     /// A line of a row's document.
     struct Line {
         let row: Int
-        let fragment: LayoutFragmentID
 
-        /// The offset in the fragment's text where the line starts.
-        let start: Int
+        /// The place where the line starts.
+        let place: DocumentTextPosition
     }
 
     /// Returns the first line of a row's document that starts on screen or less than a point above it, or
@@ -497,8 +496,9 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
         for fragment in layout.fragments(in: CGRect(x: 0, y: place, width: 1, height: 200)) {
             let lines = fragment.layout.lines
             if let line = lines.firstIndex(where: { fragment.top + $0.bounds.minY > place - 1 }) {
-                let start = fragment.layout.offset(closestTo: 0, onLine: line)
-                return Line(row: row, fragment: fragment.id, start: start)
+                let start = fragment.layout.start(ofLine: line)
+                let place = DocumentTextPosition(fragment: fragment.id, offset: start)
+                return Line(row: row, place: place)
             }
         }
         return nil
@@ -508,11 +508,10 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
     /// both begin and where they end, or `nil` if the line is not laid out.
     func distanceFromTop(of line: Line) -> (atStart: CGFloat, atEnd: CGFloat)? {
         guard let surface = surface(ofRow: line.row),
-            let fragment = surface.layout?.allFragments().first(where: { $0.id == line.fragment })
+            let place = surface.layout?.caretRect(at: line.place)?.minY
         else {
             return nil
         }
-        let place = fragment.top + fragment.layout.caretRect(at: line.start).minY
         let distance = surface.convert(CGPoint(x: 0, y: place), to: view).y - view.bounds.minY
         let layers = sequence(first: surface.layer) { $0.superlayer }.prefix { $0 !== view.layer }
         let movesOfRow = layers.reduce(CGFloat(0)) { sum, layer in

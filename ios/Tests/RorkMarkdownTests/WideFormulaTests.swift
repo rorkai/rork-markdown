@@ -7,12 +7,11 @@ private let product = (0..<9).map { "(b_{\($0)} - y^{\($0)})" }.joined()
 
 /// The left and right edges of a wide formula before a scroll, in points from the left edge of its
 /// fragment.
-@MainActor
 private func extent(of formula: FormulaAttachment, in layout: any LayoutFragment) -> ClosedRange<
     CGFloat
 > {
-    layout.caretRect(at: formula.range.lowerBound)
-        .minX...layout.caretRect(at: formula.range.upperBound).minX
+    let frame = layout.selectionRects(in: formula.range).reduce(CGRect.null) { $0.union($1.rect) }
+    return frame.minX...frame.maxX
 }
 
 @MainActor

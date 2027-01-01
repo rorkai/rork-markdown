@@ -80,19 +80,20 @@ func thematicBreakStyleSetsTheSpaceAroundTheRule() async throws {
     #expect(rules[1]?.frame.minX == style.quoteIndent)
 }
 
-/// Returns the layout of the only fragment of a document, and the rule of its only thematic break.
+/// Returns the text of the only fragment of a document, and the rule of its only thematic break.
 @MainActor
-private func layoutAndRule(
+private func textAndRule(
     _ text: String,
     width: CGFloat = LayoutSample.width
-) async throws -> (layout: any LayoutFragment, rule: CGRect) {
-    let fragments = await makeStorage(text, width: width).layout.allFragments()
+) async throws -> (text: PlacedText, rule: CGRect) {
+    let document = await makeStorage(text, width: width).layout
+    let fragments = document.allFragments()
     try #require(fragments.count == 1)
     let layout = fragments[0].layout
     let rules = layout.rectangles(lines: layout.lines.indices, scale: 2)
         .filter { $0.frame.height == TextSize.standard.style.thematicBreakHeight }
     try #require(rules.count == 1)
-    return (layout, rules[0].frame)
+    return (document.text(of: fragments[0]), rules[0].frame)
 }
 
 @MainActor
@@ -100,8 +101,8 @@ private func layoutAndRule(
     "A thematic break draws its rule after a marker that is wider than the list's indent"
 )
 func thematicBreakStartsAfterAWideMarker() async throws {
-    let (layout, rule) = try await layoutAndRule("123456789. ___", width: 160)
-    #expect(abs(rule.minX - layout.caretRect(at: layout.textLength).minX) <= 0.01)
+    let (text, rule) = try await textAndRule("123456789. ___", width: 160)
+    #expect(abs(rule.minX - text.caretRect(at: text.layout.textLength).minX) <= 0.01)
     #expect(rule.minX > 80 && rule.maxX == 160)
 }
 
@@ -111,7 +112,8 @@ func thematicBreakStartsAfterAWideMarker() async throws {
 )
 func taskDrawsItsBoxAndAThematicBreak() async throws {
     let style = TextSize.standard.style
-    let (layout, rule) = try await layoutAndRule("- [x]\n  ***")
+    let (text, rule) = try await textAndRule("- [x]\n  ***")
+    let layout = text.layout
     let drawn = layout.rectangles(lines: layout.lines.indices, scale: 2)
     #expect(drawn.contains { $0.kind == .checkMark })
     #expect(rule.minX >= style.listIndent && rule.maxX == LayoutSample.width)
@@ -124,7 +126,7 @@ func taskDrawsItsBoxAndAThematicBreak() async throws {
 )
 func thematicBreakFollowsRightToLeftText(text: String) async throws {
     let style = TextSize.standard.style
-    let (_, rule) = try await layoutAndRule(text)
+    let (_, rule) = try await textAndRule(text)
     let indent = text.hasPrefix(">") ? style.quoteIndent : style.listIndent
     #expect(rule.minX == 0 && rule.maxX == LayoutSample.width - indent)
 }
@@ -135,7 +137,7 @@ func thematicBreakFollowsRightToLeftText(text: String) async throws {
 )
 func isolatedNameLeavesThematicBreakInPlace() async throws {
     let name = "\u{2068}שלום\u{2069}"
-    let (_, rule) = try await layoutAndRule("> \(name) wrote\n>\n> ***")
+    let (_, rule) = try await textAndRule("> \(name) wrote\n>\n> ***")
     #expect(rule.minX == TextSize.standard.style.quoteIndent && rule.maxX == LayoutSample.width)
 }
 
@@ -145,10 +147,10 @@ func inkStaysClearOfAThematicBreak() async throws {
     let marginAroundInk: CGFloat = 2
     let above = String(repeating: "\u{301}", count: 6)
     let below = String(repeating: "\u{316}", count: 6)
-    let first = try await layoutAndRule("> ***\n>\n> A\(above)")
-    #expect(first.layout.top(ofLines: 1..<2) + marginAroundInk >= first.rule.maxY)
-    let last = try await layoutAndRule("> g\(below)\n>\n> ***")
-    #expect(last.layout.bottom(ofLines: 0..<1) - marginAroundInk <= last.rule.minY)
+    let first = try await textAndRule("> ***\n>\n> A\(above)")
+    #expect(first.text.layout.top(ofLines: 1..<2) + marginAroundInk >= first.rule.maxY)
+    let last = try await textAndRule("> g\(below)\n>\n> ***")
+    #expect(last.text.layout.bottom(ofLines: 0..<1) - marginAroundInk <= last.rule.minY)
 }
 
 @MainActor

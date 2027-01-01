@@ -589,6 +589,7 @@ func lineBoxesHoldBaselines(pointSize: CGFloat) throws {
     #expect(layout.textRange(onLinesIn: first.baseline..<(first.baseline + 0.01)).lowerBound == 0)
 }
 
+@MainActor
 @Test("Carets, hit tests and selections in a line of code do not depend on the lines around it")
 func codeLinesKeepTheirGeometry() throws {
     let fonts = try CoreFontState()
@@ -596,18 +597,20 @@ func codeLinesKeepTheirGeometry() throws {
         "func size(of text: String) -> Int {", "", "\treturn text.count  ", "}",
         "let greeting = \"\u{05E9}\u{05DC}\u{05D5}\u{05DD}, 世界 👩‍💻\"", "e\u{0301} = 1",
     ]
-    func layout(of lines: [String]) throws -> CoreBlockLayout {
-        try coreLayout(of: TestDocument([.code(info: "", lines: lines)]), fonts: fonts)
+    func text(of lines: [String]) throws -> PlacedText {
+        try TestDocument([.code(info: "", lines: lines)]).texts(fonts: fonts)[0]
     }
-    let whole = try layout(of: lines)
+    let wholeText = try text(of: lines)
+    let whole = wholeText.layout
     try #require(whole.lines.count == lines.count)
     for (index, line) in lines.enumerated() where !line.isEmpty {
         let start = whole.start(ofLine: index)
-        let alone = try layout(of: [line])
+        let aloneText = try text(of: [line])
+        let alone = aloneText.layout
         let down = whole.lines[index].baseline - alone.lines[0].baseline
         for offset in 0...line.utf16.count {
-            let caret = whole.caretRect(at: start + offset)
-            #expect(abs(caret.minX - alone.caretRect(at: offset).minX) < 0.01)
+            let caret = wholeText.caretRect(at: start + offset)
+            #expect(abs(caret.minX - aloneText.caretRect(at: offset).minX) < 0.01)
             #expect(whole.lines[index].bounds.minY < caret.midY)
             #expect(whole.lines[index].bounds.maxY > caret.midY)
             let selection = whole.selectionRects(in: start..<start + offset).map(\.rect)
@@ -617,8 +620,11 @@ func codeLinesKeepTheirGeometry() throws {
         }
         for x in stride(from: 0, to: alone.contentWidth, by: 5) {
             let middle = alone.lines[0].bounds.midY
-            let hit = whole.offset(closestTo: CGPoint(x: x, y: middle + down))
-            #expect(hit == start + alone.offset(closestTo: CGPoint(x: x, y: middle)))
+            let hit = try #require(
+                aloneText.offset(closestTo: CGPoint(x: x, y: middle))
+            )
+            let wholeHit = wholeText.offset(closestTo: CGPoint(x: x, y: middle + down))
+            #expect(wholeHit == start + hit)
         }
     }
 }
@@ -674,24 +680,24 @@ func simplifiedLayoutKeepsTheText(simplification: CoreBlockLayout.Simplification
     #expect(layouts[1].lines.allSatisfy { $0.bounds.width > 0 })
 }
 
+@MainActor
 @Test(
     "Lines, points and carets in plain text keep each character whole",
     arguments: [LayoutSample.width, 20]
 )
 func plainTextKeepsCharactersWhole(width: CGFloat) throws {
     let document = TestDocument.paragraph("a👋b👩‍💻e\u{301}c\u{600}1")
-    let layout = try CoreBlockLayout.layout(
-        of: document,
-        style: TextSize.standard.style,
+    let text = try document.texts(
         width: width,
         fonts: CoreFontState(),
         simplification: .plainText
-    )
+    )[0]
+    let layout = text.layout
     let characters: Set = [0, 1, 3, 4, 9, 11, 12, 14]
     #expect(layout.lines.indices.allSatisfy { characters.contains(layout.start(ofLine: $0)) })
     let found = layout.lines.flatMap { line in
         stride(from: line.bounds.minX, through: line.bounds.maxX, by: 1).map {
-            layout.offset(closestTo: CGPoint(x: $0, y: line.bounds.midY))
+            text.offset(closestTo: CGPoint(x: $0, y: line.bounds.midY))
         }
     }
     #expect(Set(found) == characters)
@@ -833,7 +839,7 @@ func strikethroughOnALineThatStartsInsideAClusterStaysClearOfTheGutter() throws 
     let second = try #require(core.lines.dropFirst().first)
     let secondLine = core.textRange(onLinesIn: second.baseline..<(second.baseline + 0.01))
     try #require(secondLine.lowerBound == mark)
-    let gutter = core.caretRect(at: letter).minX
+    let gutter = try #require(core.selectionRects(in: letter..<letter + 1).first).rect.minX
     let strikes = core.rectangles(lines: core.lines.indices, scale: 2).filter {
         $0.kind == .strikethrough
     }
@@ -912,7 +918,9 @@ func layoutReadsTheClustersOfALineForAHitTest(line: LineOfSpans) throws {
     try #require(core.lines.count == 1)
     #expect(core.clusterReadCount == 0)
 
-    let besideTheText = CGPoint(x: core.lines[0].bounds.maxX + 50, y: core.lines[0].baseline)
-    #expect(core.characterRange(at: besideTheText)?.upperBound == core.textLength)
+    let shown = core.lines[0]
+    let end = shown.bounds.maxX - 1
+    let last = core.characters(in: end...end, onLineAt: shown.baseline).first
+    #expect(last?.textRange.upperBound == core.textLength)
     #expect(core.clusterReadCount == 1)
 }
