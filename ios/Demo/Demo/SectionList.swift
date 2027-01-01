@@ -166,6 +166,9 @@ struct SectionTexts {
     /// The title of the button that shows the rain in the body of the second step.
     let rain: String
 
+    /// What VoiceOver says for a step with its body and for one without it.
+    let stepStates: (open: String, closed: String)
+
     static let english = SectionTexts(
         questions: [
             "Is the **ridge trail** open on Sunday?",
@@ -202,7 +205,8 @@ struct SectionTexts {
 
             The third one has the best view and *no shade*.
             """,
-        rain: "Chance of rain"
+        rain: "Chance of rain",
+        stepStates: ("Expanded", "Collapsed")
     )
 
     static let arabic = SectionTexts(
@@ -238,7 +242,8 @@ struct SectionTexts {
             2. بمحاذاة النهر، 11 كم مع جسرين.
             3. فوق الجبل، 14 كم مع صعود 600 م.
             """,
-        rain: "احتمال المطر"
+        rain: "احتمال المطر",
+        stepStates: ("مفتوح", "مغلق")
     )
 }
 
