@@ -1,5 +1,4 @@
 package import UIKit
-import UniformTypeIdentifiers
 
 extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
     /// The selected range, from its start to its end.
@@ -333,54 +332,20 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
     /// that it copies the text that the reader then sees.
     package override func copy(_ sender: Any?) {
         showLatestLayoutNow()
-        if let selection {
-            copyText(from: selection.start, to: selection.end)
-        }
-    }
-
-    /// Copies the text between two positions to the general pasteboard, as HTML and as plain text.
-    ///
-    /// The pasteboard stays as it is when there is no text between them.
-    func copyText(from start: DocumentTextPosition, to end: DocumentTextPosition) {
-        if let provider = copiedText(from: start, to: end) {
-            UIPasteboard.general.setItemProviders(
-                [provider],
-                localOnly: false,
-                expirationDate: nil
-            )
-        }
+        copyOfSelection?.putOnPasteboard()
     }
 
     /// Returns the selected text as HTML and as plain text, or `nil` when there is none.
     package func copiedSelection() -> NSItemProvider? {
-        selection.flatMap { copiedText(from: $0.start, to: $0.end) }
+        copyOfSelection?.itemProvider
     }
 
-    /// Returns the text between two positions as HTML and as plain text, or `nil` when there is
-    /// none.
-    ///
-    /// The HTML comes first, so that an app that pastes formatted text finds it before the plain
-    /// text. Text without any formatting has no HTML and takes on the look of the text around it.
-    private func copiedText(
-        from start: DocumentTextPosition,
-        to end: DocumentTextPosition
-    ) -> NSItemProvider? {
-        guard let layout else {
+    /// The selected text, or `nil` without a selection.
+    private var copyOfSelection: CopiedItems? {
+        guard let layout, let selection else {
             return nil
         }
-        let text = layout.copiedText(from: start, to: end)
-        guard !text.isEmpty else {
-            return nil
-        }
-        let provider = NSItemProvider()
-        if let html = layout.excerpt(from: start, to: end)?.html() {
-            provider.registerDataRepresentation(for: .html) { completion in
-                completion(Data(html.utf8), nil)
-                return nil
-            }
-        }
-        provider.registerObject(text as NSString, visibility: .all)
-        return provider
+        return layout.copy(from: selection.start, to: selection.end)
     }
 
     /// Returns the app's menu for the selected text, or `nil` for the menu of the system.
@@ -395,35 +360,17 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
             return nil
         }
         showLatestLayoutNow()
-        return selection.flatMap { markdownSelection(from: $0.start, to: $0.end) }
-            .flatMap { editMenu.provider($0, suggestedActions) }
-    }
-
-    /// Returns the text between two positions for the app's menu, or `nil` when there is none.
-    func markdownSelection(
-        from start: DocumentTextPosition,
-        to end: DocumentTextPosition
-    ) -> MarkdownSelection? {
-        guard let layout else {
+        guard let copy = copyOfSelection, copy.hasText else {
             return nil
         }
-        let text = layout.copiedText(from: start, to: end)
-        guard !text.isEmpty else {
-            return nil
-        }
-        return layout.excerpt(from: start, to: end)
-            .map { MarkdownSelection(text: text, excerpt: $0) }
-            ?? MarkdownSelection(text: text, markdown: text)
+        return editMenu.provider(MarkdownSelection(copy), suggestedActions)
     }
 
     /// Returns whether the view can copy the selection, and leaves other actions to its
     /// superclass.
     package override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(copy(_:)) {
-            guard let layout, let selection else {
-                return false
-            }
-            return layout.hasTextToCopy(from: selection.start, to: selection.end)
+            return copyOfSelection?.hasText == true
         }
         return super.canPerformAction(action, withSender: sender)
     }

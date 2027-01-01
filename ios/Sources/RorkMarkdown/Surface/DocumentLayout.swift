@@ -1480,40 +1480,6 @@ package final class DocumentLayout {
         core.fragment { rmd_document_layout_fragment($0, RmdFragmentId(id), $1) }
     }
 
-    /// Returns the records and the source that the layout of a fragment shows, with their style.
-    ///
-    /// The latest records of the document can be ahead of them while a layout job runs.
-    ///
-    /// - Parameter id: The fragment's id.
-    /// - Returns: `nil` if the document removed or replaced the fragment's block or the fragment is
-    ///   not laid out.
-    func shownFragment(_ id: LayoutFragmentID) -> (element: TextElement, style: CoreLayoutStyle)? {
-        guard let element = core.laidOutElement(id)?.element,
-            let style = core.block(of: id)?.coreStyle
-        else {
-            return nil
-        }
-        return (element, style.text)
-    }
-
-    /// Returns the first element of the part of a block that holds a fragment, whether it is laid
-    /// out or not.
-    ///
-    /// Only this element holds the header row of a table and the language of a code block.
-    ///
-    /// - Parameter id: The fragment's id.
-    /// - Returns: `nil` if the document removed or replaced the fragment's block.
-    func firstElement(besides id: LayoutFragmentID) -> TextElement? {
-        guard let block = core.block(of: id) else {
-            return nil
-        }
-        guard block.first_fragment == 0 else {
-            return core.element(0, ofBlock: block.id)
-        }
-        let first = LayoutFragmentID(block: block.id, version: block.version, index: 0)
-        return core.laidOutElement(first)?.element
-    }
-
     /// Returns the text that the reader sees as one with a paragraph, which is the paragraph itself or
     /// the whole block of code, math or HTML that holds it.
     ///

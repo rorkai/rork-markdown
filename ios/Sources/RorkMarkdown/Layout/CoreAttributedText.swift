@@ -200,21 +200,6 @@ final class CoreAttributedText: Sendable {
         }
     }
 
-    /// The UTF-16 offsets of what each record of the element shows, for text built with them.
-    ///
-    /// The range of a list starts with its first marker, and that of a block inside an item starts
-    /// after the item's marker. A range can start or end inside a grapheme cluster. It is empty for
-    /// a record that shows nothing.
-    ///
-    /// The text holds the places of the whole element, unless it is the text of one cell.
-    var recordRanges: [Range<Int>] {
-        Values(
-            owner: self,
-            base: contents.record_ranges,
-            count: contents.record_range_count
-        ).map { Int($0.start)..<Int($0.end) }
-    }
-
     /// The UTF-16 offsets of the paragraphs that hold only a thematic break.
     var thematicBreakParagraphs: Set<Int> {
         let characters = Values(
@@ -486,8 +471,6 @@ extension CoreFontState {
     ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
     ///     the alternative text of every image.
     ///   - simplification: What the text gives up of its style so that the core takes it.
-    ///   - locatesRecords: Whether the text tells what each record shows, which only copying and the
-    ///     fade of new text need.
     /// - Returns: The text.
     /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
     func attributedText(
@@ -496,8 +479,7 @@ extension CoreFontState {
         width: CGFloat,
         wrappingWidth: CGFloat,
         imageRenderer: ImageRenderer? = nil,
-        simplification: CoreBlockLayout.Simplification = .none,
-        locatesRecords: Bool = false
+        simplification: CoreBlockLayout.Simplification = .none
     ) throws(Failure) -> CoreAttributedText {
         let requests = TextRequests()
         requests.start(
@@ -519,7 +501,7 @@ extension CoreFontState {
                 bullet_bounds: TextRequests.bulletBounds,
                 cell: records.cell.map(UInt32.init) ?? RMD_NO_INDEX,
                 is_plain_text: simplification == .plainText,
-                locates_records: locatesRecords
+                locates_records: false
             )
             return records.element.withPointer { element in
                 rmd_attributed_text_create(state, style.pointer, element, &options, &text)

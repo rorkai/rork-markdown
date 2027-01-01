@@ -117,7 +117,7 @@ extension CoreCollectionLayout {
             _ = rmd_collection_layout_keep_selection(layout, id, nil)
             return
         }
-        var selection = RmdDocumentSelection(kept)
+        var selection = RmdDocumentSelection(from: kept.start, to: kept.end)
         _ = rmd_collection_layout_keep_selection(layout, id, &selection)
     }
 
@@ -220,12 +220,14 @@ extension RmdCollectionPosition {
 }
 
 extension RmdDocumentSelection {
-    init(_ item: CoreCollectionLayout.SelectedItem) {
+    /// Creates the part of a document between two places, which reaches to the edge of the document
+    /// where a place is `nil`.
+    init(from start: DocumentTextPosition?, to end: DocumentTextPosition?) {
         self.init(
-            start: item.start.map(RmdDocumentPosition.init) ?? RmdDocumentPosition(),
-            end: item.end.map(RmdDocumentPosition.init) ?? RmdDocumentPosition(),
-            has_start: item.start != nil,
-            has_end: item.end != nil
+            start: start.map(RmdDocumentPosition.init) ?? RmdDocumentPosition(),
+            end: end.map(RmdDocumentPosition.init) ?? RmdDocumentPosition(),
+            has_start: start != nil,
+            has_end: end != nil
         )
     }
 }

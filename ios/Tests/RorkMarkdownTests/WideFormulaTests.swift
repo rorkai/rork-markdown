@@ -78,7 +78,7 @@ func geometryFollowsEachScrolledFormula() async throws {
         }
         let start = try #require(documentLayout.textStart)
         let end = try #require(documentLayout.textEnd)
-        let copy = documentLayout.copiedText(from: start, to: end)
+        let copy = documentLayout.copy(from: start, to: end).plainText
         let copied = "\n$$\(sum)$$\nand multiply all of the others\n$$\(product)$$\nthen"
         #expect(copy.contains(copied), comment)
     }

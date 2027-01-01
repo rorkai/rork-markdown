@@ -537,20 +537,6 @@ extension LayoutFragment {
         formulas.touching(range)
     }
 
-    /// Looks for text beside thematic breaks in a range.
-    ///
-    /// - Parameter range: Offsets in UTF-16 code units, from 0 to ``textLength``.
-    /// - Returns: Whether the range holds more than thematic breaks and the line breaks around them.
-    package func hasTextBesideThematicBreaks(in range: Range<Int>) -> Bool {
-        guard !thematicBreakParagraphs.isEmpty else {
-            return !range.isEmpty
-        }
-        let characters = text as NSString
-        return range.contains {
-            !thematicBreakParagraphs.contains($0) && characters.character(at: $0) != 0x0A
-        }
-    }
-
     /// Returns the index of the line that holds the caret at a UTF-16 offset.
     ///
     /// Where a line starts at the offset, the caret lies on that line or at the end of the line

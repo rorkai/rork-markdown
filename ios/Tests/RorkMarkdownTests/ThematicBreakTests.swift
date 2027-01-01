@@ -167,7 +167,7 @@ func copyLeavesOutThematicBreaks(
     let layout = await makeStorage(sample.source).layout
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
-    #expect(layout.copiedText(from: start, to: end) == sample.copy)
+    #expect(layout.copy(from: start, to: end).plainText == sample.copy)
 }
 
 @MainActor
@@ -177,9 +177,9 @@ func copyStartsBelowAThematicBreak() async throws {
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
     let onBreak = DocumentTextPosition(fragment: start.fragment, offset: start.offset + 1)
-    #expect(layout.copiedText(from: onBreak, to: end) == "Two")
-    #expect(layout.hasTextToCopy(from: onBreak, to: end))
-    #expect(!layout.hasTextToCopy(from: start, to: onBreak))
+    #expect(layout.copy(from: onBreak, to: end).plainText == "Two")
+    #expect(layout.copy(from: onBreak, to: end).hasText)
+    #expect(!layout.copy(from: start, to: onBreak).hasText)
 }
 
 @MainActor
@@ -191,8 +191,8 @@ func menuOffersCopyForText(sample: (source: String, hasText: Bool)) async throws
     let layout = await makeStorage(sample.source).layout
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
-    #expect(layout.hasTextToCopy(from: start, to: end) == sample.hasText)
-    #expect(layout.copiedText(from: start, to: end).isEmpty != sample.hasText)
+    #expect(layout.copy(from: start, to: end).hasText == sample.hasText)
+    #expect(layout.copy(from: start, to: end).plainText.isEmpty != sample.hasText)
 }
 
 @MainActor
