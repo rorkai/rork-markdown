@@ -432,6 +432,14 @@ The content of a card lies in the coordinates of the document. The columns of a 
 
 A table has no background color by default, because the color behind the document belongs to the app.
 
+### Images
+
+A SwiftUI view of the app draws each image, so that the app chooses how it loads and what stands in for it. The surface places these views over the boxes that the text keeps free, and makes them only for images on screen and up to half a screen from it. If the app does not know the size of an image, the `images` module of the layout crate sets the box by the rules that [Drawing on Android](#drawing-on-android) describes. The view then tells the size of the picture itself, also when it shows a smaller copy. So the box is right in a wider line too, without another word from the view.
+
+A view can tell its size while a layout pass of the surface makes it, for example with a picture from a cache. The document therefore only remembers the size, and the surface gives the images their new boxes at the start of its next pass. All sizes that arrived until then take one layout job, and the text at the top of the screen stays in place as with any other change of a height.
+
+Two images with the same address can show pictures of different shapes, and the latest one counts for both. A box that changes can take a view off the screen or bring it back, and a new view tells its sizes from the start again, often with a small preview first. A size that an earlier view of the same image told therefore changes nothing. Otherwise two such views could change the boxes of each other without end.
+
 ### Fading in new text
 
 A view can fade in the words that a document gains while it streams. The core decides what is new, when each word starts and which parts of a fragment fade, so that every platform follows the same rules. `Fades` in `crates/rork-markdown-layout/src/document/fades.rs` holds what one view of a document has shown. It has no clock, and the view passes the time.
@@ -508,7 +516,7 @@ The menu opens as a dialog. The one that Android shows beside the finger has a s
 
 A tap on an image outside a link goes to the app if it listens for such taps. The view finds that image itself, because it knows the boxes of the images near the screen. A picture hides what lies below it, so the mark of a pressed image or link also goes over the pictures.
 
-An app gives the view a loader for its images, and without one they show their alternative texts. The core asks the loader for the size of an image while it lays out the text, on the thread that does so. The answer can be that the app does not know the size. The `images` module of the layout crate then sets the box, so that a platform needs no rule of its own. An image that is alone gets the shape 3:2 and is as wide as its line, but at most 480 points wide and 320 points high. One between words gets a square as high as the letters. The module also remembers the addresses that failed, whose images show their words. The iOS package does not use these rules yet, because its renderer always gives a size or none.
+An app gives the view a loader for its images, and without one they show their alternative texts. The core asks the loader for the size of an image while it lays out the text, on the thread that does so. The answer can be that the app does not know the size. The `images` module of the layout crate then sets the box, so that a platform needs no rule of its own. An image that is alone gets the shape 3:2 and is as wide as its line, but at most 480 points wide and 320 points high. One between words gets a square as high as the letters. The module also remembers the addresses that failed, whose images show their words.
 
 Once the picture is there, the box takes its shape, and the document remembers that by the address until a new text comes without it. The width of the line is the limit, and twice that width is the limit for the height. The app loads the picture for these limits before anybody knows its shape, so it does not load again when the box changes. A loader shrinks a larger picture to the limits. A picture that fills them therefore tells only its shape, and a smaller one shows at one point for each pixel. Between words, the limit for the height is that of the letters.
 

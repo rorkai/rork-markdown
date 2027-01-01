@@ -5,17 +5,17 @@ Draw the images of a document with a view of your own, without moving the text w
 ## Overview
 
 A ``Markdown`` view loads nothing from the network by itself, so an image shows its alternative
-text until you give the view a renderer. The renderer says how large the box of each image is and
+text until you give the view a renderer. The renderer tells how large the frame of each image is and
 makes the view that shows in it. Your view decides where the picture comes from, what stands in for
 it while it loads and what a tap does.
 
 ```swift
 struct PhotoRenderer: MarkdownImageRenderer {
-    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
-        guard image.isAlone else {
-            return CGSize(width: context.lineHeight, height: context.lineHeight)
-        }
-        return context.size(fitting: 3 / 2, maximumHeight: 320)
+    nonisolated func size(
+        of image: MarkdownImage,
+        in context: MarkdownImageContext
+    ) -> MarkdownImageSize {
+        .unknown
     }
 
     func makeBody(image: MarkdownImage) -> some View {
@@ -29,59 +29,103 @@ Markdown(note.text, isComplete: note.isComplete)
     .markdownImageRenderer(PhotoRenderer())
 ```
 
-A box wraps with the text around it, inside lists and quotes too. An image between words that is no
-higher than ``MarkdownImageContext/lineHeight`` lies in the middle of the letters and leaves its line
-as it is. The line grows to hold a higher one. An image in a table cell keeps its alternative text.
+A frame wraps with the text around it, inside lists and quotes too. An image between words that is
+no higher than ``MarkdownImageContext/lineHeight`` lies in the middle of the letters and leaves its
+line as it is. The line grows to hold a higher one. An image in a table cell keeps its alternative
+text.
 
-### Choose the size before the image loads
+### Tell the size once the picture is there
 
-The layout asks for the size before your view exists, so take the size from what you know by then,
-such as the width that ``MarkdownImageContext`` offers, a fixed ratio or a size that the address
-states. ``MarkdownImage/isAlone`` tells a photo in a paragraph of its own from a small image between
-words. Fit the picture into the box, or fill the box and clip the picture.
-
-``MarkdownImage/isAlone`` says only what shares the line. A photo after a label, such as "Cover:", is
-not alone, so look at the address too if your documents hold such photos. While the text grows, an
-icon that starts a line is alone until the text after it arrives, and its box then changes.
-
-The box never changes by itself. If you learn the size of a picture later and want its box to
-follow, keep the sizes in the renderer and give the view a renderer with the new size:
+The layout asks for the size before your view exists. If your app does not know it by then, return
+``MarkdownImageSize/unknown``. An image in a paragraph of its own then gets a frame in the shape
+3:2, and one between words a square as high as the letters. Your view tells the size once it has the
+picture:
 
 ```swift
-struct PhotoRenderer: MarkdownImageRenderer {
-    var sizes: [String: CGSize]
+struct PhotoView: View {
+    let source: String
+    @State private var photo: UIImage?
 
-    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
-        let size = sizes[image.source] ?? CGSize(width: 3, height: 2)
-        return context.size(fitting: size.width / size.height, maximumHeight: 320)
+    var body: some View {
+        Color(.secondarySystemFill)
+            .overlay {
+                if let photo {
+                    Image(uiImage: photo)
+                        .resizable()
+                        .scaledToFit()
+                }
+            }
+            .markdownImageSize(photo?.size)
+            .task {
+                photo = await PhotoCache.shared.load(source)
+            }
     }
 }
 ```
 
-The Markdown view compares the new renderer with the old one. When they differ, it lays out the
+The frame then takes the shape of the picture. A picture that is alone shows at its own size, but no
+wider than its line and at most twice as high as that. One between words is at most as high as the
+letters. The Markdown view keeps the text that the reader sees in place while a frame above it
+changes. An `AsyncImage` does not tell the size of its picture, so load the picture yourself.
+
+The view can tell another size later, for example that of the full picture after a small preview.
+The document remembers the size for every image with the same address, also while the view does not
+exist. A ``MarkdownDocument`` that you keep for a row in a list therefore has the right frames when
+the row comes back.
+
+### Choose the size before the picture loads
+
+If your app knows the size, or wants the same frame for every picture, return
+``MarkdownImageSize/fixed(_:)``. Nothing moves then when the picture arrives. Take the size from the
+width that ``MarkdownImageContext`` offers, a fixed ratio or a size that the address states:
+
+```swift
+nonisolated func size(
+    of image: MarkdownImage,
+    in context: MarkdownImageContext
+) -> MarkdownImageSize {
+    guard image.isAlone else {
+        return .fixed(CGSize(width: context.lineHeight, height: context.lineHeight))
+    }
+    return .fixed(context.size(fitting: 3 / 2, maximumHeight: 320))
+}
+```
+
+``MarkdownImage/isAlone`` tells a photo in a paragraph of its own from a small image between words.
+Fit the picture into the frame, or fill the frame and clip the picture.
+
+``MarkdownImage/isAlone`` says only what shares the line. A photo after a label, such as "Cover:", is
+not alone, so look at the address too if your documents hold such photos. While the text grows, an
+icon that starts a line is alone until the text after it arrives, and its frame then changes.
+
+A fixed frame never changes by itself. To give an image another one later, give the view a renderer
+with another value. The Markdown view compares it with the old one. When they differ, it lays out the
 paragraphs with images again and keeps the text that the reader sees in place. The views of the
 images keep their state, so a picture that has loaded stays. If you write `==` yourself, for example
 to leave a closure out of the comparison, mark it `nonisolated`, as `size(of:in:)` is. Leave out only
 a closure that always does the same, because the view keeps the old renderer when the two are equal.
 
-While the text grows, an image shows nothing until its whole address has arrived. Its box then
-appears at the size that your renderer gives.
+While the text grows, an image shows nothing until its whole address has arrived. Its frame appears
+then.
 
 ### Choose which addresses to load
 
 The text decides which images it has, and your app may show text that it did not write. A request for
 an image tells the server that the text was opened, and the address can carry data to that server.
-Load only from the servers that you trust, and return `nil` for every other image, which then shows
-its alternative text:
+Load only from the servers that you trust, and return ``MarkdownImageSize/alternativeText`` for every
+other image:
 
 ```swift
-nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
+nonisolated func size(
+    of image: MarkdownImage,
+    in context: MarkdownImageContext
+) -> MarkdownImageSize {
     guard let url = URL(string: image.source), url.scheme == "https",
         url.host() == "images.example.com"
     else {
-        return nil
+        return .alternativeText
     }
-    return context.size(fitting: 3 / 2, maximumHeight: 320)
+    return .unknown
 }
 ```
 
@@ -111,9 +155,10 @@ struct PhotoView: View {
                 if let photo {
                     Image(uiImage: photo)
                         .resizable()
-                        .scaledToFill()
+                        .scaledToFit()
                 }
             }
+            .markdownImageSize(photo?.size)
             .task {
                 if photo == nil {
                     photo = await PhotoCache.shared.load(source)
@@ -123,8 +168,8 @@ struct PhotoView: View {
 }
 ```
 
-Your view can show a notice in the same box when a picture cannot load. If the address alone tells
-that, return a smaller box for it.
+Your view can show a notice in the same frame when a picture cannot load. If the address alone tells
+that, return a smaller frame for it.
 
 ### Handle taps
 

@@ -7,8 +7,11 @@ import UIKit
 struct BoxRenderer: MarkdownImageRenderer {
     var size = CGSize(width: 40, height: 60)
 
-    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
-        image.source == "none" ? nil : size
+    nonisolated func size(
+        of image: MarkdownImage,
+        in context: MarkdownImageContext
+    ) -> MarkdownImageSize {
+        image.source == "none" ? .alternativeText : .fixed(size)
     }
 
     func makeBody(image: MarkdownImage) -> some View {
@@ -175,8 +178,11 @@ func imagesWithoutTextStandAlone(source: String, isAlone: [Bool]) throws {
 private struct IconRenderer: MarkdownImageRenderer {
     var share: CGFloat
 
-    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
-        CGSize(width: context.lineHeight * share, height: context.lineHeight * share)
+    nonisolated func size(
+        of image: MarkdownImage,
+        in context: MarkdownImageContext
+    ) -> MarkdownImageSize {
+        .fixed(CGSize(width: context.lineHeight * share, height: context.lineHeight * share))
     }
 
     func makeBody(image: MarkdownImage) -> some View {

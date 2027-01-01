@@ -19,8 +19,11 @@ struct BenchmarkImageRenderer: MarkdownImageRenderer {
         )
     }
 
-    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
-        context.size(fitting: 3 / 2, maximumHeight: 240)
+    nonisolated func size(
+        of image: MarkdownImage,
+        in context: MarkdownImageContext
+    ) -> MarkdownImageSize {
+        .fixed(context.size(fitting: 3 / 2, maximumHeight: 240))
     }
 
     func makeBody(image: MarkdownImage) -> some View {
