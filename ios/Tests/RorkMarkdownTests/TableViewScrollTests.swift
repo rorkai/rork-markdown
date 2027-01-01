@@ -404,6 +404,21 @@ func tableViewKeepsItsOffsetAfterACellShowedAnotherDocument() async throws {
     #expect(table.view.contentOffset.y == offset)
 }
 
+/// Without `reloadData`, another document is a change to the conversation, and its end is not where the reader was.
+@MainActor
+@Test("A table view keeps its offset if a cell shows a longer document in place of a grown one")
+func tableViewKeepsItsOffsetIfACellShowsALongerDocument() async throws {
+    let table = try await TableWithDocumentInARow(text: paragraphs(30), documentFillsScreen: true)
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(31))
+    let offset = table.view.contentOffset.y
+    await table.showAnotherDocument(inRow: 1, text: "Another text\n\n" + paragraphs(60))
+    table.resizeDocument()
+
+    try #require(table.end > offset + 100)
+    #expect(table.view.contentOffset.y == offset)
+}
+
 /// A table view hides the cells of rows that left the screen, and the content may never grow for a document
 /// that gets its height there.
 @MainActor
@@ -639,6 +654,48 @@ func readerStaysAtTheEndOfATableViewThatPutsItsOffsetBackAfterARow() async throw
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
+/// UIKit does so in the layout pass after `reloadData` in which the views have scrolled to the end.
+///
+/// A cell that shows a text instead of a document can replace all of the text for another row then.
+@MainActor
+@Test(
+    "A reader stays at the end of a table view that puts its offset back after a reload",
+    arguments: ["", "Another text"]
+)
+func readerStaysAtTheEndOfATableViewThatPutsItsOffsetBackAfterAReload(start: String) async throws {
+    let table = try await TableWithDocumentInARow(text: paragraphs(6))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    table.view.offsetInNextLayout = table.view.contentOffset.y
+    table.view.reloadData()
+    await table.stream(start + paragraphs(8))
+
+    try #require(table.view.offsetInNextLayout == nil)
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
+/// With several new rows, the end is more than a screen away, so each scroll takes the cells of other rows.
+@MainActor
+@Test(
+    "A table view that goes back after every scroll stays there after a reload",
+    arguments: [0, 4]
+)
+func tableViewThatHoldsItsOffsetStaysThereAfterAReload(newRowCount: Int) async throws {
+    let table = try await TableWithDocumentInARow(text: paragraphs(6), textAbove: paragraphs(3))
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(7))
+    let offset = table.view.contentOffset.y
+    table.view.offsetInNextLayout = offset
+    table.view.holdsOffset = true
+    table.appendRows(count: newRowCount, height: 400)
+    table.view.reloadData()
+    await table.stream(paragraphs(8))
+
+    try #require(table.end > offset + 1)
+    #expect(table.view.returnsToOffset < 10)
+    #expect(table.view.contentOffset.y == offset)
+}
+
 @MainActor
 @Test(
     "An app that puts the offset of a table view back after a document has grown stays there",
@@ -743,6 +800,10 @@ private final class StillTableView: UITableView {
     /// does after it has inserted a row, or `nil` to keep its offset.
     var offsetInNextLayout: CGFloat?
 
+    /// Whether the table view goes back to ``offsetInNextLayout`` after every scroll, up to 100 times.
+    var holdsOffset = false
+    private(set) var returnsToOffset = 0
+
     /// The offset to which the table view starts an animated scroll in the next change of its content
     /// size, as UIKit does when the content gets shorter, or `nil` to start none.
     var animationInNextResize: CGFloat?
@@ -764,7 +825,10 @@ private final class StillTableView: UITableView {
     override func layoutSubviews() {
         super.layoutSubviews()
         if let offset = offsetInNextLayout, offset != contentOffset.y {
-            offsetInNextLayout = nil
+            returnsToOffset += 1
+            if !holdsOffset || returnsToOffset == 100 {
+                offsetInNextLayout = nil
+            }
             setContentOffset(CGPoint(x: 0, y: offset), animated: false)
         }
     }
@@ -847,6 +911,13 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
         surfaces[row]?.layout = documents[row].layout
     }
 
+    /// Shows another document in a row that already has its text and its layout.
+    func showAnotherDocument(inRow row: Int, text: String) async {
+        documents[row] = DocumentStorage(width: 320, style: TextSize.standard.style)
+        await layoutDocument(text, isComplete: true, row: row)
+        surfaces[row]?.layout = documents[row].layout
+    }
+
     /// Changes a document and waits for its layout, but leaves its view and its row as they are.
     func layoutDocument(row: Int = 1, _ update: (DocumentStorage) -> Void) async {
         update(documents[row])
@@ -922,6 +993,11 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
         scroll(view)
         await Task {}.value
         window.layoutIfNeeded()
+    }
+
+    /// Adds empty rows at the end, which the table view shows after `reloadData`.
+    func appendRows(count: Int, height: CGFloat) {
+        heights += Array(repeating: height, count: count)
     }
 
     /// Adds an empty row once the document has its next text, right before its view learns of it.

@@ -198,6 +198,15 @@ final class ScrollAnchor {
     /// reader end the wait, because the views then no longer scroll to the end.
     var scrollsAfterContentGrows = false
 
+    /// When the views were last asked to scroll to the end, or `nil` if one of them has scrolled since.
+    private var returnToEndTime: CFTimeInterval?
+
+    /// The longest time that the views wait for a list to come back from past its end.
+    ///
+    /// UIKit's animation back to the end takes a quarter of a second (iOS 26.5 simulator, 2026-12-31). An app
+    /// can also keep a list past its end on purpose, and a display link must not run for as long as it does.
+    private static let longestReturnToEnd: CFTimeInterval = 0.5
+
     /// Whether a list or a table view has taken a new width and the main actor has not finished
     /// that work.
     ///
@@ -345,6 +354,9 @@ final class ScrollAnchor {
         let indexPath: IndexPath
         let distanceFromTop: CGFloat
 
+        /// When the place took note of the row.
+        let time = CACurrentMediaTime()
+
         init(indexPath: IndexPath, distanceFromTop: CGFloat) {
             self.indexPath = indexPath
             self.distanceFromTop = distanceFromTop
@@ -354,6 +366,43 @@ final class ScrollAnchor {
     /// A row on screen before a list moved its offset up to the end of its estimated rows, or `nil` if it has
     /// moved since or two frames have passed.
     private var rowBeforeEstimates: RowOnScreen?
+
+    /// The first row on screen of a table view whose reader follows the end.
+    @MainActor
+    private final class FirstRowAtEnd {
+        let indexPath: IndexPath
+        let distanceFromTop: CGFloat
+        private weak var cell: UIView?
+
+        /// Whether the table view has got `reloadData` since.
+        var isBeforeReload = false
+
+        init(cell: UIView, at indexPath: IndexPath, in table: UITableView) {
+            self.indexPath = indexPath
+            self.cell = cell
+            distanceFromTop = cell.frame.minY - table.contentOffset.y
+        }
+
+        /// Returns whether the cell still shows the row.
+        func hasCell(in table: UITableView) -> Bool {
+            cell.map { table.indexPathOfRow(in: $0) == indexPath } ?? false
+        }
+    }
+
+    /// The first row after the latest move to the end, as the last one, and before it the rows that UIKit can
+    /// still put back after `reloadData`.
+    private var firstRowsAtEnd: [FirstRowAtEnd] = []
+
+    /// How often UIKit has put a row back since the latest call of `reloadData`.
+    private var movesAfterReload = 0
+
+    /// The number of those moves that count as UIKit's.
+    ///
+    /// UIKit makes one or two (iOS 26.5 and 27.2 simulators, 2026-12-31).
+    private static let largestMoveCountAfterReload = 4
+
+    /// The offset to which UIKit has put a row back, until the views scroll again.
+    private var offsetAfterReload: CGFloat?
 
     /// UIKit's scroll back to the end that runs, or `nil` if none does.
     private var returnToEndOfUIKit: ReturnToEnd?
@@ -598,8 +647,8 @@ final class ScrollAnchor {
 
     /// Returns the place that the Markdown views in `scrollView` share.
     ///
-    /// The views hold the place, so it lasts while one of them shows in the scroll view. During a turn, it
-    /// lasts without them too.
+    /// The views hold the place, so it lasts while one of them shows in the scroll view, and for two frames
+    /// more after the last cell with one has left. A turn holds it until the turn ends.
     static func shared(by scrollView: UIScrollView) -> ScrollAnchor {
         if let anchor = anchors.object(forKey: scrollView) {
             return anchor
@@ -612,12 +661,20 @@ final class ScrollAnchor {
     /// Adds a Markdown view in `scrollView`, which then moves its anchor when the reader takes
     /// hold of the scroll view.
     ///
+    /// UIKit can replace all cells before the views in them have scrolled to the end, so the new view does
+    /// that too if no view has done it yet.
+    ///
     /// - Parameters:
     ///   - view: The Markdown view.
     ///   - scrollView: The scroll view that encloses `view`, which tells the place from then on
     ///     when a touch lands in it.
     func add(_ view: MarkdownSurfaceView, in scrollView: UIScrollView) {
         views.add(view)
+        if followsEnd, let returnToEndTime,
+            CACurrentMediaTime() - returnToEndTime < Self.longestReturnToEnd
+        {
+            view.returnToScrollAnchor()
+        }
         let recognizers = scrollView.gestureRecognizers ?? []
         let recognizer =
             recognizers.lazy.compactMap({ $0 as? TouchDownRecognizer }).first
@@ -643,9 +700,19 @@ final class ScrollAnchor {
     /// Once the last view stops, a table view that waits for ``layoutRows(of:)`` keeps its offset.
     /// A view that only leaves with its cell does not change that. If all other views rest in hidden
     /// cells, one of them watches the scroll view again.
+    ///
+    /// `reloadData` can take every cell out of a table view before the next layout pass asks for new ones
+    /// (iOS 27.2 simulator, 2026-12-31). The place stays for the views in those cells.
     func remove(_ view: MarkdownSurfaceView) {
         views.remove(view)
         stopMovingWithText(of: view)
+        if views.allObjects.isEmpty, view.enclosingCell != nil {
+            NextFrame.main.schedule {
+                NextFrame.main.schedule {
+                    withExtendedLifetime(self) {}
+                }
+            }
+        }
         if !isWatched(byOtherThan: view) {
             views.anyObject?.setNeedsLayout()
         }
@@ -705,6 +772,7 @@ final class ScrollAnchor {
         guard followsEnd else {
             return
         }
+        returnToEndTime = CACurrentMediaTime()
         returnToPlace()
     }
 
@@ -1486,7 +1554,7 @@ final class ScrollAnchor {
             !takeScrollInTurn(of: scrollView),
             !movedWithNewHeight(of: scrollView), !movedWithPlaceInRow(scrollView),
             !movedWithRowHeights(scrollView), !movedForNewRows(scrollView),
-            !movedWithEstimates(scrollView),
+            !movedWithEstimates(scrollView), !movedAfterReload(scrollView),
             !undidMove(scrollView, isReported: true)
         else {
             return
@@ -2004,13 +2072,13 @@ final class ScrollAnchor {
     /// Notes the number of rows of a collection view and the index path of the last one.
     private func noteRows(of scrollView: UIScrollView) {
         earlierRowCount = Self.rowCount(of: scrollView)
-        guard let list = scrollView as? UICollectionView else {
-            return
-        }
+        earlierLastRow = (scrollView as? UICollectionView).flatMap(Self.lastRow)
+    }
+
+    /// Returns the index path of the last row of a collection view, or `nil` if it has none.
+    private static func lastRow(of list: UICollectionView) -> IndexPath? {
         let section = (0..<list.numberOfSections).last { list.numberOfItems(inSection: $0) > 0 }
-        earlierLastRow = section.map {
-            IndexPath(item: list.numberOfItems(inSection: $0) - 1, section: $0)
-        }
+        return section.map { IndexPath(item: list.numberOfItems(inSection: $0) - 1, section: $0) }
     }
 
     /// Returns the number of rows in a collection view, which is 0 for any other scroll view.
@@ -2265,10 +2333,14 @@ final class ScrollAnchor {
                 noteEnd(of: scrollView)
             }
             noteRowsAtEndAgain(of: scrollView)
+            noteRemovedRow(of: scrollView)
             if staysAboveNewRows(in: scrollView) {
                 scrollsAfterContentGrows = false
             }
             if let table = scrollView as? UITableView {
+                if heightBeforeResize == nil {
+                    noteFirstRowAtEnd(of: table)
+                }
                 noteAnimation(of: table)
                 returnToEndAfterLayout(of: table)
                 if followsContentHeight {
@@ -2604,12 +2676,23 @@ final class ScrollAnchor {
     /// estimates. Once it knows the heights, it puts the rows back where they were on screen, and that is
     /// above the end if a row has grown (iOS 27.2 simulator, 2026-12-30). If the app has scrolled, the rows
     /// are somewhere else.
+    ///
+    /// If the app has removed the row, UIKit can go to the end of the other rows, also with an animation, and
+    /// start a scroll to the top there (iOS 26.5 and 27.2 simulators, 2026-12-31). The place takes that end like
+    /// any other, which stops the scroll.
     private func movedWithEstimates(_ scrollView: UIScrollView) -> Bool {
+        noteRemovedRow(of: scrollView)
         let earlierRow = rowBeforeEstimates
         rowBeforeEstimates = nil
         guard followsEnd, let list = scrollView as? UICollectionView, let observedOffset,
             !isTouched(list), !list.isDecelerating
         else {
+            return false
+        }
+        if let earlierRow, !list.hasRow(at: earlierRow.indexPath),
+            list.contentOffset.y >= Self.end(of: list, growth: 0) - 1
+        {
+            rowBeforeEstimates = earlierRow
             return false
         }
         if let earlierRow, Self.isInPlace(earlierRow, in: list) {
@@ -2621,7 +2704,7 @@ final class ScrollAnchor {
                 return false
             }
             rowBeforeEstimates = row
-            forgetAfterNextFrame(row)
+            forgetAfterNextFrame(row, in: list)
         }
         offset = list.contentOffset.y
         returnToEnd()
@@ -2646,6 +2729,23 @@ final class ScrollAnchor {
             return last.flatMap { Self.isInPlace($0, in: list) ? $0 : nil }
         }
         return Self.firstRow(below: offset, in: list) ?? last
+    }
+
+    /// Notes the last row that a reader at the end saw, if the app has removed it.
+    ///
+    /// UIKit has no row to put back after `reloadData` then and leaves the offset past the end of the estimates
+    /// (iOS 26.5 and 27.2 simulators, 2026-12-31). The views scroll to the end, where the cells get the documents
+    /// of other rows.
+    private func noteRemovedRow(of scrollView: UIScrollView) {
+        guard followsEnd, followsOtherContent, let list = scrollView as? UICollectionView,
+            let indexPath = earlierLastRow, !list.hasRow(at: indexPath)
+        else {
+            return
+        }
+        earlierLastRow = Self.lastRow(of: list)
+        let row = RowOnScreen(indexPath: indexPath, distanceFromTop: .infinity)
+        rowBeforeEstimates = row
+        forgetAfterNextFrame(row, in: list)
     }
 
     /// Returns the first row that a collection view showed at a content offset, or `nil` if the row has
@@ -2680,6 +2780,102 @@ final class ScrollAnchor {
         return RowOnScreen(indexPath: indexPath, distanceFromTop: cell.frame.minY - offset)
     }
 
+    /// Returns whether a table view has put the reader's row back in place after `reloadData`, and goes to the
+    /// end then if a document has grown.
+    ///
+    /// The table view estimates all rows again, and then UIKit puts the first row on screen back where it was
+    /// before `reloadData`. The views can have scrolled to the end in the same layout pass by then, and the row
+    /// can have kept its place in the content. UIKit does not always report the move, and it can make it twice in
+    /// a pass (iOS 26.5 and 27.2 simulators, 2026-12-31). If the app has scrolled, the row is somewhere else.
+    ///
+    /// An app that holds the offset puts the row back after every scroll of the views, so only the first moves
+    /// after `reloadData` count. Every view passes the report on, so a report without another move changes
+    /// nothing.
+    ///
+    /// The table view does not give out the cell by its index path during that move. It must not be asked for
+    /// the place of the row either, because it would then measure other rows and move them.
+    private func movedAfterReload(_ scrollView: UIScrollView) -> Bool {
+        guard followsEnd, followsOtherContent, let table = scrollView as? UITableView,
+            !isTouched(table), !table.isDecelerating
+        else {
+            return false
+        }
+        let offset = table.contentOffset.y
+        guard offset != offsetAfterReload else {
+            return true
+        }
+        noteReload(of: table)
+        guard movesAfterReload < Self.largestMoveCountAfterReload else {
+            return false
+        }
+        for cell in table.cellsOfRows {
+            let distance = cell.frame.minY - offset
+            guard let indexPath = table.indexPathOfRow(in: cell),
+                firstRowsAtEnd.contains(where: {
+                    $0.isBeforeReload && $0.indexPath == indexPath
+                        && abs($0.distanceFromTop - distance) < 1
+                })
+            else {
+                continue
+            }
+            firstRowsAtEnd.append(FirstRowAtEnd(cell: cell, at: indexPath, in: table))
+            movesAfterReload += 1
+            offsetAfterReload = offset
+            self.offset = offset
+            returnToEnd()
+            return true
+        }
+        return false
+    }
+
+    /// Notes the first row on screen of a table view whose reader follows the end.
+    ///
+    /// After `reloadData`, no cell can have an index path until the end of the layout pass. The earlier note
+    /// stays then. The views can also scroll before the first row has a cell, and a table view whose content gets
+    /// shorter moves its offset without a report (iOS 27.2 simulator, 2026-12-31). The place therefore takes the
+    /// note again after the pass and before each change of the content size.
+    private func noteFirstRowAtEnd(of scrollView: UIScrollView) {
+        offsetAfterReload = nil
+        guard followsEnd, let table = scrollView as? UITableView else {
+            firstRowsAtEnd = []
+            return
+        }
+        noteReload(of: table)
+        let cell: UITableViewCell? = Self.firstCell(in: table)
+        guard let cell, let indexPath = table.indexPath(for: cell) else {
+            return
+        }
+        firstRowsAtEnd.removeAll { !$0.isBeforeReload }
+        firstRowsAtEnd.append(FirstRowAtEnd(cell: cell, at: indexPath, in: table))
+    }
+
+    /// Notes that UIKit can put the first row on screen back if the row has lost its cell.
+    ///
+    /// `reloadData` takes the index paths of all cells away. A row that only gets another place in the content
+    /// keeps its cell. The note stays until the layout pass of the next frame has ended, or until the table view has cells again.
+    /// An app that reloads for each piece of a text can do so again in that time, and UIKit then puts back the row
+    /// that was the first one at that moment.
+    private func noteReload(of table: UITableView) {
+        guard let row = firstRowsAtEnd.last, !row.isBeforeReload, !row.hasCell(in: table) else {
+            return
+        }
+        row.isBeforeReload = true
+        movesAfterReload = 0
+        NextFrame.main.schedule { [weak self, weak table] in
+            NextFrame.main.schedule { [weak self, weak table] in
+                guard let self, let table, firstRowsAtEnd.contains(where: { $0 === row }) else {
+                    return
+                }
+                row.isBeforeReload = false
+                firstRowsAtEnd.removeAll { $0 === row }
+                noteFirstRowAtEnd(of: table)
+                if followsEnd, firstRowsAtEnd.isEmpty {
+                    firstRowsAtEnd = [row]
+                }
+            }
+        }
+    }
+
     /// Returns whether the layout of a collection view has a row at the same place on screen as before.
     private static func isInPlace(_ row: RowOnScreen, in list: UICollectionView) -> Bool {
         guard list.hasRow(at: row.indexPath),
@@ -2693,14 +2889,22 @@ final class ScrollAnchor {
     /// Clears ``rowBeforeEstimates`` after the layout pass of the next frame, because a list can put its
     /// rows back in that pass.
     ///
-    /// The pass runs after the display links of its frame, so the row stays for one frame more.
-    private func forgetAfterNextFrame(_ row: RowOnScreen) {
-        NextFrame.main.schedule { [weak self] in
-            NextFrame.main.schedule { [weak self] in
+    /// The pass runs after the display links of its frame, so the row stays for one frame more. A list that is
+    /// past its end has still to come back, so the row stays until then, but no longer than
+    /// ``longestReturnToEnd`` and only in a window.
+    private func forgetAfterNextFrame(_ row: RowOnScreen, in list: UICollectionView) {
+        NextFrame.main.schedule { [weak self, weak list] in
+            NextFrame.main.schedule { [weak self, weak list] in
                 guard let self, rowBeforeEstimates === row else {
                     return
                 }
-                rowBeforeEstimates = nil
+                guard let list, list.window != nil, followsEnd, isPastEnd(of: list),
+                    CACurrentMediaTime() - row.time < Self.longestReturnToEnd
+                else {
+                    rowBeforeEstimates = nil
+                    return
+                }
+                forgetAfterNextFrame(row, in: list)
             }
         }
     }
@@ -2858,6 +3062,7 @@ final class ScrollAnchor {
             Task { [weak self, weak scrollView] in
                 if let scrollView {
                     self?.noteRows(of: scrollView)
+                    self?.noteFirstRowAtEnd(of: scrollView)
                 }
                 self?.offsetBeforeMove = nil
                 self?.heightAtUndoneMove = nil
@@ -2937,7 +3142,8 @@ final class ScrollAnchor {
     /// While a table view takes a new width, it gives cells to other rows, and their views start
     /// over with the documents of those rows. That is no change to the conversation, so it leaves
     /// the place to ``takeNewWidth(of:)``. A collection view does the same after `reloadData`, until it
-    /// has put its rows back.
+    /// has put its rows back, and so does a table view. A reader who follows a growing text at its end goes on
+    /// to follow it then.
     ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
@@ -2971,7 +3177,9 @@ final class ScrollAnchor {
         isAboveNewRows = isAboveNewRows && !followsOtherContent
         if isSettlingAtNewWidth || isAtOtherWidth(than: scrollView) {
             takeUnobservedScroll(in: scrollView)
-        } else if startsOver, replacesText || rowBeforeEstimates == nil {
+        } else if startsOver, replacesText || rowBeforeEstimates == nil,
+            !followsTextAfterReload(of: scrollView)
+        {
             offset = current
             followsEnd = false
             pendingLayout = nil
@@ -2992,6 +3200,19 @@ final class ScrollAnchor {
         if leavesEndToHost, followsEnd {
             noteEnd(of: scrollView)
         }
+    }
+
+    /// Returns whether the reader goes on to follow a document that has grown at the end of a table view although
+    /// a cell shows another one.
+    ///
+    /// After `reloadData`, a cell shows another document because it shows another row. A cell with a text instead
+    /// of a document replaces the text of its own document then. Neither is a change to the conversation.
+    private func followsTextAfterReload(of scrollView: UIScrollView) -> Bool {
+        guard followsEnd, followsOtherContent, let table = scrollView as? UITableView else {
+            return false
+        }
+        noteReload(of: table)
+        return firstRowsAtEnd.contains { $0.isBeforeReload }
     }
 
     /// Raises ``lastEnd`` to an offset at the end where the host has left the scroll view for a tenth of a
@@ -3218,6 +3439,7 @@ final class ScrollAnchor {
     ///   - shift: The distance that the changes moved the text at the anchor.
     ///   - hasSelection: Whether the reader has selected text, which ends following the end.
     func scroll(_ scrollView: UIScrollView, by shift: CGFloat, hasSelection: Bool) {
+        returnToEndTime = nil
         takeUnobservedScroll(in: scrollView)
         followsEnd = followsEnd && !hasSelection
         guard movesOffset(of: scrollView, hasSelection: hasSelection) else {
@@ -3245,6 +3467,7 @@ final class ScrollAnchor {
         isScrolling = true
         defer {
             isScrolling = false
+            noteFirstRowAtEnd(of: scrollView)
             if followsEnd, !followsOtherContent, !isAboveNewRows {
                 rowsAtEnd = noteRowsAtEnd(of: scrollView, count: scrollView.numberOfRows)
             }
@@ -3323,6 +3546,7 @@ final class ScrollAnchor {
         viewWithText = nil
         anchorBeforeMove = nil
         offsetBeforeMove = nil
+        noteFirstRowAtEnd(of: scrollView)
         noteSize(of: scrollView)
     }
 
@@ -3394,7 +3618,8 @@ final class ScrollAnchor {
             !isAtOtherWidth(than: scrollView), !movedInTurnOfStack(scrollView),
             !offsetsBeforeScrolls.contains(scrollView.contentOffset.y)
                 || !movedInTurnOfTable(scrollView),
-            !undidMove(scrollView, isReported: false), !movedForNewRows(scrollView)
+            !undidMove(scrollView, isReported: false), !movedForNewRows(scrollView),
+            !movedAfterReload(scrollView)
         {
             take(from: scrollView)
         }

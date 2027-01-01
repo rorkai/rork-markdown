@@ -45,6 +45,9 @@ extension PanicChecks {
                 return (status, distance == 0)
             },
             question("follows_end") { rmd_end_follower_follows_end($0, $1) },
+            question("follows_other_content") {
+                rmd_end_follower_follows_other_content($0, $1)
+            },
             question("stays_at_end") { rmd_end_follower_stays_at_end($0, $1) },
             question("needs_frame") { rmd_end_follower_needs_frame($0, $1) },
         ]

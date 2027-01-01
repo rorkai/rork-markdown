@@ -163,6 +163,9 @@ struct SectionTexts {
     /// The body of the first step.
     let guide: String
 
+    /// The title of the button that shows the rain in the body of the second step.
+    let rain: String
+
     static let english = SectionTexts(
         questions: [
             "Is the **ridge trail** open on Sunday?",
@@ -198,7 +201,8 @@ struct SectionTexts {
             3. Over the ridge, 14 km with 600 m of climbing.
 
             The third one has the best view and *no shade*.
-            """
+            """,
+        rain: "Chance of rain"
     )
 
     static let arabic = SectionTexts(
@@ -233,7 +237,8 @@ struct SectionTexts {
             1. عبر الغابة، 9 كم من دون صعود.
             2. بمحاذاة النهر، 11 كم مع جسرين.
             3. فوق الجبل، 14 كم مع صعود 600 م.
-            """
+            """,
+        rain: "احتمال المطر"
     )
 }
 

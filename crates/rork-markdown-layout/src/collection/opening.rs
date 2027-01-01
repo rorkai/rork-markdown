@@ -1,4 +1,4 @@
-//! Items that open below others and close again over some frames.
+//! Items that open, close or change their heights over some frames.
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -22,20 +22,22 @@ const TOLERANCE: f64 = 0.25;
 /// item below it closes around the reader.
 const HIGHEST_TITLE: f64 = 0.25;
 
-/// How a collection takes other sections.
+/// How a collection takes other sections or sizes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SectionsUpdate {
+pub struct CollectionUpdate {
     /// The id of the item that stays where the reader sees it, such as the title of a row that opens.
     ///
-    /// Without one, the item of an earlier update stays as long as items open and close. If there is
-    /// none, or if the collection does not have the item before and after, the text at the reader's
-    /// place stays.
+    /// Without one, the item of an earlier update stays as long as heights change. If there is none,
+    /// or if the collection does not have the item before and after, the text at the reader's place
+    /// stays. An item that came with other sizes stays only until the next update of the sections.
     pub anchor: Option<u64>,
-    /// Whether items open and close over some frames.
+    /// Whether heights change over some frames.
     ///
     /// A new item opens if its section was there before with one of the items that it has now. An item
     /// that is gone closes if its section is still there with another one. All others come and go at
     /// once, and so does what is outside the view. Items that open or close already go on in any case.
+    ///
+    /// The items below one with another size follow it to their new places.
     pub is_animated: bool,
 }
 
@@ -125,16 +127,81 @@ impl Opening {
     }
 
     fn advance(&mut self, seconds: f64) {
-        let rate = TAU / DURATION;
-        let start = self.part - self.target();
-        let push = self.speed + rate * start;
-        let decay = (-rate * seconds).exp();
-        self.part = (self.target() + (start + push * seconds) * decay).clamp(0.0, 1.0);
-        self.speed = (self.speed - rate * push * seconds) * decay;
+        let left;
+        (left, self.speed) = spring(self.part - self.target(), self.speed, seconds);
+        self.part = (self.target() + left).clamp(0.0, 1.0);
     }
 
     fn is_at_rest(&self, height: f64) -> bool {
         (self.target() - self.part).abs() * height.min(self.space) < TOLERANCE
+    }
+}
+
+/// How far the height that shows is from the one that the content needs, after the content got
+/// another height.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Lag {
+    /// The distance, which is less than 0 for content that got higher.
+    height: f64,
+    /// The change of the distance per second.
+    speed: f64,
+    /// The largest height of the item that somebody can see, which reaches down to the lower edge of
+    /// the view at the latest change if the top of the item stays.
+    ///
+    /// A large change therefore takes as long as a small one.
+    space: f64,
+}
+
+impl Lag {
+    /// Takes a new height without a change of what shows.
+    pub(super) fn note_change(&mut self, shown: f64, height: f64, space: f64) {
+        self.space = space.max(0.0);
+        self.height = shown.min(self.space) - height.min(self.space);
+        self.end_if_close();
+    }
+
+    pub(super) fn is_at_rest(&self) -> bool {
+        self.height == 0.0
+    }
+
+    /// Returns the height that shows of an item.
+    pub(super) fn shown(&self, height: f64) -> f64 {
+        if self.is_at_rest() {
+            return height;
+        }
+        (height.min(self.space) + self.height).max(0.0)
+    }
+
+    fn advance(&mut self, seconds: f64) {
+        (self.height, self.speed) = spring(self.height, self.speed, seconds);
+        self.end_if_close();
+    }
+
+    fn end_if_close(&mut self) {
+        if self.height.abs() < TOLERANCE {
+            *self = Self::default();
+        }
+    }
+}
+
+/// Returns a distance and its change per second after some time, as a critically damped spring moves
+/// it to 0.
+fn spring(distance: f64, speed: f64, seconds: f64) -> (f64, f64) {
+    let rate = TAU / DURATION;
+    let push = speed + rate * distance;
+    let decay = (-rate * seconds).exp();
+    let distance = (distance + push * seconds) * decay;
+    (distance, (speed - rate * push * seconds) * decay)
+}
+
+/// Returns the largest height of an item that somebody can see while its height changes.
+///
+/// Above an item that stays, the lower edge of the item stays and all of it comes past.
+pub(super) fn space_of(item: &PlacedItem, index: usize, fixed: Option<usize>, end: f64) -> f64 {
+    if fixed.is_some_and(|fixed| index < fixed) {
+        f64::INFINITY
+    } else {
+        end - item.outer_heights().start
     }
 }
 
@@ -152,11 +219,13 @@ impl CollectionLayout {
     pub fn update_sections<'a>(
         &mut self,
         sections: impl IntoIterator<Item = Section<'a>>,
-        update: SectionsUpdate,
+        update: CollectionUpdate,
     ) -> CollectionLayoutChange {
         let earlier = self.state();
         let offset = self.offset();
-        let held = update.anchor.or(self.held);
+        let earlier_held = self.held.filter(|_| !self.is_held_for_sizes);
+        let held = update.anchor.or(earlier_held);
+        self.is_held_for_sizes = false;
         let anchor = held.and_then(|id| Some((id, self.item(id)?.top - offset)));
         let place_in_closing = self.place.and_then(|place| {
             let index = *self.indexes.get(&place.id)?;
@@ -176,14 +245,19 @@ impl CollectionLayout {
         {
             self.place = Some(place);
         }
+        self.keep_in_place(anchor);
+        self.held = held.filter(|id| self.has_moving_heights && self.indexes.contains_key(id));
+        self.open_items_outside_the_view();
+        self.change_since(earlier)
+    }
+
+    /// Takes the reader to the place where an item lies as far below the top of the view as before.
+    pub(super) fn keep_in_place(&mut self, anchor: Option<(u64, f64)>) {
         if let Some((id, top)) = anchor
             && let Some(item) = self.item(id)
         {
             self.place = self.place_of(item.top - top);
         }
-        self.held = held.filter(|id| self.has_moving_heights && self.indexes.contains_key(id));
-        self.open_items_outside_the_view();
-        self.change_since(earlier)
     }
 
     /// Opens at once the new items that lie outside the view after all others are open.
@@ -219,7 +293,7 @@ impl CollectionLayout {
         if self.held.is_some() {
             self.place = self.place_of(self.items[fixed].top - top);
         }
-        self.has_moving_heights = self.items.iter().any(|item| item.opening.is_some());
+        self.has_moving_heights = self.items.iter().any(PlacedItem::moves);
         self.held = self.held.filter(|_| self.has_moving_heights);
     }
 
@@ -255,14 +329,14 @@ impl CollectionLayout {
         })
     }
 
-    /// Returns whether an item opens or closes, so that the host has to advance the heights in the
-    /// next frame.
+    /// Returns whether an item opens, closes or changes its height, so that the host has to advance
+    /// the heights in the next frame.
     #[must_use]
     pub const fn has_moving_heights(&self) -> bool {
         self.has_moving_heights
     }
 
-    /// Moves on the items that open or close.
+    /// Moves on the items that open, close or change their heights.
     ///
     /// The item that the latest update named stays where the reader sees it, until a scroll takes it
     /// out of the view. The text at the reader's place stays otherwise. If the item at that place
@@ -280,9 +354,23 @@ impl CollectionLayout {
         let held = self
             .held
             .and_then(|id| Some((id, self.item(id)?.top - offset)));
+        let fixed = held.and_then(|(id, _)| self.indexes.get(&id).copied());
+        let end = offset + self.viewport.height;
         let seconds = seconds.clamp(0.0, LONGEST_STEP);
         let mut first = self.items.len();
         for (index, item) in self.items.iter_mut().enumerate() {
+            if !item.moves() {
+                continue;
+            }
+            first = first.min(index);
+            item.follow_height(space_of(item, index, fixed, end));
+            item.lag.advance(seconds);
+            if let Some(place) = &mut self.place
+                && place.id == item.id
+                && !item.closes()
+            {
+                place.distance = place.distance.min(item.lowest_distance());
+            }
             let start = item.outer_heights().start;
             let height = if item.is_estimated {
                 f64::INFINITY
@@ -297,23 +385,18 @@ impl CollectionLayout {
                 opening.set_space(space.max(0.0), height);
             }
             opening.advance(seconds);
-            if opening.is_at_rest(height) {
+            if opening.is_at_rest(height) && item.lag.is_at_rest() {
                 if opening.closes {
                     opening.part = 0.0;
                 } else {
                     item.opening = None;
                 }
             }
-            first = first.min(index);
         }
         self.stack(first);
-        if let Some((id, top)) = held
-            && let Some(item) = self.item(id)
-        {
-            self.place = self.place_of(item.top - top);
-        }
+        self.keep_in_place(held);
         self.remove_closed_items();
-        self.has_moving_heights = self.items.iter().any(|item| item.opening.is_some());
+        self.has_moving_heights = self.items.iter().any(PlacedItem::moves);
         if !self.has_moving_heights {
             self.held = None;
         }
@@ -407,10 +490,10 @@ impl CollectionLayout {
         let fixed = self.held.or(self.place.map(|place| place.id));
         let first = fixed
             .and_then(|id| self.indexes.get(&id))
-            .map_or(0, |index| index + 1);
+            .map_or(0, |&index| index + usize::from(self.items[index].closes()));
         self.items[first..]
             .iter()
-            .filter(|item| item.opening.is_some())
+            .filter(|item| item.moves())
             .map(|item| item.coming_outer_height() - item.shown_outer_height())
             .sum()
     }

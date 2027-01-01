@@ -95,7 +95,8 @@ final class CoreCollectionLayout {
         /// item can be too narrow for.
         var contentFrame: CGRect
 
-        /// The height from the top that shows, which is less than all of it while the item opens or closes.
+        /// The height from the top that shows, which is less than all of it while the item opens, closes
+        /// or gets higher, and more while it gets lower.
         var shownHeight: CGFloat
 
         /// The part of the frame that shows.
@@ -220,11 +221,7 @@ final class CoreCollectionLayout {
                 hugs_content: section.hugsContent
             )
         }
-        let update = RmdSectionsUpdate(
-            anchor: anchor ?? 0,
-            has_anchor: anchor != nil,
-            is_animated: isAnimated
-        )
+        let update = RmdCollectionUpdate(anchor: anchor, isAnimated: isAnimated)
         return change {
             rmd_collection_layout_set_sections(
                 layout,
@@ -256,7 +253,18 @@ final class CoreCollectionLayout {
     }
 
     /// Gives items other sizes.
-    func setSizes(_ sizes: [(id: UInt64, size: Size)]) -> Change {
+    ///
+    /// - Parameters:
+    ///   - sizes: The sizes with the ids of their items.
+    ///   - anchor: The id of the item that stays where the reader sees it, unless the one of an earlier
+    ///     change still does.
+    ///   - isAnimated: Whether the items below move to their new places over some frames.
+    /// - Returns: What that changed.
+    func setSizes(
+        _ sizes: [(id: UInt64, size: Size)],
+        anchor: UInt64? = nil,
+        isAnimated: Bool = false
+    ) -> Change {
         let sizes = sizes.map { id, size in
             var item = RmdItemSize()
             item.id = id
@@ -274,7 +282,8 @@ final class CoreCollectionLayout {
             }
             return item
         }
-        return change { rmd_collection_layout_set_sizes(layout, sizes, sizes.count, &$0) }
+        let update = RmdCollectionUpdate(anchor: anchor, isAnimated: isAnimated)
+        return change { rmd_collection_layout_set_sizes(layout, sizes, sizes.count, update, &$0) }
     }
 
     /// Takes the size of the scroll view and the parts of it that bars or the keyboard cover.
@@ -365,6 +374,12 @@ final class CoreCollectionLayout {
             offset: change.offset,
             height: change.changes_height ? change.height : nil
         )
+    }
+}
+
+extension RmdCollectionUpdate {
+    fileprivate init(anchor: UInt64?, isAnimated: Bool) {
+        self.init(anchor: anchor ?? 0, has_anchor: anchor != nil, is_animated: isAnimated)
     }
 }
 
