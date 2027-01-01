@@ -691,6 +691,58 @@ internal class TextSelectionTest {
         }
     }
 
+    @Test
+    fun aSelectionWithoutTextOffersOnlyToSelectAll() {
+        val view = viewInWindow("```\n```")
+        view.onMain { selectionActions = listOf(MarkdownSelectionAction("Ask") {}) }
+        TestScreen(view).use { screen ->
+            val (copy, all) =
+                listOf(android.R.string.copy, android.R.string.selectAll).map(view.context::getString)
+            fun assertShows(vararg titles: String) {
+                screen.waitFor { toolbarButtons().map { "${it.text}" } == titles.toList() }
+            }
+            screen.onScreen {
+                view.context.copyText("Before", null)
+                repeat(2) { view.tap(view.width / 2, view.height / 2) }
+            }
+            assertShows(all)
+            assertEquals("", screen.onScreen(view::selectedText))
+            screen.onScreen { view.onKeyDown(KeyEvent.KEYCODE_COPY, KeyEvent(0, 0)) }
+            assertEquals("Before", screen.copiedText())
+
+            screen.frame { view.document!!.append("\n\nOne") }
+            screen.onScreen { (toolbarButtons().single().parent as View).performClick() }
+            assertShows(copy, "Ask")
+        }
+    }
+
+    @Test
+    fun theToolbarLeavesOutACopyThatTheAppHid() {
+        val view = viewInWindow("```\n```")
+        val callback =
+            object : ActionMode.Callback by Commands() {
+                override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                    menu.findItem(android.R.id.copy).isVisible = false
+                    return true
+                }
+            }
+        view.onMain {
+            selectionActions = listOf(MarkdownSelectionAction("Ask") {})
+            setCustomSelectionActionModeCallback(callback)
+        }
+        TestScreen(view).use { screen ->
+            val all = view.context.getString(android.R.string.selectAll)
+            fun assertShows(title: String) {
+                screen.waitFor { toolbarButtons().map { "${it.text}" } == listOf(title) }
+            }
+            screen.onScreen { repeat(2) { view.tap(view.width / 2, view.height / 2) } }
+            assertShows(all)
+            screen.frame { view.document!!.append("\n\nOne") }
+            screen.onScreen { (toolbarButtons().single().parent as View).performClick() }
+            assertShows("Ask")
+        }
+    }
+
     /** A composable passes new actions many times in a second, also while the toolbar is open. */
     @Test
     fun theToolbarRunsTheNewestActionAndChangesOnlyWithATitle() {

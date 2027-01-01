@@ -189,7 +189,7 @@ func tableSelectionTakesInWholeFormulas() async throws {
         #expect(selected.start.offset == formula.range.lowerBound)
         #expect(selected.end.offset == formula.range.upperBound)
         #expect(
-            layout.copiedText(from: selected.start, to: selected.end)
+            layout.copy(from: selected.start, to: selected.end).plainText
                 == formula.source(in: characters)
         )
         #expect(layout.position(selected.start, movedByCharacters: 1) == selected.end)
@@ -197,7 +197,7 @@ func tableSelectionTakesInWholeFormulas() async throws {
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
     #expect(
-        layout.copiedText(from: start, to: end)
+        layout.copy(from: start, to: end).plainText
             == "Name\tLaw\nMean $\\bar{x}$\t$a + b$ and $\\frac{1}{2}$"
     )
 }

@@ -44,12 +44,27 @@ impl CopiedItems {
         }
     }
 
-    /// Returns the items that have text.
-    fn items_with_text(&self) -> Vec<&CopiedItem> {
+    /// Returns whether any item has text, as [`CopiedText::has_text`] describes.
+    ///
+    /// Without text the copy is empty in every form.
+    #[must_use]
+    pub fn has_text(&self) -> bool {
+        let mut items = self.items.iter();
+        items.any(|item| match item {
+            CopiedItem::Document(text) => text.has_text(),
+            CopiedItem::View(_) => true,
+        })
+    }
+
+    /// Returns the items that the selection holds a part of, or none when it has no text.
+    fn selected_items(&self) -> Vec<&CopiedItem> {
+        if !self.has_text() {
+            return Vec::new();
+        }
         let items = self.items.iter();
         items
             .filter(|item| match item {
-                CopiedItem::Document(text) => text.has_text(),
+                CopiedItem::Document(text) => text.holds_part(),
                 CopiedItem::View(_) => true,
             })
             .collect()
@@ -58,7 +73,7 @@ impl CopiedItems {
     /// Returns the selection as [plain text](excerpt::plain_text).
     #[must_use]
     pub fn plain_text(&self) -> String {
-        let items = self.items_with_text();
+        let items = self.selected_items();
         let goes_on = items.len() > 1;
         let items = items.into_iter().map(|item| match item {
             CopiedItem::Document(text) => text.plain_text_that_goes_on(goes_on),
@@ -74,7 +89,7 @@ impl CopiedItems {
     /// Markdown would join, as `CommonMark` advises.
     #[must_use]
     pub fn markdown(&self) -> String {
-        let items = self.items_with_text();
+        let items = self.selected_items();
         let goes_on = items.len() > 1;
         let mut markdown = String::new();
         let mut above = None;
@@ -104,7 +119,7 @@ impl CopiedItems {
     /// Returns the selection as [HTML](excerpt::html), or `None` when it has no formatting.
     #[must_use]
     pub fn html(&self) -> Option<String> {
-        let items = self.items_with_text();
+        let items = self.selected_items();
         let goes_on = items.len() > 1;
         if let [CopiedItem::View(_)] = items[..] {
             return None;

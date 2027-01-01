@@ -597,5 +597,5 @@ func copiedRowStaysOnOneLine(selection: String, copy: String) async throws {
     try #require(range.location != NSNotFound)
     let lower = try #require(layout.position(start, movedBy: range.location))
     let upper = try #require(layout.position(lower, movedBy: range.length))
-    #expect(layout.copiedText(from: lower, to: upper) == copy)
+    #expect(layout.copy(from: lower, to: upper).plainText == copy)
 }

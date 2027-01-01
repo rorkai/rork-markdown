@@ -18,6 +18,12 @@ internal class SelectionToolbar(private val view: View, private val selection: S
         /** Whether all of the text is selected, so that there is nothing more to select. */
         val holdsEverything: Boolean
 
+        /**
+         * Whether a copy has any text, which one of a thematic break does not. The toolbar then has
+         * only "Select all", also when everything is selected, so that it is never empty.
+         */
+        val hasTextToCopy: Boolean
+
         /** The entries that the app adds. */
         val actions: List<MarkdownSelectionAction>
 
@@ -86,6 +92,7 @@ internal class SelectionToolbar(private val view: View, private val selection: S
 
     private inner class Actions(private val custom: ActionMode.Callback?) : ActionMode.Callback2() {
         private var items: SelectionActionItems? = null
+        private var hidesCopy = false
 
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             mode.title = null
@@ -102,11 +109,29 @@ internal class SelectionToolbar(private val view: View, private val selection: S
         override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
             val all = menu.findItem(android.R.id.selectAll)
             heldEverything = selection.holdsEverything
-            val canSelectMore = !heldEverything
+            val hasText = selection.hasTextToCopy
+            val canSelectMore = !heldEverything || !hasText
             val offersOther = all != null && all.isVisible != canSelectMore
             all?.isVisible = canSelectMore
-            val hasNewTitles = items?.follow(selection.actions) == true
-            return (custom?.onPrepareActionMode(mode, menu) ?: false) || offersOther || hasNewTitles
+            val offersCopy = offerCopy(menu, hasText)
+            val actions = if (hasText) selection.actions else emptyList()
+            val hasNewTitles = items?.follow(actions) == true
+            val hasChanged = offersOther || offersCopy || hasNewTitles
+            return (custom?.onPrepareActionMode(mode, menu) ?: false) || hasChanged
+        }
+
+        /**
+         * Shows Copy for a selection with text, and returns whether that changed.
+         *
+         * It shows Copy only where it hid it before, because the app can have hidden it too.
+         */
+        private fun offerCopy(menu: Menu, hasText: Boolean): Boolean {
+            if (hidesCopy != hasText) return false
+            val copy = menu.findItem(android.R.id.copy) ?: return false
+            if (copy.isVisible == hasText) return false
+            hidesCopy = !hasText
+            copy.isVisible = hasText
+            return true
         }
 
         override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {

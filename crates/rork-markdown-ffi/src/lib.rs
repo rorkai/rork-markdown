@@ -87,7 +87,6 @@ mod accessibility;
 mod code_header;
 mod code_highlights;
 mod content;
-mod excerpt;
 #[cfg(feature = "panic-injection")]
 mod injection;
 mod layout;
@@ -118,9 +117,10 @@ pub use layout::{
     RMD_CARD_TABLE, RMD_CELL_ALIGNMENT_CENTER, RMD_CELL_ALIGNMENT_LEFT, RMD_CELL_ALIGNMENT_RIGHT,
     RMD_CELL_ALIGNMENT_START, RMD_CODE_EVENT_CLOSED, RMD_CODE_EVENT_CODE_CHANGED,
     RMD_CODE_EVENT_COLORS_DROPPED, RMD_CODE_EVENT_VIEW_ADDED, RMD_CODE_EVENT_VIEW_REMOVED,
-    RMD_CODE_VIEW_LIVE, RMD_CODE_VIEW_NONE, RMD_CODE_VIEW_WHEN_CLOSED, RMD_EXPORT_PLAIN_TEXT,
-    RMD_FADE_DURATION, RMD_FADING_BLOCK, RMD_FADING_FORMULA, RMD_FADING_IMAGE, RMD_FONT_TRAIT_BOLD,
-    RMD_FONT_TRAIT_ITALIC, RMD_FONT_TRAIT_MONOSPACED_DIGITS, RMD_HORIZONTAL_ALIGNMENT_CENTER,
+    RMD_CODE_VIEW_LIVE, RMD_CODE_VIEW_NONE, RMD_CODE_VIEW_WHEN_CLOSED, RMD_EXPORT_HTML,
+    RMD_EXPORT_MARKDOWN, RMD_EXPORT_PLAIN_TEXT, RMD_FADE_DURATION, RMD_FADING_BLOCK,
+    RMD_FADING_FORMULA, RMD_FADING_IMAGE, RMD_FONT_TRAIT_BOLD, RMD_FONT_TRAIT_ITALIC,
+    RMD_FONT_TRAIT_MONOSPACED_DIGITS, RMD_HORIZONTAL_ALIGNMENT_CENTER,
     RMD_HORIZONTAL_ALIGNMENT_LEADING, RMD_HORIZONTAL_ALIGNMENT_TRAILING, RMD_ITEM_POSITION_END,
     RMD_ITEM_POSITION_START, RMD_ITEM_POSITION_TEXT, RMD_KEPT_FRAGMENTS_ALL,
     RMD_KEPT_FRAGMENTS_NONE, RMD_KEPT_FRAGMENTS_SELECTED_OR_LONG, RMD_LINE_HEIGHT_EXACT,
@@ -148,13 +148,13 @@ pub use layout::{
     RmdDocumentExtent, RmdDocumentLayout, RmdDocumentLayoutChange, RmdDocumentLayoutState,
     RmdDocumentPosition, RmdDocumentSelection, RmdDocumentStyle, RmdDocumentStyleValues,
     RmdDroppedLayouts, RmdElementRequest, RmdEndDistance, RmdEndFollower,
-    RmdEstimatedImageSizeCallback, RmdFadeArea, RmdFades, RmdFadesUpdate, RmdFadingKind,
-    RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix, RmdFontMetrics,
-    RmdFontSource, RmdFontState, RmdFontTable, RmdFontTraits, RmdFormula, RmdFormulaDelimiters,
-    RmdFormulaFonts, RmdFormulaFontsCallback, RmdFormulas, RmdFragmentId, RmdFragmentLine,
-    RmdFragmentMetrics, RmdFragmentParagraph, RmdFragmentRectangle, RmdFrame, RmdGlyphBounds,
-    RmdGraphemeEdges, RmdHorizontalAlignment, RmdImageSizeCallback, RmdImageSizes, RmdItem,
-    RmdItemPlace, RmdItemPositionKind, RmdItemSize, RmdKeptFragments, RmdLaidOutElement,
+    RmdEstimatedImageSizeCallback, RmdExportFormat, RmdFadeArea, RmdFades, RmdFadesUpdate,
+    RmdFadingKind, RmdFallbackFontCallback, RmdFallbackProvider, RmdFeature, RmdFontMatrix,
+    RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFontTraits, RmdFormula,
+    RmdFormulaDelimiters, RmdFormulaFonts, RmdFormulaFontsCallback, RmdFormulas, RmdFragmentId,
+    RmdFragmentLine, RmdFragmentMetrics, RmdFragmentParagraph, RmdFragmentRectangle, RmdFrame,
+    RmdGlyphBounds, RmdGraphemeEdges, RmdHorizontalAlignment, RmdImageSizeCallback, RmdImageSizes,
+    RmdItem, RmdItemPlace, RmdItemPositionKind, RmdItemSize, RmdKeptFragments, RmdLaidOutElement,
     RmdLayoutCallbacks, RmdLayoutFragment, RmdLayoutFragmentContents, RmdLayoutJob, RmdLayoutStyle,
     RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart,
     RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdMakeFragmentCallback, RmdMargins,
@@ -183,9 +183,10 @@ pub use layout::{
     rmd_collection_layout_selection, rmd_collection_layout_selection_in_item,
     rmd_collection_layout_set_needs_layout, rmd_collection_layout_set_sections,
     rmd_collection_layout_set_sizes, rmd_collection_layout_set_viewport, rmd_copied_items_create,
-    rmd_copied_items_export, rmd_copied_items_free, rmd_copied_items_push_document,
-    rmd_copied_items_push_view, rmd_display_list_caret_rect, rmd_display_list_closest_position,
-    rmd_display_list_create, rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
+    rmd_copied_items_export, rmd_copied_items_free, rmd_copied_items_has_text,
+    rmd_copied_items_push_document, rmd_copied_items_push_view, rmd_display_list_caret_rect,
+    rmd_display_list_closest_position, rmd_display_list_create,
+    rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_document_layout_apply,
@@ -225,10 +226,6 @@ pub use layout::{
     rmd_layout_fragment_right_of_lines, rmd_layout_job_free, rmd_layout_job_run,
     rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
     rmd_recent_layouts_create, rmd_recent_layouts_free,
-};
-
-pub use excerpt::{
-    RMD_EXPORT_HTML, RMD_EXPORT_MARKDOWN, RmdExportFormat, rmd_text_elements_export,
 };
 
 pub use code_header::{
@@ -307,7 +304,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 56_u32;
+pub const RMD_ABI_VERSION: u32 = 57_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -428,7 +425,6 @@ enum Function {
     DocumentContentFree,
     TextElementContents,
     TextElementIsEqual,
-    TextElementsExport,
     ShownAddress,
     TextElementFree,
     FormulaAccessibilityCreate,
@@ -548,6 +544,7 @@ enum Function {
     CopiedItemsFree,
     CopiedItemsPushDocument,
     CopiedItemsPushView,
+    CopiedItemsHasText,
     CopiedItemsExport,
     FadesCreate,
     FadesFree,
@@ -1211,7 +1208,6 @@ impl Function {
             Self::DocumentContentFree => "rmd_document_content_free",
             Self::TextElementContents => "rmd_text_element_contents",
             Self::TextElementIsEqual => "rmd_text_element_is_equal",
-            Self::TextElementsExport => "rmd_text_elements_export",
             Self::ShownAddress => "rmd_shown_address",
             Self::TextElementFree => "rmd_text_element_free",
             Self::FormulaAccessibilityCreate => "rmd_formula_accessibility_create",
@@ -1339,6 +1335,7 @@ impl Function {
             Self::CopiedItemsFree => "rmd_copied_items_free",
             Self::CopiedItemsPushDocument => "rmd_copied_items_push_document",
             Self::CopiedItemsPushView => "rmd_copied_items_push_view",
+            Self::CopiedItemsHasText => "rmd_copied_items_has_text",
             Self::CopiedItemsExport => "rmd_copied_items_export",
             Self::FadesCreate => "rmd_fades_create",
             Self::FadesFree => "rmd_fades_free",

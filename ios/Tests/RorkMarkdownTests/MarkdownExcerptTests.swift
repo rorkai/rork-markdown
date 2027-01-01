@@ -352,7 +352,7 @@ func markdownKeepsTheFormatting(sample: MarkdownSample) async throws {
     try #require(range.location != NSNotFound, "The document shows \(text).")
     let lower = try #require(layout.position(start, movedBy: range.location))
     let upper = try #require(layout.position(lower, movedBy: range.length))
-    #expect(layout.excerpt(from: lower, to: upper)?.markdown() == sample.markdown)
+    #expect(layout.copy(from: lower, to: upper).markdown == sample.markdown)
 }
 
 @MainActor
@@ -379,8 +379,8 @@ func markdownClosesUnfinishedText(text: String, markdown: String) async throws {
     await document.layout.waitForLayout()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
-    let excerpt = try #require(document.layout.excerpt(from: start, to: end))
-    #expect(excerpt.markdown() == markdown)
+    let copy = document.layout.copy(from: start, to: end)
+    #expect(copy.markdown == markdown)
 }
 
 @MainActor
@@ -404,22 +404,22 @@ func markdownCutsTheTextOfAWaitingFormula() async throws {
     let start = try #require(layout.textStart)
     let upper = try #require(await end())
     let lower = try #require(layout.position(upper, movedBy: -1))
-    #expect(layout.excerpt(from: lower, to: upper)?.markdown() == "b")
-    #expect(layout.excerpt(from: start, to: upper)?.markdown() == "It costs $a + b")
+    #expect(layout.copy(from: lower, to: upper).markdown == "b")
+    #expect(layout.copy(from: start, to: upper).markdown == "It costs $a + b")
 }
 
 @MainActor
-@Test("The Markdown of an excerpt stays the same while the document goes on")
+@Test("The Markdown of a copy stays the same while the document goes on")
 func markdownKeepsTheTextOfItsMoment() async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "One **tw", isComplete: false)
     await document.layout.waitForLayout()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
-    let excerpt = try #require(document.layout.excerpt(from: start, to: end))
+    let copy = document.layout.copy(from: start, to: end)
     document.update(text: "One **two** three", isComplete: true)
     await document.layout.waitForLayout()
-    #expect(excerpt.markdown() == "One **tw**")
+    #expect(copy.markdown == "One **tw**")
 }
 
 @MainActor
@@ -443,10 +443,10 @@ func markdownFitsTheTextOnTheScreen() async throws {
     jobs.isHolding = true
 
     layout.setStyle(TextSize.largest.style)
-    #expect(layout.excerpt(from: start, to: upper)?.markdown() == markdown)
-    #expect(layout.excerpt(from: start, to: upper)?.html() != nil)
+    #expect(layout.copy(from: start, to: upper).markdown == markdown)
+    #expect(layout.copy(from: start, to: upper).html != nil)
 
     layout.setImageRenderer(nil)
-    #expect(layout.excerpt(from: start, to: upper)?.markdown() == markdown)
-    #expect(layout.excerpt(from: start, to: upper)?.html() != nil)
+    #expect(layout.copy(from: start, to: upper).markdown == markdown)
+    #expect(layout.copy(from: start, to: upper).html != nil)
 }

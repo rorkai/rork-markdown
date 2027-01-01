@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 56u
+#define RMD_ABI_VERSION 57u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -111,7 +111,7 @@ typedef struct RmdBuffer RmdBuffer;
 typedef struct RmdCollectionLayout RmdCollectionLayout;
 
 /**
- * The selected text of several items for the clipboard.
+ * The selected text of one or more items for the clipboard.
  *
  * Create one with `rmd_copied_items_create`, add the items of the selection from top to bottom,
  * write it in each format and free it with `rmd_copied_items_free`. It keeps the text of its
@@ -819,11 +819,6 @@ typedef struct {
    */
   bool has_images;
 } RmdTextElementContents;
-
-/**
- * A format that `rmd_text_elements_export` writes.
- */
-typedef uint32_t RmdExportFormat;
 
 /**
  * One font table that a font source gives the core.
@@ -2037,10 +2032,6 @@ typedef struct {
    * the core refuses in the style. Images then show their alternative texts.
    */
   bool is_plain_text;
-  /**
-   * Whether the text tells what each record of the element shows, in `record_ranges`.
-   */
-  bool locates_records;
 } RmdAttributedTextOptions;
 
 /**
@@ -2398,20 +2389,6 @@ typedef struct {
 } RmdListItemStart;
 
 /**
- * A part of a text, in UTF-16 code units from the start of the text.
- */
-typedef struct {
-  /**
-   * The offset where the part starts.
-   */
-  uint32_t start;
-  /**
-   * The offset where the part ends, which is `start` for an empty one.
-   */
-  uint32_t end;
-} RmdTextRange;
-
-/**
  * What the text of an element holds. The pointers stay valid until `rmd_attributed_text_free`.
  */
 typedef struct {
@@ -2556,19 +2533,6 @@ typedef struct {
    * The number of `list_item_starts`.
    */
   size_t list_item_start_count;
-  /**
-   * What each record of the element shows, or nothing unless the options ask for it. The text of
-   * a cell tells only what the record of the cell and those below it show.
-   *
-   * The range of a list starts with its first marker, and that of a block inside an item starts
-   * after the item's marker. It is empty for a record that shows nothing, and it can start or end
-   * inside a grapheme cluster.
-   */
-  const RmdTextRange *record_ranges;
-  /**
-   * The number of `record_ranges`.
-   */
-  size_t record_range_count;
 } RmdAttributedTextContents;
 
 /**
@@ -2993,6 +2957,11 @@ typedef struct {
    */
   bool has_end;
 } RmdDocumentSelection;
+
+/**
+ * A format that `rmd_copied_items_export` writes.
+ */
+typedef uint32_t RmdExportFormat;
 
 /**
  * Which place in an item a position is.
@@ -4857,21 +4826,6 @@ typedef struct {
 #define RMD_PART_ELEMENTS_CHANGED 2u
 
 /**
- * Markdown that shows the selection as the document does.
- *
- * Its blocks have an empty line between them, and none follows the last one.
- */
-#define RMD_EXPORT_MARKDOWN 0u
-
-/**
- * HTML for apps that paste text with its formatting, without a document around it.
- *
- * It names no typeface and no color. It is empty when the selection has no formatting, because
- * plain text then pastes the same.
- */
-#define RMD_EXPORT_HTML 1u
-
-/**
  * The step starts a contour at a point.
  */
 #define RMD_PATH_ELEMENT_MOVE_TO_POINT 0u
@@ -5044,9 +4998,22 @@ typedef struct {
 #define RMD_SCROLL_POSITION_BOTTOM 2
 
 /**
- * The text as a reader sees it, without its formatting.
+ * Markdown that shows the selection as the document does.
  *
- * Only `rmd_copied_items_export` writes it.
+ * Its blocks have an empty line between them, and none follows the last one.
+ */
+#define RMD_EXPORT_MARKDOWN 0u
+
+/**
+ * HTML for apps that paste text with its formatting, without a document around it.
+ *
+ * It names no typeface and no color. It is empty when the selection has no formatting, because
+ * plain text then pastes the same.
+ */
+#define RMD_EXPORT_HTML 1u
+
+/**
+ * The text as a reader sees it, without its formatting.
  */
 #define RMD_EXPORT_PLAIN_TEXT 2u
 
@@ -5897,40 +5864,6 @@ RmdStatus rmd_text_element_is_equal(const RmdTextElement *first,
  * nothing still reads.
  */
 RmdStatus rmd_text_element_free(RmdTextElement **element);
-
-/**
- * Writes the selected part of a document as Markdown or as HTML.
- *
- * `elements` holds each element that the selection touches, in the order of the document. The
- * first element of a table or a code block comes with the others of its block even if the
- * selection does not touch it, because only that element holds the header row or the language.
- * `start` and `end` are the UTF-16 offsets of the selection in the source text, which includes
- * `start` and not `end`. It holds the marker of a list item if it holds the start of the item. An
- * offset inside a grapheme cluster splits the cluster, so the host moves it to an edge first.
- *
- * A selection inside a single block leaves out the lists, quotes and tables around it that it does
- * not need. A formula comes whole. `format` is `RMD_EXPORT_MARKDOWN` or `RMD_EXPORT_HTML`. The
- * buffer holds UTF-8, and it is empty when the selection holds no text.
- *
- * On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with `rmd_buffer_free`.
- * A null element, a null argument, another format and a `start` after `end` return
- * `RMD_INVALID_ARGUMENT`, but `elements` may be null if `element_count` is 0. A panic leaves
- * `*out_buffer` null. The call borrows the elements only while it runs, and several threads may
- * call it with the same elements at once.
- *
- * # Safety
- *
- * `elements` points to `element_count` pointers that nothing changes during the call, unless
- * `element_count` is 0. Each of them is null or an element from `rmd_document_content_element`
- * that has not been freed. `out_buffer` is null or points to aligned storage for a pointer, which
- * may be uninitialized and is not a part of `elements`.
- */
-RmdStatus rmd_text_elements_export(const RmdTextElement *const *elements,
-                                   size_t element_count,
-                                   uint32_t start,
-                                   uint32_t end,
-                                   RmdExportFormat format,
-                                   RmdBuffer **out_buffer);
 
 /**
  * Creates an empty font state.
@@ -7040,6 +6973,22 @@ RmdStatus rmd_copied_items_push_document(const RmdCopiedItems *copy,
 RmdStatus rmd_copied_items_push_view(const RmdCopiedItems *copy,
                                      const uint8_t *text,
                                      size_t length);
+
+/**
+ * Tells whether the copy has any text, which one of a thematic break or of empty code does not.
+ *
+ * Without text, `rmd_copied_items_export` writes nothing in any format. The answer costs little,
+ * because the search ends at the first text.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` for a null argument and `RMD_RECURSIVE_CALL` while
+ * another call on the copy runs. Any other status than `RMD_OK` leaves `*out_has_text` false.
+ *
+ * # Safety
+ *
+ * `copy` is null or a copy from `rmd_copied_items_create` that no other thread uses. `out_has_text`
+ * is null or points to storage for a `bool`, which may be uninitialized.
+ */
+RmdStatus rmd_copied_items_has_text(const RmdCopiedItems *copy, bool *out_has_text);
 
 /**
  * Writes the copy in a format.

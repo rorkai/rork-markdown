@@ -43,7 +43,7 @@ func copiedFormulasAreTheirSource(sample: (source: String, copy: String?)) async
     let layout = await makeMathStorage(sample.source).layout
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
-    let copy = layout.copiedText(from: start, to: end)
+    let copy = layout.copy(from: start, to: end).plainText
     #expect(copy == sample.copy ?? sample.source)
 }
 
@@ -63,7 +63,7 @@ func openFormulaCopiesItsSource(sample: (source: String, copy: String?)) async t
     let layout = await makeMathStorage(sample.source, isComplete: false).layout
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
-    #expect(layout.copiedText(from: start, to: end) == sample.copy ?? sample.source)
+    #expect(layout.copy(from: start, to: end).plainText == sample.copy ?? sample.source)
 }
 
 @MainActor
@@ -78,7 +78,7 @@ func selectionTakesInWholeFormulas() async throws {
             to: DocumentTextPosition(fragment: start.fragment, offset: 8)
         )
     )
-    #expect(layout.copiedText(from: inline.start, to: inline.end) == "$a + b$")
+    #expect(layout.copy(from: inline.start, to: inline.end).plainText == "$a + b$")
     #expect(layout.position(inline.start, movedByCharacters: 1) == inline.end)
     #expect(layout.position(inline.end, movedByCharacters: -1) == inline.start)
 
@@ -88,7 +88,7 @@ func selectionTakesInWholeFormulas() async throws {
             to: DocumentTextPosition(fragment: end.fragment, offset: 2)
         )
     )
-    #expect(layout.copiedText(from: display.start, to: display.end) == "$$x + y$$")
+    #expect(layout.copy(from: display.start, to: display.end).plainText == "$$x + y$$")
 }
 
 @MainActor
