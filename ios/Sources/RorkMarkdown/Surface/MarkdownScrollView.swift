@@ -717,8 +717,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Leaves a document to another list.
-    private func giveUp(_ document: MarkdownDocument) {
+    func giveUp(_ document: MarkdownDocument) {
         let earlierElements = itemsWithElements
         let read = itemThatVoiceOverReads
         for (number, item) in items where item.content.document === document {
