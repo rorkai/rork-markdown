@@ -7,7 +7,7 @@ use rork_markdown_layout::analysis::BreakIterator;
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
-    DocumentLayout, ElementRequest, FragmentId, FragmentMetrics, LaidOutText,
+    DocumentLayout, DocumentStyle, ElementRequest, FragmentId, FragmentMetrics, LaidOutText,
 };
 use rork_markdown_layout::element_layout::{
     ElementHost, ElementLayouts, LaidOutElement, Simplification, TextSources,
@@ -33,6 +33,9 @@ pub struct KeptTexts {
     /// The text of an element with images also depends on which of them have boxes, so it belongs to
     /// the fragment with this serial number.
     texts: Vec<(Arc<TextElement>, Option<u64>, Arc<BlockText>)>,
+    /// The width and the style of the document that `texts` belong to, which decide how many
+    /// markers have room in the first line of an item that starts with further lists.
+    look: Option<(f64, Arc<DocumentStyle>)>,
     frame: u64,
 }
 
@@ -42,6 +45,17 @@ impl KeptTexts {
         self.frame += 1;
         let earliest = self.frame.saturating_sub(1);
         self.elements.retain(|(_, frame, _)| *frame >= earliest);
+    }
+
+    /// Lets go of the texts of another width or style.
+    fn take_look(&mut self, width: f64, style: &Arc<DocumentStyle>) {
+        let is_same = self.look.as_ref().is_some_and(|(kept_width, kept_style)| {
+            kept_width.total_cmp(&width).is_eq() && Arc::ptr_eq(kept_style, style)
+        });
+        if !is_same {
+            self.texts.clear();
+            self.look = Some((width, Arc::clone(style)));
+        }
     }
 }
 
@@ -101,6 +115,9 @@ impl LaidOutText for SelectedTexts<'_> {
             .and_then(|place| place.fragment.value.as_ref());
         let serial = place.as_ref().filter(|_| element.has_images);
         let serial = serial.map(|place| place.serial);
+        let style = self.elements.document_style();
+        let width = self.layout.width();
+        self.kept.take_look(width, &style);
         let kept = &mut self.kept.texts;
         let index = kept.iter().position(|(kept, kept_serial, _)| {
             Arc::ptr_eq(kept, element) && *kept_serial == serial
@@ -110,10 +127,9 @@ impl LaidOutText for SelectedTexts<'_> {
             return Some(Arc::clone(&kept[0].2));
         }
         let simplification = shown.map_or(Simplification::None, |shown| shown.simplification);
-        let style = self.elements.document_style();
         let mut as_shown = shown.and_then(|shown| self.elements.with_boxes_of(shown, element));
         let mut layouts = ElementLayouts::new(as_shown.as_mut().unwrap_or(self.elements));
-        let text = layouts.text(element, &style, self.layout.width(), simplification)?;
+        let text = layouts.text(element, &style, width, simplification)?;
         let text = Arc::new(text);
         kept.truncate(MOST_TEXTS - 1);
         kept.insert(0, (Arc::clone(element), serial, Arc::clone(&text)));

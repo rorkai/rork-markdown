@@ -625,6 +625,23 @@ internal class TextSelectionTest {
         }
     }
 
+    /** A narrow view has no room for the markers of all lists that the item starts with. */
+    @Test
+    fun aSelectionEndsWhenAnotherWidthShowsMoreMarkersBeforeIt() {
+        val view = viewInWindow("- ".repeat(6) + "One")
+        TestScreen(view).use { screen ->
+            fun setWidth(width: Int) =
+                screen.frame { view.layoutParams = view.layoutParams.apply { this.width = width } }
+            val width = screen.onScreen { view.width }
+            setWidth(width / 3)
+            val line = screen.onScreen { view.line(0) }
+            screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+            assertEquals("One", screen.onScreen(view::selectedText))
+            setWidth(width)
+            assertNull(screen.onScreen(view::selectedText))
+        }
+    }
+
     @Test
     fun aSelectionEndsWithTheBackKeyAndInTheViewThatWasSelectedBefore() {
         val views = listOf("One", "Two").map(::viewInWindow)
