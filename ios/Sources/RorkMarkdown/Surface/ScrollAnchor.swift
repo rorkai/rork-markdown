@@ -383,9 +383,6 @@ final class ScrollAnchor {
         /// The rows from the top.
         private(set) var rows: [Row]
 
-        /// The number of all rows at that moment.
-        private let rowCount: Int
-
         /// The content offset when the place last looked at the rows.
         private var offset: CGFloat
 
@@ -394,7 +391,6 @@ final class ScrollAnchor {
 
         init(rows: [Row], of scrollView: UIScrollView) {
             self.rows = rows
-            rowCount = scrollView.numberOfRows
             offset = scrollView.contentOffset.y
         }
 
@@ -437,12 +433,12 @@ final class ScrollAnchor {
         /// Takes the content offset of a scroll view that still shows the same rows at the same places in the
         /// content, and returns whether it does.
         ///
-        /// The views ask in nearly every frame while a text grows, so this must not look for an index path.
+        /// The views ask in nearly every frame while a text grows, so this must not look for an index path or
+        /// count the rows.
         func follow(_ scrollView: UIScrollView) -> Bool {
             let bounds = scrollView.bounds
             guard !isBeforeReload, let first = rows.first, let last = rows.last,
                 rows.allSatisfy({ $0.cell?.isHidden == false && $0.cell?.frame == $0.frame }),
-                scrollView.numberOfRows == rowCount,
                 first.frame.maxY > bounds.minY, last.frame.minY < bounds.maxY,
                 first.frame.minY <= bounds.minY
                     || first.indexPath == IndexPath(item: 0, section: 0),
