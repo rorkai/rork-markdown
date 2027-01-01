@@ -3307,8 +3307,8 @@ final class ScrollAnchor {
     ///
     /// UIKit can measure a row after one below it as the phone turns, and the list then moves in that order too
     /// (iOS 27.2 simulator, 2027-01-01). So right after a new width, the move also counts if all moves of the
-    /// pass add up to the growth of all these rows. If the list does not move for one of them and the app
-    /// scrolls by just its growth in the same pass, the two look the same.
+    /// pass add up to the growth of all rows that begin above the reader. If the list does not move for one of
+    /// them and the app scrolls by just its growth in the same pass, the two look the same.
     private func isGrowth(
         _ distance: CGFloat,
         from offset: CGFloat,
@@ -3320,11 +3320,10 @@ final class ScrollAnchor {
         let rows = resizedRows.prefix { $0.earlierTop <= top }
         let rowsOnScreen = rows.drop { $0.earlierBottom <= earlierOffset }
         let distanceMoved = movesInPass?.distance ?? 0
-        return [rows, rowsOnScreen].contains { rows in
-            let growth = rows.reduce(0) { $0 + $1.growth }
-            return Self.isGrowth(distance, of: rows, after: distanceMoved)
-                || isSettlingAtNewWidth && abs(growth - distanceMoved - distance) < 1
-        }
+        let growth = rows.reduce(0) { $0 + $1.growth }
+        return Self.isGrowth(distance, of: rows, after: distanceMoved)
+            || Self.isGrowth(distance, of: rowsOnScreen, after: distanceMoved)
+            || isSettlingAtNewWidth && abs(growth - distanceMoved - distance) < 1
     }
 
     /// Returns whether a distance is the growth of neighboring rows that start at the first one, or at the
