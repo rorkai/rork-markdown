@@ -500,12 +500,8 @@ impl<'a, T> DocumentText<'a, T> {
             };
             return Some(caret(fragment, place));
         }
-        let edge = self.end_of_document(is_forward)?;
-        if edge == from.position {
-            return None;
-        }
         if unit == TextUnit::Document {
-            return Some(downstream(edge));
+            return self.moved_to_edge(from, is_forward);
         }
         let text = self.texts.text(fragment)?;
         let iterator = self.texts.break_iterator();
@@ -529,7 +525,13 @@ impl<'a, T> DocumentText<'a, T> {
                 return Some(downstream(TextPosition { fragment, offset }));
             }
         }
-        Some(downstream(edge))
+        self.moved_to_edge(from, is_forward)
+    }
+
+    /// Returns the end or the start of the document, or `None` when the caret is there already.
+    fn moved_to_edge(&mut self, from: Caret, is_end: bool) -> Option<Caret> {
+        let edge = self.end_of_document(is_end)?;
+        (edge != from.position).then(|| downstream(edge))
     }
 
     /// Returns the caret on the next line that a caret can move to.
