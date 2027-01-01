@@ -165,14 +165,72 @@ struct ScrollViewMenuTests {
         let view = try #require(list.documentViews.values.first)
         let finger = Finger()
         finger.place = view.convert(CGPoint(x: 5, y: 10), to: nil)
+        finger.target = view
         #expect(list.hitTest(list.convert(finger.place, from: nil), with: nil) === view)
         #expect(list.hitTest(CGPoint(x: 200, y: 10), with: nil) === list)
-        let tap = try #require(view.gestureRecognizers?.first { $0 is UITapGestureRecognizer })
+        let tap = try #require(list.gestureRecognizers?.first { $0.delegate === view })
         #expect(view.gestureRecognizer(tap, shouldReceive: finger))
         screen.documents.values.first?.text = newText
         screen.window.layoutIfNeeded()
         view.didTap()
         #expect(opened == (newText == "Map" ? [] : [URL(string: "/first")]))
+    }
+
+    @Test("A tap close beside a link opens it, and a double tap there selects the word")
+    func tapBesideALinkOpensIt() throws {
+        let screen = try ListScreen(items: ["[Map](/first) and more", "[Map](/second)"])
+        let list = screen.list
+        let views = list.documentViews.values.sorted { $0.frame.minY < $1.frame.minY }
+        let (first, second) = (try #require(views.first), try #require(views.last))
+        let link = try #require(
+            first.layout?.allFragments().first?.layout.links.first?.frames.first
+        )
+        let finger = Finger()
+        func tap(
+            _ distance: CGFloat,
+            besideLinkOf view: MarkdownSurfaceView,
+            on target: UIView
+        ) throws -> [Bool] {
+            let point = CGPoint(x: link.maxX + distance, y: link.midY)
+            finger.place = view.convert(point, to: nil)
+            finger.target = target
+            return try views.map { view in
+                let tap = try #require(list.gestureRecognizers?.first { $0.delegate === view })
+                return view.gestureRecognizer(tap, shouldReceive: finger)
+                    && view.gestureRecognizerShouldBegin(tap)
+            }
+        }
+        #expect(try tap(-4, besideLinkOf: first, on: first) == [true, false])
+        #expect(try tap(4, besideLinkOf: first, on: list) == [true, false])
+        #expect(try tap(4, besideLinkOf: second, on: list) == [false, true])
+        #expect(try tap(6, besideLinkOf: first, on: list) == [false, false])
+        first.showTop(link.midY - 2)
+        #expect(try tap(4, besideLinkOf: first, on: list) == [false, false])
+        first.showTop(link.midY + 2)
+        #expect(try tap(4, besideLinkOf: first, on: list) == [false, false])
+        first.showTop(nil)
+
+        #expect(try tap(4, besideLinkOf: first, on: list) == [true, false])
+        let recognizer = try #require(list.gestureRecognizers?.first { $0.delegate === first })
+        let gestures = try #require(list.textInteraction?.gesturesForFailureRequirements)
+        for other in gestures.compactMap({ $0 as? UITapGestureRecognizer }) {
+            let waits = first.gestureRecognizer(recognizer, shouldRequireFailureOf: other)
+            #expect(waits == (other.numberOfTapsRequired > 1))
+        }
+
+        screen.select(from: try screen.position(0, in: 1), to: try screen.position(2, in: 1))
+        #expect(try tap(4, besideLinkOf: first, on: list) == [false, false])
+        #expect(try tap(-4, besideLinkOf: first, on: list) == [false, false])
+        #expect(try tap(-4, besideLinkOf: first, on: first) == [true, false])
+        let cover = UIView()
+        list.addSubview(cover)
+        #expect(try tap(-4, besideLinkOf: first, on: cover) == [false, false])
+        #expect(first.gestureRecognizerShouldBegin(recognizer))
+        finger.place = second.convert(CGPoint(x: 5, y: link.midY), to: nil)
+        #expect(!first.gestureRecognizer(recognizer, shouldReceive: finger))
+        #expect(first.gestureRecognizerShouldBegin(recognizer))
+        list.isSelectable = false
+        #expect(first.gestureRecognizers?.contains { $0.delegate === first } == true)
     }
 
     @Test("A right click selects the word below it, and nothing on a link or in the selection")

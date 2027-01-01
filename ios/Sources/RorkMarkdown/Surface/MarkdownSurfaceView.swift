@@ -833,14 +833,17 @@ package final class MarkdownSurfaceView: UIView {
         return view
     }
 
-    /// The view that gets the touches on the text in place of this one, or `nil` if this one does.
+    /// The scroll view that gets the touches on the text in place of this one, or `nil` if this one
+    /// does.
     ///
-    /// The gestures that scroll the content of cards then belong to that view.
-    weak var touchView: UIView? {
+    /// The tap on links and boxes and the gestures that scroll the content of cards then belong to that
+    /// view.
+    weak var touchView: MarkdownScrollView? {
         didSet {
             guard touchView !== oldValue else {
                 return
             }
+            (touchView ?? self).addGestureRecognizer(tap)
             for card in cardViews.values {
                 addGestures(of: card)
             }
