@@ -74,19 +74,17 @@ final class ContentItemView: UIView {
         super.point(inside: point, with: event) && shows(point)
     }
 
-    /// Shows another configuration if the view can.
-    ///
-    /// - Parameter configuration: What the view shows next.
-    /// - Returns: Whether the view shows it, which it cannot for a configuration of another type.
-    func reuse(for configuration: any UIContentConfiguration) -> Bool {
-        guard content.supports(configuration) else {
-            return false
-        }
+    /// Returns whether the view can show a configuration, which it cannot for one of another type.
+    func supports(_ configuration: any UIContentConfiguration) -> Bool {
+        content.supports(configuration)
+    }
+
+    /// Shows a configuration that the view supports, for another item.
+    func reuse(for configuration: any UIContentConfiguration) {
         content.configuration = configuration
         measuredSize = nil
         latestSize = nil
         hasLaidOut = false
-        return true
     }
 
     /// Shows another configuration in place, and measures it in the next layout pass.

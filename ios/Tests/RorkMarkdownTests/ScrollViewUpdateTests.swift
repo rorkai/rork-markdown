@@ -51,16 +51,20 @@ struct ScrollViewUpdateTests {
         #expect(screen.list.contentViews.count == new.list.contentViews.count)
     }
 
-    @Test("An id that comes again is left out, and its first place stays")
-    func repeatedIDsAreLeftOut() throws {
-        let screen = try ListScreen([1, 2, 3, 4])
-        screen.show([4, 1, 2, 3, 4, 1])
-        #expect(screen.list.order.count == 4)
-        let tops = [4, 1, 2, 3].map { screen.list.frame(ofItem: $0)?.minY ?? .nan }
-        #expect(tops == tops.sorted())
-        screen.show([1, 2, 3, 4])
-        #expect(screen.list.order.count == 4)
-        #expect(screen.list.frame(ofItem: 1)?.minY == 10)
+    @Test(
+        "An id that comes again is found at any place",
+        arguments: [
+            ([], [1, 2, 1]), ([1, 2, 3, 4], [1, 2, 2, 3, 4]), ([1, 2, 3, 4], [1, 5, 1, 2, 3, 4]),
+            ([1, 2, 3, 4], [4, 1, 2, 3, 4]), ([1, 2, 3, 4], [1, 2, 3, 4, 1]),
+        ]
+    )
+    func repeatedIDsAreFound(earlier: [Int], ids: [Int]) throws {
+        var numbered = NumberedIDs()
+        _ = try numbered.update(to: earlier) { UInt64($0.base as? Int ?? 0) }
+        #expect(throws: NumberedIDs.Repeated.self) {
+            try numbered.update(to: ids) { _ in 9 }
+        }
+        #expect(numbered.ids == earlier.map(AnyHashable.init))
     }
 
     @Test("A document comes back from another list also if its section did not change")
@@ -84,6 +88,31 @@ struct ScrollViewUpdateTests {
         document.append("\n\nOne more paragraph.")
         await first.settle()
         #expect(first.list.heights[0] > height + 20)
+    }
+
+    @Test(
+        "An update while the list makes the view of an item shows the latest items",
+        arguments: [nil, 80]
+    )
+    func updateWhileViewIsMade(latestHeight: CGFloat?) throws {
+        let screen = try ListScreen([])
+        func applyLatestItems() {
+            let latest = latestHeight.map { height in
+                MarkdownScrollView.Item(
+                    id: 1,
+                    view: BoxConfiguration(height: height, onUse: applyLatestItems),
+                    estimatedHeight: 30
+                )
+            }
+            screen.list.apply([screen.item(2)] + (latest.map { [$0] } ?? []))
+        }
+        let box = BoxConfiguration(height: 50, onUse: applyLatestItems)
+        screen.list.apply([.init(id: 1, view: box, estimatedHeight: 30), screen.item(2)])
+        screen.window.layoutIfNeeded()
+        let views = screen.list.subviews.compactMap { $0 as? ContentItemView }
+            .filter { !$0.isHidden }
+        #expect(views.map(\.frame) == [screen.list.frame(ofItem: 1)].compactMap(\.self))
+        #expect(screen.list.frame(ofItem: 1)?.height == latestHeight)
     }
 
     private func settle(_ screen: ListScreen) async {
@@ -212,9 +241,11 @@ private struct Row {
 
 private struct BoxConfiguration: UIContentConfiguration {
     let height: CGFloat
+    var onUse: () -> Void = {}
 
     func makeContentView() -> any UIView & UIContentView {
-        BoxView(self)
+        onUse()
+        return BoxView(self)
     }
 
     func updated(for state: any UIConfigurationState) -> Self {
@@ -224,7 +255,10 @@ private struct BoxConfiguration: UIContentConfiguration {
 
 private final class BoxView: UIView, UIContentView {
     var configuration: any UIContentConfiguration {
-        didSet { invalidateIntrinsicContentSize() }
+        didSet {
+            invalidateIntrinsicContentSize()
+            (configuration as? BoxConfiguration)?.onUse()
+        }
     }
 
     init(_ configuration: BoxConfiguration) {
