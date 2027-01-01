@@ -110,7 +110,9 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
     /// Returns the position a number of UTF-16 code units away, or the edge of the item when the
     /// position lies in another one.
     package func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
-        moved(position, isForward: offset > 0) { $0.position($1, movedBy: offset) }
+        moved(position, isForward: offset > 0) { layout, place in
+            layout.position(place.position, movedBy: offset).map(place.moved(to:))
+        }
     }
 
     package func position(
@@ -124,23 +126,37 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
         let offsets = item.flatMap { documentViews[$0]?.cardOffsets } ?? [:]
         return moved(position, isForward: isForward) { layout, place in
             direction == .up || direction == .down
-                ? layout.position(place, movedByLines: count, scrolledBy: offsets)
-                : layout.position(place, movedByCharacters: count)
+                ? layout.caret(
+                    place,
+                    movedByLines: count,
+                    scrolledBy: offsets,
+                    keeping: selectedTexts
+                )
+                : layout.position(
+                    place.position,
+                    movedByCharacters: count,
+                    keeping: selectedTexts
+                ).map(place.moved(to:))
         }
     }
 
     private func moved(
         _ position: UITextPosition,
         isForward: Bool,
-        by move: (DocumentLayout, DocumentTextPosition) -> DocumentTextPosition?
+        by move: (DocumentLayout, DocumentCaret) -> DocumentCaret?
     ) -> UITextPosition? {
-        guard let position = (position as? CollectionTextPosition)?.position else {
+        guard let start = position as? CollectionTextPosition else {
             return nil
         }
+        let position = start.position
         if let document = layoutOfDocument(position.item),
-            let place = place(of: position, in: document), let moved = move(document, place)
+            let place = place(of: position, in: document),
+            let moved = move(document, DocumentCaret(place, isUpstream: start.isUpstream))
         {
-            return CollectionTextPosition(.init(item: position.item, position: .text(moved)))
+            return CollectionTextPosition(
+                .init(item: position.item, position: .text(moved.position)),
+                isUpstream: moved.isUpstream
+            )
         }
         guard let index = index(of: position.item) else {
             return nil
@@ -201,11 +217,16 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
         guard let position = (position as? CollectionTextPosition)?.position,
             let document = layoutOfDocument(position.item),
             let start = place(of: position, in: document),
-            let moved = document.position(start, movedByCharacters: isBackward ? -1 : 1),
-            let range =
-                isBackward
-                ? document.characterAlignedRange(from: moved, to: start)
-                : document.characterAlignedRange(from: start, to: moved)
+            let moved = document.position(
+                start,
+                movedByCharacters: isBackward ? -1 : 1,
+                keeping: selectedTexts
+            ),
+            let range = document.characterAlignedRange(
+                from: isBackward ? moved : start,
+                to: isBackward ? start : moved,
+                keeping: selectedTexts
+            )
         else {
             return nil
         }
@@ -239,7 +260,8 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
     }
 
     package func caretRect(for position: UITextPosition) -> CGRect {
-        (position as? CollectionTextPosition).map { caret(at: $0.position) } ?? .null
+        (position as? CollectionTextPosition)
+            .map { caret(at: $0.position, isUpstream: $0.isUpstream) } ?? .null
     }
 
     /// Returns the rectangles that a range covers near the screen, with those of its ends.
@@ -267,13 +289,15 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
         }
         let touch = local(point, in: place)
         if let document = layoutOfDocument(place.id),
-            let position = document.closestPosition(
-                to: touch,
-                scrolledBy: documentViews[place.id]?.cardOffsets ?? [:]
+            let caret = document.caret(
+                closestTo: touch,
+                scrolledBy: documentViews[place.id]?.cardOffsets ?? [:],
+                keeping: selectedTexts
             )
         {
             return CollectionTextPosition(
-                .init(item: place.id, position: .text(position)),
+                .init(item: place.id, position: .text(caret.position)),
+                isUpstream: caret.isUpstream,
                 touch: touch
             )
         }
@@ -296,7 +320,8 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
         guard let place = item(nearestTo: point), let document = layoutOfDocument(place.id),
             let character = document.character(
                 at: local(point, in: place),
-                scrolledBy: documentViews[place.id]?.cardOffsets ?? [:]
+                scrolledBy: documentViews[place.id]?.cardOffsets ?? [:],
+                keeping: selectedTexts
             )
         else {
             return nil
@@ -339,12 +364,14 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
     package func interactionWillBegin(_ interaction: UITextInteraction) {
         layoutIfNeeded()
         isInTextInteraction = true
+        keepSelectedTexts()
         textTouch?.becomeFirstResponderOrWait()
     }
 
     /// Draws the selection where its text is now.
     package func interactionDidEnd(_ interaction: UITextInteraction) {
         isInTextInteraction = false
+        keepSelectedTexts()
         setNeedsSelectionLayout()
         textTouch?.gestureDidEnd()
     }

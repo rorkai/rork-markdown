@@ -20,9 +20,17 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
                 return
             }
             if layout.compare(start, end) == .orderedDescending {
-                selection = layout.characterAlignedRange(from: end, to: start)
+                selection = layout.characterAlignedRange(
+                    from: end,
+                    to: start,
+                    keeping: selectedTexts
+                )
             } else {
-                selection = layout.characterAlignedRange(from: start, to: end)
+                selection = layout.characterAlignedRange(
+                    from: start,
+                    to: end,
+                    keeping: selectedTexts
+                )
             }
         }
     }
@@ -116,12 +124,12 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
 
     /// Returns the position a number of UTF-16 code units away, or `nil` outside the text.
     package func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
-        guard let layout, let start = self.position(position),
-            let moved = layout.position(start, movedBy: offset)
+        guard let layout, let start = (position as? SurfaceTextPosition)?.caret,
+            let moved = layout.position(start.position, movedBy: offset)
         else {
             return nil
         }
-        return SurfaceTextPosition(moved)
+        return SurfaceTextPosition(start.moved(to: moved))
     }
 
     /// Returns the position a number of characters or lines away in a direction.
@@ -136,11 +144,12 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
         case .right:
             return self.position(position, movedByCharacters: offset)
         case .up, .down:
-            guard let layout, let start = self.position(position),
-                let moved = layout.position(
+            guard let layout, let start = (position as? SurfaceTextPosition)?.caret,
+                let moved = layout.caret(
                     start,
                     movedByLines: direction == .up ? -offset : offset,
-                    scrolledBy: cardOffsets
+                    scrolledBy: cardOffsets,
+                    keeping: selectedTexts
                 )
             else {
                 return nil
@@ -194,11 +203,16 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
     ) -> UITextRange? {
         let backward = direction == .left || direction == .up
         guard let layout, let start = self.position(position),
-            let moved = layout.position(start, movedByCharacters: backward ? -1 : 1),
-            let range =
-                backward
-                ? layout.characterAlignedRange(from: moved, to: start)
-                : layout.characterAlignedRange(from: start, to: moved)
+            let moved = layout.position(
+                start,
+                movedByCharacters: backward ? -1 : 1,
+                keeping: selectedTexts
+            ),
+            let range = layout.characterAlignedRange(
+                from: backward ? moved : start,
+                to: backward ? start : moved,
+                keeping: selectedTexts
+            )
         else {
             return nil
         }
@@ -209,12 +223,16 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
         _ position: UITextPosition,
         movedByCharacters count: Int
     ) -> UITextPosition? {
-        guard let layout, let start = self.position(position),
-            let moved = layout.position(start, movedByCharacters: count)
+        guard let layout, let start = (position as? SurfaceTextPosition)?.caret,
+            let moved = layout.position(
+                start.position,
+                movedByCharacters: count,
+                keeping: selectedTexts
+            )
         else {
             return nil
         }
-        return SurfaceTextPosition(moved)
+        return SurfaceTextPosition(start.moved(to: moved))
     }
 
     /// Returns the direction of the paragraph that holds a position.
@@ -245,7 +263,7 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
             scrolledBy: cardOffsets
         )
         guard let first = rects.first else {
-            return layout.caretRect(at: bounds.start, scrolledBy: cardOffsets) ?? .null
+            return caretRect(for: range.start)
         }
         return rects.lazy.map(\.rect).prefix { $0.minY == first.rect.minY }
             .reduce(first.rect) { $0.union($1) }
@@ -253,10 +271,15 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
 
     /// Returns the caret at a position, as tall as its line.
     package func caretRect(for position: UITextPosition) -> CGRect {
-        guard let layout, let start = self.position(position) else {
+        guard let layout, let caret = (position as? SurfaceTextPosition)?.caret else {
             return .null
         }
-        return layout.caretRect(at: start, scrolledBy: cardOffsets) ?? .null
+        return layout.caretRect(
+            at: caret.position,
+            isUpstream: caret.isUpstream,
+            scrolledBy: cardOffsets,
+            keeping: selectedTexts
+        ) ?? .null
     }
 
     /// Returns the rectangles that a selection of a range covers.
@@ -283,7 +306,11 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
     /// Returns the position nearest to a point, which is still on the text that a finger landed on.
     package func closestPosition(to point: CGPoint) -> UITextPosition? {
         let point = textTouch?.point(movedWithText: point) ?? point
-        return layout?.closestPosition(to: point, scrolledBy: cardOffsets).map {
+        return layout?.caret(
+            closestTo: point,
+            scrolledBy: cardOffsets,
+            keeping: selectedTexts
+        ).map {
             SurfaceTextPosition($0, touch: point)
         }
     }
@@ -296,11 +323,11 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
         if ends?.contains(where: { $0.insetBy(dx: -22, dy: -22).contains(point) }) == true {
             return nil
         }
-        return layout?.touchedText(at: point)
+        return layout?.touchedText(at: point, scrolledBy: cardOffsets)
     }
 
     func point(on text: TouchedText) -> CGPoint? {
-        layout?.point(on: text, scrolledBy: cardOffsets)
+        layout?.point(on: text, keeping: selectedTexts)
     }
 
     /// Returns the position in a range nearest to a point.
@@ -319,7 +346,12 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
 
     /// Returns the range of the character under a point.
     package func characterRange(at point: CGPoint) -> UITextRange? {
-        guard let layout, let character = layout.character(at: point, scrolledBy: cardOffsets)
+        guard let layout,
+            let character = layout.character(
+                at: point,
+                scrolledBy: cardOffsets,
+                keeping: selectedTexts
+            )
         else {
             return nil
         }
@@ -382,6 +414,7 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
     /// the edit menu copy the selection.
     package func interactionWillBegin(_ interaction: UITextInteraction) {
         isInTextInteraction = true
+        holdSelectedTexts()
         showLatestLayoutNow()
         textTouch?.becomeFirstResponderOrWait()
     }
@@ -389,6 +422,7 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
     /// Highlights the text that the gesture has selected.
     package func interactionDidEnd(_ interaction: UITextInteraction) {
         isInTextInteraction = false
+        holdSelectedTexts()
         updateSelectionDisplay()
         textTouch?.gestureDidEnd()
     }
@@ -413,18 +447,19 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
         guard let selection else {
             return
         }
-        guard let layout, selectionKeepsItsText(),
-            let aligned = layout.characterAlignedRange(from: selection.start, to: selection.end)
-        else {
+        let kept = selectedTexts.flatMap {
+            layout?.keptSelection(from: selection.start, to: selection.end, in: $0)
+        }
+        guard let start = kept?.start, let end = kept?.end else {
             clearSelection()
             return
         }
-        if aligned.start != selection.start || aligned.end != selection.end {
+        if start != selection.start || end != selection.end {
             inputDelegate?.selectionWillChange(self)
-            self.selection = aligned
+            self.selection = (start, end)
             inputDelegate?.selectionDidChange(self)
         } else {
-            holdSelectedFragmentTexts()
+            holdSelectedTexts()
         }
     }
 
@@ -490,7 +525,8 @@ extension MarkdownSurfaceView {
             from: bounds.start,
             to: bounds.end,
             in: selectionAreaNearScreen(),
-            scrolledBy: cardOffsets
+            scrolledBy: cardOffsets,
+            keeping: selectedTexts
         )
     }
 
@@ -557,16 +593,25 @@ extension MarkdownSurfaceView {
 
 /// A position in the text of a ``MarkdownSurfaceView``.
 final class SurfaceTextPosition: UITextPosition {
-    /// The position, or `nil` in a document without laid-out text.
-    let position: DocumentTextPosition?
+    /// The position with the line of its caret, or `nil` in a document without laid-out text.
+    let caret: DocumentCaret?
 
     /// The point in the view that UIKit found the position for, or `nil` for one that it found in the
     /// text.
     let touch: CGPoint?
 
-    init(_ position: DocumentTextPosition?, touch: CGPoint? = nil) {
-        self.position = position
+    /// The position, or `nil` in a document without laid-out text.
+    var position: DocumentTextPosition? {
+        caret?.position
+    }
+
+    init(_ caret: DocumentCaret?, touch: CGPoint? = nil) {
+        self.caret = caret
         self.touch = touch
+    }
+
+    convenience init(_ position: DocumentTextPosition?, touch: CGPoint? = nil) {
+        self.init(position.map { DocumentCaret($0) }, touch: touch)
     }
 }
 
@@ -577,7 +622,7 @@ final class SurfaceTextRange: UITextRange {
 
     init(start: DocumentTextPosition, end: DocumentTextPosition) {
         startPosition = SurfaceTextPosition(start)
-        endPosition = SurfaceTextPosition(end)
+        endPosition = SurfaceTextPosition(DocumentCaret(end, isUpstream: start != end))
     }
 
     override var start: UITextPosition {

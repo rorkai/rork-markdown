@@ -192,13 +192,13 @@ extension CoreCollectionLayout.SelectedItem {
 }
 
 extension DocumentTextPosition {
-    fileprivate init(_ position: RmdDocumentPosition) {
+    init(_ position: RmdDocumentPosition) {
         self.init(fragment: LayoutFragmentID(position.fragment), offset: Int(position.offset))
     }
 }
 
 extension RmdDocumentPosition {
-    fileprivate init(_ position: DocumentTextPosition) {
+    init(_ position: DocumentTextPosition) {
         self.init(fragment: RmdFragmentId(position.fragment), offset: UInt32(position.offset))
     }
 }

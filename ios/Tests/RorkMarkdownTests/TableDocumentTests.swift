@@ -274,6 +274,27 @@ func scrolledTableKeepsSelectionInsideItsCard(word: String) async throws {
 }
 
 @MainActor
+@Test("A move by several lines goes down the column that a scrolled table shows below the caret")
+func lineMovesFollowTheShownColumn() async throws {
+    let words = String(repeating: " Prices |", count: 7)
+    let separator = String(repeating: " --- |", count: 8)
+    let layout = await makeLayout(
+        "Above\n\n| First |\(words)\n|\(separator)\n| 1 |\(words.dropLast(8)) a<br>b<br>c |"
+    )
+    let bounds = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
+    let card = try #require(layout.cards(in: bounds).first)
+    let hidden = card.content.upperBound - card.content.lowerBound - layout.width
+    try #require(hidden > 100)
+    let start = DocumentCaret(try #require(layout.textStart))
+    let end = try #require(layout.textEnd)
+    let right = try #require(layout.caretRect(at: end, scrolledBy: [card.id: hidden])).minX
+    let offsets = [card.id: hidden + right]
+    #expect(layout.caret(start, movedByLines: 4) == nil)
+    let moved = try #require(layout.caret(start, movedByLines: 4, scrolledBy: offsets))
+    #expect((0...1).contains(layout.distance(from: moved.position, to: end)))
+}
+
+@MainActor
 @Test("The visible rows of a table that fits a synchronous layout show in the first frame")
 func firstFrameShowsTable() throws {
     let document = document()

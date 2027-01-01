@@ -958,8 +958,8 @@ func lineMovesCountBlankLinesUnderInk() async throws {
         "a\u{2028}\u{2028}A\(String(repeating: "\u{0301}", count: 12))"
     )
     let start = try #require(documentLayout.textStart)
-    #expect(documentLayout.position(start, movedByLines: 1)?.offset == 2)
-    #expect(documentLayout.position(start, movedByLines: 2)?.offset == 3)
+    #expect(documentLayout.caret(DocumentCaret(start), movedByLines: 1)?.position.offset == 2)
+    #expect(documentLayout.caret(DocumentCaret(start), movedByLines: 2)?.position.offset == 3)
 }
 
 @MainActor

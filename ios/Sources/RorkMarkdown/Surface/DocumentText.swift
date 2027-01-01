@@ -1,3 +1,4 @@
+import CRorkMarkdown
 package import UIKit
 
 /// A place between two characters in the text of a document's laid-out fragments.
@@ -21,42 +22,6 @@ package struct DocumentTextPosition: Hashable, Sendable {
         self.fragment = fragment
         self.offset = offset
     }
-}
-
-/// The text of a fragment in one of its layouts, which tells whether a later layout changed the
-/// text before a position.
-package struct FragmentText: Sendable {
-    /// The serial number of the layout, which no other layout of the document has.
-    fileprivate let serial: UInt64
-
-    /// The text as the reader saw it in the layout.
-    fileprivate let text: String
-
-    /// The length of ``text`` in UTF-16 code units.
-    fileprivate let length: Int
-
-    fileprivate init(_ fragment: PlacedFragment) {
-        serial = fragment.serial
-        text = fragment.layout.text
-        length = fragment.layout.textLength
-    }
-}
-
-/// The text of a document that a finger landed on.
-///
-/// Every scroll and every tap starts with a finger that lands, so this holds only the fragment and the
-/// place of the finger. ``DocumentLayout/point(on:scrolledBy:)`` finds the character.
-struct TouchedText {
-    /// The number of the item with the document in a ``DocumentScrollView``, and 0 in another view.
-    let item: UInt64
-
-    fileprivate private(set) weak var document: DocumentLayout?
-
-    /// The fragment as the reader saw it.
-    fileprivate let fragment: PlacedFragment
-
-    /// Where the finger landed, in points from the top-left corner of the document.
-    fileprivate let point: CGPoint
 }
 
 /// A rectangle that a selection covers in a document.
@@ -188,44 +153,6 @@ extension DocumentLayout {
         return (fragment, min(max(0, position.offset), fragment.layout.textLength))
     }
 
-    /// Returns the text of the fragment that holds a position.
-    ///
-    /// - Parameter position: A position.
-    /// - Returns: The text, or `nil` once the document removed or replaced the fragment's block.
-    package func fragmentText(at position: DocumentTextPosition) -> FragmentText? {
-        fragment(position.fragment).map(FragmentText.init)
-    }
-
-    /// Returns whether the text before a position is the same as in an earlier text of its
-    /// fragment.
-    ///
-    /// New text in a stream usually lands after a position. Inline syntax that resolves can still
-    /// change the text before it. For example, an autolink drops its angle brackets once its
-    /// closing bracket arrives.
-    ///
-    /// - Parameters:
-    ///   - position: A position.
-    ///   - earlier: The text of the position's fragment in an earlier layout.
-    /// - Returns: `false` if the text before the position changed, or if the document removed or
-    ///   replaced the fragment's block.
-    package func hasSameText(
-        before position: DocumentTextPosition,
-        as earlier: FragmentText
-    ) -> Bool {
-        guard let fragment = fragment(position.fragment) else {
-            return false
-        }
-        if fragment.serial == earlier.serial {
-            return true
-        }
-        let offset = position.offset
-        guard offset >= 0, offset <= earlier.length, offset <= fragment.layout.textLength else {
-            return false
-        }
-        return fragment.layout.text.utf16.prefix(offset)
-            .elementsEqual(earlier.text.utf16.prefix(offset))
-    }
-
     /// Returns the order of two positions in the text.
     ///
     /// - Returns: The order, or `nil` once the document removed or replaced the block of either
@@ -234,16 +161,7 @@ extension DocumentLayout {
         _ first: DocumentTextPosition,
         _ second: DocumentTextPosition
     ) -> ComparisonResult? {
-        guard let order = compare(first.fragment, second.fragment) else {
-            return nil
-        }
-        guard order == .orderedSame else {
-            return order
-        }
-        if first.offset < second.offset {
-            return .orderedAscending
-        }
-        return first.offset > second.offset ? .orderedDescending : .orderedSame
+        core.compare(first, second)
     }
 
     /// Returns the position a number of UTF-16 code units away from another.
@@ -289,127 +207,74 @@ extension DocumentLayout {
 
     /// Returns the position a number of characters away from another.
     ///
-    /// A character is a grapheme cluster, as in
-    /// ``LayoutFragment/characterRange(containing:)``.
+    /// A character is a grapheme cluster or a formula, as the core finds it.
     ///
     /// - Parameters:
     ///   - position: The position to start from.
     ///   - count: The number of characters to move, which is negative to move back. The line
     ///     break between two fragments counts as one.
-    /// - Returns: The position, or `nil` if it lies outside the text or the document removed or
-    ///   replaced the block of `position`.
+    ///   - texts: The texts of the selection, which keep what the core lays out again.
+    /// - Returns: The position, or `nil` if it lies outside the laid-out text or the document removed
+    ///   or replaced the block of `position`.
     package func position(
         _ position: DocumentTextPosition,
-        movedByCharacters count: Int
+        movedByCharacters count: Int,
+        keeping texts: SelectedTexts? = nil
     ) -> DocumentTextPosition? {
-        guard let start = resolve(position) else {
+        guard let start = laidOut(position) else {
             return nil
         }
-        var fragment = start.fragment
-        var offset = start.offset
-        for _ in 0..<count.magnitude {
-            if count > 0 {
-                if offset < fragment.layout.textLength {
-                    offset = fragment.layout.characterRange(containing: offset).upperBound
-                } else {
-                    guard let next = self.fragment(after: fragment.id) else {
-                        return nil
-                    }
-                    fragment = next
-                    offset = 0
-                }
-            } else if offset > 0 {
-                offset = fragment.layout.characterRange(containing: offset - 1).lowerBound
-            } else {
-                guard let previous = self.fragment(before: fragment.id) else {
-                    return nil
-                }
-                fragment = previous
-                offset = previous.layout.textLength
-            }
-        }
-        return DocumentTextPosition(fragment: fragment.id, offset: offset)
+        let moved = core.caret(
+            DocumentCaret(start),
+            movedBy: count,
+            isByLines: false,
+            cards: [],
+            keeping: texts
+        )
+        return moved.flatMap { laidOut($0.position) }
     }
 
-    /// Returns the position a number of lines above or below another, nearest to the horizontal
-    /// place of its caret.
+    /// Returns the caret a number of lines above or below another, nearest to its horizontal place.
     ///
-    /// The move counts the laid-out lines from the caret's line and lands on the last one, as
-    /// ``LayoutFragment/offset(closestTo:onLine:)`` finds the caret on it. A line that holds only
-    /// part of a character has no caret of its own, so a move down onto it lands after the
-    /// character and a move up lands before it. A caret on a card keeps its place past the edge of
-    /// the card, so a move from a part of a line that the card hides keeps its column.
+    /// A caret on a card keeps its place past the edge of the card, so a move from a part of a line
+    /// that the card hides keeps its column. Markers beside a card are not a line of their own.
+    ///
+    /// A move that ends too early is tried again with every card on the way, because a scrolled table
+    /// can have a column with more lines at the place of the caret.
     ///
     /// - Parameters:
-    ///   - position: The position to start from.
+    ///   - caret: The caret to start from.
     ///   - lines: The number of lines to move, which is negative to move up.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
-    /// - Returns: The position, or `nil` if no line lies that far away or the document removed or
-    ///   replaced the block of `position`.
-    package func position(
-        _ position: DocumentTextPosition,
+    ///   - texts: The texts of the selection, which keep what the core lays out again.
+    /// - Returns: The caret, or `nil` if no line lies that far away or the document removed or
+    ///   replaced the block of the caret.
+    package func caret(
+        _ caret: DocumentCaret,
         movedByLines lines: Int,
-        scrolledBy offsets: [CardID: CGFloat] = [:]
-    ) -> DocumentTextPosition? {
-        guard let start = resolve(position) else {
+        scrolledBy offsets: [CardID: CGFloat] = [:],
+        keeping texts: SelectedTexts? = nil
+    ) -> DocumentCaret? {
+        guard let (fragment, offset) = resolve(caret.position) else {
             return nil
         }
-        guard lines != 0 else {
-            return position
+        let start = DocumentCaret(
+            DocumentTextPosition(fragment: fragment.id, offset: offset),
+            isUpstream: caret.isUpstream
+        )
+        func move(from top: CGFloat, to bottom: CGFloat) -> DocumentCaret? {
+            findCaret(from: top, to: bottom, scrolledBy: offsets) {
+                core.caret(start, movedBy: lines, isByLines: true, cards: $0, keeping: texts)
+            }?.caret
         }
-        let caret = start.fragment.layout.caretRect(at: start.offset)
-        var fragment = start.fragment
-        var line = start.fragment.layout.line(ofCaretAt: start.offset) ?? -1
-        let place = caret.midX - offset(ofLine: line, in: fragment, scrolledBy: offsets)
-        for _ in 0..<lines.magnitude {
-            let next = self.line(besideLine: line, of: fragment, below: lines > 0) {
-                place + offset(of: $0.card, in: offsets)
-            }
-            guard let next else {
-                return nil
-            }
-            (fragment, line) = next
+        if let moved = move(from: fragment.top, to: fragment.bottom) {
+            return moved
         }
-        guard fragment.layout.lines.indices.contains(line) else {
+        guard lines.magnitude > 1 else {
             return nil
         }
-        let x = place + offset(ofLine: line, in: fragment, scrolledBy: offsets)
-        let layout = fragment.layout
-        var found = layout.offset(closestTo: x, onLine: line)
-        if lines < 0, found > 0,
-            layout.caretRect(at: found).minY >= layout.heights(ofLine: line).upperBound
-        {
-            found = layout.characterRange(containing: found - 1).lowerBound
-        }
-        return DocumentTextPosition(fragment: fragment.id, offset: found)
-    }
-
-    /// Returns the fragment and the index of the laid-out line above or below a line of a fragment.
-    ///
-    /// The result is `nil` if no line is there. The closure gives the horizontal place of the caret
-    /// in a fragment. Markers beside a card are not a line of their own.
-    private func line(
-        besideLine line: Int,
-        of fragment: PlacedFragment,
-        below: Bool,
-        x: (PlacedFragment) -> CGFloat
-    ) -> (fragment: PlacedFragment, line: Int)? {
-        if let target = fragment.layout.line(besideLine: line, below: below) {
-            return (fragment, target)
-        }
-        var neighbor =
-            below ? self.fragment(after: fragment.id) : self.fragment(before: fragment.id)
-        while let candidate = neighbor {
-            if !candidate.isMarker,
-                let line = candidate.layout.line(enteredFromAbove: below, at: x(candidate))
-            {
-                return (candidate, line)
-            }
-            neighbor =
-                below ? self.fragment(after: candidate.id) : self.fragment(before: candidate.id)
-        }
-        return nil
+        return lines > 0 ? move(from: fragment.top, to: height) : move(from: 0, to: fragment.bottom)
     }
 
     /// Returns the number of UTF-16 code units from one position to another, with the line break
@@ -444,10 +309,10 @@ extension DocumentLayout {
         return parts.joined(separator: "\n")
     }
 
-    /// Returns the position nearest to a point.
+    /// Returns the caret nearest to a point.
     ///
-    /// Beside a card, that is the position at the card's nearest edge. At the edge, a table can show
-    /// only the space around a cell and hide the text of the cell. The position is then at the nearest
+    /// Beside a card, that is the closest text that the card shows. At the edge, a table can show only
+    /// the space around a cell and hide the text of the cell. The caret is then at the nearest
     /// character of the line that shows.
     ///
     /// UIKit asks for the position again during a long press and extends the selection to it (iOS 26.5
@@ -458,21 +323,81 @@ extension DocumentLayout {
     ///   - point: A point in points from the top-left corner of the document.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id. A missing block has an offset of 0.
-    /// - Returns: The position in the laid-out fragment nearest to the point, or `nil` if no
-    ///   fragment is laid out.
+    ///   - texts: The texts of the selection, which keep what the core lays out again.
+    /// - Returns: The caret in the laid-out fragment nearest to the point, or `nil` if no fragment is
+    ///   laid out.
+    package func caret(
+        closestTo point: CGPoint,
+        scrolledBy offsets: [CardID: CGFloat] = [:],
+        keeping texts: SelectedTexts? = nil
+    ) -> DocumentCaret? {
+        findCaret(closestTo: point, scrolledBy: offsets, keeping: texts)?.caret
+    }
+
+    /// Returns the position of the caret nearest to a point, as
+    /// ``caret(closestTo:scrolledBy:keeping:)`` finds it.
     package func closestPosition(
         to point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> DocumentTextPosition? {
-        fragment(nearestTo: point).map {
-            position(closestTo: point, in: $0, scrolledBy: offsets)
+        caret(closestTo: point, scrolledBy: offsets)?.position
+    }
+
+    /// Returns the caret that the core finds with the cards between two heights, and the cards that it
+    /// needed for that.
+    ///
+    /// The answer can lie further away, such as on a card below the last line that the heights reach.
+    /// The core then needs that card too and gets the question again.
+    private func findCaret(
+        from top: CGFloat,
+        to bottom: CGFloat,
+        scrolledBy offsets: [CardID: CGFloat],
+        _ ask: ([RmdTouchCard]) -> DocumentCaret?
+    ) -> (caret: DocumentCaret, cards: [RmdTouchCard])? {
+        var (top, bottom) = (top, bottom)
+        while true {
+            let cards = touchCards(from: top, to: bottom, scrolledBy: offsets)
+            guard let caret = ask(cards), let fragment = fragment(caret.position.fragment) else {
+                return nil
+            }
+            if fragment.top <= bottom, top <= fragment.bottom {
+                return (caret, cards)
+            }
+            top = min(top, fragment.top)
+            bottom = max(bottom, fragment.bottom)
         }
     }
 
-    /// Returns the text that a finger lands on, or `nil` if no fragment is laid out.
-    func touchedText(at point: CGPoint, item: UInt64 = 0) -> TouchedText? {
-        fragment(nearestTo: point).map {
-            TouchedText(item: item, document: self, fragment: $0, point: point)
+    /// Returns the caret nearest to a point with the cards that it depends on.
+    private func findCaret(
+        closestTo point: CGPoint,
+        scrolledBy offsets: [CardID: CGFloat],
+        keeping texts: SelectedTexts?
+    ) -> (caret: DocumentCaret, cards: [RmdTouchCard])? {
+        findCaret(from: point.y, to: point.y, scrolledBy: offsets) {
+            core.caret(closestTo: point, cards: $0, keeping: texts)
+        }
+    }
+
+    /// Returns a position with an offset in the current text of its fragment, or `nil` if the fragment
+    /// is not laid out.
+    private func laidOut(_ position: DocumentTextPosition) -> DocumentTextPosition? {
+        resolve(position).map { DocumentTextPosition(fragment: $0.fragment.id, offset: $0.offset) }
+    }
+
+    /// Notes the text that a finger lands on, or returns `nil` if no fragment is laid out.
+    ///
+    /// Every scroll and every tap starts with a finger that lands, so this searches for no character.
+    /// ``point(on:keeping:)`` does, once the text changed.
+    func touchedText(
+        at point: CGPoint,
+        scrolledBy offsets: [CardID: CGFloat],
+        item: UInt64 = 0
+    ) -> TouchedText? {
+        let reach: CGFloat = 64
+        let cards = touchCards(from: point.y - reach, to: point.y + reach, scrolledBy: offsets)
+        return core.touchedText(at: point, cards: cards).map {
+            TouchedText(item: item, document: self, touched: $0)
         }
     }
 
@@ -480,63 +405,12 @@ extension DocumentLayout {
     ///
     /// - Parameters:
     ///   - text: The text that the finger landed on.
-    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
-    ///     distance is negative, by its id.
+    ///   - texts: The texts of the selection, which keep what the core lays out again.
     /// - Returns: A point in points from the top-left corner of the document, or `nil` for text of
     ///   another document and once this one changed the text before the character or removed its
     ///   block.
-    func point(on text: TouchedText, scrolledBy offsets: [CardID: CGFloat]) -> CGPoint? {
-        let position = position(closestTo: text.point, in: text.fragment, scrolledBy: offsets)
-        guard text.document === self, let fragment = fragment(position.fragment),
-            hasSameText(before: position, as: FragmentText(text.fragment))
-        else {
-            return nil
-        }
-        let earlier = text.fragment.layout.caretRect(at: position.offset)
-        let caret = fragment.layout.caretRect(at: position.offset)
-        return CGPoint(
-            x: text.point.x + caret.midX - earlier.midX,
-            y: text.point.y + caret.midY - earlier.midY + fragment.top - text.fragment.top
-        )
-    }
-
-    private func position(
-        closestTo point: CGPoint,
-        in fragment: PlacedFragment,
-        scrolledBy offsets: [CardID: CGFloat]
-    ) -> DocumentTextPosition {
-        let local = local(point, in: fragment, scrolledBy: offsets)
-        let layout = fragment.layout
-        let offset = layout.offset(closestTo: local)
-        let closest = DocumentTextPosition(fragment: fragment.id, offset: offset)
-        guard let card = card(of: fragment, at: local.y) else {
-            return closest
-        }
-        let isBeside = !card.columns.contains(point.x)
-        guard isBeside || layout is TableRowLayout else {
-            return closest
-        }
-        let shown = shownColumns(of: card, scrolledBy: offsets)
-        let characters = layout.characters(in: shown, onLineAt: local.y)
-        let canMean = characters.contains {
-            ($0.textRange.contains(offset - 1) || $0.textRange.contains(offset))
-                && (Self.shows($0, in: shown) || !isBeside && $0.extent.contains(local.x))
-        }
-        let isInEmptyCell = ![offset - 1, offset].contains {
-            layout.holdsCharacter(at: $0, onLinesIn: -.infinity..<(.infinity))
-        }
-        guard !canMean, isBeside || !isInEmptyCell,
-            let character = characters.filter({ Self.shows($0, in: shown) })
-                .min(by: { $0.distance(to: local.x) < $1.distance(to: local.x) })
-        else {
-            return closest
-        }
-        let ends = [character.textRange.lowerBound, character.textRange.upperBound]
-        let distances = ends.map { abs(layout.caretRect(at: $0).minX - local.x) }
-        return DocumentTextPosition(
-            fragment: fragment.id,
-            offset: distances[0] <= distances[1] ? ends[0] : ends[1]
-        )
+    func point(on text: TouchedText, keeping texts: SelectedTexts? = nil) -> CGPoint? {
+        text.document === self ? core.point(on: text, keeping: texts) : nil
     }
 
     /// Returns whether a touch can mean the text between two positions.
@@ -610,32 +484,26 @@ extension DocumentLayout {
         return nil
     }
 
-    /// Returns the character under a point.
+    /// Returns the character nearest to a point.
     ///
-    /// The fragment nearest to the point finds the character, as
-    /// ``LayoutFragment/characterRange(at:)`` describes for its layout.
+    /// A formula counts as one character. At the edge of a card, this is the closest character that
+    /// shows at least half or 8 points of its width.
     ///
     /// - Parameters:
     ///   - point: A point in points from the top-left corner of the document.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
+    ///   - texts: The texts of the selection, which keep what the core lays out again.
     /// - Returns: The start and the end of the character, or `nil` if the nearest fragment has no
     ///   text or no fragment is laid out.
     package func character(
         at point: CGPoint,
-        scrolledBy offsets: [CardID: CGFloat] = [:]
+        scrolledBy offsets: [CardID: CGFloat] = [:],
+        keeping texts: SelectedTexts? = nil
     ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
-        guard let fragment = fragment(nearestTo: point) else {
-            return nil
+        findCaret(closestTo: point, scrolledBy: offsets, keeping: texts).flatMap {
+            core.character(closestTo: point, cards: $0.cards, keeping: texts)
         }
-        let local = local(point, in: fragment, scrolledBy: offsets)
-        guard let range = fragment.layout.characterRange(at: local) else {
-            return nil
-        }
-        return (
-            DocumentTextPosition(fragment: fragment.id, offset: range.lowerBound),
-            DocumentTextPosition(fragment: fragment.id, offset: range.upperBound)
-        )
     }
 
     /// Returns the formula that a position lies in, or that starts or ends there.
@@ -707,60 +575,84 @@ extension DocumentLayout {
 
     /// Returns a range whose ends lie between characters.
     ///
-    /// A start inside a character moves to the character's start, and an end inside one moves
-    /// to its end. An empty range stays empty at the start of its character.
+    /// A start inside a character or a formula moves to its start, and an end inside one moves to its
+    /// end. An empty range stays empty at the start of its character.
     ///
     /// - Returns: The range, or `nil` once the document removed or replaced the block of either
     ///   position.
     package func characterAlignedRange(
         from start: DocumentTextPosition,
-        to end: DocumentTextPosition
+        to end: DocumentTextPosition,
+        keeping texts: SelectedTexts? = nil
     ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
-        guard let first = resolve(start), let last = resolve(end) else {
+        guard let start = laidOut(start), let end = laidOut(end) else {
             return nil
         }
-        var startOffset = first.offset
-        if startOffset < first.fragment.layout.textLength {
-            startOffset = first.fragment.layout.characterRange(containing: startOffset).lowerBound
-        }
-        let alignedStart = DocumentTextPosition(fragment: first.fragment.id, offset: startOffset)
-        guard first.fragment.id != last.fragment.id || first.offset != last.offset else {
-            return (alignedStart, alignedStart)
-        }
-        var endOffset = last.offset
-        if endOffset > 0 {
-            endOffset = last.fragment.layout.characterRange(containing: endOffset - 1).upperBound
-        }
-        return (alignedStart, DocumentTextPosition(fragment: last.fragment.id, offset: endOffset))
+        return core.wholeCharacters(of: (start, end), keeping: texts)
     }
 
-    /// Returns the caret at a position.
+    /// Remembers the texts of the fragments that hold the ends of a selection.
+    ///
+    /// - Parameters:
+    ///   - start: The start, or `nil` for a selection that starts in another document.
+    ///   - end: The end, or `nil` for a selection that ends in another document.
+    ///   - texts: The texts of the selection.
+    package func holdSelection(
+        from start: DocumentTextPosition?,
+        to end: DocumentTextPosition?,
+        in texts: SelectedTexts
+    ) {
+        core.hold(from: start, to: end, in: texts)
+    }
+
+    /// Returns a selection after the text changed.
+    ///
+    /// New text in a stream usually lands after a selection. Inline syntax that resolves can still
+    /// change the text before its end, which ends the selection. For example, an autolink drops its
+    /// angle brackets once its closing bracket arrives. When new text joins the last selected
+    /// character, such as a skin tone after an emoji, the selection grows to hold all of it.
+    ///
+    /// - Parameters:
+    ///   - start: The start, or `nil` for a selection that starts in another document.
+    ///   - end: The end, or `nil` for a selection that ends in another document.
+    ///   - texts: The texts that ``holdSelection(from:to:in:)`` remembered.
+    /// - Returns: The same ends on the same text, or `nil` once the document removed that text or
+    ///   changed the text before an end.
+    package func keptSelection(
+        from start: DocumentTextPosition?,
+        to end: DocumentTextPosition?,
+        in texts: SelectedTexts
+    ) -> (start: DocumentTextPosition?, end: DocumentTextPosition?)? {
+        core.kept(from: start, to: end, in: texts)
+    }
+
+    /// Returns where the caret of a position lies, 2 points wide and as tall as its line.
     ///
     /// A caret on a card stays inside the card, at its edge when the content is scrolled past it.
     ///
     /// - Parameters:
     ///   - position: The position of the caret.
+    ///   - isUpstream: Whether the caret belongs to the text before the position, as in
+    ///     ``DocumentCaret/isUpstream``.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
+    ///   - texts: The texts of the selection, which keep what the core lays out again.
     /// - Returns: A rectangle in points from the top-left corner of the document, or `nil` once the
     ///   document removed or replaced the block of `position`.
     package func caretRect(
         at position: DocumentTextPosition,
-        scrolledBy offsets: [CardID: CGFloat] = [:]
+        isUpstream: Bool = false,
+        scrolledBy offsets: [CardID: CGFloat] = [:],
+        keeping texts: SelectedTexts? = nil
     ) -> CGRect? {
-        guard let resolved = resolve(position) else {
+        guard let (fragment, offset) = resolve(position) else {
             return nil
         }
-        let fragment = resolved.fragment
-        let formulaCard =
-            fragment.layout.formulaCards.isEmpty
-            ? nil
-            : fragment.layout.line(ofCaretAt: resolved.offset)
-                .flatMap(fragment.layout.formulaCard(onLine:))
-        return visibleRect(
-            fragment.layout.caretRect(at: resolved.offset).offsetBy(dx: 0, dy: fragment.top),
-            on: card(of: fragment, formulaCard: formulaCard),
-            scrolledBy: offsets
+        let position = DocumentTextPosition(fragment: fragment.id, offset: offset)
+        return core.rect(
+            of: DocumentCaret(position, isUpstream: isUpstream),
+            cards: touchCards(from: fragment.top, to: fragment.bottom, scrolledBy: offsets),
+            keeping: texts
         )
     }
 
@@ -822,25 +714,35 @@ extension DocumentLayout {
     ///   - area: The part of the document in points from its top-left corner.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
+    ///   - texts: The texts of the selection, which keep what the core lays out again.
     /// - Returns: The rectangles in the order of the text, or an empty array when `end` does not
     ///   come after `start` or the document no longer holds them.
     package func selectionRects(
         from start: DocumentTextPosition,
         to end: DocumentTextPosition,
         in area: CGRect,
-        scrolledBy offsets: [CardID: CGFloat] = [:]
+        scrolledBy offsets: [CardID: CGFloat] = [:],
+        keeping texts: SelectedTexts? = nil
     ) -> [DocumentSelectionRect] {
         var known = KnownSelectionRects(isKept: false)
-        return selectionRects(from: start, to: end, in: area, scrolledBy: offsets, known: &known)
+        return selectionRects(
+            from: start,
+            to: end,
+            in: area,
+            scrolledBy: offsets,
+            keeping: texts,
+            known: &known
+        )
     }
 
-    /// Returns the rectangles of ``selectionRects(from:to:in:scrolledBy:)``, and finds only those of
-    /// fragments that changed since an earlier call with the same known ones.
+    /// Returns the rectangles of ``selectionRects(from:to:in:scrolledBy:keeping:)``, and finds only
+    /// those of fragments that changed since an earlier call with the same known ones.
     func selectionRects(
         from start: DocumentTextPosition,
         to end: DocumentTextPosition,
         in area: CGRect,
         scrolledBy offsets: [CardID: CGFloat],
+        keeping texts: SelectedTexts?,
         known: inout KnownSelectionRects
     ) -> [DocumentSelectionRect] {
         guard compare(start, end) == .orderedAscending, let first = resolve(start),
@@ -886,17 +788,26 @@ extension DocumentLayout {
                 known.keep(Array(rects[count...]), in: lower..<upper, of: fragment)
             }
         }
-        if !holdsStart, let caret = caretRect(at: start, scrolledBy: offsets) {
+        if !holdsStart,
+            let caret = caretRect(at: start, scrolledBy: offsets, keeping: texts)
+        {
             rects.insert(endRect(at: caret, isRightToLeft: isRightToLeft(at: start)), at: 0)
         }
-        if !holdsEnd, let caret = caretRect(at: end, scrolledBy: offsets) {
+        if !holdsEnd,
+            let caret = caretRect(
+                at: end,
+                isUpstream: true,
+                scrolledBy: offsets,
+                keeping: texts
+            )
+        {
             rects.append(endRect(at: caret, isRightToLeft: isRightToLeft(at: end)))
         }
         return rects
     }
 
     /// Returns whether an area has other fragments than it had in the latest call of
-    /// ``selectionRects(from:to:in:scrolledBy:known:)`` with some known rectangles.
+    /// ``selectionRects(from:to:in:scrolledBy:keeping:known:)`` with some known rectangles.
     func hasOtherFragments(than known: KnownSelectionRects, in area: CGRect) -> Bool {
         fragments(drawingIn: area).map(KnownSelectionRects.FragmentPlace.init) != known.places
     }
@@ -936,17 +847,6 @@ extension DocumentLayout {
     /// Returns the horizontal content offset in points of a card, or 0 without a card.
     func offset(of card: CardID?, in offsets: [CardID: CGFloat]) -> CGFloat {
         card.flatMap { offsets[$0] } ?? 0
-    }
-
-    /// Returns the horizontal content offset in points of the card that a line of a fragment lies
-    /// on, or 0 for a line without one.
-    private func offset(
-        ofLine line: Int,
-        in fragment: PlacedFragment,
-        scrolledBy offsets: [CardID: CGFloat]
-    ) -> CGFloat {
-        let formulaCard = fragment.layout.formulaCard(onLine: line)
-        return offset(of: card(of: fragment, formulaCard: formulaCard)?.id, in: offsets)
     }
 
     /// Returns the card that a fragment draws on at a height in points from the top of the

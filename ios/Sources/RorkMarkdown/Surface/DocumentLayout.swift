@@ -436,7 +436,7 @@ package final class DocumentLayout {
     }
 
     /// The document in the core.
-    private var core: CoreDocumentLayout
+    private(set) var core: CoreDocumentLayout
 
     /// Returns what a call finds that needs the document in the core and changes nothing there.
     func withCore<Result>(_ body: (OpaquePointer?) -> Result) -> Result {
@@ -1612,7 +1612,7 @@ package final class DocumentLayout {
         within reach: CGFloat = 0,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedLink? {
-        let cards = touchCards(at: point.y, within: reach, scrolledBy: offsets)
+        let cards = touchCards(from: point.y - reach, to: point.y + reach, scrolledBy: offsets)
         return core.link(at: point, within: reach, cards: cards)
     }
 
@@ -1631,7 +1631,8 @@ package final class DocumentLayout {
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedTaskBox? {
-        core.taskBox(at: point, cards: touchCards(at: point.y, within: 0, scrolledBy: offsets))
+        let cards = touchCards(from: point.y, to: point.y, scrolledBy: offsets)
+        return core.taskBox(at: point, cards: cards)
     }
 
     /// Returns whether a block has a link to an address.
@@ -1644,19 +1645,18 @@ package final class DocumentLayout {
         core.hasLink(to: destination)
     }
 
-    /// Returns the cards and the views of renderers up to a distance above and below a height, as
-    /// the core takes them for a touch there.
+    /// Returns the cards and the views of renderers between two heights, as the core takes them for a
+    /// touch there.
     ///
     /// The core tells from the line whether a part of a formula lies at the height, so a paragraph
-    /// there gives the cards of all its lines. The area is a little higher than a point, because an
+    /// there gives the cards of all its lines. The area is a little higher than the heights, because an
     /// area without a height misses what starts exactly there.
-    private func touchCards(
-        at y: CGFloat,
-        within reach: CGFloat,
+    func touchCards(
+        from top: CGFloat,
+        to bottom: CGFloat,
         scrolledBy offsets: [CardID: CGFloat]
     ) -> [RmdTouchCard] {
-        let top = y - reach
-        let place = CGRect(x: 0, y: top, width: 0, height: (y + reach).nextUp - top)
+        let place = CGRect(x: 0, y: top, width: 0, height: bottom.nextUp - top)
         let blocks = cards(in: place).filter { $0.kind != .formulaPiece }.map { card in
             RmdTouchCard(
                 block: card.id.block,

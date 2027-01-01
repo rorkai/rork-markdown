@@ -237,11 +237,11 @@ func linesPassThroughAWrappedFormula() async throws {
     let lines = try #require(layout.resolve(position)?.fragment.layout.lines.count)
     #expect(lines > 3)
     for _ in 0..<lines where position.fragment != end.fragment {
-        position = try #require(layout.position(position, movedByLines: 1))
+        position = try #require(layout.caret(DocumentCaret(position), movedByLines: 1)?.position)
     }
     #expect(position.fragment == end.fragment)
     for _ in 0..<lines where position.offset != "Let ".count {
-        position = try #require(layout.position(position, movedByLines: -1))
+        position = try #require(layout.caret(DocumentCaret(position), movedByLines: -1)?.position)
     }
     #expect(position.offset == "Let ".count)
 }

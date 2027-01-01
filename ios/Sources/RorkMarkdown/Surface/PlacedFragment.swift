@@ -21,6 +21,11 @@ package struct PlacedFragment {
     /// The distance in points from the top of the document to the top of the fragment.
     package let top: CGFloat
 
+    /// The distance in points from the top of the document to the bottom of the fragment.
+    var bottom: CGFloat {
+        top + layout.height
+    }
+
     /// The level of the heading that the fragment belongs to, or `nil` for a fragment of another
     /// block.
     package let headingLevel: Int?
