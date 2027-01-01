@@ -2156,6 +2156,27 @@ func dragGoesOnIfTheContentGetsShorter() async throws {
     #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
+/// UIKit moves the offset for the row of the text, and the document reports the same change.
+@MainActor
+@Test(
+    "A list that bounces at its end comes back to the new end while a text grows",
+    arguments: [false, true]
+)
+func listThatBouncesComesBackToItsNewEnd(rowMovesFirst: Bool) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.view.isBouncing = true
+    list.view.contentOffset.y = list.end + 40
+    for count in 41...44 {
+        await list.change(
+            { $0.update(text: titled(count), isComplete: false) },
+            rowMovesFirst: rowMovesFirst
+        )
+        #expect(abs(list.view.contentOffset.y - list.end - 40) < 1)
+    }
+}
+
 @MainActor
 @Test("A list glides back to its end when a line there goes away and nothing else changes")
 func listGlidesBackToItsEnd() async throws {
@@ -3159,6 +3180,9 @@ private final class ListWithRowsAroundADocument {
 private final class TouchedCollectionView: UICollectionView {
     var isTouched = false
 
+    /// Whether the collection view counts as one that a fling has taken past its end.
+    var isBouncing = false
+
     /// The offset that the collection view goes back to in each layout pass, or `nil` if it holds none.
     var heldOffset: CGFloat?
 
@@ -3182,6 +3206,7 @@ private final class TouchedCollectionView: UICollectionView {
     }
 
     override var isTracking: Bool { isTouched }
+    override var isDecelerating: Bool { isBouncing }
 
     /// Starts a touch that lands in the collection view and stays there.
     func touchDown() {

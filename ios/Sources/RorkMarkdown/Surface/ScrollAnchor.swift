@@ -647,13 +647,13 @@ final class ScrollAnchor {
     /// UIKit moves the offset up when the message is shorter than estimated. The row above then takes
     /// its own exact height, which moves the message.
     ///
-    /// The place moves with the text until the reader or the app scrolls, the app adds or removes
-    /// rows, UIKit gives the cell to another row as the views follow its row off the screen, or the
-    /// document gets more text and does not end. That text arrives below the reader, and the cell
-    /// centers the taller document until it takes the height. A place that still moved with the text
-    /// would go up and back in every update. The update that ends the document does not count,
-    /// because an app can add a row of buttons with it. The cell centers them too, and an offset
-    /// taken then would be wrong once the cell has its height.
+    /// The place moves with the text until the reader or the app scrolls, the views return to the end, the
+    /// app adds or removes rows, UIKit gives the cell to another row as the views follow its row off the
+    /// screen, or the document gets more text and does not end. That text arrives below the reader, and the
+    /// cell centers the taller document until it takes the height. A place that still moved with the text
+    /// would go up and back in every update. The update that ends the document does not count, because an app
+    /// can add a row of buttons with it. The cell centers them too, and an offset taken then would be wrong
+    /// once the cell has its height.
     private weak var viewWithText: MarkdownSurfaceView?
 
     /// Whether the text that the place moves with is the one at the lower edge of the bar that covers
@@ -1067,7 +1067,8 @@ final class ScrollAnchor {
             nearest.view.moveAnchor(by: distanceToText(of: nearest.view, from: earlierBarHeight))
             offset =
                 nearest.view.offsetOfScrollAnchor(in: scrollView) - Self.barHeight(of: scrollView)
-            viewWithText = followsEnd ? nil : nearest.view
+            viewWithText =
+                returnsToEnd(of: scrollView, hasSelection: false) ? nil : nearest.view
             nearest.view.layout?.isAnchorBelowBar = scrollView.isListOrTable
             rowCount = Self.rowCount(of: scrollView)
             followedRow = nil
@@ -1710,12 +1711,15 @@ final class ScrollAnchor {
         viewWithText.map { $0 !== view && $0.ownsAnchor } ?? false
     }
 
-    /// Makes the place move with the first text that the reader sees, unless they follow the end.
+    /// Makes the place move with the first text that the reader sees, unless the next scroll of the views goes
+    /// to the end.
     ///
     /// Call this before a document changes its height a lot. The collection view then moves the
     /// offset too, so an offset alone would not tell the text at the place.
     func startMovingWithVisibleText(in scrollView: UIScrollView) {
-        if !followsEnd, viewWithText == nil, let view = firstViewWithVisibleText(in: scrollView) {
+        if !returnsToEnd(of: scrollView, hasSelection: false), viewWithText == nil,
+            let view = firstViewWithVisibleText(in: scrollView)
+        {
             startMovingWithText(of: view, in: scrollView)
         }
     }
@@ -3403,22 +3407,23 @@ final class ScrollAnchor {
     /// not move with a text yet, it does so from here on, because an offset does not tell how much of
     /// the growth lies above the reader. A ``placeInRow`` tells it by itself.
     ///
-    /// The views return to the end only while they follow other content too. If the reader has opened
-    /// a section with a tap, the list stays where UIKit leaves it.
+    /// The views return to the end in a turn, and otherwise only while they follow other content too. If the
+    /// reader has opened a section with a tap, the list stays where UIKit leaves it.
+    ///
+    /// The same holds under a finger and in a fling. UIKit moves the offset for the rows and for the reader one
+    /// after the other, also in one frame (iOS 26.5 and 27.2 simulators, 2027-01-01).
     private func movedWithRows(
         _ resizedRows: [ChangedRow],
         by distance: CGFloat,
         in list: UICollectionView
     ) -> Bool {
-        let canMoveWithText =
-            placeInRow == nil && !takesNextChange && !isTouched(list) && !list.isDecelerating
-        guard let observedOffset, viewWithText != nil || canMoveWithText,
+        guard let observedOffset, viewWithText != nil || placeInRow == nil && !takesNextChange,
             isGrowth(distance, from: observedOffset, among: resizedRows, in: list)
         else {
             return false
         }
         startMovingWithVisibleText(in: list)
-        guard viewWithText != nil || followsEnd && followsOtherContent else {
+        guard viewWithText != nil || followsEnd && (followsOtherContent || isInTurn) else {
             return false
         }
         awaitsContentSize = true
@@ -3879,7 +3884,12 @@ final class ScrollAnchor {
             lastEnd += shift
             largestOffsetOfReader += shift
         } else {
-            offset = followsEnd && !isAboveNewRows ? target : offset + shift
+            if followsEnd, !isAboveNewRows {
+                offset = target
+                viewWithText = nil
+            } else {
+                offset += shift
+            }
             lastEnd = Self.end(of: scrollView, growth: 0)
             isAboveEndAfterTouch = false
         }
