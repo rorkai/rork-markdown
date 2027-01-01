@@ -483,13 +483,14 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Tells VoiceOver that items came or went, once their views are there.
     private func postElementChange() {
-        guard hasOtherElements else {
+        let isRunning = isVoiceOverRunning()
+        guard hasOtherElements, !isRunning || window != nil && viewport.width > 0 else {
             return
         }
         let next = nextItemForVoiceOver.flatMap(view(of:))
         hasOtherElements = false
         lostPlace = []
-        if isVoiceOverRunning() {
+        if isRunning {
             postLayoutChange(next)
         }
     }
@@ -1480,7 +1481,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// those on the screen have views while it runs, as in a collection view (iOS 27.2, 2026-12-31). So do
     /// the one that it reads, which a growing text can move off the screen, and those beside that one.
     ///
-    /// - Parameter read: The item that VoiceOver reads.
+    /// - Parameter read: The item that VoiceOver reads, or the one that it goes to.
     /// - Returns: The items from top to bottom, some of them twice while VoiceOver runs.
     private func itemsWithViews(read: UInt64?) -> [CoreCollectionLayout.Place] {
         let shown = layout.items(in: shownHeights)
@@ -1498,7 +1499,8 @@ package final class MarkdownScrollView: UIScrollView {
         guard let first = places.first, let last = places.last else {
             return []
         }
-        let (top, bottom) = (first.frame.minY - bounds.height, last.frame.maxY + bounds.height)
+        let top = first.shownFrame.minY - bounds.height
+        let bottom = last.shownFrame.maxY + bounds.height
         return layout.items(in: top..<max(top, bottom))
     }
 
@@ -1524,7 +1526,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// - Parameter laysOut: Whether the views lay out in this call, as in an animation.
     private func showItems(laysOut: Bool) {
         let earlierViews = contentViews
-        let read = itemThatVoiceOverReads ?? nextItemForVoiceOver
+        let read = nextItemForVoiceOver ?? itemThatVoiceOverReads
         var places = itemsWithViews(read: read)
         for number in documentViews.keys where !places.contains(where: { $0.id == number }) {
             putAwayDocumentView(of: number)

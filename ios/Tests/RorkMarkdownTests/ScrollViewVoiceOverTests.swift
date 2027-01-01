@@ -224,15 +224,53 @@ struct ScrollViewVoiceOverTests {
         #expect(element.accessibilityCustomActions?.map(\.name) == ["Copy"])
     }
 
-    @Test("A list without a width makes no views while VoiceOver runs")
-    func listWithoutAWidthIsIdle() throws {
+    @Test("VoiceOver hears of the first items once the list has a width and a window")
+    func firstItemsWaitForAWidth() throws {
         let screen = try ListScreen([])
         let list = screen.list
+        var calls: [UIView?] = []
         list.isVoiceOverRunning = { true }
+        list.postLayoutChange = { calls.append($0) }
         list.frame.size.width = 0
         list.apply((1...50).map { screen.item($0, margins: .zero) })
         screen.window.layoutIfNeeded()
-        #expect(list.documentViews.isEmpty)
+        #expect(list.documentViews.isEmpty && calls.isEmpty)
+        list.removeFromSuperview()
+        list.frame.size.width = 360
+        list.layoutIfNeeded()
+        #expect(calls.isEmpty)
+        screen.window.addSubview(list)
+        list.setNeedsLayout()
+        screen.window.layoutIfNeeded()
+        #expect(calls == [nil] && !list.documentViews.isEmpty)
+    }
+
+    @Test("VoiceOver goes from a body that closes to its title, also if that is far away now")
+    func voiceOverGoesToAFarTitle() async throws {
+        let screen = try ListScreen([])
+        let list = screen.list
+        list.isVoiceOverRunning = { true }
+        func text(_ id: Int) -> MarkdownScrollView.Item {
+            screen.item(id, text: ListScreen.text(id), isComplete: true)
+        }
+        func show(_ first: [Int], then others: [Int]) {
+            list.apply(
+                [.init(id: 1, items: first.map(text)), .init(id: 2, items: others.map(text))],
+                animatingDifferences: true
+            )
+            screen.window.layoutIfNeeded()
+        }
+        func view(_ item: Int) -> MarkdownSurfaceView? {
+            list.documentViews.values.first { $0.document === screen.documents[item] }
+        }
+        show([1, 2, 3], then: Array(4...20))
+        await screen.settle()
+        let element = view(3)?.accessibilityElements?.first
+        list.elementThatVoiceOverReads = { element }
+        var calls: [UIView?] = []
+        list.postLayoutChange = { calls.append($0) }
+        show([1], then: Array(4...20) + [2])
+        #expect(view(2) != nil && calls == [view(2)])
     }
 
     private func elements(of list: MarkdownScrollView) -> [UIView] {
