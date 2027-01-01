@@ -116,17 +116,17 @@ struct CollectionViewWidthTests {
         #expect(abs(try #require(list.distanceOfFirstLineFromTop) - distance) < lostHeight / 2)
     }
 
-    /// The views scroll to the new end, so another line is at the top when the turn ends.
-    @Test("The first line of a list that no longer fits on the screen starts a turn near its place")
-    func documentThatNoLongerFitsStartsATurnNearItsPlace() async throws {
+    /// The top was the end of the list too, but the reader did not choose the end.
+    @Test("A list that no longer fits on the screen after a turn stays at its top")
+    func documentThatNoLongerFitsStaysAtTheTop() async throws {
         let list = try await ListOfDocuments(.fitsAtTheSmallerWidth, rows: 1)
         try await list.waitForExactHeights()
         try #require(list.end < 0)
         let distance = try #require(list.distanceOfTextFromTop)
         list.startTurn()
-        let scrolled = list.view.contentOffset.y
-        try #require(scrolled > 100)
-        #expect(abs(try #require(list.distanceOfTextFromTop) - distance) < scrolled / 4)
+        try #require(list.end > 100)
+        #expect(list.view.contentOffset.y == 0)
+        #expect(abs(try #require(list.distanceOfTextFromTop) - distance) < 1)
     }
 
     /// The list animates the scroll, so the line that is at the top afterwards starts above the screen.

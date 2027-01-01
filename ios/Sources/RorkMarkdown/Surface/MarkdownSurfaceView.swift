@@ -202,7 +202,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The height of the document after the latest layout pass, or `nil` before the first pass
     /// since the view came on screen or got another document.
-    private var heightAfterLatestPass: CGFloat?
+    private(set) var heightAfterLatestPass: CGFloat?
 
     /// The check of the height of the view's row.
     var rowHeightCheck = RowHeightCheck()
@@ -900,8 +900,7 @@ package final class MarkdownSurfaceView: UIView {
                 isUpdate: isUpdate,
                 replacesText: replacesText,
                 showsOpenDocument: showsOpenDocument,
-                replacesDocumentInRow: replacesDocumentInRow,
-                waitsForRow: isInCellWithoutRow && !isInHeaderOrFooter
+                replacesDocumentInRow: replacesDocumentInRow
             )
             showsNewDocument = false
             if startsOver

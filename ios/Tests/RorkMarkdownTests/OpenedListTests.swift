@@ -34,6 +34,20 @@ func openedListStaysAtItsEnd(_ opened: OpenedList) async throws {
     #expect(abs(page.list.contentOffset.y - end) < 1)
 }
 
+/// The estimated rows fit on the screen, and only their real heights do not.
+@MainActor
+@Test("A list that its app does not scroll opens at its top")
+func openedListStaysAtItsTop() async throws {
+    let window = try makeWindow()
+    let page = PageWithList(OpenedList(cells: .markdownView, rowCount: 12, scrollsToEnd: false))
+    window.rootViewController = page
+    window.isHidden = false
+    await page.settle()
+
+    try #require(page.list.contentSize.height > page.list.bounds.height + 200)
+    #expect(page.list.contentOffset.y == -page.list.contentInset.top)
+}
+
 /// UIKit gives the cell its new height around its center and then moves the offset, as if the row had grown
 /// above the reader.
 @MainActor
@@ -88,7 +102,7 @@ func readerBelowAGrowingTextKeepsTheirPlace() async throws {
     #expect(abs(page.list.contentOffset.y - offset - growth) < 1)
 }
 
-/// A list whose app scrolls to the end as the list appears.
+/// A list in the page of an app.
 struct OpenedList {
     let cells: CellKind
     let rowCount: Int
@@ -97,14 +111,18 @@ struct OpenedList {
     var lineCount = 8
     var usesFlowLayout = false
 
+    /// Whether the app scrolls the list to its end as it appears.
+    var scrollsToEnd = true
+
     /// Whether the cells let the text pass behind the status bar, as the article on collection views shows it.
     var hasTextBehindBar = false
 }
 
-/// A page whose list scrolls to its end as it appears, as the article on collection views shows it.
+/// A page whose list can scroll to its end as it appears, as the article on collection views shows it.
 private final class PageWithList: UIViewController, UICollectionViewDataSource {
     let list: UICollectionView
     private let cells: CellKind
+    private let scrollsToEnd: Bool
     private let hasTextBehindBar: Bool
     private let documents: [MarkdownDocument]
 
@@ -114,6 +132,7 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
     /// gets taller as it takes its height.
     init(_ opened: OpenedList) {
         cells = opened.cells
+        scrollsToEnd = opened.scrollsToEnd
         hasTextBehindBar = opened.hasTextBehindBar
         let text = String(repeating: "electroencephalographically ", count: opened.lineCount)
         documents = (0..<opened.rowCount).map {
@@ -156,6 +175,9 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        guard scrollsToEnd else {
+            return
+        }
         list.layoutIfNeeded()
         let end = CGRect(x: 0, y: list.contentSize.height - 1, width: 1, height: 1)
         list.scrollRectToVisible(end, animated: false)

@@ -1,0 +1,120 @@
+import Testing
+import UIKit
+
+@testable import RorkMarkdown
+
+/// Where a page rests after it opens, when its text seems to fit on the screen until it has its height.
+@MainActor
+struct OpenedPageTests {
+    @Test(
+        "A page whose text is taller than the screen opens at its top and stays there",
+        arguments: [false, true]
+    )
+    func tallTextOpensAtItsTop(isComplete: Bool) async throws {
+        let page = try OpenedPage(sentenceCount: 90, isComplete: isComplete)
+        await page.settle()
+        try #require(page.end > 400)
+        #expect(page.view.contentOffset.y == page.top)
+        if !isComplete {
+            let end = page.end
+            await page.grow(sentenceCount: 2)
+            try #require(page.end > end + 20)
+            #expect(page.view.contentOffset.y == page.top)
+        }
+    }
+
+    @Test("A short text that grows past the end of the screen takes the reader along")
+    func textThatGrowsPastTheScreenIsFollowed() async throws {
+        let page = try OpenedPage(sentenceCount: 1, isComplete: false)
+        await page.settle()
+        try #require(page.end == page.top)
+        for _ in 0..<30 {
+            await page.grow(sentenceCount: 3)
+        }
+        try #require(page.end > 400)
+        #expect(abs(page.view.contentOffset.y - page.end) < 1)
+    }
+
+    /// The text has its height for landscape at first when the phone turns back, and fits on the screen with it.
+    @Test("A page at its top is there again after the phone turns to landscape and back")
+    func topStaysInTwoTurns() async throws {
+        let page = try OpenedPage(sentenceCount: 70, isComplete: true)
+        await page.settle()
+        let size = page.view.bounds.size
+        try #require(page.view.contentSize.height > size.height)
+        try #require(page.top < -20)
+        page.view.frame.size = CGSize(width: size.height, height: size.width)
+        await page.settle()
+        try #require(page.view.contentSize.height < size.height)
+        page.view.frame.size = size
+        await page.settle()
+        #expect(page.view.contentOffset.y == page.top)
+    }
+}
+
+/// A scroll view below the status bar with one text in a stack, as an app builds it.
+@MainActor
+private final class OpenedPage {
+    let view = UIScrollView()
+    private let window: UIWindow
+    private let document: MarkdownDocument
+
+    /// Creates the page and shows it.
+    init(sentenceCount: Int, isComplete: Bool) throws {
+        window = try makeWindow()
+        document = MarkdownDocument(Self.sentences(sentenceCount), isComplete: isComplete)
+        let text = MarkdownView()
+        text.document = document
+        let stack = UIStackView(arrangedSubviews: [text])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        view.frame = window.bounds
+        let page = UIViewController()
+        page.additionalSafeAreaInsets.top = 40
+        page.view.addSubview(view)
+        window.rootViewController = page
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: view.contentLayoutGuide.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.contentLayoutGuide.trailingAnchor),
+            stack.widthAnchor.constraint(equalTo: view.frameLayoutGuide.widthAnchor),
+        ])
+        window.isHidden = false
+    }
+
+    /// The offset of the scroll view at its top.
+    var top: CGFloat {
+        -view.adjustedContentInset.top
+    }
+
+    /// The offset of the scroll view at its end.
+    var end: CGFloat {
+        max(
+            top,
+            view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height
+        )
+    }
+
+    func grow(sentenceCount: Int) async {
+        document.append(Self.sentences(sentenceCount))
+        await settle()
+    }
+
+    /// Lets the text take its height, in several frames.
+    func settle() async {
+        for _ in 0..<6 {
+            window.layoutIfNeeded()
+            await document.storage?.layout.waitForLayout()
+            await withCheckedContinuation { continuation in
+                NextFrame.main.schedule { continuation.resume() }
+            }
+        }
+        window.layoutIfNeeded()
+    }
+
+    private static func sentences(_ count: Int) -> String {
+        String(repeating: "The gauge was clean at the visit. ", count: count)
+    }
+}
