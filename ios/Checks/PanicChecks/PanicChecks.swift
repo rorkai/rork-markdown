@@ -37,7 +37,7 @@ enum PanicChecks {
             + [documentContentCreate(), documentContentUpdate(), documentContentFollowGrowth()]
             + [documentContentShowPlainText(), documentContentShowWaitingText()]
             + [documentContentElement(), documentContentFree()]
-            + [textElementContents(), textElementIsEqual(), textElementsExport()]
+            + [textElementContents(), textElementIsEqual()]
             + [shownAddress(), textElementFree()]
             + [layoutStyleCreate(), layoutStyleFree()]
             + [attributedTextCreate(), attributedTextContents(), attributedTextFree()]
@@ -922,25 +922,6 @@ enum PanicChecks {
             rmd_text_element_is_equal(element, element, &isEqual) == RMD_OK && isEqual,
             "did not find an element equal to itself once the panic was over"
         )
-        _ = rmd_text_element_free(&element)
-        return check.result
-    }
-
-    private static func textElementsExport() -> PanicCheck {
-        var check = Expectations(export: "rmd_text_elements_export")
-        var element = plainTextElement()
-        let elements = [element]
-        var buffer = unwritten
-        let status = panicking(in: check.export) {
-            rmd_text_elements_export(elements, 1, 0, 5, RMD_EXPORT_MARKDOWN, &buffer)
-        }
-        check.expect(status, RMD_PANIC)
-        check.expect(buffer == nil, "left a buffer in its output")
-        check.expect(
-            rmd_text_elements_export(elements, 1, 0, 5, RMD_EXPORT_MARKDOWN, &buffer) == RMD_OK,
-            "failed once the panic was over"
-        )
-        _ = rmd_buffer_free(&buffer)
         _ = rmd_text_element_free(&element)
         return check.result
     }

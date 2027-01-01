@@ -625,6 +625,13 @@ internal class CoreDocument(
     val selectedPart: SelectedPart
         get() = SelectedPart.entries[call(CoreLibrary::documentSelectedPart)]
 
+    /**
+     * Whether a copy of the selection has any text, which one of a thematic break or of empty code
+     * does not.
+     */
+    val hasTextToCopy: Boolean
+        get() = call(CoreLibrary::documentHasTextToCopy)
+
     /** Returns what the selection covers in some heights, or `null` without a selection. */
     fun selectionAreas(top: Int, bottom: Int, cards: ByteArray): SelectionAreas? {
         val bytes = call { CoreLibrary.documentSelectionAreas(it, top, bottom, cards) }

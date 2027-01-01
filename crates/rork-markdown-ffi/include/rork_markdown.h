@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 56u
+#define RMD_ABI_VERSION 58u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -111,7 +111,7 @@ typedef struct RmdBuffer RmdBuffer;
 typedef struct RmdCollectionLayout RmdCollectionLayout;
 
 /**
- * The selected text of several items for the clipboard.
+ * The selected text of one or more items for the clipboard.
  *
  * Create one with `rmd_copied_items_create`, add the items of the selection from top to bottom,
  * write it in each format and free it with `rmd_copied_items_free`. It keeps the text of its
@@ -819,11 +819,6 @@ typedef struct {
    */
   bool has_images;
 } RmdTextElementContents;
-
-/**
- * A format that `rmd_text_elements_export` writes.
- */
-typedef uint32_t RmdExportFormat;
 
 /**
  * One font table that a font source gives the core.
@@ -2037,10 +2032,6 @@ typedef struct {
    * the core refuses in the style. Images then show their alternative texts.
    */
   bool is_plain_text;
-  /**
-   * Whether the text tells what each record of the element shows, in `record_ranges`.
-   */
-  bool locates_records;
 } RmdAttributedTextOptions;
 
 /**
@@ -2398,20 +2389,6 @@ typedef struct {
 } RmdListItemStart;
 
 /**
- * A part of a text, in UTF-16 code units from the start of the text.
- */
-typedef struct {
-  /**
-   * The offset where the part starts.
-   */
-  uint32_t start;
-  /**
-   * The offset where the part ends, which is `start` for an empty one.
-   */
-  uint32_t end;
-} RmdTextRange;
-
-/**
  * What the text of an element holds. The pointers stay valid until `rmd_attributed_text_free`.
  */
 typedef struct {
@@ -2556,19 +2533,6 @@ typedef struct {
    * The number of `list_item_starts`.
    */
   size_t list_item_start_count;
-  /**
-   * What each record of the element shows, or nothing unless the options ask for it. The text of
-   * a cell tells only what the record of the cell and those below it show.
-   *
-   * The range of a list starts with its first marker, and that of a block inside an item starts
-   * after the item's marker. It is empty for a record that shows nothing, and it can start or end
-   * inside a grapheme cluster.
-   */
-  const RmdTextRange *record_ranges;
-  /**
-   * The number of `record_ranges`.
-   */
-  size_t record_range_count;
 } RmdAttributedTextContents;
 
 /**
@@ -2673,17 +2637,23 @@ typedef struct {
   uint64_t anchor;
   /**
    * Whether the update names an item that stays. Otherwise, the item of an earlier update stays as
-   * long as heights change. If there is none, or if the collection does not have the item before
-   * and after, the text at the reader's place stays. An item that came with other sizes stays only
-   * until the next update of the sections.
+   * long as the collection moves. If there is none, or if the collection does not have the item
+   * before and after, the text at the reader's place stays. If that text moves to another place
+   * among the items, the closest item that does not stays instead. An item that came with other
+   * sizes stays only until the next update of the sections.
    */
   bool has_anchor;
   /**
-   * Whether heights change over some frames.
+   * Whether the reader follows the end of the content, and stays there when the text at their place
+   * moves to another place among the items.
+   */
+  bool follows_end;
+  /**
+   * Whether the items take their new places and heights over some frames.
    *
-   * A new item opens if its section was there before with one of the items that it has now. An item
-   * that is gone closes if its section is still there with another one. All others come and go at
-   * once, and so does what is outside the view. Items that open or close already go on in any case.
+   * New items open, items that are gone close, and all others go from where they were to their new
+   * places. What is outside the view before and after is there at once, and so is everything if none
+   * of the earlier items is left. Items that move already go on in any case.
    *
    * The items below one with another size follow it to their new places.
    */
@@ -2897,13 +2867,26 @@ typedef struct {
    */
   double content_width;
   /**
+   * How far to the right of its place the item shows, or to the left if it is less than 0, while it
+   * moves there.
+   */
+  double translation_x;
+  /**
+   * How far below its place the item shows, or above it if it is less than 0, while it moves there.
+   */
+  double translation_y;
+  /**
+   * How opaque the item is, from 0 to 1. It is less than 1 while all of its section comes or goes.
+   */
+  double opacity;
+  /**
    * Whether the height is an estimate, as before the item gets its first size.
    */
   bool is_estimated;
 } RmdItemPlace;
 
 /**
- * Where the box of a section lies, in points.
+ * Where the box of a section shows, in points, which is on the way to its place while it moves.
  */
 typedef struct {
   /**
@@ -2938,6 +2921,10 @@ typedef struct {
    * The height with the margins of the items.
    */
   double height;
+  /**
+   * How opaque the box is, from 0 to 1. It is less than 1 while all of the section comes or goes.
+   */
+  double opacity;
 } RmdSectionPlace;
 
 /**
@@ -2993,6 +2980,11 @@ typedef struct {
    */
   bool has_end;
 } RmdDocumentSelection;
+
+/**
+ * A format that `rmd_copied_items_export` writes.
+ */
+typedef uint32_t RmdExportFormat;
 
 /**
  * Which place in an item a position is.
@@ -4857,21 +4849,6 @@ typedef struct {
 #define RMD_PART_ELEMENTS_CHANGED 2u
 
 /**
- * Markdown that shows the selection as the document does.
- *
- * Its blocks have an empty line between them, and none follows the last one.
- */
-#define RMD_EXPORT_MARKDOWN 0u
-
-/**
- * HTML for apps that paste text with its formatting, without a document around it.
- *
- * It names no typeface and no color. It is empty when the selection has no formatting, because
- * plain text then pastes the same.
- */
-#define RMD_EXPORT_HTML 1u
-
-/**
  * The step starts a contour at a point.
  */
 #define RMD_PATH_ELEMENT_MOVE_TO_POINT 0u
@@ -5044,9 +5021,22 @@ typedef struct {
 #define RMD_SCROLL_POSITION_BOTTOM 2
 
 /**
- * The text as a reader sees it, without its formatting.
+ * Markdown that shows the selection as the document does.
  *
- * Only `rmd_copied_items_export` writes it.
+ * Its blocks have an empty line between them, and none follows the last one.
+ */
+#define RMD_EXPORT_MARKDOWN 0u
+
+/**
+ * HTML for apps that paste text with its formatting, without a document around it.
+ *
+ * It names no typeface and no color. It is empty when the selection has no formatting, because
+ * plain text then pastes the same.
+ */
+#define RMD_EXPORT_HTML 1u
+
+/**
+ * The text as a reader sees it, without its formatting.
  */
 #define RMD_EXPORT_PLAIN_TEXT 2u
 
@@ -5899,40 +5889,6 @@ RmdStatus rmd_text_element_is_equal(const RmdTextElement *first,
 RmdStatus rmd_text_element_free(RmdTextElement **element);
 
 /**
- * Writes the selected part of a document as Markdown or as HTML.
- *
- * `elements` holds each element that the selection touches, in the order of the document. The
- * first element of a table or a code block comes with the others of its block even if the
- * selection does not touch it, because only that element holds the header row or the language.
- * `start` and `end` are the UTF-16 offsets of the selection in the source text, which includes
- * `start` and not `end`. It holds the marker of a list item if it holds the start of the item. An
- * offset inside a grapheme cluster splits the cluster, so the host moves it to an edge first.
- *
- * A selection inside a single block leaves out the lists, quotes and tables around it that it does
- * not need. A formula comes whole. `format` is `RMD_EXPORT_MARKDOWN` or `RMD_EXPORT_HTML`. The
- * buffer holds UTF-8, and it is empty when the selection holds no text.
- *
- * On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with `rmd_buffer_free`.
- * A null element, a null argument, another format and a `start` after `end` return
- * `RMD_INVALID_ARGUMENT`, but `elements` may be null if `element_count` is 0. A panic leaves
- * `*out_buffer` null. The call borrows the elements only while it runs, and several threads may
- * call it with the same elements at once.
- *
- * # Safety
- *
- * `elements` points to `element_count` pointers that nothing changes during the call, unless
- * `element_count` is 0. Each of them is null or an element from `rmd_document_content_element`
- * that has not been freed. `out_buffer` is null or points to aligned storage for a pointer, which
- * may be uninitialized and is not a part of `elements`.
- */
-RmdStatus rmd_text_elements_export(const RmdTextElement *const *elements,
-                                   size_t element_count,
-                                   uint32_t start,
-                                   uint32_t end,
-                                   RmdExportFormat format,
-                                   RmdBuffer **out_buffer);
-
-/**
  * Creates an empty font state.
  *
  * On `RMD_OK`, `*out_state` holds a font state that the caller owns and destroys with
@@ -6651,10 +6607,11 @@ RmdStatus rmd_collection_layout_free(RmdCollectionLayout **layout);
  * comes again. If the item at the reader's place is gone, the reader goes on with the next one that
  * is still there, or at the end of the content without one.
  *
- * If `update` is animated, some items open and others close. An item that closes keeps its place below
- * the item that was above it until it is closed, and opens again from where it is if it comes back
- * meanwhile. The host then calls `rmd_collection_layout_advance_heights` in each frame until
- * `rmd_collection_layout_has_moving_heights` gives false.
+ * If `update` is animated, new items open, others close and the rest moves to new places. An item that
+ * closes stays below the closest item above it that keeps its place in the order, and opens again from
+ * where it is if it comes back meanwhile. The host then calls
+ * `rmd_collection_layout_advance_animation` in each frame until `rmd_collection_layout_is_animating`
+ * gives false.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is null, when `sections` or
  * `items` is null with a nonzero count, when the sections together have another number of items than
@@ -6677,22 +6634,22 @@ RmdStatus rmd_collection_layout_set_sections(const RmdCollectionLayout *layout,
                                              RmdCollectionLayoutChange *out_change);
 
 /**
- * Gives whether an item opens or closes, so that the host has to advance the heights in the next
- * frame.
+ * Gives whether an item opens, closes, moves or changes its height, so that the host has to advance
+ * the animation in the next frame.
  *
- * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_has_moving_heights` is null and
- * `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves `*out_has_moving_heights` false.
+ * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_is_animating` is null and
+ * `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves `*out_is_animating` false.
  *
  * # Safety
  *
  * `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
- * `out_has_moving_heights` is null or points to storage for a `bool`, which may be uninitialized.
+ * `out_is_animating` is null or points to storage for a `bool`, which may be uninitialized.
  */
-RmdStatus rmd_collection_layout_has_moving_heights(const RmdCollectionLayout *layout,
-                                                   bool *out_has_moving_heights);
+RmdStatus rmd_collection_layout_is_animating(const RmdCollectionLayout *layout,
+                                             bool *out_is_animating);
 
 /**
- * Moves on the items that open or close, and gives what that changed.
+ * Moves on the items that open, close, move or change their heights, and gives what that changed.
  *
  * The item that the latest `rmd_collection_layout_set_sections` named stays where the reader sees it,
  * or else the text at the reader's place. If the item at that place closes, the reader ends at the item
@@ -6705,12 +6662,12 @@ RmdStatus rmd_collection_layout_has_moving_heights(const RmdCollectionLayout *la
  *
  * As for `rmd_collection_layout_set_viewport`.
  */
-RmdStatus rmd_collection_layout_advance_heights(const RmdCollectionLayout *layout,
-                                                double seconds,
-                                                RmdCollectionLayoutChange *out_change);
+RmdStatus rmd_collection_layout_advance_animation(const RmdCollectionLayout *layout,
+                                                  double seconds,
+                                                  RmdCollectionLayoutChange *out_change);
 
 /**
- * Gives the ids of the items that closed in the latest `rmd_collection_layout_advance_heights`, whose
+ * Gives the ids of the items that closed in the latest `rmd_collection_layout_advance_animation`, whose
  * content the host can free.
  *
  * The call writes its ids and returns its statuses as `rmd_collection_layout_items_in` does.
@@ -6727,8 +6684,8 @@ RmdStatus rmd_collection_layout_closed_items(const RmdCollectionLayout *layout,
 /**
  * Gives items other sizes.
  *
- * If `update` is animated, the host then calls `rmd_collection_layout_advance_heights` in each frame
- * until `rmd_collection_layout_has_moving_heights` gives false.
+ * If `update` is animated, the host then calls `rmd_collection_layout_advance_animation` in each frame
+ * until `rmd_collection_layout_is_animating` gives false.
  *
  * The call leaves out each item that the collection does not have, and each one whose height is not
  * a finite number from 0 on. It returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is
@@ -6917,7 +6874,8 @@ RmdStatus rmd_collection_layout_next_item(const RmdCollectionLayout *layout,
                                           bool *out_has_item);
 
 /**
- * Gives the places of the items that lie in some heights of the content, from top to bottom.
+ * Gives the places of the items that lie in some heights of the content, and of those that show there
+ * while they move to another place, in the order of their places.
  *
  * The call writes up to `capacity` places to `out_places` and sets `*out_count` to the number of
  * items that there are, which can exceed `capacity`. A caller whose array was too small calls again
@@ -6942,8 +6900,8 @@ RmdStatus rmd_collection_layout_items_in(const RmdCollectionLayout *layout,
                                          size_t *out_count);
 
 /**
- * Gives the places of the sections whose boxes lie in some heights of the content, from top to
- * bottom.
+ * Gives the places of the sections whose boxes lie in some heights of the content, and of those that
+ * show there while they move to another place, in the order of their places.
  *
  * The call writes its places and returns its statuses as `rmd_collection_layout_items_in` does.
  *
@@ -7040,6 +6998,22 @@ RmdStatus rmd_copied_items_push_document(const RmdCopiedItems *copy,
 RmdStatus rmd_copied_items_push_view(const RmdCopiedItems *copy,
                                      const uint8_t *text,
                                      size_t length);
+
+/**
+ * Tells whether the copy has any text, which one of a thematic break or of empty code does not.
+ *
+ * Without text, `rmd_copied_items_export` writes nothing in any format. The answer costs little,
+ * because the search ends at the first text.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` for a null argument and `RMD_RECURSIVE_CALL` while
+ * another call on the copy runs. Any other status than `RMD_OK` leaves `*out_has_text` false.
+ *
+ * # Safety
+ *
+ * `copy` is null or a copy from `rmd_copied_items_create` that no other thread uses. `out_has_text`
+ * is null or points to storage for a `bool`, which may be uninitialized.
+ */
+RmdStatus rmd_copied_items_has_text(const RmdCopiedItems *copy, bool *out_has_text);
 
 /**
  * Writes the copy in a format.

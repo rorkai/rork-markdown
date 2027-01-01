@@ -1,6 +1,7 @@
 //! What a selection needs from a document.
 
 use std::cmp::Ordering;
+use std::slice;
 use std::sync::Arc;
 
 use rork_markdown_layout::block_text::BlockText;
@@ -26,17 +27,24 @@ impl LaidOutText for Texts<'_> {
 
     fn text(&mut self, id: FragmentId) -> Option<Arc<BlockText>> {
         let element = self.layout.element(id)?;
-        let style = self.layout.style_of_block(&self.layout.block(id.block)?);
+        let block = self.layout.block(id.block)?;
+        let style = self.layout.style_of_block(&block);
+        let width = block.fragments_width.unwrap_or(self.layout.width());
+        let place = self.layout.fragment(id);
+        let shown = place.and_then(|place| place.fragment.value.as_ref());
+        self.platform.keep_images_of(shown, element);
+        let simplifications = match shown {
+            Some(shown) => slice::from_ref(&shown.drawn().simplification),
+            None => &[
+                Simplification::None,
+                Simplification::SystemFonts,
+                Simplification::PlainText,
+            ],
+        };
         let mut layouts = ElementLayouts::new(&mut self.platform);
-        let width = self.layout.width();
-        let mut texts = [
-            Simplification::None,
-            Simplification::SystemFonts,
-            Simplification::PlainText,
-        ]
-        .into_iter();
+        let mut texts = simplifications.iter();
         texts
-            .find_map(|simplification| layouts.text_at(id, element, style, width, simplification))
+            .find_map(|&simplification| layouts.text_at(id, element, style, width, simplification))
             .map(Arc::new)
     }
 }

@@ -566,8 +566,7 @@ func callEveryTextExport(state: OpaquePointer?, element: OpaquePointer?) -> [Rmd
         image_size: imageSize,
         bullet_bounds: bulletBounds,
         cell: RMD_NO_INDEX,
-        is_plain_text: false,
-        locates_records: true
+        is_plain_text: false
     )
     let statuses: [RmdStatus] = [
         rmd_attributed_text_create(state, style, element, &options, &attributedText)
@@ -595,7 +594,7 @@ func callEveryTextExport(state: OpaquePointer?, element: OpaquePointer?) -> [Rmd
     ] + statuses
 }
 
-/// Returns whether the markers, the quotes, the list items and the records of a text lie inside it.
+/// Returns whether the markers, the quotes and the list items of a text lie inside it.
 private func isInsideContainers(_ contents: RmdAttributedTextContents) -> Bool {
     let marker: RmdListMarker? =
         contents.list_marker_count > 0 ? contents.list_markers?.pointee : nil
@@ -604,8 +603,6 @@ private func isInsideContainers(_ contents: RmdAttributedTextContents) -> Bool {
         contents.quoted_text_count > 0 ? contents.quoted_text?.pointee : nil
     let item: RmdListItemStart? =
         contents.list_item_start_count > 0 ? contents.list_item_starts?.pointee : nil
-    let record: RmdTextRange? =
-        contents.record_range_count > 0 ? contents.record_ranges?.pointee : nil
     let kinds: [RmdListMarkerKind] = [
         RMD_LIST_MARKER_TASK,
         RMD_LIST_MARKER_COMPLETED_TASK,
@@ -613,8 +610,7 @@ private func isInsideContainers(_ contents: RmdAttributedTextContents) -> Bool {
         RMD_LIST_MARKER_CIRCLE,
         RMD_LIST_MARKER_SQUARE,
     ]
-    let ends: [UInt32] = [marker?.end, quote?.end, quoted?.end, item?.offset, record?.end]
-        .compactMap(\.self)
+    let ends: [UInt32] = [marker?.end, quote?.end, quoted?.end, item?.offset].compactMap(\.self)
     return ends.allSatisfy { Int($0) <= contents.text_length }
         && kinds.contains(marker?.kind ?? RMD_LIST_MARKER_TASK)
         && marker?.level ?? 1 > 0 && marker?.is_ordered != true && marker?.source_start ?? 0 >= 0
@@ -654,7 +650,7 @@ func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatu
     var change = RmdDocumentContentChange()
     var contents = RmdTextElementContents()
     var isEqual: Bool = false
-    var excerpt: OpaquePointer?
+    var address: OpaquePointer?
     var statuses: [RmdStatus] = [
         rmd_document_content_create(&content),
         rmd_document_content_update(content, parser, &change),
@@ -685,19 +681,9 @@ func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatu
     ]
     statuses += callEveryDocumentLayoutExport(update: update)
     statuses.append(rmd_document_update_free(&update))
-    let elements: [OpaquePointer?] = [element]
-    let formats: [RmdExportFormat] = [RMD_EXPORT_MARKDOWN, RMD_EXPORT_HTML]
-    let start = contents.text_start
-    let end = start + UInt32(contents.text_length)
-    for format in formats {
-        statuses += [
-            rmd_text_elements_export(elements, elements.count, start, end, format, &excerpt),
-            rmd_buffer_free(&excerpt),
-        ]
-    }
     statuses += [
-        rmd_shown_address(text, text.count, &excerpt),
-        rmd_buffer_free(&excerpt),
+        rmd_shown_address(text, text.count, &address),
+        rmd_buffer_free(&address),
     ]
     let record: RmdRecord? = contents.records?.pointee
     let container: RmdContainer? = contents.containers?.pointee

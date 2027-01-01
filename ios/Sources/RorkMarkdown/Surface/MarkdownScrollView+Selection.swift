@@ -1,5 +1,4 @@
 import UIKit
-import UniformTypeIdentifiers
 
 /// The selection over all items, with its highlight and its copy.
 ///
@@ -101,14 +100,14 @@ extension MarkdownScrollView {
             guard case .view(_, _, _?) = items[place.id]?.content else {
                 return []
             }
-            return [CollectionSelectionRect(place.id, place.frame, color: color)]
+            return [CollectionSelectionRect(place.id, place.currentFrame, color: color)]
         }
         guard let start = part.start ?? document.textStart, let end = part.end ?? document.textEnd
         else {
             return []
         }
         let origin = origin(of: place)
-        let columns = place.frame.offsetBy(dx: -origin.x, dy: -origin.y)
+        let columns = place.currentFrame.offsetBy(dx: -origin.x, dy: -origin.y)
         return document.selectionRects(
             from: start,
             to: end,
@@ -191,7 +190,7 @@ extension MarkdownScrollView {
             let origin = origin(of: place)
             return caret.offsetBy(dx: origin.x, dy: origin.y)
         }
-        let frame = place.frame
+        let frame = place.currentFrame
         let x = position.position == .start ? frame.minX : frame.maxX
         return CGRect(x: x, y: frame.minY, width: 0, height: frame.height)
     }
@@ -202,7 +201,7 @@ extension MarkdownScrollView {
         guard let place = layout.place(of: end.item) else {
             return .null
         }
-        return CGRect(origin: place.frame.origin, size: .zero)
+        return CGRect(origin: place.shownFrame.origin, size: .zero)
     }
 
     /// Selects the text between two places and tells UIKit, which draws the handles.
@@ -515,13 +514,14 @@ extension MarkdownScrollView {
         guard let editMenuProvider else {
             return nil
         }
-        guard !firstSelectedText.isEmpty else {
+        let parts = layout.selectedItems
+        let copy = copiedItems(parts)
+        guard copy.hasText else {
             return nil
         }
-        let parts = layout.selectedItems
         return editMenuProvider(
             self,
-            MarkdownSelection(copiedItems(parts)),
+            MarkdownSelection(copy),
             parts.compactMap { items[$0.id]?.id },
             suggestedActions
         )
@@ -562,7 +562,7 @@ extension MarkdownScrollView {
         switch items[part.id]?.content {
         case .document:
             if let document = layoutOfDocument(part.id) {
-                copy.append(part, of: document)
+                copy.append(from: part.start, to: part.end, of: document)
             }
         case .view(_, _, let text): copy.append(text ?? "")
         case nil: break
@@ -571,20 +571,7 @@ extension MarkdownScrollView {
 
     /// Returns the selected text as HTML and as plain text, or `nil` when there is none.
     func copiedSelection() -> NSItemProvider? {
-        let copy = copiedItems()
-        let text = copy.plainText
-        guard !text.isEmpty else {
-            return nil
-        }
-        let provider = NSItemProvider()
-        if let html = copy.html {
-            provider.registerDataRepresentation(for: .html) { completion in
-                completion(Data(html.utf8), nil)
-                return nil
-            }
-        }
-        provider.registerObject(text as NSString, visibility: .all)
-        return provider
+        copiedItems().itemProvider
     }
 
     /// The selected text of all items as Markdown.
@@ -595,13 +582,7 @@ extension MarkdownScrollView {
     /// Copies the selected text to the general pasteboard, as HTML and as plain text.
     package override func copy(_ sender: Any?) {
         layoutIfNeeded()
-        if let provider = copiedSelection() {
-            UIPasteboard.general.setItemProviders(
-                [provider],
-                localOnly: false,
-                expirationDate: nil
-            )
-        }
+        copiedItems().putOnPasteboard()
     }
 
     /// Selects the text of all items.

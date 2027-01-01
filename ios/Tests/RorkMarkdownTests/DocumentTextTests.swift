@@ -42,7 +42,7 @@ func copiedTextKeepsMarkersAndSeparatesBlocks() async throws {
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
     #expect(
-        layout.copiedText(from: start, to: end) == """
+        layout.copy(from: start, to: end).plainText == """
             Plan
 
             The first paragraph is long enough to wrap onto a second line at this width.
@@ -69,9 +69,9 @@ func copiedTasksKeepTheirBoxes() async throws {
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
     let copy = "\u{2611}\tone\n\u{2610}\t$x$\n◦\ttwo\n\u{2611}\tthree\n•\tfour"
-    #expect(layout.copiedText(from: start, to: end) == copy)
+    #expect(layout.copy(from: start, to: end).plainText == copy)
     let first = try #require(layout.position(start, movedBy: 1))
-    #expect(layout.copiedText(from: first, to: end) == String(copy.dropFirst(2)))
+    #expect(layout.copy(from: first, to: end).plainText == String(copy.dropFirst(2)))
 }
 
 @MainActor

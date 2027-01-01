@@ -163,6 +163,9 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     override val holdsEverything: Boolean
         get() = core?.selectedPart == SelectedPart.EVERYTHING
 
+    override val hasTextToCopy: Boolean
+        get() = core?.hasTextToCopy == true
+
     /** Returns the selected text in a format, or `null` without a selection. */
     fun text(format: CopyFormat): String? {
         return if (hasText) view.document?.core?.selectedText(format) else null
@@ -255,11 +258,12 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
      */
     fun onCreateContextMenu(menu: Menu) {
         if (!isMenuOfClick) return
-        if (hasText) menu.addCommand(android.R.id.copy, android.R.string.copy, 'c', ::copy)
-        if (!holdsEverything) {
+        val hasTextToCopy = hasTextToCopy
+        if (hasTextToCopy) menu.addCommand(android.R.id.copy, android.R.string.copy, 'c', ::copy)
+        if (!hasTextToCopy || !holdsEverything) {
             menu.addCommand(android.R.id.selectAll, android.R.string.selectAll, 'a', ::selectAll)
         }
-        if (!hasText) return
+        if (!hasTextToCopy) return
         val items = SelectionActionItems(menu) { it.setOnMenuItemClickListener(::runActionOf) }
         clickItems = items
         items.follow(actions)
@@ -319,20 +323,21 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     }
 
     /**
-     * Copies the text, or tells the reader that it is too long.
+     * Copies the text, or tells the reader that it is too long. The clipboard keeps what it has when
+     * the selection has no text.
      *
      * The selection ends with its toolbar. Without one, it stays for the next command of a mouse or
      * a keyboard.
      */
     override fun copy() {
-        val text = text(CopyFormat.PLAIN_TEXT) ?: return
+        val text = text(CopyFormat.PLAIN_TEXT)?.takeIf(String::isNotEmpty) ?: return
         val html = text(CopyFormat.HTML)?.takeIf(String::isNotEmpty)
         if (view.context.copyText(text, html) && toolbar.isOpen) clear()
     }
 
     override fun run(action: MarkdownSelectionAction) {
         if (!canSelect) return
-        val text = text(CopyFormat.PLAIN_TEXT) ?: return
+        val text = text(CopyFormat.PLAIN_TEXT)?.takeIf(String::isNotEmpty) ?: return
         val selection = MarkdownSelection(text, text(CopyFormat.MARKDOWN) ?: return)
         clear()
         action.onClick(selection)

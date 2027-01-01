@@ -17,7 +17,7 @@ extension MarkdownSurfaceView {
     func textActions(of element: CardContentAccessibilityElement) -> [UIAccessibilityCustomAction]?
     {
         guard allowsTextSelection || touchView != nil, let range = element.textRange,
-            let selection = markdownSelection(from: range.start, to: range.end)
+            let text = layout?.copy(from: range.start, to: range.end), text.hasText
         else {
             return nil
         }
@@ -25,9 +25,9 @@ extension MarkdownSurfaceView {
             title: String(localized: "Copy", bundle: #bundle),
             image: UIImage(systemName: "document.on.document")
         ) { [weak self, weak element] _ in
-            self?.copyText(of: element, thatRead: selection.text)
+            self?.copyText(of: element, thatRead: text.plainText)
         }
-        let menu = editMenu?.provider(selection, [copy])
+        let menu = editMenu?.provider(MarkdownSelection(text), [copy])
         return Self.accessibilityActions(for: menu?.children ?? [copy])
     }
 
@@ -44,10 +44,10 @@ extension MarkdownSurfaceView {
     private func copyText(of element: CardContentAccessibilityElement?, thatRead text: String) {
         element?.takeLatestText()
         if let range = element?.textRange,
-            let latest = layout?.copiedText(from: range.start, to: range.end),
-            latest.utf8.starts(with: text.utf8)
+            let latest = layout?.copy(from: range.start, to: range.end),
+            latest.plainText.utf8.starts(with: text.utf8)
         {
-            copyText(from: range.start, to: range.end)
+            latest.putOnPasteboard()
         } else {
             UIPasteboard.general.string = text
         }

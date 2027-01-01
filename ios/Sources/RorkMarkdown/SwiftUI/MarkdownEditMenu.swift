@@ -10,11 +10,10 @@ public struct MarkdownSelection: Equatable, Sendable {
     /// Where the text and the Markdown come from.
     private enum Source: Sendable {
         case text(String, markdown: String)
-        case excerpt(DocumentExcerpt, text: String)
 
-        /// The items of a scroll view, which can hold so much text that a menu opens late if it waits
+        /// The selected part of a view, which can hold so much text that a menu opens late if it waits
         /// for it.
-        case items(CopiedItems)
+        case copy(CopiedItems)
     }
 
     /// The text as the reader sees it, which Copy gives as plain text.
@@ -23,8 +22,8 @@ public struct MarkdownSelection: Equatable, Sendable {
     /// their markers and numbers. A formula is its TeX, and an image its alternative text.
     public var text: String {
         switch source {
-        case .text(let text, _), .excerpt(_, let text): text
-        case .items(let items): items.plainText
+        case .text(let text, _): text
+        case .copy(let copy): copy.plainText
         }
     }
 
@@ -47,8 +46,7 @@ public struct MarkdownSelection: Equatable, Sendable {
     public var markdown: String {
         switch source {
         case .text(_, let markdown): markdown
-        case .excerpt(let excerpt, let text): excerpt.markdown() ?? text
-        case .items(let items): items.markdown
+        case .copy(let copy): copy.markdown
         }
     }
 
@@ -61,14 +59,9 @@ public struct MarkdownSelection: Equatable, Sendable {
         source = .text(text, markdown: markdown)
     }
 
-    /// Creates a selection from the text that Copy gives and the part of the document that it is.
-    init(text: String, excerpt: DocumentExcerpt) {
-        source = .excerpt(excerpt, text: text)
-    }
-
-    /// Creates a selection over items of a scroll view, whose text is written when the app reads it.
-    init(_ items: CopiedItems) {
-        source = .items(items)
+    /// Creates a selection from a copy, whose text is written when the app reads it.
+    init(_ copy: CopiedItems) {
+        source = .copy(copy)
     }
 
     /// Returns whether two selections have the same text and the same Markdown.

@@ -145,9 +145,24 @@ fn joined_blocks<'a>(elements: &[&'a TextElement]) -> Vec<(JoinedRecords<'a>, bo
         .collect()
 }
 
+/// Adds UTF-16 text to a string, with a replacement character for each unpaired surrogate.
+///
+/// Most paragraphs are ASCII, which needs no search for surrogates.
+fn push_utf16(text: &[u16], string: &mut String) {
+    if text.iter().all(|unit| *unit < 0x80) {
+        let ascii = text.iter().map(|unit| unit.to_le_bytes()[0]).collect();
+        string.push_str(&String::from_utf8(ascii).unwrap_or_default());
+        return;
+    }
+    let characters = char::decode_utf16(text.iter().copied());
+    string.extend(characters.map(|character| character.unwrap_or(char::REPLACEMENT_CHARACTER)));
+}
+
 /// Returns UTF-16 text as a string with a line feed for each CRLF and each carriage return.
 fn with_line_feeds(text: &[u16]) -> String {
-    let text = String::from_utf16_lossy(text);
+    let mut string = String::with_capacity(text.len());
+    push_utf16(text, &mut string);
+    let text = string;
     if text.contains('\r') {
         return text.replace("\r\n", "\n").replace('\r', "\n");
     }
