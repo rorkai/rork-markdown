@@ -616,8 +616,8 @@ final class ScrollAnchor {
         /// Whether the row holds documents.
         var hasDocuments: Bool
 
-        /// The first document in the row, which tells the row from another one that got its cell.
-        weak var firstDocument: DocumentLayout?
+        /// A document in the row, which tells the row from another one that got its cell.
+        weak var document: DocumentLayout?
 
         /// The number of documents in the row that end above the place.
         let documentsAbove: Int
@@ -657,6 +657,13 @@ final class ScrollAnchor {
 
     /// Whether the place has looked for ``placeInRow`` since the collection view got its latest width.
     private var hasLookedForPlaceInRow = false
+
+    /// The height in the content below the bar at which a turn kept a line of text, or `nil` if it kept none
+    /// or something has scrolled since then.
+    ///
+    /// The bar can get another height just before the next turn. UIKit then moves the offset by as much, and
+    /// the reader sees the same line below the bar.
+    private var topOfLineInTurn: CGFloat?
 
     /// The Markdown views that share the place.
     private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
@@ -939,6 +946,10 @@ final class ScrollAnchor {
     /// A row can also hold views of the app between its documents. The documents above and below the place
     /// then tell where the space of such a view begins and ends, also if the screen shows none of them.
     ///
+    /// If nothing has scrolled since an earlier turn that kept a line of text, that line is still the place. Its
+    /// text can be in the first line of the document at a larger width, and the visible area then begins above
+    /// the document.
+    ///
     /// The scroll view tells of its new size before it moves its cells, so they still have their earlier
     /// frames at the first call. An offset can be up to a pixel above the top of the row that the app
     /// scrolled to, so a point does not count. A row can also be empty, and no part of it is above the
@@ -963,6 +974,9 @@ final class ScrollAnchor {
             return
         }
         let top = (takesNextChange ? observedOffset ?? offset : offset) + barHeightAtWidth
+        guard topOfLineInTurn.map({ abs($0 - top) >= 1 }) ?? true else {
+            return
+        }
         let rows = scrollView.cellsOfRows
             .filter { !$0.isHidden && $0.frame.height > 0 && $0.frame.maxY > top + 1 }
             .sorted { $0.frame.minY < $1.frame.minY }
@@ -987,7 +1001,7 @@ final class ScrollAnchor {
             indexPath: indexPath,
             rowCount: scrollView.numberOfRows,
             hasDocuments: !documents(in: row).isEmpty,
-            firstDocument: documents(in: row).first?.layout,
+            document: documents(in: row).first?.layout,
             documentsAbove: documentsAbove,
             space: space,
             partAbove: length > 0
@@ -1024,36 +1038,36 @@ final class ScrollAnchor {
         guard !heights.contains(where: { $0.minY <= place && place < $0.maxY }) else {
             return nil
         }
-        let content = content(of: row, with: documents, atHeight: row.frame.height)
+        let content = content(of: documents, in: row, withHeight: row.frame.height)
         let ends = heights.map(\.maxY).filter { $0 <= place }
         let start = ends.max() ?? content.lowerBound
         let end = heights.map(\.minY).filter { $0 > place }.min() ?? content.upperBound
         return (start..<max(start, end), ends.count)
     }
 
-    /// Returns where the content of a cell with documents begins and ends in the cell, for a row with a
-    /// height.
+    /// Returns where the content of a row with a height begins and ends in its cell, from the documents that the
+    /// cell holds.
     ///
     /// A cell with a hosting configuration centers its content until it has the height that the content needs,
-    /// so the content can begin above the cell.
+    /// so the content can begin above the cell. It has moved by as much as the highest of its documents. One
+    /// document alone does not tell the move, because the longer of two texts side by side can begin higher.
     private func content(
-        of cell: UIView,
-        with documents: [MarkdownSurfaceView],
-        atHeight height: CGFloat
+        of documents: [MarkdownSurfaceView],
+        in cell: UIView,
+        withHeight height: CGFloat
     ) -> Range<CGFloat> {
-        let top = -(documents.first?.moveWithCellHeight ?? 0)
-        let growth =
-            cell.bounds.height == height
-            ? documents.reduce(0) { $0 + $1.growthBeforeCell } : 0
-        return top..<max(top, top + height + growth)
+        let tops = documents.map { $0.convert(CGPoint.zero, to: cell).y }
+        let topsBeforeMove = zip(tops, documents).map { $0 - $1.moveInCell }
+        let top = (tops.min() ?? 0) - (topsBeforeMove.min() ?? 0)
+        return top..<top + height
     }
 
     /// Returns where the space of a place is in its cell now, for a row with a height.
     ///
-    /// The place moves with the content of the cell, as a line of a document does. The list can know the
-    /// height of the row before the cell has its new content. The space can then lie below the row, and UIKit
-    /// would take the cell away at an offset there. So the space moves up until it ends in the row. It stays as
-    /// it was while no cell shows the row.
+    /// The place moves with the content of the cell, as a line of a document does. A space at the end of the
+    /// row keeps its earlier height until the cell has taken the height of its documents and of the row. If the
+    /// list knows a smaller height of the row before the cell has its new content, the space moves up until it
+    /// ends in the row. It stays as it was while no cell shows the row.
     private func space(
         of place: PlaceInRow,
         inRowOfHeight height: CGFloat,
@@ -1070,15 +1084,17 @@ final class ScrollAnchor {
             return place.space
         }
         let heights = documents.map { $0.convert($0.bounds, to: cell) }
-        let content = content(of: cell, with: documents, atHeight: height)
+        let content = content(of: documents, in: cell, withHeight: height)
+        let hasRowHeight = cell.bounds.height == height
+        let isSettled = hasRowHeight && !documents.contains { $0.growthBeforeCell != 0 }
         let start = heights.prefix(place.documentsAbove).map(\.maxY).max() ?? content.lowerBound
-        let below = heights.dropFirst(place.documentsAbove).map(\.minY).min()
-        guard cell.bounds.height != height else {
-            return start..<max(start, below ?? content.upperBound)
-        }
         let length = place.space.upperBound - place.space.lowerBound
-        let end = max(start, below ?? start + length)
-        let overhang = max(0, end - content.upperBound)
+        let end = max(
+            start,
+            heights.dropFirst(place.documentsAbove).map(\.minY).min()
+                ?? (isSettled ? content.upperBound : start + length)
+        )
+        let overhang = hasRowHeight ? 0 : max(0, end - content.upperBound)
         let top = max(content.lowerBound, start - overhang)
         return top..<max(top, end - overhang)
     }
@@ -1187,8 +1203,8 @@ final class ScrollAnchor {
         guard let cell = place.cell, !cell.isHidden,
             let indexPath = scrollView.indexPathOfRow(in: cell),
             indexPath.section == place.indexPath.section,
-            documents(in: cell).isEmpty != place.hasDocuments,
-            documents(in: cell).first?.layout === place.firstDocument
+            case let documents = documents(in: cell), documents.isEmpty != place.hasDocuments,
+            documents.isEmpty || documents.contains(where: { $0.layout === place.document })
         else {
             return nil
         }
@@ -1223,7 +1239,7 @@ final class ScrollAnchor {
         let barHeight = Self.barHeight(of: scrollView)
         if let cell = scrollView.cellOfRow(at: place.indexPath) {
             place.cell = cell
-            place.firstDocument = documents(in: cell).first?.layout
+            place.document = documents(in: cell).first?.layout
         }
         place.space = space(of: place, inRowOfHeight: row.height, of: scrollView)
         offset =
@@ -3488,7 +3504,7 @@ final class ScrollAnchor {
     /// Returns the content offset closest to another one at which the row with the text of the place is
     /// on screen, or every row on screen that still has to grow if the place is only an offset.
     ///
-    /// A place in the space of a row is always in that row, so it needs no other offset.
+    /// For a place in the space of a row, only that row counts.
     ///
     /// A cell that has not taken its new height yet centers the taller view, so the text can be
     /// outside the row. If the views scrolled there, the list would hide the cell. The cell
@@ -3502,8 +3518,10 @@ final class ScrollAnchor {
         guard scrollView is UICollectionView || keepsPlaceInTurn(of: scrollView) else {
             return offset
         }
-        guard placeInRow == nil else {
-            return offset
+        if let placeInRow {
+            return scrollView.frameOfRow(at: placeInRow.indexPath).map { row in
+                max(row.minY - scrollView.bounds.height + 1, min(offset, row.maxY - 1))
+            } ?? offset
         }
         let movedViews =
             viewWithText.map { [$0] } ?? views.allObjects.filter { $0.growthBeforeCell != 0 }
@@ -3707,6 +3725,17 @@ final class ScrollAnchor {
         }
     }
 
+    /// Notes where a turn kept a line of text, if the scroll view still shows that line below the bar.
+    private func noteLineInTurn(in scrollView: UIScrollView) {
+        if viewWithText != nil, isTextBelowBar {
+            topOfLineInTurn = offset + barHeightAtWidth
+        }
+        let top = scrollView.contentOffset.y + Self.barHeight(of: scrollView)
+        if let topOfLineInTurn, abs(topOfLineInTurn - top) >= 1 {
+            self.topOfLineInTurn = nil
+        }
+    }
+
     /// Takes the place from the scroll view, and follows the end if the scroll view is there or the
     /// reader pulls it past the end.
     ///
@@ -3721,6 +3750,7 @@ final class ScrollAnchor {
     /// All checks allow for a point, because UIKit rounds the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
         let staysAboveNewRows = staysAboveNewRows(in: scrollView)
+        noteLineInTurn(in: scrollView)
         offset = scrollView.contentOffset.y
         noteRows(of: scrollView)
         viewAtEarlierWidth = nil

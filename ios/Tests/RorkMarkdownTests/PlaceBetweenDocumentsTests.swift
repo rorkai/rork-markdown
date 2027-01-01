@@ -65,6 +65,24 @@ struct PlaceBetweenDocumentsTests {
         }
     }
 
+    /// The top cuts the first line of the text, so the second line is the place.
+    ///
+    /// On the wide screen, its words are in the first line, and the top is in the steps above the text. The bar
+    /// at the top can get its next height just before the phone turns back.
+    @Test(
+        "The line below the top comes back after a turn that shows the steps above it",
+        arguments: ListKind.allCases
+    )
+    func lineBelowTheTopComesBack(kind: ListKind) async throws {
+        let list = try await ListOfSteps([.steps(900), .text(6)], kind: kind)
+        try await list.scroll(toSteps: 0, below: 912)
+        await list.turn()
+        try #require(list.distance(belowSteps: 0) < 900)
+        list.showBar(withHeight: 40)
+        await list.turn()
+        #expect(abs(try list.distance(belowSteps: 0) - 912) < 1)
+    }
+
     @Test("Steps between texts that are side by side stay at the top in a turn there and back")
     func stepsBetweenTextsSideBySideStayAtTheTop() async throws {
         let list = try await ListOfSteps([.texts(3, 1), .steps(500), .texts(1, 3)])
@@ -105,9 +123,38 @@ struct PlaceBetweenDocumentsTests {
         await row.showFrames(40)
         try #require(row.waitsForHeight)
         #expect(abs(row.distanceBelowSteps - 100) < 1)
-        let height = row.heightOfText
+        let height = row.heightOfWaitingText
         await row.layOutText()
-        try #require(abs(row.heightOfText - height) > 20)
+        try #require(abs(row.heightOfWaitingText - height) > 20)
+        #expect(abs(row.distanceBelowSteps - 100) < 1)
+    }
+
+    /// The row keeps its height, because the longer text beside the other one decides it.
+    @Test("Steps stay at the top while the shorter of two texts above them takes its exact height")
+    func stepsStayWhileTheShorterTextTakesItsHeight() async throws {
+        let row = try await RowWithWaitingText(paragraphs: 30, paragraphsBeside: 60)
+        row.scroll(toSteps: 450)
+        row.turn()
+        await row.showFrames(40)
+        try #require(row.waitsForHeight)
+        #expect(abs(row.distanceBelowSteps - 450) < 1)
+        let (height, heightOfTexts) = (row.heightOfWaitingText, row.heightOfTexts)
+        await row.layOutText()
+        try #require(abs(row.heightOfWaitingText - height) > 20)
+        try #require(row.heightOfTexts == heightOfTexts)
+        #expect(abs(row.distanceBelowSteps - 450) < 1)
+    }
+
+    /// The longer text begins higher, because both are centered.
+    @Test("Steps stay at the top if a row goes away as the texts above them change their order")
+    func stepsStayIfARowGoesAwayAsTheTextsChangeTheirOrder() async throws {
+        let row = try await RowWithWaitingText(paragraphs: 30, paragraphsBeside: 31)
+        row.scroll(toSteps: 100)
+        row.turn()
+        await row.showFrames(2)
+        try #require(row.heightOfWaitingText == row.heightOfTexts)
+        await row.layOutText(andRemoveRowBelow: true)
+        try #require(row.heightOfWaitingText < row.heightOfTexts)
         #expect(abs(row.distanceBelowSteps - 100) < 1)
     }
 
@@ -320,9 +367,17 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
         return steps[number]
     }
 
-    /// Returns how far below the start of some steps the visible area begins.
+    /// Returns how far below the start of some steps the visible area begins, without the part under a bar.
     func distance(belowSteps number: Int) throws -> CGFloat {
-        view.contentOffset.y - (try frame(ofSteps: number)).minY
+        view.contentOffset.y + view.contentInset.top - (try frame(ofSteps: number)).minY
+    }
+
+    /// Covers the top of the list with a bar, and moves the offset as UIKit does, so that the content below the
+    /// bar stays where it is.
+    func showBar(withHeight height: CGFloat) {
+        let top = view.contentOffset.y
+        view.contentInset.top = height
+        view.contentOffset.y = top - height
     }
 
     /// Returns the part of some steps that lies above the visible area.
@@ -341,9 +396,18 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
             } else {
                 view.contentOffset.y = try frame(ofSteps: number).minY + distance
             }
+            measureRowsOfTable()
             await settle()
         }
         try #require(abs(self.distance(belowSteps: number) - distance) < 1)
+    }
+
+    /// Makes a table view ask for the heights of its rows again, which it can have taken before the texts had
+    /// their exact heights.
+    private func measureRowsOfTable() {
+        UIView.performWithoutAnimation {
+            (view as? UITableView)?.performBatchUpdates(nil)
+        }
     }
 
     /// Removes the message, so that the row below it takes its place.
@@ -417,8 +481,9 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
 
 /// A row in a collection view with a long text above steps, whose layout waits until the test starts it.
 ///
-/// The text has long words, which leave space at the ends of lines. Its estimated height at another width is
-/// therefore smaller than its exact one.
+/// The text repeats one word, and the space that it leaves at the ends of lines depends on the width. Its
+/// estimated height at another width therefore differs from its exact one. Another text can be beside it, and
+/// its layout does not wait.
 @MainActor
 private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     UICollectionViewDelegateFlowLayout
@@ -426,17 +491,20 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     private static let heightOfSteps: CGFloat = 900
 
     let view: TouchedList
-    private let document: DocumentStorage
-    private let surface = MarkdownSurfaceView()
+    private let documents: [DocumentStorage]
+    private let surfaces: [MarkdownSurfaceView]
     private let jobs = HeldJobs(isHolding: false)
     private let window: UIWindow
+    private var rowCount = 12
 
-    init(paragraphs: Int) async throws {
-        document = DocumentStorage(
-            width: 320,
-            style: TextSize.standard.style,
-            schedule: jobs.schedule
-        )
+    init(paragraphs: Int, paragraphsBeside: Int? = nil) async throws {
+        let style = TextSize.standard.style
+        let counts = [paragraphs] + (paragraphsBeside.map { [$0] } ?? [])
+        let width = 320 / CGFloat(counts.count)
+        documents =
+            [DocumentStorage(width: width, style: style, schedule: jobs.schedule)]
+            + counts.dropFirst().map { _ in DocumentStorage(width: width, style: style) }
+        surfaces = counts.map { _ in MarkdownSurfaceView() }
         window = try makeWindow()
         let layout = UICollectionViewFlowLayout()
         layout.minimumLineSpacing = 0
@@ -449,19 +517,21 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
         view.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "row")
         view.dataSource = self
         view.delegate = self
-        surface.keepsVisibleContentInPlace = true
-        surface.layout = document.layout
-        let words = String(repeating: "Incomprehensibilities ", count: 20)
-        let text = (0..<paragraphs).map { "Paragraph \($0). " + words }
-        document.update(text: text.joined(separator: "\n\n"), isComplete: true)
-        await document.layout.waitForLayout()
+        let words = String(repeating: "passenger ", count: 42)
+        for (index, count) in counts.enumerated() {
+            surfaces[index].keepsVisibleContentInPlace = true
+            surfaces[index].layout = documents[index].layout
+            let text = (0..<count).map { "Paragraph \($0). " + words }
+            documents[index].update(text: text.joined(separator: "\n\n"), isComplete: true)
+            await documents[index].layout.waitForLayout()
+        }
         window.addSubview(view)
         window.isHidden = false
         layOut()
     }
 
     func collectionView(_ view: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        2
+        rowCount
     }
 
     func collectionView(
@@ -470,7 +540,7 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     ) -> UICollectionViewCell {
         let cell = view.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath)
         if indexPath.item == 0 {
-            cell.contentView.addSubview(surface)
+            surfaces.forEach(cell.contentView.addSubview)
         }
         return cell
     }
@@ -482,31 +552,37 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     ) -> CGSize {
         CGSize(
             width: view.bounds.width,
-            height: indexPath.item == 0 ? heightOfText + Self.heightOfSteps : 400
+            height: indexPath.item == 0 ? heightOfTexts + Self.heightOfSteps : 400
         )
     }
 
-    var heightOfText: CGFloat {
-        document.layout.height
+    /// The height of the text whose layout waits.
+    var heightOfWaitingText: CGFloat {
+        documents[0].layout.height
+    }
+
+    /// The height of the longer text, below which the steps begin.
+    var heightOfTexts: CGFloat {
+        documents.map(\.layout.height).max() ?? 0
     }
 
     /// Whether a part of the text has no exact height for the width yet.
     var waitsForHeight: Bool {
-        document.layout.awaitsHeightsForWidth
+        documents[0].layout.awaitsHeightsForWidth
     }
 
     /// Whether the reader's place still belongs to a turn, which asks for every frame.
     var isInTurn: Bool {
-        surface.scrollAnchor?.isInTurn == true
+        surfaces[0].scrollAnchor?.isInTurn == true
     }
 
     /// How far below the start of the steps the visible area begins.
     var distanceBelowSteps: CGFloat {
-        view.contentOffset.y - heightOfText
+        view.contentOffset.y - heightOfTexts
     }
 
     func scroll(toSteps distance: CGFloat) {
-        view.contentOffset.y = heightOfText + distance
+        view.contentOffset.y = heightOfTexts + distance
         layOut()
     }
 
@@ -518,18 +594,30 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     }
 
     /// Lays the text out at the new width and gives the row the exact height.
-    func layOutText() async {
+    ///
+    /// - Parameter removesRowBelow: Whether the app removes the row below before the list knows the height.
+    func layOutText(andRemoveRowBelow removesRowBelow: Bool = false) async {
         jobs.isHolding = false
         while jobs.isHoldingAJob {
             jobs.startNext()
         }
-        await document.layout.waitForLayout()
+        await documents[0].layout.waitForLayout()
+        if removesRowBelow {
+            rowCount -= 1
+            placeTexts()
+            UIView.performWithoutAnimation {
+                view.deleteItems(at: [IndexPath(item: 1, section: 0)])
+            }
+        }
         layOut()
         await showFrames(4)
     }
 
-    /// Shows a number of frames, as the display does, with the height that the text has by then.
+    /// Shows a number of frames, as the display does, with the height that the texts have by then.
     func showFrames(_ count: Int) async {
+        for document in documents.dropFirst() {
+            await document.layout.waitForLayout()
+        }
         for _ in 0..<count {
             await nextFrame()
             layOut()
@@ -537,12 +625,28 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     }
 
     private func layOut() {
-        surface.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: heightOfText)
-        surface.layoutIfNeeded()
-        surface.frame.size.height = heightOfText
+        placeTexts()
+        for surface in surfaces {
+            surface.layoutIfNeeded()
+        }
+        placeTexts()
         view.collectionViewLayout.invalidateLayout()
         window.layoutIfNeeded()
         CATransaction.flush()
+    }
+
+    /// Gives the texts the same width and their heights, with the shorter one in the middle of the longer one.
+    private func placeTexts() {
+        let width = view.bounds.width / CGFloat(surfaces.count)
+        for (index, surface) in surfaces.enumerated() {
+            let height = documents[index].layout.height
+            surface.frame = CGRect(
+                x: width * CGFloat(index),
+                y: (heightOfTexts - height) / 2,
+                width: width,
+                height: height
+            )
+        }
     }
 }
 
