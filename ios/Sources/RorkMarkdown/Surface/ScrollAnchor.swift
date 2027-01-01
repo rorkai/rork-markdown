@@ -647,13 +647,18 @@ final class ScrollAnchor {
     /// UIKit moves the offset up when the message is shorter than estimated. The row above then takes
     /// its own exact height, which moves the message.
     ///
-    /// The place moves with the text until the reader or the app scrolls, the views return to the end, the
-    /// app adds or removes rows, UIKit gives the cell to another row as the views follow its row off the
-    /// screen, or the document gets more text and does not end. That text arrives below the reader, and the
-    /// cell centers the taller document until it takes the height. A place that still moved with the text
-    /// would go up and back in every update. The update that ends the document does not count, because an app
-    /// can add a row of buttons with it. The cell centers them too, and an offset taken then would be wrong
-    /// once the cell has its height.
+    /// The place moves with the text until one of these happens:
+    ///
+    /// - The reader or the app scrolls.
+    /// - The views return to the end.
+    /// - The app adds or removes rows.
+    /// - UIKit gives the cell to another row as the views follow its row off the screen.
+    /// - The document gets more text and does not end.
+    ///
+    /// The last text arrives below the reader, and the cell centers the taller document until it takes the
+    /// height. A place that still moved with the text would go up and back in every update. The update that
+    /// ends the document does not count, because an app can add a row of buttons with it. The cell centers
+    /// them too, and an offset taken then would be wrong once the cell has its height.
     private weak var viewWithText: MarkdownSurfaceView?
 
     /// Whether the text that the place moves with is the one at the lower edge of the bar that covers
