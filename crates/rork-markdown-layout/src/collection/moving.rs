@@ -479,13 +479,15 @@ impl CollectionLayout {
             let places = |index: usize| (before[index], now[index]);
             let above = (0..index).rev().find(|index| stays[*index]);
             let below = (index + 1..before.len()).find(|index| stays[*index]);
-            let heights = heights(index);
-            let gone = if heights.start >= view.end {
-                self.space_gone(earlier, above.map(places), Some(places(index)), true)
-            } else if heights.end <= view.start {
-                -self.space_gone(earlier, Some(places(index)), below.map(places), false)
-            } else {
+            let distance = distance_between(&heights(index), &view);
+            let gone = if distance <= 0.0 {
                 0.0
+            } else if heights(index).start >= view.end {
+                let gone = self.space_gone(earlier, above.map(places), Some(places(index)), true);
+                gone.min(distance)
+            } else {
+                let gone = self.space_gone(earlier, Some(places(index)), below.map(places), false);
+                -gone.min(distance)
             };
             earlier.offset + shift(index) + gone
         } else {
@@ -522,7 +524,7 @@ impl CollectionLayout {
         } else {
             f64::NEG_INFINITY..earlier.offset
         };
-        let (mut gone, mut left) = (0.0, 0.0);
+        let (mut gone, mut left, mut removed) = (0.0, 0.0, 0.0);
         for (index, item) in earlier.items.iter().enumerate().take(end).skip(first) {
             let height = height_of(&earlier.items, index..index + 1);
             let start = item.outer_heights().start + item.translation.y.points();
@@ -531,6 +533,7 @@ impl CollectionLayout {
             match self.indexes.get(&item.id) {
                 Some(&now) if self.items[now].closes() => {
                     let rest = height - height_of(&self.items, now..now + 1);
+                    removed += rest;
                     gone += if is_below {
                         rest.clamp(0.0, hidden)
                     } else {
@@ -539,11 +542,14 @@ impl CollectionLayout {
                 }
                 Some(now) if (first_now..end_now).contains(now) => {}
                 Some(_) => left += hidden,
-                None => gone += hidden,
+                None => {
+                    removed += height;
+                    gone += hidden;
+                }
             }
         }
         let height = height_of(&earlier.items, first..end);
-        let missing = height - height_of(&self.items, first_now..end_now) - gone;
+        let missing = height - height_of(&self.items, first_now..end_now) - removed;
         gone + missing.clamp(0.0, left)
     }
 }

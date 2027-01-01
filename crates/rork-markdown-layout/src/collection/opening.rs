@@ -127,6 +127,15 @@ impl Opening {
         self.space = space;
     }
 
+    /// Returns which part is left of what showed when the item began to close.
+    fn left(&self) -> f64 {
+        if self.closing_start > 0.0 {
+            (self.part / self.closing_start).min(1.0)
+        } else {
+            0.0
+        }
+    }
+
     /// Whether the item has not begun to open yet.
     fn is_new(&self) -> bool {
         self.part == 0.0 && !self.closes
@@ -587,12 +596,22 @@ impl CollectionLayout {
         let start = item.outer_heights().start;
         let height = item.rest_height().min(opening.space) * opening.closing_start;
         let below = height - item.margins.top.min(height) - distance;
-        let left = if opening.closing_start > 0.0 {
-            (opening.part / opening.closing_start).min(1.0)
-        } else {
-            0.0
-        };
+        let left = opening.left();
         start + shown - title - (below - title) * left - item.top
+    }
+
+    /// Returns the reader's place for a distance below the top of an item, which
+    /// [`distance_in`](Self::distance_in) takes back there.
+    pub(super) fn distance_from(&self, index: usize, now: f64) -> f64 {
+        let item = &self.items[index];
+        let Some(opening) = item.opening.filter(|opening| opening.closes) else {
+            return now;
+        };
+        let left = opening.left();
+        if left <= 0.0 {
+            return now;
+        }
+        (now - self.distance_in(index, 0.0)) / left
     }
 
     /// Returns the height from the top of the title above an item down to the item, or 0 without a

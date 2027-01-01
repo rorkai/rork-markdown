@@ -759,7 +759,7 @@ impl CollectionLayout {
 
     /// Returns what the reader sees at an offset, or `None` without items.
     ///
-    /// An item that closes is no place that stays, so the item above it holds the place then.
+    /// In an item that closes, the place goes on to the items around it as the item gets lower.
     fn place_of(&self, offset: f64) -> Option<Place> {
         let last = self.items.len().checked_sub(1)?;
         let place = self.between_ends(offset) + self.viewport.top_inset;
@@ -768,11 +768,10 @@ impl CollectionLayout {
         } else {
             0
         };
-        let above = self.items[..=index].iter().rfind(|item| !item.closes());
-        let item = above.unwrap_or(&self.items[index]);
+        let item = &self.items[index];
         Some(Place {
             id: item.id,
-            distance: place - item.top,
+            distance: self.distance_from(index, place - item.top),
         })
     }
 

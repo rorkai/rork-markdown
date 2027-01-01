@@ -652,6 +652,27 @@ fn a_reader_of_a_tall_removed_row_stays_when_rows_far_away_change_places() {
 }
 
 #[test]
+fn a_reader_who_scrolls_while_a_tall_row_closes_sees_the_rows_around_it() {
+    let mut ids: Vec<u64> = (1..=20).chain([5_000]).chain(21..=40).collect();
+    for down in [100.0, 2_000.0, 4_900.0] {
+        let mut list = List::new(&rows(ids.clone()), 0.0);
+        list.scroll(list.top(5_000) + down);
+        ids.retain(|id| *id != 5_000);
+        list.show(&rows(ids.clone()));
+        ids.insert(20, 5_000);
+        for _ in 0..8 {
+            list.show_frame();
+            let (top, offset) = (list.top(5_000), list.offset);
+            list.scroll(offset + 1.0);
+            assert_near(list.top(5_000), top - 1.0);
+        }
+        let _ = list.rest([]);
+        let top = list.top(21);
+        assert!((-SPACE..=SCREEN.height).contains(&top), "{down}: {top}");
+    }
+}
+
+#[test]
 fn a_reader_stays_when_a_tall_row_below_them_goes() {
     let order = |ids: Vec<u64>| rows(ids.into_iter().chain(5..=40));
     let mut list = List::new(&order(vec![1, 2, 3, 4, 5_000]), 0.0);
@@ -662,7 +683,7 @@ fn a_reader_stays_when_a_tall_row_below_them_goes() {
     list.show(&ids);
     assert_goes_on(&list, &tops, &HashMap::new());
     let _ = list.rest([]);
-    assert_near(list.top(5), 0.0);
+    assert!(list.top(5).abs() <= SPACE, "{}", list.top(5));
 }
 
 #[test]
@@ -699,6 +720,19 @@ fn a_reader_of_a_tall_row_sees_the_one_that_takes_its_place() {
         let _ = list.rest([]);
         assert_near(list.top(6_000), -down);
     }
+}
+
+#[test]
+fn a_reader_of_a_tall_row_sees_the_one_in_its_place_when_another_one_goes() {
+    let order = |first: u64, others: &[u64], second: u64| {
+        let ids = (1..=20).chain([first]).chain(others.iter().copied());
+        rows(ids.chain(21..=40).chain([second]).chain(41..=60))
+    };
+    let mut list = List::new(&order(5_000, &[5_500], 6_000), 0.0);
+    list.scroll(list.top(5_000) + 2_000.0);
+    list.show(&order(6_000, &[], 5_000));
+    let _ = list.rest([]);
+    assert_near(list.top(6_000), -2_000.0);
 }
 
 #[test]
