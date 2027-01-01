@@ -419,7 +419,8 @@ package final class MarkdownScrollView: UIScrollView {
     /// Shows sections in their order.
     ///
     /// The items that the view has already keep their heights and their views, which show their new
-    /// configurations. A section and an item whose id comes again are left out.
+    /// configurations. Each section and each item needs an id of its own, and each item a document of
+    /// its own. Otherwise the app stops with a message that names the ids.
     ///
     /// A row that opens is a section with a title, whose body comes in as a second item. If the call
     /// animates the differences, the body opens below the title and moves what is below it, and it closes
@@ -709,10 +710,18 @@ package final class MarkdownScrollView: UIScrollView {
         let numbers = update.newItems.union(update.changedItems.keys).union(lostDocuments)
         for number in numbers {
             let earlier = update.changedItems[number] ?? items[number]
-            let isNew = update.newItems.contains(number)
-            guard let document = items[number]?.content.document, document.scrollView !== self,
-                document.scrollView == nil || isNew || document !== earlier?.content.document
-            else {
+            guard let document = items[number]?.content.document else {
+                continue
+            }
+            let isOther =
+                update.newItems.contains(number) || document !== earlier?.content.document
+            guard document.scrollView !== self else {
+                if isOther {
+                    stopForItems(with: document)
+                }
+                continue
+            }
+            guard document.scrollView == nil || isOther else {
                 continue
             }
             document.scrollView?.giveUp(document)
@@ -720,6 +729,19 @@ package final class MarkdownScrollView: UIScrollView {
             newDocuments.insert(number)
             lostDocuments.remove(number)
         }
+    }
+
+    /// Stops the app because several items have the same document, which shows in one place only.
+    private func stopForItems(with document: MarkdownDocument) -> Never {
+        let ids = order.compactMap { items[$0] }
+            .filter { $0.content.document === document }
+            .map { String(reflecting: $0.id.base) }
+        fatalError(
+            """
+            Items have the same document: \(ids.joined(separator: ", ")). Give each item a document \
+            of its own.
+            """
+        )
     }
 
     func giveUp(_ document: MarkdownDocument) {
@@ -781,20 +803,25 @@ package final class MarkdownScrollView: UIScrollView {
     /// Takes the sections with their items and tells what changed.
     private func takeSections(_ sections: [Section]) -> Update {
         var update = Update()
-        let sectionChange = sectionIDs.update(to: sections.map(\.id)) { id in
-            closingSections[id] ?? nextNumber()
-        }
-        var sections = sections
-        if sectionChange.hasRepeatedIDs {
-            var seen = Set<AnyHashable>()
-            sections.removeAll { !seen.insert($0.id).inserted }
-        }
-        let itemChange = itemIDs.update(to: sections.flatMap { $0.items.map(\.id) }) { id in
-            guard let number = numbersOfClosingItems[id] else {
-                return nextNumber()
+        let sectionChange: NumberedIDs.Change
+        let itemChange: NumberedIDs.Change
+        do {
+            sectionChange = try sectionIDs.update(to: sections.map(\.id)) { id in
+                closingSections[id] ?? nextNumber()
             }
-            update.reopenedItems.insert(number)
-            return number
+        } catch {
+            fatalError("Sections have the same id: \(error). Give each section an id of its own.")
+        }
+        do {
+            itemChange = try itemIDs.update(to: sections.flatMap { $0.items.map(\.id) }) { id in
+                guard let number = numbersOfClosingItems[id] else {
+                    return nextNumber()
+                }
+                update.reopenedItems.insert(number)
+                return number
+            }
+        } catch {
+            fatalError("Items have the same id: \(error). Give each item an id of its own.")
         }
         let isKept = itemChange.earlierPlaces.contains { $0 != nil }
         update.keepsItems = isKept || !update.reopenedItems.isEmpty
@@ -818,11 +845,6 @@ package final class MarkdownScrollView: UIScrollView {
             )
             placed.items.reserveCapacity(section.items.count)
             for item in section.items {
-                if itemChange.hasRepeatedIDs,
-                    place == itemIDs.ids.count || itemIDs.ids[place] != item.id
-                {
-                    continue
-                }
                 let number = itemIDs.numbers[place]
                 place += 1
                 take(item, number, &update)

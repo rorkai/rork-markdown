@@ -51,16 +51,20 @@ struct ScrollViewUpdateTests {
         #expect(screen.list.contentViews.count == new.list.contentViews.count)
     }
 
-    @Test("An id that comes again is left out, and its first place stays")
-    func repeatedIDsAreLeftOut() throws {
-        let screen = try ListScreen([1, 2, 3, 4])
-        screen.show([4, 1, 2, 3, 4, 1])
-        #expect(screen.list.order.count == 4)
-        let tops = [4, 1, 2, 3].map { screen.list.frame(ofItem: $0)?.minY ?? .nan }
-        #expect(tops == tops.sorted())
-        screen.show([1, 2, 3, 4])
-        #expect(screen.list.order.count == 4)
-        #expect(screen.list.frame(ofItem: 1)?.minY == 10)
+    @Test(
+        "An id that comes again is found at any place",
+        arguments: [
+            ([], [1, 2, 1]), ([1, 2, 3, 4], [1, 2, 2, 3, 4]), ([1, 2, 3, 4], [1, 5, 1, 2, 3, 4]),
+            ([1, 2, 3, 4], [4, 1, 2, 3, 4]), ([1, 2, 3, 4], [1, 2, 3, 4, 1]),
+        ]
+    )
+    func repeatedIDsAreFound(earlier: [Int], ids: [Int]) throws {
+        var numbered = NumberedIDs()
+        _ = try numbered.update(to: earlier) { UInt64($0.base as? Int ?? 0) }
+        #expect(throws: NumberedIDs.Repeated.self) {
+            try numbered.update(to: ids) { _ in 9 }
+        }
+        #expect(numbered.ids == earlier.map(AnyHashable.init))
     }
 
     @Test("A document comes back from another list also if its section did not change")

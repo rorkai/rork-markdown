@@ -18,25 +18,32 @@ struct NumberedIDs {
 
         /// The ids that are gone with their numbers.
         var gone: [AnyHashable: UInt64] = [:]
+    }
 
-        /// Whether an id came again, which has no place then.
-        var hasRepeatedIDs = false
+    /// Ids that came more than once in an update.
+    struct Repeated: Error, CustomStringConvertible {
+        let ids: [AnyHashable]
+
+        var description: String {
+            ids.map { String(reflecting: $0.base) }.joined(separator: ", ")
+        }
     }
 
     subscript(id: AnyHashable) -> UInt64? {
         numbersByID[id]
     }
 
-    /// Takes other ids, and leaves out each one that comes again.
+    /// Takes other ids.
     ///
     /// - Parameters:
     ///   - newIDs: The ids in their new order.
     ///   - makeNumber: Returns the number of an id that was not there before.
     /// - Returns: What changed.
+    /// - Throws: ``Repeated`` if an id comes more than once. Nothing changes then.
     mutating func update(
         to newIDs: [AnyHashable],
         makeNumber: (AnyHashable) -> UInt64
-    ) -> Change {
+    ) throws(Repeated) -> Change {
         let start = zip(ids, newIDs).prefix { $0 == $1 }.count
         let rest = min(ids.count, newIDs.count) - start
         let end = zip(ids.reversed(), newIDs.reversed()).prefix(rest).prefix { $0 == $1 }.count
@@ -46,15 +53,11 @@ struct NumberedIDs {
         }
         let changed = newIDs[start..<newIDs.count - end]
         var seen = Set<AnyHashable>(minimumCapacity: changed.count)
-        let hasRepeatedIDs = changed.contains { id in
+        let repeated = changed.filter { id in
             !seen.insert(id).inserted || places[id] == nil && numbersByID[id] != nil
         }
-        guard !hasRepeatedIDs else {
-            var all = Set<AnyHashable>(minimumCapacity: newIDs.count)
-            let uniqueIDs = newIDs.filter { all.insert($0).inserted }
-            var change = update(to: uniqueIDs, makeNumber: makeNumber)
-            change.hasRepeatedIDs = true
-            return change
+        guard repeated.isEmpty else {
+            throw Repeated(ids: repeated)
         }
         var change = Change()
         change.earlierPlaces.reserveCapacity(newIDs.count)
