@@ -507,13 +507,10 @@ extension MarkdownScrollView {
     }
 
     /// Returns the app's menu for the selected text, or `nil` for the menu of the system.
-    ///
-    /// The view first shows the latest text, so that the app gets the text that the reader then sees.
     func menuOfSelection(_ suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let editMenuProvider else {
             return nil
         }
-        layoutIfNeeded()
         guard !firstSelectedText.isEmpty else {
             return nil
         }

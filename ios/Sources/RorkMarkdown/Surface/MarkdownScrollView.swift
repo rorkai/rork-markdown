@@ -110,13 +110,6 @@ package final class MarkdownScrollView: UIScrollView {
                 _ itemIDs: [AnyHashable], _ suggestedActions: [UIMenuElement]
             ) -> UIMenu?
         )?
-    {
-        didSet {
-            for (number, view) in documentViews {
-                updateEditMenu(of: view, number)
-            }
-        }
-    }
 
     /// Whether the menu of a link to a web page shows a preview, which loads the page.
     package var showsLinkPreviews = false {
@@ -1844,7 +1837,7 @@ package final class MarkdownScrollView: UIScrollView {
         view.touchView = isSelectable ? self : nil
         view.onOpenLink = { [weak self] in self?.openLink($0, of: number) }
         view.showsLinkPreviews = showsLinkPreviews
-        updateEditMenu(of: view, number)
+        view.editMenu = MarkdownEditMenu { [weak self] in self?.menu($0, of: number, $1) }
         updateTaskResponder(of: view, number)
         view.onCardScroll = { [weak self] in
             if let self, layout.selection != nil {
@@ -1888,19 +1881,17 @@ package final class MarkdownScrollView: UIScrollView {
         view.taskResponder = TaskResponder(document: storage, taskAction: action)
     }
 
-    /// Gives the view of an item the app's menu, which VoiceOver offers for each of its texts.
-    private func updateEditMenu(of view: MarkdownSurfaceView, _ number: UInt64) {
-        guard editMenuProvider != nil else {
-            view.editMenu = nil
-            return
+    /// Returns the app's menu for text in one item, whose actions VoiceOver offers, or `nil` for the
+    /// menu of the system.
+    private func menu(
+        _ selection: MarkdownSelection,
+        of number: UInt64,
+        _ suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        guard let item = items[number] else {
+            return nil
         }
-        view.editMenu = MarkdownEditMenu { [weak self] selection, suggestedActions in
-            self.flatMap { list in
-                list.items[number].flatMap {
-                    list.editMenuProvider?(list, selection, [$0.id], suggestedActions)
-                }
-            }
-        }
+        return editMenuProvider?(self, selection, [item.id], suggestedActions)
     }
 
     private func putAwayDocumentView(of number: UInt64) {

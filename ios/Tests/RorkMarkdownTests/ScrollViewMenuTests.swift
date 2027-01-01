@@ -62,6 +62,8 @@ struct ScrollViewMenuTests {
         #expect(opened.isEmpty)
         view.shownLink(at: CGPoint(x: 5, y: 10))?.open()
         #expect(opened == [1])
+        list.showsLinkPreviews = true
+        #expect(view.showsLinkPreviews)
     }
 
     @Test("The app's menu gets the selected text of all items, after a gesture and after a drag")
@@ -240,5 +242,7 @@ struct ScrollViewMenuTests {
         let element = try #require(view.accessibilityElements?.first as? NSObject)
         #expect(element.accessibilityCustomActions?.map(\.name) == ["Quote", "Copy"])
         #expect(ids == [1])
+        screen.list.editMenuProvider = nil
+        #expect(element.accessibilityCustomActions?.map(\.name) == ["Copy"])
     }
 }
