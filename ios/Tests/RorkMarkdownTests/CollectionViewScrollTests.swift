@@ -1422,12 +1422,17 @@ func longRowStaysAtItsPartIfMoreChangesWithoutADocument() async throws {
     #expect(abs(list.distanceFromTop(ofRow: 1) + 200) < 1)
 }
 
+/// The app can also scroll before the next frame.
 @MainActor
 @Test(
     "A list without a document stays where the app scrolls it during a turn",
-    arguments: [false, true]
+    arguments: [0, 2],
+    [false, true]
 )
-func listWithoutADocumentStaysWhereTheAppScrollsItInATurn(turnsBack: Bool) async throws {
+func listWithoutADocumentStaysWhereTheAppScrollsItInATurn(
+    frames: Int,
+    turnsBack: Bool
+) async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd(of: 1, showing: 200)
     list.startTurn(toWidth: 480)
@@ -1435,7 +1440,8 @@ func listWithoutADocumentStaysWhereTheAppScrollsItInATurn(turnsBack: Bool) async
     if turnsBack {
         list.startTurn(toWidth: 320)
     }
-    await showFrames(2)
+    list.grow([1: 200], andMoveOffsetBy: 0)
+    await showFrames(frames)
     list.scrollToTop(of: 1)
     await showFrames(2)
     list.addDocument()

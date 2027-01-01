@@ -1078,6 +1078,9 @@ final class ScrollAnchor {
     ///
     /// A row without one can fill the screen while the rows take a new width. The last view then leaves the
     /// list in the middle of a layout pass, and the rows go on to take their heights.
+    ///
+    /// The place takes the new width as soon as the content does, because the app can scroll right after
+    /// that. If the app has added or removed rows, the cells do not show them yet, so the next frame does it.
     private func watchWithoutViews(_ list: UIScrollView) {
         let size = list.observe(\.contentSize, options: [.prior]) { [weak self] list, change in
             let isPrior = change.isPrior
@@ -1089,6 +1092,9 @@ final class ScrollAnchor {
                     self.takeUnobservedScroll(in: list)
                 }
                 self.contentSizeChanges(in: list, isPrior: isPrior)
+                if !isPrior, self.placeInRow?.rowCount == list.numberOfRows {
+                    self.takeNewWidth(of: list)
+                }
             }
         }
         let offset = list.observe(\.contentOffset, options: [.old, .new]) {

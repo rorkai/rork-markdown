@@ -117,12 +117,15 @@ func rowStaysInPlaceAfterTheLastDocumentLeftATableView(comesBack: Bool) async th
     table.startTurn()
     table.removeDocuments()
     await table.changeRowWithoutADocument(paragraphs: 60)
+    try #require(table.documents.isEmpty)
     if comesBack {
+        await table.changeRowWithoutADocument(paragraphs: 30)
         table.view.reloadRows(at: [IndexPath(row: 4, section: 0)], with: .none)
+        try #require(!table.documents.isEmpty)
     }
     await table.endTurn()
     let frame = table.view.rectForRow(at: row)
-    try #require(frame.height > 2 * height)
+    try #require(frame.height > height + 1_000)
     #expect(abs(table.view.contentOffset.y - frame.minY - part * frame.height) < 1)
 }
 
@@ -422,9 +425,14 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
         await showFrames(2)
     }
 
+    /// The documents in the cells, also in those that the table view keeps for other rows.
+    var documents: [MarkdownSurfaceView] {
+        surfaces(in: view)
+    }
+
     /// Takes the documents out of all cells, as cells do that get another content.
     func removeDocuments() {
-        for document in surfaces(in: view) {
+        for document in documents {
             sequence(first: document, next: \.superview).lazy
                 .compactMap { $0 as? UITableViewCell }.first?.contentConfiguration = nil
         }
@@ -441,6 +449,8 @@ private final class TableOfDocuments: NSObject, UITableViewDataSource {
         label.text = Self.text(plainRow, of: paragraphs)
         cell.contentConfiguration = label
         view.performBatchUpdates(nil)
+        await settle()
+        await showFrames(2)
         await settle()
     }
 
