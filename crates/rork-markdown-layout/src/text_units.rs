@@ -93,16 +93,16 @@ impl<'a> TextUnits<'a> {
         if offset >= self.text.len() {
             return None;
         }
-        let stretch = self.stretch(offset);
+        let stretch = self.between_formulas(offset);
         if stretch.is_formula {
             return Some(units(stretch.range));
         }
-        let ends = grapheme_cluster_ends(&self.text[stretch.range.clone()]);
-        let next = ends.partition_point(|end| stretch.range.start + end <= offset);
-        let start = next.checked_sub(1).map_or(0, |last| ends[last]);
-        let end = ends.get(next).copied().unwrap_or(stretch.range.len());
+        let cluster = cluster_with(
+            &self.text[stretch.range.clone()],
+            offset - stretch.range.start,
+        );
         Some(units(
-            stretch.range.start + start..stretch.range.start + end,
+            stretch.range.start + cluster.start..stretch.range.start + cluster.end,
         ))
     }
 
@@ -186,6 +186,24 @@ impl<'a> TextUnits<'a> {
     /// Returns the formula that holds the code unit at `offset`, which lies in the text, or the rest
     /// of its line between two formulas.
     fn stretch(&self, offset: usize) -> Stretch {
+        let between = self.between_formulas(offset);
+        if between.is_formula {
+            return between;
+        }
+        let Range { start, end } = between.range;
+        let ends_line = |&unit: &u16| unit == u16::from(b'\n');
+        let line_start = self.text[start..offset].iter().rposition(ends_line);
+        let line_end = self.text[offset..end].iter().position(ends_line);
+        Stretch {
+            range: line_start.map_or(start, |at| start + at + 1)
+                ..line_end.map_or(end, |at| offset + at + 1),
+            is_formula: false,
+        }
+    }
+
+    /// Returns the formula that holds the code unit at `offset`, which lies in the text, or the text
+    /// between the two formulas around it.
+    fn between_formulas(&self, offset: usize) -> Stretch {
         let next = self
             .formulas
             .partition_point(|formula| index(formula.range.end) <= offset);
@@ -200,12 +218,8 @@ impl<'a> TextUnits<'a> {
             .checked_sub(1)
             .map_or(0, |last| index(self.formulas[last].range.end).min(offset));
         let end = end.map_or(self.text.len(), |range| index(range.start));
-        let ends_line = |&unit: &u16| unit == u16::from(b'\n');
-        let line_start = self.text[start..offset].iter().rposition(ends_line);
-        let line_end = self.text[offset..end].iter().position(ends_line);
         Stretch {
-            range: line_start.map_or(start, |at| start + at + 1)
-                ..line_end.map_or(end, |at| offset + at + 1),
+            range: start..end,
             is_formula: false,
         }
     }
@@ -247,6 +261,36 @@ impl<'a> TextUnits<'a> {
             return ends;
         }
         merge(&string, &ends, &breaks, &clusters)
+    }
+}
+
+/// Returns the grapheme cluster that holds the code unit at `offset`, which lies in the text.
+///
+/// The search reads the text between the two closest places that divide clusters whatever stands
+/// around them. Those are a word or a few letters apart in most text, so the length of a paragraph
+/// does not matter. Text without such a place, such as a long row of flags, is read as a whole.
+fn cluster_with(text: &[u16], offset: usize) -> Range<usize> {
+    let start = (1..=offset).rev().find(|&at| always_ends_at(text, at));
+    let end = (offset + 1..text.len()).find(|&at| always_ends_at(text, at));
+    let (start, end) = (start.unwrap_or(0), end.unwrap_or(text.len()));
+    let ends = grapheme_cluster_ends(&text[start..end]);
+    let next = ends.partition_point(|end| start + end <= offset);
+    let first = next.checked_sub(1).map_or(0, |last| ends[last]);
+    let last = ends.get(next).copied().unwrap_or(end - start);
+    start + first..start + last
+}
+
+/// Returns whether a grapheme cluster ends at an offset inside a text whatever the rest of the text
+/// holds.
+///
+/// The result is `false` where only a search through the text before the offset can tell.
+fn always_ends_at(text: &[u16], offset: usize) -> bool {
+    let before = char::decode_utf16(text[offset.saturating_sub(2)..offset].iter().copied());
+    let after = char::from_u32(u32::from(text[offset]));
+    match (before.last(), after) {
+        (Some(Ok('\n')), _) => true,
+        (Some(Ok(before)), Some(after)) => analysis::always_divides(before, after),
+        _ => false,
     }
 }
 
