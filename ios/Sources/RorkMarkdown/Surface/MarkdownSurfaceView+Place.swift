@@ -448,7 +448,7 @@ extension MarkdownSurfaceView {
     /// Text that the document got since its row took its height does not count, because the reader
     /// has not seen it yet.
     ///
-    /// Text that does not belong to its row there, as ``isTextInRow(at:)`` tells, does not count either.
+    /// Text that does not belong to its row there, as ``isTextInRow(at:rowGrowth:)`` tells, does not count either.
     ///
     /// - Parameters:
     ///   - offset: The content offset before the change of the row.
@@ -461,7 +461,9 @@ extension MarkdownSurfaceView {
         change: ScrollAnchor.RowChange = .init()
     ) -> CGFloat? {
         let offset = offset + change.distance
-        guard window != nil, ownsAnchor, !isInHiddenView, isTextInRow(at: offset) else {
+        guard window != nil, ownsAnchor, !isInHiddenView,
+            isTextInRow(at: offset, rowGrowth: change.growth)
+        else {
             return nil
         }
         let top = topBeforeGrowth(in: scrollView, change: change)
@@ -481,8 +483,13 @@ extension MarkdownSurfaceView {
     /// A cell can also take a lower height before its content does, as it can when it comes on screen at a new
     /// width. The text then ends below the row for a moment and moves back into it. If the row ends above the
     /// offset, the text there is not its own.
-    private func isTextInRow(at offset: CGFloat) -> Bool {
-        !isInCellWithoutRow && enclosingCell.map { $0.frame.maxY > offset } ?? true
+    ///
+    /// - Parameters:
+    ///   - offset: The content offset.
+    ///   - rowGrowth: The points by which the row has grown since the reader saw it there.
+    /// - Returns: `true` if they do, or if no cell holds the view.
+    private func isTextInRow(at offset: CGFloat, rowGrowth: CGFloat = 0) -> Bool {
+        !isInCellWithoutRow && enclosingCell.map { $0.frame.maxY - rowGrowth > offset } ?? true
     }
 
     /// Whether the document's anchor is the one that this view set, and not that of another view
@@ -516,7 +523,7 @@ extension MarkdownSurfaceView {
         change: ScrollAnchor.RowChange
     ) -> CGFloat {
         let top = convert(CGPoint.zero, to: scrollView).y
-        guard change.hasNewHeight, let anchorBeforeGrowth, let cell = enclosingCell else {
+        guard change.growth != 0, let anchorBeforeGrowth, let cell = enclosingCell else {
             return top - moveInCell
         }
         return top - (convert(CGPoint.zero, to: cell).y - anchorBeforeGrowth.top)
@@ -524,7 +531,7 @@ extension MarkdownSurfaceView {
 
     /// Returns the height of the view before its cell got content of another height.
     private func heightBeforeGrowth(change: ScrollAnchor.RowChange) -> CGFloat {
-        guard change.hasNewHeight, let anchorBeforeGrowth else {
+        guard change.growth != 0, let anchorBeforeGrowth else {
             return bounds.height - growthBeforeCell
         }
         return anchorBeforeGrowth.height

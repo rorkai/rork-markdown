@@ -2600,8 +2600,8 @@ final class ScrollAnchor {
         /// The points by which the row has moved down.
         var distance: CGFloat = 0
 
-        /// Whether the cell has another height.
-        var hasNewHeight = false
+        /// The points by which the cell has grown.
+        var growth: CGFloat = 0
     }
 
     /// Returns what has changed in the row of a view since some rows were noted, or no change if its row is not
@@ -2617,9 +2617,10 @@ final class ScrollAnchor {
         else {
             return RowChange()
         }
+        let growth = cell.bounds.height - earlier.height
         return RowChange(
             distance: cell.frame.minY - earlier.minY,
-            hasNewHeight: abs(cell.bounds.height - earlier.height) >= 0.5
+            growth: abs(growth) < 0.5 ? 0 : growth
         )
     }
 
