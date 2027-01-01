@@ -375,6 +375,42 @@ func readerAtTheEndOfADocumentKeepsItsLastLinesAboveButtons() async throws {
     #expect(abs(list.distanceFromTop(ofRow: 3) - 70) < 1)
 }
 
+/// The row above ends behind the bar, and its text covers the lower edge of the bar.
+@MainActor
+@Test("A reader keeps their text if the row above gets another height before its text does")
+func readerKeepsTheirTextBelowARowWithALongerText() async throws {
+    let list = try await ListWithRowsAroundADocument(hasDocumentBelow: true)
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.grow([3: 600])
+    list.separateRows(by: 80)
+    list.view.contentInset.top = 100
+    list.grow([2: -60])
+    list.scrollToEnd(of: 2, showing: 150)
+    try #require(list.distanceOfDocumentFromTop + list.heightOfDocument > 100)
+
+    list.grow([2: -19])
+    #expect(abs(list.distanceFromTop(ofRow: 3) - 150) < 1)
+}
+
+/// The row above ends behind the bar, and its text covers the lower edge of the bar.
+@MainActor
+@Test("A row without a document stays in place in a turn below a row with a longer text")
+func rowStaysInPlaceInATurnBelowARowWithALongerText() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.grow([3: 600])
+    list.view.contentInset.top = 100
+    list.grow([2: -60])
+    list.scrollToEnd(of: 2, showing: 70)
+    try #require(list.distanceOfDocumentFromTop + list.heightOfDocument > 100)
+
+    list.setSize(CGSize(width: 480, height: 320))
+    list.grow([2: -100], movingOffsetFor: [])
+    #expect(abs(list.distanceFromTop(ofRow: 3) - 70) < 1)
+}
+
 @MainActor
 @Test("A hidden document in the row does not keep the reader's text from staying in place")
 func hiddenDocumentDoesNotHoldThePlace() async throws {
