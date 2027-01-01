@@ -484,7 +484,7 @@ package final class MarkdownScrollView: UIScrollView {
         estimateHeights(ofViewsInPlaceOf: earlier, isAnimated: opensItems)
         updateDocuments(
             measuring: huggedItems.subtracting(earlierHuggedItems),
-            animating: opensItems ? Set(earlier.keys) : []
+            animating: opensItems ? earlier : [:]
         )
         forgetItemsWithKnownHeights()
         noteVersions()
@@ -562,8 +562,12 @@ package final class MarkdownScrollView: UIScrollView {
     ///
     /// One whose document another item shows now closes without it.
     private func keepClosingItems(of earlier: [UInt64: Item]) {
-        closingItems = closingItems.union(earlier.keys)
-            .filter { items[$0] == nil && layout.place(of: $0) != nil }
+        closingItems.formUnion(earlier.keys.filter { items[$0] == nil })
+        closingItems = closingItems.filter { items[$0] == nil && layout.place(of: $0) != nil }
+        guard !closingItems.isEmpty else {
+            numbersOfClosingItems = [:]
+            return
+        }
         let shown = Set(items.values.compactMap { $0.content.document.map(ObjectIdentifier.init) })
         for number in closingItems {
             guard let item = earlier[number] else {
@@ -583,8 +587,9 @@ package final class MarkdownScrollView: UIScrollView {
         _ earlierNumbers: [AnyHashable: UInt64],
         _ earlierBackgrounds: [UInt64: UIBackgroundConfiguration]
     ) {
-        let gone = earlierNumbers.merging(closingSections) { number, _ in number }
-            .filter { sectionNumbers[$0.key] == nil }
+        let kept = Set(sectionNumbers.values)
+        let gone = earlierNumbers.filter { !kept.contains($0.value) }
+            .merging(closingSections.filter { !kept.contains($0.value) }) { number, _ in number }
         guard !gone.isEmpty, layout.isAnimating else {
             closingSections = [:]
             return
@@ -790,11 +795,11 @@ package final class MarkdownScrollView: UIScrollView {
     ///
     /// - Parameters:
     ///   - numbers: The items whose sizes the layout needs also if nothing changed them.
-    ///   - seenNumbers: The items that the reader knows already. The items below them move to their new
+    ///   - seenItems: The items that the reader knows already. The items below them move to their new
     ///     places over some frames.
     private func updateDocuments(
         measuring numbers: Set<UInt64> = [],
-        animating seenNumbers: Set<UInt64> = []
+        animating seenItems: [UInt64: Item] = [:]
     ) {
         guard viewport.width > 0, !items.isEmpty else {
             return
@@ -854,7 +859,7 @@ package final class MarkdownScrollView: UIScrollView {
             }
         }
         noteScroll()
-        setSizes(sizes, animating: seenNumbers)
+        setSizes(sizes, animating: Set(sizes.map(\.id).filter { seenItems[$0] != nil }))
         if layout.selection != nil {
             setNeedsSelectionLayout()
         }

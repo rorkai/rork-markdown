@@ -56,7 +56,7 @@ use std::ops::Range;
 pub use copy::CopiedItems;
 use moving::{EarlierPlaces, EdgeDistances, MovingIndexes, overlap, with_moving};
 pub use opening::CollectionUpdate;
-use opening::{ClosingSection, EarlierSections, space_of};
+use opening::{ClosingSection, EarlierSections, count_of_items, space_of};
 pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
 use section::{PlacedItem, PlacedSection};
 pub use selection::{CollectionPosition, CollectionSelection, ItemPosition};
@@ -537,9 +537,13 @@ impl CollectionLayout {
             .filter(|section| !section.edges.is_at_rest())
             .map(|section| (section.id(), section.edges))
             .collect();
-        closing.note_new_sections(&sections, &earlier.items);
+        closing.note_new_sections(&sections, section_ids, &earlier.items);
         let moves_items = closing.is_animated();
         let mut closing_sections = closing.closing_sections(&earlier);
+        let count = count_of_items(&sections);
+        self.items.reserve(count);
+        self.indexes.reserve(count);
+        self.sections.reserve(sections.len());
         self.push_closing_sections(closing_sections.remove(&None));
         for section in &sections {
             let mut closing = closing.of(section.id, &earlier.items);

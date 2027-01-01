@@ -626,8 +626,8 @@ impl CollectionLayout {
 #[derive(Default)]
 pub(super) struct EarlierSections {
     items: HashMap<u64, Range<usize>>,
-    /// The sections that the items have after the update, by the ids of the items.
-    new_sections: HashMap<u64, u64>,
+    /// Where the items are after the update, by their ids.
+    new_places: HashMap<u64, NewPlace>,
     /// The ids of the sections after the update, also of those without items.
     kept_sections: HashSet<u64>,
     /// The ids of the most items that can stay while the others go to other places in the order, or
@@ -640,6 +640,19 @@ pub(super) struct EarlierSections {
     height: f64,
 }
 
+/// Where an item is after an update.
+struct NewPlace {
+    /// The id of its section.
+    section: u64,
+    /// The number of the items above it.
+    index: usize,
+}
+
+/// Returns how many items some sections have.
+pub(super) fn count_of_items(sections: &[Section<'_>]) -> usize {
+    sections.iter().map(|section| section.items.len()).sum()
+}
+
 impl EarlierSections {
     fn new(layout: &CollectionLayout, is_animated: bool) -> Self {
         let sections = layout.sections.iter();
@@ -647,7 +660,7 @@ impl EarlierSections {
             items: sections
                 .map(|section| (section.id(), section.items.clone()))
                 .collect(),
-            new_sections: HashMap::new(),
+            new_places: HashMap::new(),
             kept_sections: HashSet::new(),
             staying: None,
             is_animated,
@@ -656,29 +669,33 @@ impl EarlierSections {
         }
     }
 
-    /// Takes the sections of the update.
-    pub(super) fn note_new_sections(&mut self, sections: &[Section<'_>], earlier: &[PlacedItem]) {
-        for section in sections.iter().rev().filter(|_| !earlier.is_empty()) {
-            let items = section.items.iter().rev();
-            self.new_sections
-                .extend(items.map(|item| (item.id, section.id)));
-            self.kept_sections.insert(section.id);
-        }
-        self.is_animated &= earlier
-            .iter()
-            .any(|item| self.new_sections.contains_key(&item.id));
+    /// Takes the sections of the update with their ids.
+    pub(super) fn note_new_sections(
+        &mut self,
+        sections: &[Section<'_>],
+        ids: HashSet<u64>,
+        earlier: &[PlacedItem],
+    ) {
         if self.items.is_empty() {
+            self.is_animated = false;
             return;
         }
-        let mut places = HashMap::new();
-        for item in sections.iter().flat_map(|section| section.items) {
-            let place = places.len();
-            places.entry(item.id).or_insert(place);
+        self.kept_sections = ids;
+        self.new_places.reserve(count_of_items(sections));
+        for section in sections {
+            for item in section.items {
+                let place = NewPlace {
+                    section: section.id,
+                    index: self.new_places.len(),
+                };
+                self.new_places.entry(item.id).or_insert(place);
+            }
         }
         let (ids, places): (Vec<u64>, Vec<usize>) = earlier
             .iter()
-            .filter_map(|item| Some((item.id, *places.get(&item.id)?)))
+            .filter_map(|item| Some((item.id, self.new_places.get(&item.id)?.index)))
             .unzip();
+        self.is_animated &= !ids.is_empty();
         if !places.is_sorted() {
             let run = longest_run(&places);
             self.staying = Some(run.into_iter().map(|index| ids[index]).collect());
@@ -707,7 +724,8 @@ impl EarlierSections {
         let items = items.and_then(|items| earlier.get(items.clone()));
         let mut above = None;
         for item in items.unwrap_or_default() {
-            if self.new_sections.get(&item.id) == Some(&section) {
+            let place = self.new_places.get(&item.id);
+            if place.is_some_and(|place| place.section == section) {
                 if self.stays(item) {
                     above = Some(item.id);
                 }
@@ -720,7 +738,7 @@ impl EarlierSections {
 
     /// Returns an item that is gone while it closes, or `None` if it is still there or goes at once.
     fn closing(&self, item: &PlacedItem) -> Option<PlacedItem> {
-        if self.new_sections.contains_key(&item.id) || !(self.is_animated || item.closes()) {
+        if self.new_places.contains_key(&item.id) || !(self.is_animated || item.closes()) {
             return None;
         }
         let shift = item.translation.y.points() - self.offset;
