@@ -68,7 +68,8 @@ struct PlaceBetweenDocumentsTests {
     /// The top cuts the first line of the text, so the second line is the place.
     ///
     /// On the wide screen, its words are in the first line, and the top is in the steps above the text. The bar
-    /// at the top can get its next height just before the phone turns back.
+    /// at the top can get its next height just before the phone turns back. An app can also move a collection
+    /// view and put it back, while a table view shows its other rows at once and takes that for a scroll.
     @Test(
         "The line below the top comes back after a turn that shows the steps above it",
         arguments: ListKind.allCases
@@ -79,6 +80,9 @@ struct PlaceBetweenDocumentsTests {
         await list.turn()
         try #require(list.distance(belowSteps: 0) < 900)
         list.showBar(withHeight: 40)
+        if kind == .collectionView {
+            list.moveUpAndBack(by: 200)
+        }
         await list.turn()
         #expect(abs(try list.distance(belowSteps: 0) - 912) < 1)
     }
@@ -91,6 +95,24 @@ struct PlaceBetweenDocumentsTests {
             await list.turn()
             #expect(abs(try list.distance(belowSteps: 0) - 100) < 1)
         }
+    }
+
+    @Test("A text at the top stays there if a cell without a text is beside it")
+    func textStaysAtTheTopBesideAnotherCell() async throws {
+        let row = try await RowWithWaitingText(paragraphs: 30, heightOfCellBeside: 20_000)
+        row.scroll(toPartOfText: 0.25)
+        row.turn()
+        await row.layOutText()
+        #expect(abs(row.partAboveOfText - 0.25) < 0.01)
+    }
+
+    @Test("A finger that stays on a table view in a turn can leave the message with the steps")
+    func fingerLeavesTheMessageInATurn() async throws {
+        let list = try await ListOfSteps([.text(1), .steps(900)], kind: .tableView)
+        try await list.scroll(toSteps: 0, below: 700)
+        list.touch()
+        await list.turn(whileItTurns: { await $0.drag(by: 300) })
+        #expect(try list.distanceOfRowBelowMessage() < -50)
     }
 
     @Test("The row below a message with steps is at the top if the message goes away in a turn")
@@ -299,7 +321,7 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
                 collectionViewLayout: UICollectionViewCompositionalLayout.list(using: look)
             )
         case .tableView:
-            view = UITableView(frame: frame)
+            view = TouchedTable(frame: frame)
         }
         super.init()
         view.contentInsetAdjustmentBehavior = .never
@@ -420,6 +442,12 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
         }
     }
 
+    /// Moves the offset up by a distance and back before the list shows another frame.
+    func moveUpAndBack(by distance: CGFloat) {
+        view.contentOffset.y -= distance
+        view.contentOffset.y += distance
+    }
+
     /// Removes the message, so that the row below it takes its place.
     func removeMessage() {
         hasMessage = false
@@ -431,16 +459,22 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
         }
     }
 
-    /// Returns how far below the top of the visible area the row begins that was below the message.
+    /// Returns how far below the top of the visible area the row below the message begins, also once the
+    /// message has gone.
     func distanceOfRowBelowMessage() throws -> CGFloat {
-        let row = IndexPath(item: Self.row, section: 0)
+        let row = IndexPath(item: hasMessage ? Self.row + 1 : Self.row, section: 0)
         return try #require(view.frameOfRow(at: row)).minY - view.contentOffset.y
     }
 
     /// Turns the list with an animation, and returns once it has ended and the texts have their heights.
     ///
-    /// - Parameter change: Changes the list in the turn, before its rows have the new width.
-    func turn(change: @escaping (ListOfSteps) -> Void = { _ in }) async {
+    /// - Parameters:
+    ///   - change: Changes the list in the turn, before its rows have the new width.
+    ///   - action: Acts on the list while it turns, once its rows have the new width.
+    func turn(
+        change: @escaping (ListOfSteps) -> Void = { _ in },
+        whileItTurns action: (ListOfSteps) async -> Void = { _ in }
+    ) async {
         UIView.animate(withDuration: 3_600) {
             self.view.frame.size = CGSize(
                 width: self.view.frame.height,
@@ -451,12 +485,27 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
         }
         CATransaction.flush()
         await showFrames(4)
+        await action(self)
         var layers = [view.layer]
         while let layer = layers.popLast() {
             layer.removeAllAnimations()
             layers += layer.sublayers ?? []
         }
         await settle()
+    }
+
+    /// Puts a finger on the table view.
+    func touch() {
+        (view as? TouchedTable)?.isTouched = true
+    }
+
+    /// Moves the finger up by a distance and lifts it.
+    func drag(by distance: CGFloat) async {
+        (view as? TouchedTable)?.finger.distance = -distance
+        view.contentOffset.y += distance
+        await showFrames(2)
+        (view as? TouchedTable)?.isTouched = false
+        await showFrames(4)
     }
 
     private func showFrames(_ count: Int) async {
@@ -507,10 +556,18 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     private let window: UIWindow
     private var rowCount = 12
 
-    init(paragraphs: Int, paragraphsBeside: Int? = nil) async throws {
+    /// The height of a cell without a text that is beside the texts, in place of the steps.
+    private let heightOfCellBeside: CGFloat?
+
+    init(
+        paragraphs: Int,
+        paragraphsBeside: Int? = nil,
+        heightOfCellBeside: CGFloat? = nil
+    ) async throws {
+        self.heightOfCellBeside = heightOfCellBeside
         let style = TextSize.standard.style
         let counts = [paragraphs] + (paragraphsBeside.map { [$0] } ?? [])
-        let width = 320 / CGFloat(counts.count)
+        let width = 320 / CGFloat(heightOfCellBeside == nil ? counts.count : 2)
         documents =
             [DocumentStorage(width: width, style: style, schedule: jobs.schedule)]
             + counts.dropFirst().map { _ in DocumentStorage(width: width, style: style) }
@@ -518,6 +575,7 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
         window = try makeWindow()
         let layout = UICollectionViewFlowLayout()
         layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
         view = TouchedList(
             frame: CGRect(x: 0, y: 0, width: 320, height: 640),
             collectionViewLayout: layout
@@ -560,7 +618,13 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
         layout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        CGSize(
+        if let heightOfCellBeside, indexPath.item < 2 {
+            return CGSize(
+                width: view.bounds.width / 2,
+                height: indexPath.item == 0 ? heightOfTexts : heightOfCellBeside
+            )
+        }
+        return CGSize(
             width: view.bounds.width,
             height: indexPath.item == 0 ? heightOfTexts + Self.heightOfSteps : 400
         )
@@ -589,6 +653,16 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     /// How far below the start of the steps the visible area begins.
     var distanceBelowSteps: CGFloat {
         view.contentOffset.y - heightOfTexts
+    }
+
+    /// The part of the waiting text that is above the visible area.
+    var partAboveOfText: CGFloat {
+        surfaces[0].convert(view.bounds.origin, from: view).y / heightOfWaitingText
+    }
+
+    func scroll(toPartOfText part: CGFloat) {
+        view.contentOffset.y += (part - partAboveOfText) * heightOfWaitingText
+        layOut()
     }
 
     func scroll(toSteps distance: CGFloat) {
@@ -653,7 +727,7 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
 
     /// Gives the texts the same width and their heights, with the shorter one in the middle of the longer one.
     private func placeTexts() {
-        let width = view.bounds.width / CGFloat(surfaces.count)
+        let width = view.bounds.width / CGFloat(heightOfCellBeside == nil ? surfaces.count : 2)
         for (index, surface) in surfaces.enumerated() {
             let height = documents[index].layout.height
             surface.frame = CGRect(
@@ -715,4 +789,22 @@ private final class TouchedList: UICollectionView {
     var isTouched = false
 
     override var isTracking: Bool { isTouched }
+}
+
+/// A table view with a finger on it that the test moves.
+private final class TouchedTable: UITableView {
+    let finger = MovedFinger()
+    var isTouched = false
+
+    override var isTracking: Bool { isTouched }
+    override var panGestureRecognizer: UIPanGestureRecognizer { finger }
+}
+
+private final class MovedFinger: UIPanGestureRecognizer {
+    /// How far the finger has moved down.
+    var distance: CGFloat = 0
+
+    override func translation(in view: UIView?) -> CGPoint {
+        CGPoint(x: 0, y: distance)
+    }
 }

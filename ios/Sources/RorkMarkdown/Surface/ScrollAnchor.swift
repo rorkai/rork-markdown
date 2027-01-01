@@ -658,12 +658,21 @@ final class ScrollAnchor {
     /// Whether the place has looked for ``placeInRow`` since the collection view got its latest width.
     private var hasLookedForPlaceInRow = false
 
-    /// The height in the content below the bar at which a turn kept a line of text, or `nil` if it kept none
-    /// or something has scrolled since then.
+    /// The line of text that a turn kept below the bar.
+    private struct LineInTurn {
+        /// The view with the text.
+        weak var view: MarkdownSurfaceView?
+
+        /// The distance from the lower edge of the bar down to the document, or 0 if the edge is in it.
+        let distance: CGFloat
+    }
+
+    /// The line of text that the latest turn with such a line kept, or `nil` if no turn kept one.
     ///
     /// The bar can get another height just before the next turn. UIKit then moves the offset by as much, and
-    /// the reader sees the same line below the bar.
-    private var topOfLineInTurn: CGFloat?
+    /// the reader sees the same line below the bar. The next turn therefore compares the place of the line, and
+    /// a move of the offset does not forget it.
+    private var lineInTurn: LineInTurn?
 
     /// The Markdown views that share the place.
     private let views = NSHashTable<MarkdownSurfaceView>.weakObjects()
@@ -941,7 +950,8 @@ final class ScrollAnchor {
     /// UIKit keeps the points above the visible area instead, which hold more of the text at a larger
     /// width (iOS 26.5 and 27.2 simulators, 2026-12-28). A long message in a view of the app would move by
     /// up to a screen. The place does not know the content of that view, so it takes the part of the
-    /// height. If the text of a document starts higher on the screen, that text is the place.
+    /// height. If the text of a document starts higher on the screen, that text is the place. So is a text at the
+    /// top of the visible area in a cell beside that view.
     ///
     /// A row can also hold views of the app between its documents. The documents above and below the place
     /// then tell where the space of such a view begins and ends, also if the screen shows none of them.
@@ -974,7 +984,7 @@ final class ScrollAnchor {
             return
         }
         let top = (takesNextChange ? observedOffset ?? offset : offset) + barHeightAtWidth
-        guard topOfLineInTurn.map({ abs($0 - top) >= 1 }) ?? true else {
+        guard !showsLineInTurn(below: top, in: scrollView) else {
             return
         }
         let rows = scrollView.cellsOfRows
@@ -992,7 +1002,9 @@ final class ScrollAnchor {
         let distanceOfText = views.allObjects
             .compactMap { $0.distanceOfText(below: top, in: scrollView) }
             .min()
-        guard rowAtTop != nil || row.frame.minY - top < distanceOfText ?? .infinity else {
+        guard distanceOfText != 0,
+            rowAtTop != nil || row.frame.minY - top < distanceOfText ?? .infinity
+        else {
             return
         }
         let length = space.upperBound - space.lowerBound
@@ -3504,7 +3516,8 @@ final class ScrollAnchor {
     /// Returns the content offset closest to another one at which the row with the text of the place is
     /// on screen, or every row on screen that still has to grow if the place is only an offset.
     ///
-    /// For a place in the space of a row, only that row counts, and only if it holds documents.
+    /// For a place in the space of a row, only that row counts, and only if it holds documents. A finger can
+    /// move the place out of the row.
     ///
     /// A cell that has not taken its new height yet centers the taller view, so the text can be
     /// outside the row. If the views scrolled there, the list would hide the cell. The cell
@@ -3519,7 +3532,7 @@ final class ScrollAnchor {
             return offset
         }
         if let placeInRow {
-            guard placeInRow.hasDocuments,
+            guard placeInRow.hasDocuments, placeInRow.distanceFromTop == 0,
                 let row = scrollView.frameOfRow(at: placeInRow.indexPath)
             else {
                 return offset
@@ -3728,15 +3741,23 @@ final class ScrollAnchor {
         }
     }
 
-    /// Notes where a turn kept a line of text, if the scroll view still shows that line below the bar.
-    private func noteLineInTurn(in scrollView: UIScrollView) {
-        if viewWithText != nil, isTextBelowBar {
-            topOfLineInTurn = offset + barHeightAtWidth
+    /// Notes the line of text that a turn kept before the place leaves it for an offset.
+    private func noteLineInTurn() {
+        if let viewWithText, isTextBelowBar, let anchor = viewWithText.layout?.anchor {
+            lineInTurn = LineInTurn(view: viewWithText, distance: max(0, -anchor))
         }
-        let top = scrollView.contentOffset.y + Self.barHeight(of: scrollView)
-        if let topOfLineInTurn, abs(topOfLineInTurn - top) >= 1 {
-            self.topOfLineInTurn = nil
+    }
+
+    /// Returns whether the line of text that a turn kept is at the same distance below a height of the content.
+    ///
+    /// The rows above can have taken other heights since then, so only the distance to the document tells that.
+    private func showsLineInTurn(below height: CGFloat, in scrollView: UIScrollView) -> Bool {
+        guard let lineInTurn,
+            let distance = lineInTurn.view?.distanceOfText(below: height, in: scrollView)
+        else {
+            return false
         }
+        return abs(distance - lineInTurn.distance) < 1
     }
 
     /// Takes the place from the scroll view, and follows the end if the scroll view is there or the
@@ -3753,7 +3774,7 @@ final class ScrollAnchor {
     /// All checks allow for a point, because UIKit rounds the offset to whole pixels.
     private func take(from scrollView: UIScrollView) {
         let staysAboveNewRows = staysAboveNewRows(in: scrollView)
-        noteLineInTurn(in: scrollView)
+        noteLineInTurn()
         offset = scrollView.contentOffset.y
         noteRows(of: scrollView)
         viewAtEarlierWidth = nil
