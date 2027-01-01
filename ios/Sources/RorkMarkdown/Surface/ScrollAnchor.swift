@@ -440,12 +440,17 @@ final class ScrollAnchor {
     /// them those of which UIKit can still put one back after `reloadData`.
     private var rowsOfReaderAtEnd: [RowsOnScreen] = []
 
-    /// How often UIKit has put a row back since the latest call of `reloadData`.
+    /// How often UIKit has put a row back since the latest call of `reloadData`, or in a collection view since
+    /// its content took the latest height.
     private var movesAfterReload = 0
+
+    /// The height of the content of a collection view when UIKit last put a row back.
+    private var heightAfterReload: CGFloat?
 
     /// The number of those moves that count as UIKit's.
     ///
-    /// UIKit makes one or two (iOS 26.5 and 27.2 simulators, 2026-12-31).
+    /// UIKit makes one or two in a table view, and a collection view has another height before each of them
+    /// (iOS 26.5 and 27.2 simulators, 2027-01-01).
     private static let largestMoveCountAfterReload = 4
 
     /// The offset to which UIKit has put a row back, until the views scroll again.
@@ -2787,9 +2792,26 @@ final class ScrollAnchor {
             rowsBeforeEstimates = rows
             forgetAfterNextFrame(rows, in: list)
         }
+        guard list.contentOffset.y == observedOffset || isMoveOfUIKitAfterReload(in: list) else {
+            rowsBeforeEstimates = nil
+            return false
+        }
         offset = list.contentOffset.y
         returnToEnd()
         return true
+    }
+
+    /// Returns whether one more move that puts a row of a collection view back can be UIKit's.
+    ///
+    /// An app that holds the offset puts the rows back after every scroll of the views, so only the first moves
+    /// at one height of the content count.
+    private func isMoveOfUIKitAfterReload(in list: UICollectionView) -> Bool {
+        if list.contentSize.height != heightAfterReload {
+            heightAfterReload = list.contentSize.height
+            movesAfterReload = 0
+        }
+        movesAfterReload += 1
+        return movesAfterReload <= Self.largestMoveCountAfterReload
     }
 
     /// Returns the rows of which a collection view will keep one in place, if it has just moved for estimates of
