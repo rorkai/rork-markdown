@@ -180,10 +180,6 @@ final class ScrollAnchor {
 
         /// The sum of the moves.
         var distance: CGFloat
-
-        /// The points by which each row on screen had grown in the layout at the latest move that the views
-        /// recognized, by its cell.
-        var growth: [ObjectIdentifier: CGFloat]
     }
 
     /// The moves that a collection view has made in one layout pass before its rows took their new heights, or
@@ -3014,7 +3010,7 @@ final class ScrollAnchor {
         let growth = resized.reduce(0) { $0 + $1.growthBeforeCell }
         awaitsContentSize = true
         recognizedGrowth += growth
-        noteMoveInPass(of: scrollView, from: observedOffset, resizedRows: resizedRows)
+        noteMoveInPass(of: scrollView, from: observedOffset)
         noteMove(from: observedOffset, in: scrollView)
         if !followsEnd, viewWithText == nil, let view = firstViewWithVisibleText(in: scrollView),
             distance < 0 || resized.contains(where: { $0.enclosingCell !== view.enclosingCell })
@@ -3310,8 +3306,9 @@ final class ScrollAnchor {
     /// it. So the rows also count without such rows.
     ///
     /// UIKit can measure a row after one below it as the phone turns, and the list then moves in that order too
-    /// (iOS 27.2 simulator, 2027-01-01). Only the rows that it measured since its latest move count for such a
-    /// move.
+    /// (iOS 27.2 simulator, 2027-01-01). So right after a new width, the move also counts if all moves of the
+    /// pass add up to the growth of all these rows. If the list does not move for one of them and the app
+    /// scrolls by just its growth in the same pass, the two look the same.
     private func isGrowth(
         _ distance: CGFloat,
         from offset: CGFloat,
@@ -3324,27 +3321,10 @@ final class ScrollAnchor {
         let rowsOnScreen = rows.drop { $0.earlierBottom <= earlierOffset }
         let distanceMoved = movesInPass?.distance ?? 0
         return [rows, rowsOnScreen].contains { rows in
-            Self.isGrowth(distance, of: rows, after: distanceMoved)
-                || isGrowthSinceLatestMove(distance, of: rows)
+            let growth = rows.reduce(0) { $0 + $1.growth }
+            return Self.isGrowth(distance, of: rows, after: distanceMoved)
+                || isSettlingAtNewWidth && abs(growth - distanceMoved - distance) < 1
         }
-    }
-
-    /// Returns whether a distance is the growth of the rows that the layout has measured since the latest move
-    /// in this pass that the views recognized, while they settle at a new width.
-    ///
-    /// If the list does not move for such a row and the app scrolls by just its growth in the same pass, the two
-    /// look the same. At any other time than right after a new width, that counts as a scroll.
-    private func isGrowthSinceLatestMove(
-        _ distance: CGFloat,
-        of rows: ArraySlice<ChangedRow>
-    ) -> Bool {
-        guard isSettlingAtNewWidth, let movesInPass else {
-            return false
-        }
-        let growth = rows.reduce(0) { growth, row in
-            growth + row.growth - (movesInPass.growth[ObjectIdentifier(row.cell)] ?? 0)
-        }
-        return abs(growth - distance) < 1
     }
 
     /// Returns whether a distance is the growth of neighboring rows that start at the first one, or at the
@@ -3374,30 +3354,17 @@ final class ScrollAnchor {
 
     /// Adds a move of the offset to ``movesInPass``, which starts anew once the main actor has finished the
     /// layout pass.
-    ///
-    /// Pass the rows that have another height in the layout for a move that the views recognized. At a new width
-    /// that the views have not taken yet, they must not ask for these rows, because the layout could then change
-    /// the content during the move.
-    private func noteMoveInPass(
-        of scrollView: UIScrollView,
-        from offset: CGFloat,
-        resizedRows: [ChangedRow] = []
-    ) {
+    private func noteMoveInPass(of scrollView: UIScrollView, from offset: CGFloat) {
         guard scrollView.contentOffset.y != offset else {
             return
         }
         if movesInPass == nil {
-            movesInPass = MovesInPass(offset: offset, distance: 0, growth: [:])
+            movesInPass = MovesInPass(offset: offset, distance: 0)
             Task { [weak self] in
                 self?.movesInPass = nil
             }
         }
         movesInPass?.distance += scrollView.contentOffset.y - offset
-        if !resizedRows.isEmpty {
-            movesInPass?.growth = Dictionary(
-                uniqueKeysWithValues: resizedRows.map { (ObjectIdentifier($0.cell), $0.growth) }
-            )
-        }
     }
 
     /// Returns whether a collection view moved its offset by the growth of rows above the reader, and
@@ -3428,7 +3395,7 @@ final class ScrollAnchor {
         }
         awaitsContentSize = true
         recognizedGrowth += distance
-        noteMoveInPass(of: list, from: observedOffset, resizedRows: resizedRows)
+        noteMoveInPass(of: list, from: observedOffset)
         noteMove(from: observedOffset, in: list)
         if let viewWithText {
             viewWithText.returnToScrollAnchor()

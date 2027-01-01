@@ -1238,15 +1238,20 @@ func lineStaysIfAListMovesOnceForEachRowInATurn() async throws {
 
 /// UIKit can measure the rows on screen in any order, and the list moves for each of them before the cells take
 /// their new frames.
+///
+/// The view takes the new width before or after the move for the row of its document.
 @MainActor
-@Test("A line stays in place in a turn if a list measures a row after the one below it")
-func lineStaysIfAListMeasuresARowAfterTheOneBelowIt() async throws {
+@Test(
+    "A line stays in place in a turn if a list measures a row after the one below it",
+    arguments: [1, 2]
+)
+func lineStaysIfAListMeasuresARowAfterTheOneBelowIt(rowsBeforeView: Int) async throws {
     let list = try await ListWithRowsAroundADocument()
     try await list.showTwoRowsAboveTheText()
     let text = try #require(list.firstTextOnScreen)
     let distance = try #require(list.distanceFromTop(ofText: text))
 
-    list.measure([(0, 300), (2, nil), (1, 44)], atWidth: 240)
+    list.measure([(0, 300), (2, 200), (1, 44)], atWidth: 240, rowsBeforeView: rowsBeforeView)
     list.layoutCells()
     #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
@@ -1257,7 +1262,7 @@ func scrollAsLongAsAnEarlierMoveForARowCountsInATurn() async throws {
     let list = try await ListWithRowsAroundADocument()
     try await list.showTwoRowsAboveTheText()
 
-    list.measure([(0, 300), (2, nil), (1, 44)], atWidth: 240)
+    list.measure([(0, 300), (2, 200), (1, 44)], atWidth: 240, rowsBeforeView: 1)
     let offset = list.view.contentOffset.y
     list.view.contentOffset.y += 44
     list.layoutCells()
@@ -2729,21 +2734,24 @@ private final class ListWithRowsAroundADocument {
     /// The offset moves for each row. The cells keep their frames until ``layoutCells()``.
     ///
     /// - Parameters:
-    ///   - rows: The rows in the order in which UIKit measures them, with the points by which each grows. The
-    ///     row of the document has `nil` and takes the height of the document at the new width.
+    ///   - rows: The rows in the order in which UIKit measures them, with the points by which each grows.
     ///   - width: The new width.
-    func measure(_ rows: [(row: Int, growth: CGFloat?)], atWidth width: CGFloat) {
+    ///   - rowsBeforeView: The number of rows that UIKit measures before the view of the document takes the
+    ///     width.
+    func measure(
+        _ rows: [(row: Int, growth: CGFloat)],
+        atWidth width: CGFloat,
+        rowsBeforeView: Int
+    ) {
         view.frame.size.width = width
-        for (row, growth) in rows {
-            if growth == nil {
-                surface.frame.size = CGSize(width: width, height: surface.frame.height)
-                surface.layoutIfNeeded()
+        for (index, (row, growth)) in rows.enumerated() {
+            if index == rowsBeforeView {
+                surface.frame.size.width = width
                 resizeDocumentView()
             }
-            let points = growth ?? growthOfDocumentBeforeItsRow
             let context = UICollectionViewLayoutInvalidationContext()
-            context.contentOffsetAdjustment.y = points
-            layout.heights[row] += points
+            context.contentOffsetAdjustment.y = growth
+            layout.heights[row] += growth
             layout.invalidateLayout(with: context)
         }
     }
