@@ -233,6 +233,20 @@ func answerTakesTheReaderAlongAfterAScroll(kind: ListKind) async throws {
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
+/// No text has grown in the list before.
+@MainActor
+@Test("A reader at the end goes to the end of a new text after the app has emptied the last row")
+func newTextInAnEmptiedRowTakesTheReaderAlong() async throws {
+    let list = try await ListOfDocuments(kind: .collectionView)
+    await list.addRows([MarkdownDocument(paragraphs(1))]) { $0.scrollToEnd() }
+    try await list.finishAnimations()
+    let answer = MarkdownDocument(isComplete: false)
+    try await list.emptyLastRow(with: answer)
+    try await list.write(answer, endsText: false)
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
 /// The list scrolls to the end that it had when the scroll began.
 ///
 /// A table view does the same in an app. In the test runner, it ends the scroll as soon as a row takes
@@ -521,6 +535,20 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         (view as? UICollectionView)?.reloadData()
     }
 
+    /// Shows a document without a text in the last row of a collection view, without an update of the list,
+    /// and waits until the row has lost its height.
+    func emptyLastRow(with document: MarkdownDocument) async throws {
+        await prepare(document)
+        let row = documents.count - 1
+        documents[row] = document
+        let cell = view.cellOfRow(at: IndexPath(row: row, section: 0))
+        try #require(cell as? ListCell).markdownView.document = document
+        for _ in 0..<60 where frame(ofRow: row).height >= 1 {
+            await settle()
+        }
+        try #require(frame(ofRow: row).height < 1)
+    }
+
     /// Waits until the animations of earlier updates no longer move a row.
     ///
     /// `reloadData` keeps the cells that such an animation moves and hides all others (iOS 26.5 and 27.2
@@ -541,16 +569,25 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         await settle()
     }
 
-    /// Writes an answer of several lines into the last row and ends it.
+    /// Writes an answer of several lines into the last row and ends it if `endsText` is `true`.
     ///
     /// A row of a collection view takes its height only on screen, so the check waits for that.
-    func write(_ answer: MarkdownDocument, isOnScreen: Bool = true) async throws {
+    func write(
+        _ answer: MarkdownDocument,
+        isOnScreen: Bool = true,
+        endsText: Bool = true
+    ) async throws {
         answer.storage?.layout.synchronousBudget = .seconds(10)
         answer.append(String(repeating: "Some more words that need a line. ", count: 12))
         await settle()
-        answer.finish()
-        await settle()
+        if endsText {
+            answer.finish()
+            await settle()
+        }
         let height = try #require(answer.storage?.layout.height)
+        for _ in 0..<60 where isOnScreen && frame(ofRow: documents.count - 1).height < height {
+            await settle()
+        }
         try #require(height > 100)
         try #require(!isOnScreen || frame(ofRow: documents.count - 1).height >= height)
     }

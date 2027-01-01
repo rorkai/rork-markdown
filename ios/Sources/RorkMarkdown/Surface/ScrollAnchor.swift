@@ -221,8 +221,9 @@ final class ScrollAnchor {
     ///
     /// They do so once a document has got more text or has ended. In a collection view or a table view, a
     /// document that has got another text while the reader was at the end counts too, and so does a new row
-    /// below the reader with a document that is still open. A touch in the scroll view ends it. A section
-    /// that opens under a tap and a feed that loads its next page therefore stay in place.
+    /// below the reader with a document that is still open. In a collection view, an open document also counts
+    /// if it takes the place of the one in a row on screen. A touch in the scroll view ends it. A section that
+    /// opens under a tap and a feed that loads its next page therefore stay in place.
     private var followsOtherContent = false
 
     /// The rows of a collection view or a table view whose reader came to its end, with the first text on
@@ -3105,6 +3106,8 @@ final class ScrollAnchor {
     ///     row can show another document, which does not count.
     ///   - showsOpenDocument: Whether the view shows a document for the first time that can still get more
     ///     text.
+    ///   - replacesDocumentInRow: Whether the view got the document in place of another one while its cell
+    ///     showed a row of a collection view.
     ///   - waitsForRow: Whether a collection view still prepares the document's cell for a row. The list
     ///     has only estimated its rows then. If all of them seem to fit on the screen, a new place
     ///     therefore waits for a later change. It also waits in a scroll view without a size.
@@ -3115,13 +3118,15 @@ final class ScrollAnchor {
         isUpdate: Bool,
         replacesText: Bool,
         showsOpenDocument: Bool,
+        replacesDocumentInRow: Bool,
         waitsForRow: Bool
     ) {
         let current = scrollView.contentOffset.y
         followsOtherContent =
             followsOtherContent || isUpdate
             || replacesText && followsEnd && scrollView.isListOrTable
-            || showsOpenDocument && staysAboveNewRows(in: scrollView)
+            || showsOpenDocument
+                && (staysAboveNewRows(in: scrollView) || followsEnd && replacesDocumentInRow)
         isAboveNewRows = isAboveNewRows && !followsOtherContent
         if isSettlingAtNewWidth || isAtOtherWidth(than: scrollView) {
             takeUnobservedScroll(in: scrollView)
