@@ -583,6 +583,10 @@ impl ElementHost for Platform<'_> {
         })
     }
 
+    fn shows_images_in_cells(&self) -> bool {
+        false
+    }
+
     fn row_metrics(&self, row: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {
         let style = RmdDocumentStyle::find(self.styles, &row.block.style);
         RowMetrics {

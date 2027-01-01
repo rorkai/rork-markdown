@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use rork_markdown_layout::element_layout::ElementLayouts;
 use rork_markdown_layout::images::{Image, ImageSizes};
@@ -35,7 +36,7 @@ impl Document {
     fn show_images(&mut self, shows_images: bool) {
         self.image_loader = self.image_loader.wrapping_add(1);
         self.images = shows_images.then(ImageSizes::default);
-        self.follow_images();
+        self.follow_images(None);
     }
 
     /// Notes the size of a picture that the app loaded for a room, both in pixels, so that its box
@@ -44,12 +45,13 @@ impl Document {
     /// The image is one of those that Kotlin read last. Returns whether the text needs another
     /// layout.
     fn image_loaded(&mut self, id: (u64, u32), size: (f64, f64), room: (f64, f64)) -> bool {
-        let image = self.sent_images.get(&id);
-        let is_new = image
-            .zip(self.images.as_mut())
-            .is_some_and(|(image, images)| images.learn(&image.source, size, room));
+        let (Some(image), Some(images)) = (self.sent_images.get(&id), &mut self.images) else {
+            return false;
+        };
+        let source = Arc::clone(&image.source);
+        let is_new = images.learn(&source, size, room);
         if is_new {
-            self.follow_images();
+            self.follow_images(Some(&source));
         }
         is_new
     }
@@ -61,7 +63,7 @@ impl Document {
             .as_mut()
             .is_some_and(|images| images.fail(source))
         {
-            self.follow_images();
+            self.follow_images(Some(source));
         }
     }
 
@@ -69,7 +71,7 @@ impl Document {
     fn retry_images(&mut self) {
         let images = self.images.as_mut();
         if images.is_some_and(ImageSizes::forget_failures) {
-            self.follow_images();
+            self.follow_images(None);
         }
     }
 
@@ -102,13 +104,15 @@ impl Document {
         }
     }
 
-    /// Lets the paragraphs with images wait for another layout.
-    fn follow_images(&mut self) {
+    /// Lets the text with images wait for another layout.
+    ///
+    /// With a `source`, only images with that address changed.
+    fn follow_images(&mut self, source: Option<&str>) {
         let images = self.images_to_size();
         if let Some(shown) = &mut self.shown {
             shown.elements.set_images(images);
             let mut elements = ElementLayouts::new(&mut shown.elements);
-            let change = shown.layout.images_changed(&mut elements);
+            let change = shown.layout.images_changed(source, &mut elements);
             shown.kept = KeptTexts::default();
             shown.stops.forget_texts();
             shown.follow(change);
@@ -132,7 +136,10 @@ impl Document {
             let density = shown.elements.sizes().density;
             for place in shown.layout.fragments(heights.clone()) {
                 let top = f64::from(whole(place.top));
-                let images_there = place.fragment.value.iter().flat_map(|shown| &shown.images);
+                let Some(fragment) = &place.fragment.value else {
+                    continue;
+                };
+                let images_there = fragment.images.iter();
                 for image in images_there.filter(|image| image.loader == self.image_loader) {
                     let frame = image.frame;
                     if top + frame.top < heights.end && top + frame.bottom > heights.start {

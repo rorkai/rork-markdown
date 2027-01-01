@@ -3770,12 +3770,16 @@ final class ScrollAnchor {
     ///
     /// After a scroll to the end, the rows there can have no cells until the next layout pass, and SwiftUI can
     /// give a cell another view for the same document. The place could not tell then that rows which the app
-    /// adds are below the reader.
-    private func noteRowsAtEndAgain(of scrollView: UIScrollView) {
+    /// adds are below the reader. The views therefore ask for a new note once Core Animation has laid all of
+    /// them out.
+    ///
+    /// The rows can take less than their estimated heights in that pass. UIKit scrolls back to the new end over
+    /// several frames then, and a reader who is still past it counts as one at the end.
+    func noteRowsAtEndAgain(of scrollView: UIScrollView) {
         guard followsEnd, let rowsAtEnd,
             rowsAtEnd.view.map({ $0.layout !== rowsAtEnd.document }) ?? true,
             scrollView.numberOfRows == rowsAtEnd.count,
-            abs(scrollView.contentOffset.y - Self.end(of: scrollView, growth: 0)) < 1
+            scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) - 1
         else {
             return
         }

@@ -17,7 +17,8 @@ use rork_markdown_core::RecordKind;
 
 use crate::attributed_text::{StyledParagraphs, TextShape};
 use crate::block_text::{
-    self, BlockText, BlockTextOptions, Bounds, CodeColor, FormulaKind, ImageRequest, MeasuredLine,
+    self, BlockText, BlockTextOptions, Bounds, CellRoom, CodeColor, FormulaKind, ImageRequest,
+    MeasuredLine,
 };
 use crate::content::TextElement;
 use crate::document::{
@@ -185,6 +186,10 @@ pub trait ElementHost {
         None
     }
 
+    /// Returns whether images in the cells of tables get boxes too, as
+    /// [`Host::shows_images_in_cells`] describes.
+    fn shows_images_in_cells(&self) -> bool;
+
     /// Returns whether the app draws any code blocks with views of its own.
     fn has_code_views(&self) -> bool {
         false
@@ -298,26 +303,42 @@ impl<'a, H: ElementHost> ElementLayouts<'a, H> {
             inset: 0.0,
         };
         catch_refusal::<H, _>(|| {
+            let cell_room = self.cell_room(&request);
             let sources = &mut self.host.sources(&request, simplification)?;
-            build(sources, &request, area, simplification, true)
+            build(sources, &request, area, cell_room, simplification, true)
         })
+    }
+
+    /// Returns the room for the images in the cells of a row, or `None` for a platform that does not
+    /// show them.
+    fn cell_room(&self, request: &ElementRequest<'_>) -> Option<CellRoom> {
+        let shows_images = self.host.shows_images_in_cells() && request.element.has_images;
+        shows_images.then(|| request.cell_room())
     }
 
     /// Builds the text of an element or of a table cell and passes it to `lay_out`, first in its
     /// style and then in simpler ones while the state refuses it.
     ///
     /// A panic counts as a refusal, so that a fault in the layout of one element does not take the
-    /// others with it. An image in a table shows its alternative text.
+    /// others with it.
     fn lay_out<T>(
         &mut self,
         request: &ElementRequest<'_>,
         area: impl Fn(&LayoutStyle) -> TextArea,
         lay_out: impl Fn(&TextSources<'_>, &BlockText, &ElementText<'_>) -> Result<T, Error>,
     ) -> Option<(BlockText, T, Simplification)> {
+        let cell_room = self.cell_room(request);
         let mut attempt = |simplification| {
             let mut sources = self.host.sources(request, simplification)?;
             let area = area(sources.style);
-            let text = build(&mut sources, request, area, simplification, false)?;
+            let text = build(
+                &mut sources,
+                request,
+                area,
+                cell_room,
+                simplification,
+                false,
+            )?;
             let result = with_element_text(
                 &text,
                 sources.style.thematic_break_height,
@@ -336,6 +357,7 @@ fn build(
     sources: &mut TextSources<'_>,
     request: &ElementRequest<'_>,
     area: TextArea,
+    cell_room: Option<CellRoom>,
     simplification: Simplification,
     locates_records: bool,
 ) -> Option<BlockText> {
@@ -350,7 +372,8 @@ fn build(
         inset: area.inset,
         code_colors: sources.code_colors,
         source_formulas: &request.block.source_formulas,
-        shows_images: sources.shows_images && keeps_style && !is_row,
+        shows_images: sources.shows_images && keeps_style,
+        cell_room: cell_room.filter(|_| is_row && keeps_style && sources.shows_images),
         is_plain_text: simplification == Simplification::PlainText,
         locates_records,
         marker_widths: &marker_widths,
@@ -548,6 +571,10 @@ impl<H: ElementHost> Host for ElementLayouts<'_, H> {
         text_size: u32,
     ) -> Option<(f64, f64)> {
         self.host.image_size(element, image, text_size)
+    }
+
+    fn shows_images_in_cells(&self) -> bool {
+        self.host.shows_images_in_cells()
     }
 
     fn has_code_views(&self) -> bool {

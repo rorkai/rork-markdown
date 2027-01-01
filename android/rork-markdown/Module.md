@@ -191,6 +191,8 @@ The library loads nothing from the network, so an image shows its alternative te
 markdownView.imageLoader = CoilImages(context, coil)
 ```
 
+Images in tables show too, and their columns make room for them. A badge or an icon keeps its own size there, and two screenshots side by side each get half of the width.
+
 The text decides which addresses it has, and your app may show text that it did not write. Load only from servers that you trust, as the loader for Coil does.
 
 ## React to taps

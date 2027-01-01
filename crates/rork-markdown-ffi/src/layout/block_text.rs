@@ -728,6 +728,7 @@ pub unsafe extern "C" fn rmd_attributed_text_create(
                 code_colors: &[],
                 source_formulas: &[],
                 shows_images: options.image_size.is_some(),
+                cell_room: None,
                 is_plain_text: options.is_plain_text,
                 locates_records: options.locates_records,
                 marker_widths: &state.state.marker_widths(),

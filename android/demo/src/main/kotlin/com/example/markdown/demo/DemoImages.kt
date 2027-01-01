@@ -27,10 +27,15 @@ import kotlin.math.roundToInt
  *
  * An address such as `demo:ridge?3x2` is a landscape in this shape whose colors come from its name.
  * One such as `demo:summit#1080x2340` is a landscape with that many pixels, whose size the text
- * learns only with the picture. One such as `demo:🌲` is an emoji between words. Any other address
- * fails to load.
+ * learns only with the picture. One such as `demo:🌲` is an emoji, and one such as
+ * `demo:badge-open` a badge with that word. Any other address fails to load.
  */
 internal class DemoImages(private val resources: Resources) : MarkdownImageLoader {
+    /** All loaders are equal, so a document keeps the sizes of its images when the phone turns. */
+    override fun equals(other: Any?): Boolean = other is DemoImages
+
+    override fun hashCode(): Int = DemoImages::class.hashCode()
+
     override fun size(image: MarkdownImage, maxWidth: Int, lineHeight: Int): Size? {
         if (!image.isAlone) return Size(lineHeight, lineHeight)
         val (width, height) = SHAPE.find(image.source)?.destructured ?: return null
@@ -42,13 +47,7 @@ internal class DemoImages(private val resources: Resources) : MarkdownImageLoade
         if (image.isAlone) target.placeholder = placeholder()
         val work =
             threads.submit {
-                val name = image.source.removePrefix("demo:").split('?', '#')[0]
-                val picture =
-                    when {
-                        !image.source.startsWith("demo:") -> null
-                        image.isAlone -> landscape(name, size)
-                        else -> emoji(name, size)
-                    }
+                val picture = picture(image, size)
                 mainThread.post {
                     if (picture == null) {
                         target.showAlternativeText()
@@ -60,9 +59,32 @@ internal class DemoImages(private val resources: Resources) : MarkdownImageLoade
         return AutoCloseable { work.cancel(false) }
     }
 
+    private fun picture(image: MarkdownImage, size: Size): Bitmap? {
+        val name = nameOf(image)
+        return when {
+            name.isNullOrEmpty() -> null
+            name.startsWith(BADGE) -> badge(name.removePrefix(BADGE).replace('_', ' ')).inDp()
+            name.first().isLetter() -> landscape(name, size)
+            else -> emoji(name, size).inDp()
+        }
+    }
+
+    /** Returns what follows `demo:` in an address up to its size, or `null` for another address. */
+    private fun nameOf(image: MarkdownImage): String? =
+        image.source.takeIf { it.startsWith("demo:") }?.drop(5)?.split('?', '#')?.first()
+
+    /** Lets the view count the size of a sharp picture in dp, as `MarkdownImageLoader` describes. */
+    private fun Bitmap.inDp(): Bitmap = apply {
+        val screen = resources.displayMetrics
+        density = (screen.densityDpi * screen.density).roundToInt()
+    }
+
     /** Returns the size of a picture, which is no larger than its place. */
     private fun sizeOf(image: MarkdownImage, target: MarkdownImageTarget): Size {
-        val room = Size(target.maxWidth, target.maxHeight)
+        val side = (ICON_SIZE * resources.displayMetrics.density).roundToInt()
+        val isIcon = image.isAlone && nameOf(image)?.firstOrNull()?.isLetter() == false
+        val largest = if (isIcon) side else Int.MAX_VALUE
+        val room = Size(min(target.maxWidth, largest), min(target.maxHeight, largest))
         val (width, height) = PIXELS.find(image.source)?.destructured ?: return room
         val scale = min(room.width / width.toFloat(), room.height / height.toFloat()).coerceAtMost(1f)
         return Size((width.toInt() * scale).roundToInt(), (height.toInt() * scale).roundToInt())
@@ -81,6 +103,22 @@ internal class DemoImages(private val resources: Resources) : MarkdownImageLoade
             val middle = (paint.descent() + paint.ascent()) / 2
             drawText(text, size.width / 2f, size.height / 2f - middle, paint)
         }
+
+    /** Draws a word on a color, in the size that the word needs. */
+    private fun badge(word: String): Bitmap {
+        val density = resources.displayMetrics.density
+        val letters = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = BADGE_TEXT * density }
+        val width = letters.measureText(word) + 2 * BADGE_PADDING * density
+        val size = Size(width.roundToInt(), (BADGE_HEIGHT * density).roundToInt())
+        return picture(size) { paint ->
+            val radius = BADGE_RADIUS * density
+            paint.color = color((abs(word.hashCode()) % 360).toFloat(), 0.75f, 0.55f)
+            drawRoundRect(0f, 0f, width, size.height.toFloat(), radius, radius, paint)
+            letters.color = Color.WHITE
+            val middle = (letters.descent() + letters.ascent()) / 2
+            drawText(word, BADGE_PADDING * density, size.height / 2f - middle, letters)
+        }
+    }
 
     private fun landscape(name: String, size: Size): Bitmap =
         picture(size) { paint ->
@@ -118,6 +156,15 @@ internal class DemoImages(private val resources: Resources) : MarkdownImageLoade
 
     private companion object {
         const val CORNER_RADIUS = 12f
+
+        /** The side of an emoji that is alone, in dp like the sizes of a badge. */
+        const val ICON_SIZE = 48
+
+        const val BADGE = "badge-"
+        const val BADGE_HEIGHT = 20
+        const val BADGE_TEXT = 11
+        const val BADGE_PADDING = 6
+        const val BADGE_RADIUS = 3
         val SHAPE = Regex("""^demo:.*\?(\d+)x(\d+)$""")
         val PIXELS = Regex("""^demo:.*#([1-9]\d{1,3})x([1-9]\d{1,3})$""")
 

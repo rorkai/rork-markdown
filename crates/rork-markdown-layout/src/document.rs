@@ -201,6 +201,12 @@ pub trait Host {
         text_size: u32,
     ) -> Option<(f64, f64)>;
 
+    /// Returns whether images in the cells of tables get boxes too, rather than showing their
+    /// alternative texts.
+    fn shows_images_in_cells(&self) -> bool {
+        false
+    }
+
     /// Returns whether the app draws any code blocks with views of its own.
     fn has_code_views(&self) -> bool {
         false
@@ -371,6 +377,8 @@ pub struct DocumentLayout<T> {
     samples: Samples,
     /// Whether the document lets go of lines as soon as it has them, because no view shows it.
     discards_lines: bool,
+    /// Whether the layout of a table can hold images, also one that a job still makes.
+    shows_images_in_cells: bool,
     first_layout: FirstLayout,
     first_screen: FirstScreen,
     /// Tells the results of jobs apart that started before a new width, style or document.
@@ -514,6 +522,7 @@ impl<T> DocumentLayout<T> {
             queue: Queue::default(),
             samples: Samples::default(),
             discards_lines: false,
+            shows_images_in_cells: false,
             first_layout: FirstLayout::default(),
             first_screen: FirstScreen::default(),
             generation: 0,

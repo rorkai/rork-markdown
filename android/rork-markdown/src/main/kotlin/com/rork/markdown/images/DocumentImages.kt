@@ -1,9 +1,7 @@
 package com.rork.markdown.images
 
-import android.graphics.Canvas
-import android.graphics.Paint
 import com.rork.markdown.core.CoreDocument
-import com.rork.markdown.drawing.FadingFrame
+import com.rork.markdown.drawing.DocumentPlaces.Card
 import com.rork.markdown.drawing.Heights
 
 /**
@@ -73,31 +71,19 @@ internal class DocumentImages(private val events: LoadedImage.Events) {
     }
 
     /**
-     * Draws the pictures, on a canvas that starts at the top left corner of the text.
+     * Returns the images to draw on each card, and below `null` those that lie on none.
      *
      * A bitmap of the view can need text that no frame laid out before. The pictures then move to
      * their boxes in that layout, and those of another size show with the next frame.
-     *
-     * @param fades How much of the new content shows, or `null` when all of it does.
-     * @param markOf Returns what goes over the picture of an image, or `null` for nothing.
      */
-    fun draw(
-        core: CoreDocument,
-        fades: FadingFrame?,
-        canvas: Canvas,
-        markOf: (PlacedImage) -> Paint?,
-    ) {
-        if (images.isEmpty()) return
-        if (core.revision == revision) {
-            for (image in images.values) {
-                val place = image.place
-                image.draw(canvas, markOf(place), fades?.opacityOf(place.id) ?: 1f)
+    fun byCard(core: CoreDocument): Map<Card.Id?, List<LoadedImage>> {
+        if (images.isEmpty()) return emptyMap()
+        if (core.revision == revision) return images.values.groupBy { it.place.card }
+        val moved =
+            core.images(0, core.height).mapNotNull { place ->
+                images[place.id]?.takeIf { it.moveTo(place) }
             }
-            return
-        }
-        for (place in core.images(0, core.height)) {
-            images[place.id]?.takeIf { it.moveTo(place) }?.draw(canvas, markOf(place))
-        }
+        return moved.groupBy { it.place.card }
     }
 
     /**

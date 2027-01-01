@@ -15,9 +15,9 @@ import java.util.Objects
  * @property title The title after the address, or `null` without one.
  * @property linkDestination The address of the link around the image, or `null` without one. A tap
  *   on the image opens this link.
- * @property isAlone Whether the image shares its line of the paragraph with no text. The line can
- *   hold other images. In a list, the marker of the item does not count as text. While the text
- *   grows, an image that starts a line is alone until text follows it.
+ * @property isAlone Whether the image shares its line of the paragraph or of the table cell with no
+ *   text. The line can hold other images. In a list, the marker of the item does not count as text.
+ *   While the text grows, an image that starts a line is alone until text follows it.
  */
 public class MarkdownImage @JvmOverloads constructor(
     public val source: String,

@@ -133,18 +133,35 @@ impl CardInsets {
     }
 }
 
-/// The measures of a table with the number of its rows that they still hold for.
+/// The measures of a table with the rows that changed since.
 #[derive(Clone, Debug)]
 pub struct MeasuredTable {
     /// The widths of the rows and the columns that fit them.
     pub measures: Arc<TableMeasures>,
-    /// The number of rows from the top that did not change since the table was measured.
-    pub unchanged_rows: usize,
+    /// The rows that changed since the table was measured, or `None` when none did.
+    ///
+    /// The range has no end when every row after the first changed one can have changed.
+    pub changed_rows: Option<Range<usize>>,
+    /// The width that the table had when its images were measured, or `None` if it showed their
+    /// alternative texts.
+    pub width_for_images: Option<f64>,
+}
+
+impl MeasuredTable {
+    /// Records that some rows changed since the table was measured.
+    pub(super) fn discard_rows(&mut self, rows: Range<usize>) {
+        self.changed_rows = Some(match &self.changed_rows {
+            Some(changed) => changed.start.min(rows.start)..changed.end.max(rows.end),
+            None => rows,
+        });
+    }
 }
 
 /// The elements that a change gave a block, when elements after them stayed the same.
 #[derive(Clone, Debug)]
 pub(super) struct ChangedElements {
+    /// The revision before the change, or before the first one of several that a job takes at once.
+    pub(super) earlier_revision: u64,
     /// The revision that the change made.
     pub(super) revision: u64,
     pub(super) range: Range<usize>,
@@ -455,14 +472,54 @@ impl<T> Block<T> {
     ) {
         self.elements.replace(first, items, same_count);
         self.estimated_heights.discard(first);
-        self.discard_rows(first);
+        self.discard_rows(first..usize::MAX);
     }
 
-    /// Records that a row of a table and every row after it changed.
-    fn discard_rows(&mut self, first: usize) {
+    /// Records that the latest revision comes from a change of some elements.
+    ///
+    /// If the block still waits for the layout of the change before it, a job takes both at once.
+    pub(super) fn elements_changed(&mut self, range: Range<usize>) {
+        let earlier_revision = self.revision - 1;
+        let waiting = self.changed_elements.take().filter(|changed| {
+            changed.revision == earlier_revision
+                && self.shown_revision == Some(changed.earlier_revision)
+        });
+        self.changed_elements = Some(match waiting {
+            Some(changed) => ChangedElements {
+                revision: self.revision,
+                range: changed.range.start.min(range.start)..changed.range.end.max(range.end),
+                ..changed
+            },
+            None => ChangedElements {
+                earlier_revision,
+                revision: self.revision,
+                range,
+            },
+        });
+    }
+
+    /// Records that some rows of a table changed.
+    pub(super) fn discard_rows(&mut self, rows: Range<usize>) {
         if let Some(table) = &mut self.table {
-            table.unchanged_rows = table.unchanged_rows.min(first);
+            table.discard_rows(rows);
         }
+    }
+
+    /// Returns whether the rows of a table after some changed ones have widths in a style that still
+    /// hold, or whether the block is no table.
+    pub(super) fn has_widths_after(&self, rows: &Range<usize>, style: &Arc<DocumentStyle>) -> bool {
+        if self.elements.kind() != Some(RecordKind::Table) {
+            return true;
+        }
+        let is_style = self
+            .table_style
+            .as_ref()
+            .is_some_and(|known| Arc::ptr_eq(known, style));
+        let table = self.table.as_ref().filter(|_| is_style);
+        table.is_some_and(|table| {
+            let changed = table.changed_rows.as_ref();
+            !table.measures.is_estimate() && changed.is_none_or(|changed| changed.end <= rows.end)
+        })
     }
 
     /// Keeps the measures of the rows that the block now shows, of which those from `changed_from`
@@ -475,7 +532,7 @@ impl<T> Block<T> {
     ) {
         self.table = table;
         if let Some(row) = changed_from {
-            self.discard_rows(row);
+            self.discard_rows(row..usize::MAX);
         }
         self.table_style = Some(Arc::clone(style));
     }

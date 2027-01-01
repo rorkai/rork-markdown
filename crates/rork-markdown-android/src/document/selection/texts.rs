@@ -139,6 +139,10 @@ impl ElementHost for Lines<'_> {
         self.0.sources(element, simplification)
     }
 
+    fn shows_images_in_cells(&self) -> bool {
+        self.0.shows_images_in_cells()
+    }
+
     fn row_metrics(&self, row: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {
         self.0.row_metrics(row, table)
     }

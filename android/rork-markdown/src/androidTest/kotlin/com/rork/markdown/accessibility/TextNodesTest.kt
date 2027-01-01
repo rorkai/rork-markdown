@@ -455,6 +455,27 @@ internal class TextNodesTest {
         }
     }
 
+    /** A picture that fills its cell is the cell, and one beside words comes after them. */
+    @Test
+    fun aPictureInATableReactsToAClick() {
+        val text = "| ![A boat](boat.png) | On ![the lake](lake.png) |\n| --- | --- |"
+        val view = viewInWindow(text) { imageLoader = SmallImages }
+        val images = mutableListOf<String>()
+        onMainThread { view.setOnImageClickListener { _, image -> images += image.source } }
+        TestScreen(view).use { screen ->
+            val stops = screen.stops()
+            assertEquals(listOf("A boat", "On the lake", "the lake"), stops.map { it.words })
+            val imageView = "android.widget.ImageView"
+            assertEquals(listOf(true, false, true), stops.map { it.className == imageView })
+            assertEquals(listOf(0, 1, null), stops.map { it.collectionItemInfo?.columnIndex })
+            assertEquals(listOf(true, false, true), stops.map { it.isClickable })
+            for (stop in listOf(stops[0], stops[2])) {
+                assertTrue(stop.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            }
+            assertEquals(listOf("boat.png", "lake.png"), screen.onScreen { images.toList() })
+        }
+    }
+
     /** A service opens a link from a list of links by the span in the text of its node. */
     @Test
     fun aTaskWithOnlyALinkedImageIsCheckedAndItsLinkOpensToo() {
