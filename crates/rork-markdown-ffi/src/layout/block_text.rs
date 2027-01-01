@@ -8,6 +8,7 @@ use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
 use std::ops::Range;
 use std::ptr;
+use std::sync::Arc;
 
 use rork_markdown_layout::attributed_text::TextShape;
 use rork_markdown_layout::block_text::{
@@ -840,6 +841,9 @@ impl TextFunctions {
 pub(super) struct TextCallbacks<'a> {
     pub(super) state: &'a FontState,
     pub(super) functions: TextFunctions,
+    /// The records of the images that have boxes, in increasing order, or `None` to ask the host
+    /// about each image.
+    pub(super) shown_images: Option<Arc<[usize]>>,
 }
 
 impl<'a> TextCallbacks<'a> {
@@ -852,7 +856,11 @@ impl<'a> TextCallbacks<'a> {
             options.image_size,
             options.bullet_bounds,
         )?;
-        Some(Self { state, functions })
+        Some(Self {
+            state,
+            functions,
+            shown_images: None,
+        })
     }
 }
 
@@ -891,7 +899,13 @@ impl Host for TextCallbacks<'_> {
         is_found.then(|| FormulaFonts::from(&fonts))
     }
 
+    /// Asks the host, unless the text shows boxes that it had before. Their size makes no difference
+    /// then, because nothing lays the text out again.
     fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {
+        if let Some(shown) = &self.shown_images {
+            let has_box = shown.binary_search(&image.record).is_ok();
+            return has_box.then_some((1.0, 1.0));
+        }
         let callback = self.functions.image_size?;
         let record = u32::try_from(image.record).ok()?;
         let (mut width, mut height) = (0.0, 0.0);
