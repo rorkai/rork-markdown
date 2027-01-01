@@ -54,9 +54,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 pub use copy::CopiedItems;
-use moving::{EarlierPlaces, EdgeDistances, overlap};
+use moving::{EarlierPlaces, overlap};
 pub use opening::CollectionUpdate;
-use opening::{ClosingSection, EarlierSections, part_of_section, space_of};
+use opening::{ClosingSection, EarlierSections, space_of};
 pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
 use section::{PlacedItem, PlacedSection};
 pub use selection::{CollectionPosition, CollectionSelection, ItemPosition};
@@ -535,19 +535,21 @@ impl CollectionLayout {
         mut closing: EarlierSections,
     ) -> EarlierPlaces {
         let sections: Vec<Section<'a>> = sections.into_iter().collect();
-        let earlier = EarlierPlaces {
+        let mut earlier = EarlierPlaces {
+            keeps_items: false,
             offset: self.offset(),
             items: std::mem::take(&mut self.items),
             indexes: std::mem::take(&mut self.indexes),
             sections: std::mem::take(&mut self.sections),
         };
-        let moving_boxes = earlier.sections.iter();
-        let moving_boxes: HashMap<u64, EdgeDistances> = moving_boxes
-            .filter(|section| !section.edges.is_at_rest())
-            .map(|section| (section.id(), section.edges))
+        let moving_sections = earlier.sections.iter();
+        let moving_sections: HashMap<u64, &PlacedSection> = moving_sections
+            .filter(|section| !section.is_at_rest())
+            .map(|section| (section.id(), section))
             .collect();
         let mut section_ids = HashSet::new();
         closing.note_new_sections(&sections, &earlier.items);
+        let moves_items = closing.is_animated();
         let mut closing_sections = closing.closing_sections(&earlier);
         self.push_closing_sections(closing_sections.remove(&None));
         for section in &sections {
@@ -555,6 +557,7 @@ impl CollectionLayout {
                 continue;
             }
             let mut closing = closing.of(section.id, &earlier.items);
+            let opens_new_items = closing.opens_new_items;
             let first = self.items.len();
             self.push_closing_items(closing.below(None));
             for item in section.items {
@@ -574,12 +577,15 @@ impl CollectionLayout {
             }
             if first < self.items.len() {
                 let mut placed = PlacedSection::new(section, first..self.items.len());
-                placed.edges = moving_boxes.get(&section.id).copied().unwrap_or_default();
+                let items = &self.items[first..];
+                let opens = opens_new_items && earlier.has_no_item_of(items);
+                let earlier = moving_sections.get(&section.id).copied();
+                placed.go_on_from(earlier, opens, items.iter().all(PlacedItem::closes));
                 self.sections.push(placed);
             }
             self.push_closing_sections(closing_sections.remove(&Some(section.id)));
         }
-        self.is_animating = self.items.iter().any(PlacedItem::moves);
+        self.is_animating = self.moves();
         self.fit_sections();
         self.stack(0);
         self.keep_ends(&earlier.items, &earlier.indexes);
@@ -601,6 +607,7 @@ impl CollectionLayout {
         if self.place.is_none() && !self.items.is_empty() {
             self.place = self.place_of(self.smallest_offset());
         }
+        earlier.keeps_items = moves_items;
         earlier
     }
 
@@ -823,7 +830,9 @@ impl CollectionLayout {
     /// their heights.
     pub fn far_items(&self, reach: f64) -> impl Iterator<Item = ItemPlace> {
         let visible = self.visible();
-        let is_far = move |item: &PlacedItem| !item.needs_layout && item.distance(&visible) > reach;
+        let is_far = move |item: &PlacedItem| {
+            !item.needs_layout && item.translation.is_at_rest() && item.distance(&visible) > reach
+        };
         (0..self.items.len())
             .filter(move |&index| is_far(&self.items[index]))
             .map(|index| self.place_at(index))
@@ -848,7 +857,6 @@ impl CollectionLayout {
             None => 0.0,
         };
         for section in &mut self.sections[first_section..] {
-            section.part = part_of_section(&self.items[section.items.clone()]);
             section.top = top + section.shown_margins().0;
             let start = section.items.start.max(first);
             top = if start > section.items.start {

@@ -104,6 +104,106 @@ struct ScrollViewMoveTests {
         #expect(list.selectedTextRange.flatMap(list.text)?.count == 3)
     }
 
+    @Test("The highlight and the handles go along to the other side of the list")
+    func selectionGoesToTheOtherSide() throws {
+        let screen = try MovingScreen([])
+        let list = screen.list
+        list.isSelectable = true
+        list.selectionDisplay?.isActivated = true
+        let view = UIHostingConfiguration { Color.orange.frame(height: 40) }.margins(.all, 0)
+        let document = MarkdownDocument("Short words")
+        func show(_ alignment: MarkdownScrollView.HorizontalAlignment) {
+            var row = MarkdownScrollView.Section(
+                id: 1,
+                items: [
+                    .init(id: 1, document: document),
+                    .init(id: 2, view: view, estimatedHeight: 40, text: "Picture"),
+                ]
+            )
+            row.maximumWidth = 120
+            row.alignment = alignment
+            list.apply([row], animatingDifferences: true)
+            screen.window.layoutIfNeeded()
+        }
+        show(.leading)
+        list.selectAll(nil)
+        screen.window.layoutIfNeeded()
+        let widths = try #require(list.shownSelection).rects.map(\.rect.width)
+        try #require(widths.count == 2 && widths.allSatisfy { $0 > 40 })
+        show(.trailing)
+        while screen.frames.isWaiting {
+            screen.frames.show()
+            let selection = try #require(list.shownSelection)
+            for (rect, width) in zip(selection.rects, widths) {
+                try #require(abs(rect.rect.width - width) < 0.5)
+            }
+            let frame = try #require(list.contentViews.values.first?.frame)
+            try #require(abs((selection.rects.last?.rect.minX ?? 0) - frame.minX) < 0.5)
+            let end = try #require(list.selectedTextRange?.end)
+            try #require(abs(list.caretRect(for: end).maxX - frame.maxX) < 0.5)
+        }
+        #expect(list.contentViews.values.first?.frame.maxX == list.bounds.maxX)
+    }
+
+    @Test("The rows below follow a view that takes the place of a document or of another view")
+    func rowsFollowOtherViews() throws {
+        let screen = try ListScreen([])
+        func show(_ item: MarkdownScrollView.Item) {
+            let second = screen.item(2, isComplete: true)
+            let rows = [1: item, 2: second].sorted { $0.key < $1.key }
+            screen.list.apply(
+                rows.map { .init(id: $0.key, items: [$0.value]) },
+                animatingDifferences: true
+            )
+            screen.window.layoutIfNeeded()
+        }
+        func top() -> CGFloat {
+            screen.list.documentViews.values.first { $0.document === screen.documents[2] }?
+                .frame.minY ?? .nan
+        }
+        func rest() throws -> CGFloat {
+            var earlier = top()
+            while screen.frames.isWaiting {
+                screen.frames.show()
+                try #require(abs(top() - earlier) < 40)
+                earlier = top()
+            }
+            return earlier
+        }
+        show(screen.item(1, isComplete: true))
+        let start = top()
+        try #require(start > 200)
+        let small = UIHostingConfiguration { Color.orange.frame(height: 60) }.margins(.all, 0)
+        show(.init(id: 1, view: small, estimatedHeight: 90))
+        #expect(top() == start)
+        #expect(try rest() == 70)
+        let large = UIHostingConfiguration { Text("Large").frame(height: 260) }.margins(.all, 0)
+        show(.init(id: 1, view: large, estimatedHeight: 90))
+        #expect(top() == 70)
+        #expect(try rest() == 270)
+        show(screen.item(1, isComplete: true))
+        #expect(top() == 270)
+        #expect(try rest() == start)
+    }
+
+    @Test("VoiceOver hears of rows that move again at their places")
+    func voiceOverHearsOfMoves() throws {
+        let screen = try MovingScreen(Array(1...400))
+        let list = screen.list
+        var count = 0
+        list.isVoiceOverRunning = { true }
+        list.elementThatVoiceOverReads = { nil }
+        list.postLayoutChange = { _ in count += 1 }
+        screen.show([1] + Array(3...390) + [2] + Array(391...400))
+        #expect(count == 1)
+        list.contentOffset.y = try #require(list.frame(ofItem: 2)).minY - 200
+        screen.window.layoutIfNeeded()
+        #expect(list.documentViews.count < 40)
+        screen.frames.showAll()
+        #expect(count == 2)
+        #expect(screen.view(of: 2) != nil && list.documentViews.count < 40)
+    }
+
     @Test("Only the rows on the screen before or after a change move and have views")
     func onlySeenRowsMove() throws {
         let screen = try MovingScreen(Array(1...400))

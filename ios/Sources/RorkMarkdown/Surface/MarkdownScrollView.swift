@@ -191,7 +191,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// Whether the view moves the offset to the reader's place at this moment.
     private var isMovingOffset = false
 
-    /// Whether items came or went since VoiceOver last heard of it.
+    /// Whether items came, went or reached their places since VoiceOver last heard of it.
     private var hasOtherElements = false
 
     /// The item whose view VoiceOver read until it was gone, after those that were above it.
@@ -232,10 +232,11 @@ package final class MarkdownScrollView: UIScrollView {
     /// The numbers of the sections that are gone but still close, by their ids.
     private var closingSections: [AnyHashable: UInt64] = [:]
 
-    /// The items on the screen that got other content, until the items below them are at their new
-    /// places.
+    /// The items on the screen that got other content, until their heights are known and the items below
+    /// them are at their new places.
     ///
-    /// A document learns its exact height only from its lines, and the items below then go on to it.
+    /// A document learns its exact height only from its lines and a view of the app only when it is
+    /// measured, and the items below then go on to it.
     private var itemsWithOtherContent: Set<UInt64> = []
 
     /// The new items whose views fade in, for a reader who turned animations off.
@@ -480,12 +481,13 @@ package final class MarkdownScrollView: UIScrollView {
             follower.handle(.documentReplaced)
         }
         follow(change)
-        showNewConfigurations(of: earlier)
-        estimateHeights(ofViewsInPlaceOf: earlier)
+        showNewConfigurations(of: earlier, isAnimated: opensItems)
+        estimateHeights(ofViewsInPlaceOf: earlier, isAnimated: opensItems)
         updateDocuments(
             measuring: huggedItems.subtracting(earlierHuggedItems),
             animating: opensItems ? Set(earlier.keys) : []
         )
+        forgetItemsWithKnownHeights()
         noteVersions()
         noteElements(after: earlierElements, read: read)
         if let anchorNumber {
@@ -543,7 +545,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Tells VoiceOver that items came or went, once their views are there.
+    /// Tells VoiceOver that items came, went or reached their places, once their views are there.
     private func postElementChange() {
         let isRunning = isVoiceOverRunning()
         guard hasOtherElements, !isRunning || window != nil && viewport.width > 0 else {
@@ -613,9 +615,7 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Forgets items that have closed, and their sections once nothing moves anymore.
     private func removeClosedItems(_ numbers: [UInt64]) {
-        if !layout.isAnimating {
-            itemsWithOtherContent = []
-        }
+        forgetItemsWithKnownHeights()
         if !closingSections.isEmpty, !layout.isAnimating {
             for number in closingSections.values {
                 backgrounds[number] = nil
@@ -638,7 +638,7 @@ package final class MarkdownScrollView: UIScrollView {
     }
 
     /// Gives the views of the app near the screen the configurations that their items have now.
-    private func showNewConfigurations(of earlier: [UInt64: Item]) {
+    private func showNewConfigurations(of earlier: [UInt64: Item], isAnimated: Bool) {
         for (number, view) in contentViews where earlier[number] != nil {
             guard !closingItems.contains(number),
                 case .view(let configuration, _, _) = items[number]?.content
@@ -647,6 +647,9 @@ package final class MarkdownScrollView: UIScrollView {
             }
             if !view.show(configuration) {
                 putAwayContentView(of: number)
+                if isAnimated, isVisible(layout.place(of: number)?.shownFrame) {
+                    itemsWithOtherContent.insert(number)
+                }
             }
         }
     }
@@ -853,15 +856,7 @@ package final class MarkdownScrollView: UIScrollView {
             }
         }
         noteScroll()
-        let moving = sizes.filter { number, _ in
-            seenNumbers.contains(number) && isVisible(layout.place(of: number)?.shownFrame)
-        }
-        let movingNumbers = Set(moving.map(\.id))
-        follow(layout.setSizes(sizes.filter { !movingNumbers.contains($0.id) }))
-        if !moving.isEmpty {
-            follow(layout.setSizes(moving, isAnimated: true))
-            itemsWithOtherContent.formUnion(movingNumbers)
-        }
+        setSizes(sizes, animating: seenNumbers)
         if layout.selection != nil {
             setNeedsSelectionLayout()
         }
@@ -937,6 +932,7 @@ package final class MarkdownScrollView: UIScrollView {
             of: number,
             isAnimated: hasOtherContent
         )
+        forgetItemsWithKnownHeights()
         if documentViews[number] == nil && document.isComplete || follower.needsFrame {
             setNeedsLayout()
         }
@@ -961,20 +957,53 @@ package final class MarkdownScrollView: UIScrollView {
         )
     }
 
-    /// Gives the items that were documents and are views of the app now their estimated heights.
-    private func estimateHeights(ofViewsInPlaceOf earlier: [UInt64: Item]) {
-        let sizes = earlier.compactMap { number, item -> (UInt64, CoreCollectionLayout.Size)? in
-            guard item.content.document != nil,
-                case .view(_, let height, _) = items[number]?.content
-            else {
-                return nil
+    /// Gives items their sizes, some of them over some frames if they are on the screen.
+    private func setSizes(
+        _ sizes: [(id: UInt64, size: CoreCollectionLayout.Size)],
+        animating numbers: Set<UInt64>
+    ) {
+        let moving = Set(
+            sizes.map(\.id).filter {
+                numbers.contains($0) && isVisible(layout.place(of: $0)?.shownFrame)
             }
-            return (number, .init(height: inPixels(height), change: .scaled, isEstimated: true))
+        )
+        follow(layout.setSizes(sizes.filter { !moving.contains($0.id) }))
+        if !moving.isEmpty {
+            follow(layout.setSizes(sizes.filter { moving.contains($0.id) }, isAnimated: true))
+            itemsWithOtherContent.formUnion(moving)
+        }
+    }
+
+    /// Forgets the items with other content once they have their heights and nothing moves.
+    private func forgetItemsWithKnownHeights() {
+        guard !itemsWithOtherContent.isEmpty, !layout.isAnimating else {
+            return
+        }
+        itemsWithOtherContent = itemsWithOtherContent.filter { number in
+            guard let document = items[number]?.content.document else {
+                return needsView(number)
+            }
+            return document.isHeightEstimated
+        }
+    }
+
+    /// Gives the items that were documents and are views of the app now their estimated heights.
+    private func estimateHeights(ofViewsInPlaceOf earlier: [UInt64: Item], isAnimated: Bool) {
+        var sizes: [(id: UInt64, size: CoreCollectionLayout.Size)] = []
+        for (number, item) in earlier where item.content.document != nil {
+            if case .view(_, let height, _) = items[number]?.content {
+                let size = CoreCollectionLayout.Size(
+                    height: inPixels(height),
+                    change: .scaled,
+                    isEstimated: true
+                )
+                sizes.append((number, size))
+            }
         }
         guard !sizes.isEmpty else {
             return
         }
-        follow(layout.setSizes(sizes))
+        setSizes(sizes, animating: isAnimated ? Set(sizes.map(\.id)) : [])
         for (number, _) in sizes {
             layout.setNeedsLayout(true, of: number)
         }
@@ -1194,6 +1223,9 @@ package final class MarkdownScrollView: UIScrollView {
         }
         follow(layout.advanceAnimation(by: seconds), asksForPass: asksForPass)
         removeClosedItems(layout.closedItems)
+        if !layout.isAnimating, isVoiceOverRunning() {
+            hasOtherElements = true
+        }
         if layout.selection != nil {
             needsSelectionLayout = true
         }
@@ -1591,14 +1623,18 @@ package final class MarkdownScrollView: UIScrollView {
     /// the one that it reads, which a growing text can move off the screen, and those beside that one.
     ///
     /// - Parameter read: The item that VoiceOver reads, or the one that it goes to.
-    /// - Returns: The items from top to bottom, some of them twice while VoiceOver runs.
+    /// - Returns: The items, some of them twice while VoiceOver runs.
     private func itemsWithViews(read: UInt64?) -> [CoreCollectionLayout.Place] {
-        let shown = layout.items(in: shownHeights)
+        let heights = shownHeights
+        let shown = layout.items(in: heights)
         guard isVoiceOverRunning() else {
             return shown
         }
+        let atTheirPlaces = shown.filter {
+            $0.translation == .zero || heights.overlaps($0.frame.minY..<$0.frame.maxY)
+        }
         let place = read.flatMap(layout.place(of:))
-        return items(beside: shown) + items(beside: place.map { [$0] } ?? [])
+        return shown + items(beside: atTheirPlaces) + items(beside: place.map { [$0] } ?? [])
     }
 
     /// Returns items that lie below each other with those up to a screen above and below them.
@@ -1608,8 +1644,8 @@ package final class MarkdownScrollView: UIScrollView {
         guard let first = places.first, let last = places.last else {
             return []
         }
-        let top = first.shownFrame.minY - bounds.height
-        let bottom = last.shownFrame.maxY + bounds.height
+        let top = first.frame.minY - bounds.height
+        let bottom = last.frame.maxY + bounds.height
         return layout.items(in: top..<max(top, bottom))
     }
 
@@ -1874,9 +1910,8 @@ package final class MarkdownScrollView: UIScrollView {
         guard let place = layout.place(of: number) else {
             return
         }
-        let (x, y) = (place.translation.dx, place.translation.dy)
         let isContent = view is ContentItemView
-        let frame = atPixels(isContent ? place.frame.offsetBy(dx: x, dy: y) : place.contentFrame)
+        let frame = atPixels(isContent ? place.currentFrame : place.contentFrame)
         if view.frame != frame {
             view.frame = frame
         }
@@ -2040,7 +2075,9 @@ package final class MarkdownScrollView: UIScrollView {
         if isVisible(contentViews[number]?.frameOfFocusedField(in: self, fitting: .infinity)) {
             keepsFocusVisible = true
         }
-        let takesTime = isSeen && !isAnimated && movesHeight(ofViewIn: number)
+        let hasOtherContent = itemsWithOtherContent.contains(number)
+        let takesTime =
+            (isSeen || hasOtherContent) && !isAnimated && movesHeight(ofViewIn: number)
         if takesTime, !layout.isAnimating {
             _ = secondsSinceLastFrame()
         }
@@ -2048,6 +2085,7 @@ package final class MarkdownScrollView: UIScrollView {
         let size = CoreCollectionLayout.Size(height: height, change: isSeen ? .moved(0) : .scaled)
         let anchor = isSeen ? itemThatStays(below: number, ofHeight: height) : nil
         setSize(size, of: number, anchor: anchor, isAnimated: takesTime)
+        forgetItemsWithKnownHeights()
     }
 
     /// Returns the item that stays where it is when a view gets another height, or `nil` if the text at

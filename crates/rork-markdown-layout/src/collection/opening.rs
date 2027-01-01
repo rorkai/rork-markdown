@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::moving::EarlierPlaces;
 use super::section::{PlacedItem, PlacedSection};
-use super::{CollectionLayout, CollectionLayoutChange, Place, Section};
+use super::{CollectionLayout, CollectionLayoutChange, Place, Section, length};
 
 /// How long an item takes to open or to close, in seconds.
 const DURATION: f64 = 0.35;
@@ -263,23 +263,24 @@ impl CollectionLayout {
         }
         self.held = held.filter(|id| self.is_animating && self.indexes.contains_key(id));
         self.open_items_outside_the_view();
-        if update.is_animated {
+        if update.is_animated && places.keeps_items {
             self.move_from(&places);
-            self.note_motion();
         }
+        self.note_motion();
         self.change_since(earlier)
+    }
+
+    /// Returns whether an item or a box is not at its place or does not have its height yet.
+    pub(super) fn moves(&self) -> bool {
+        let mut items = self.items.iter();
+        let mut sections = self.sections.iter();
+        items.any(|item| item.moves() || !item.translation.is_at_rest())
+            || sections.any(|section| !section.is_at_rest())
     }
 
     /// Notes whether anything still moves, and lets go of the item that stays once nothing does.
     fn note_motion(&mut self) {
-        self.is_animating = self
-            .items
-            .iter()
-            .any(|item| item.moves() || !item.translation.is_at_rest())
-            || self
-                .sections
-                .iter()
-                .any(|section| !section.edges.is_at_rest());
+        self.is_animating = self.moves();
         self.held = self.held.filter(|_| self.is_animating);
     }
 
@@ -307,6 +308,7 @@ impl CollectionLayout {
         let shown = self.coming_view(fixed, offset);
         let outside: Vec<usize> = self
             .coming_heights()
+            .into_iter()
             .enumerate()
             .filter(|(_, heights)| heights.end <= shown.start || heights.start >= shown.end)
             .map(|(index, _)| index)
@@ -334,8 +336,8 @@ impl CollectionLayout {
     /// where it is in the view as far as the ends of the content allow it.
     fn coming_view(&self, fixed: usize, offset: f64) -> Range<f64> {
         let item = &self.items[fixed];
-        let start = self.coming_heights().nth(fixed);
-        let start = start.map_or(0.0, |heights| heights.start);
+        let heights = self.coming_heights();
+        let start = heights.get(fixed).map_or(0.0, |heights| heights.start);
         let start = if item.closes() && self.held.is_none() {
             start - self.height_of_title_above(fixed) - self.viewport.top_inset
         } else {
@@ -349,40 +351,21 @@ impl CollectionLayout {
     }
 
     /// Returns the heights of the items with their margins once all of them are open or closed.
-    fn coming_heights(&self) -> impl Iterator<Item = Range<f64>> {
-        self.items
-            .iter()
-            .enumerate()
-            .scan(0.0, |shift, (index, item)| {
-                let section = &self.sections[item.section];
-                let (above, below) = self.coming_margins(section);
-                if index == section.items.start {
-                    *shift += above;
-                }
-                let start = item.outer_heights().start + *shift;
+    fn coming_heights(&self) -> Vec<Range<f64>> {
+        let mut heights = Vec::with_capacity(self.items.len());
+        let mut shift = 0.0;
+        for section in &self.sections {
+            let (above, below) = section.coming_margins();
+            shift += above;
+            for item in &self.items[section.items.clone()] {
+                let start = item.outer_heights().start + shift;
                 let height = item.coming_outer_height();
-                *shift += height - item.shown_outer_height();
-                if index + 1 == section.items.end {
-                    *shift += below;
-                }
-                Some(start..start + height)
-            })
-    }
-
-    /// Returns by how much the space above and below a section still grows until all of its items are
-    /// open or closed.
-    fn coming_margins(&self, section: &PlacedSection) -> (f64, f64) {
-        let items = &self.items[section.items.clone()];
-        let part = if items.iter().all(PlacedItem::closes) {
-            0.0
-        } else {
-            1.0
-        };
-        let (above, below) = section.shown_margins();
-        (
-            section.margins.top * part - above,
-            section.margins.bottom * part - below,
-        )
+                shift += height - item.shown_outer_height();
+                heights.push(start..start + height);
+            }
+            shift += below;
+        }
+        heights
     }
 
     /// Returns by how much the items from one on and the space between them still grow until every item
@@ -395,9 +378,9 @@ impl CollectionLayout {
         let margins = self
             .sections
             .iter()
-            .filter(|section| section.part < 1.0 && section.items.end > first)
+            .filter(|section| section.items.end > first)
             .map(|section| {
-                let (above, below) = self.coming_margins(section);
+                let (above, below) = section.coming_margins();
                 below
                     + if section.items.start >= first {
                         above
@@ -435,11 +418,13 @@ impl CollectionLayout {
             .and_then(|id| Some((id, self.item(id)?.top - offset)));
         let fixed = held.and_then(|(id, _)| self.indexes.get(&id).copied());
         let end = offset + self.viewport.height;
-        let seconds = seconds.clamp(0.0, LONGEST_STEP);
+        let seconds = length(seconds).min(LONGEST_STEP);
         let mut first = self.items.len();
         let moves_items = self.moves_items();
         for section in &mut self.sections {
-            section.edges.advance(seconds);
+            if section.advance(seconds) {
+                first = first.min(section.items.start);
+            }
         }
         for (index, item) in self.items.iter_mut().enumerate() {
             item.translation.advance(seconds);
@@ -462,7 +447,7 @@ impl CollectionLayout {
             }
             let start = item.outer_heights().start;
             let rest_height = item.rest_height();
-            let height = if item.is_estimated {
+            let height = if item.is_estimated && !item.closes() {
                 f64::INFINITY
             } else {
                 rest_height
@@ -481,7 +466,7 @@ impl CollectionLayout {
             opening.advance(seconds);
             if opening.is_at_rest(height) && item.lag.is_at_rest() {
                 if opening.closes {
-                    opening.part = 0.0;
+                    (opening.part, opening.speed) = (0.0, 0.0);
                 } else {
                     item.opening = None;
                 }
@@ -503,11 +488,14 @@ impl CollectionLayout {
     }
 
     fn remove_closed_items(&mut self) {
-        let is_closed = |item: &PlacedItem| {
-            item.opening
-                .is_some_and(|opening| opening.closes && opening.part <= 0.0)
+        let is_closed = |section: &PlacedSection, item: &PlacedItem| {
+            section.lets_go_of_closed_items()
+                && item
+                    .opening
+                    .is_some_and(|opening| opening.closes && opening.part <= 0.0)
         };
-        if !self.items.iter().any(is_closed) {
+        let mut items = self.items.iter();
+        if !items.any(|item| is_closed(&self.sections[item.section], item)) {
             return;
         }
         let offset = self.offset();
@@ -516,7 +504,7 @@ impl CollectionLayout {
         self.sections.retain_mut(|section| {
             let first = left.len();
             for item in &self.items[section.items.clone()] {
-                if is_closed(item) {
+                if is_closed(section, item) {
                     self.closed_items.push(item.id);
                 } else {
                     let mut item = *item;
@@ -592,31 +580,14 @@ impl CollectionLayout {
     }
 }
 
-/// Returns how much of a section shows while all of its items open or close, from 0 to 1.
-///
-/// An item that opens in place of one that closes leaves the section as it is.
-pub(super) fn part_of_section(items: &[PlacedItem]) -> f64 {
-    let (mut opened, mut closed) = (0.0_f64, 0.0_f64);
-    for item in items {
-        let Some(opening) = item.opening else {
-            return 1.0;
-        };
-        let part = if opening.closes {
-            &mut closed
-        } else {
-            &mut opened
-        };
-        *part = part.max(opening.part);
-    }
-    (opened + closed).min(1.0)
-}
-
 /// The items of each section before an update with an animation, or nothing without one.
 #[derive(Default)]
 pub(super) struct EarlierSections {
     items: HashMap<u64, Range<usize>>,
     /// The sections that the items have after the update, by the ids of the items.
     new_sections: HashMap<u64, u64>,
+    /// The ids of the sections after the update, also of those without items.
+    kept_sections: HashSet<u64>,
     /// Whether the update opens and closes items, which it does if an earlier item is left.
     is_animated: bool,
     /// The offset and the height of the view.
@@ -632,6 +603,7 @@ impl EarlierSections {
                 .map(|section| (section.id(), section.items.clone()))
                 .collect(),
             new_sections: HashMap::new(),
+            kept_sections: HashSet::new(),
             is_animated,
             offset: layout.offset(),
             height: layout.viewport.height,
@@ -644,10 +616,16 @@ impl EarlierSections {
             let items = section.items.iter().rev();
             self.new_sections
                 .extend(items.map(|item| (item.id, section.id)));
+            self.kept_sections.insert(section.id);
         }
         self.is_animated &= earlier
             .iter()
             .any(|item| self.new_sections.contains_key(&item.id));
+    }
+
+    /// Whether items open, close and move over some frames.
+    pub(super) fn is_animated(&self) -> bool {
+        self.is_animated
     }
 
     /// Returns the items that close in a section, as far as they are in the view.
@@ -700,10 +678,9 @@ impl EarlierSections {
         if self.items.is_empty() {
             return closing;
         }
-        let kept: HashSet<u64> = self.new_sections.values().copied().collect();
         let mut above = None;
         for section in &earlier.sections {
-            if kept.contains(&section.id()) {
+            if self.kept_sections.contains(&section.id()) {
                 above = Some(section.id());
                 continue;
             }
@@ -711,10 +688,10 @@ impl EarlierSections {
             let items: Vec<PlacedItem> =
                 items.iter().filter_map(|item| self.closing(item)).collect();
             if !items.is_empty() {
-                closing.entry(above).or_default().push(ClosingSection {
-                    section: section.clone(),
-                    items,
-                });
+                let mut section = section.clone();
+                section.go_on_from(None, false, true);
+                let section = ClosingSection { section, items };
+                closing.entry(above).or_default().push(section);
             }
         }
         closing

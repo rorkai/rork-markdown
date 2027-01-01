@@ -101,14 +101,14 @@ extension MarkdownScrollView {
             guard case .view(_, _, _?) = items[place.id]?.content else {
                 return []
             }
-            return [CollectionSelectionRect(place.id, place.frame, color: color)]
+            return [CollectionSelectionRect(place.id, place.currentFrame, color: color)]
         }
         guard let start = part.start ?? document.textStart, let end = part.end ?? document.textEnd
         else {
             return []
         }
         let origin = origin(of: place)
-        let columns = place.frame.offsetBy(dx: -origin.x, dy: -origin.y)
+        let columns = place.currentFrame.offsetBy(dx: -origin.x, dy: -origin.y)
         return document.selectionRects(
             from: start,
             to: end,
@@ -191,7 +191,7 @@ extension MarkdownScrollView {
             let origin = origin(of: place)
             return caret.offsetBy(dx: origin.x, dy: origin.y)
         }
-        let frame = place.frame
+        let frame = place.currentFrame
         let x = position.position == .start ? frame.minX : frame.maxX
         return CGRect(x: x, y: frame.minY, width: 0, height: frame.height)
     }

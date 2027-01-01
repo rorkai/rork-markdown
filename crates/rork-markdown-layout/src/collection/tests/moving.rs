@@ -126,6 +126,7 @@ impl List {
         let view = self.offset..self.offset + SCREEN.height;
         self.layout
             .sections_in(view)
+            .filter(|place| place.height > 0.01)
             .flat_map(|place| {
                 let top = place.top - self.offset;
                 [
@@ -378,6 +379,127 @@ fn other_rows_come_at_once_when_none_is_left() {
     list.show(&rows(11..=18));
     assert!(!list.layout.is_animating());
     assert_eq!(list.layout.len(), 8);
+}
+
+#[test]
+fn an_update_without_an_animation_lets_the_rows_go_on() {
+    let mut list = List::new(&rows(1..=5), 0.0);
+    list.show(&rows([3, 2, 1, 4, 5]));
+    for _ in 0..4 {
+        list.show_frame();
+    }
+    let (tops, edges) = (list.tops(), list.edges());
+    list.update_with(&rows([3, 2, 1, 4, 5]), CollectionUpdate::default());
+    assert_goes_on(&list, &tops, &edges);
+    assert!(list.layout.is_animating());
+    let _ = list.rest([]);
+    assert_near(list.top(3), SPACE);
+}
+
+#[test]
+fn a_section_that_loses_its_items_shows_each_of_them_once() {
+    let mut list = List::new(&rows(1..=4), 0.0);
+    let second = list.top(2);
+    list.show(&[(1, vec![]), (2, vec![2]), (3, vec![3]), (4, vec![4])]);
+    assert_eq!(list.layout.len(), 4);
+    assert_near(list.top(2), second);
+    while list.layout.is_animating() {
+        assert_eq!(list.layout.closed_items(), []);
+        list.show_frame();
+    }
+    assert_eq!(list.layout.closed_items(), [1]);
+    assert_near(list.top(2), SPACE);
+}
+
+#[test]
+fn a_row_without_a_known_height_closes_on_its_way() {
+    let mut layout = CollectionLayout::new();
+    let _ = layout.set_viewport(SCREEN);
+    let items = [1, 2, 3].map(|id| Item {
+        id,
+        estimated_height: 60.0,
+        ..Item::default()
+    });
+    let mut show = |order: &[usize]| {
+        let sections = order.iter().map(|&index| Section {
+            id: items[index].id,
+            items: std::slice::from_ref(&items[index]),
+            ..Section::default()
+        });
+        let update = CollectionUpdate {
+            is_animated: true,
+            ..CollectionUpdate::default()
+        };
+        let _ = layout.update_sections(sections, update);
+        let _ = layout.advance_animation(f64::NAN);
+        let _ = layout.advance_animation(FRAME);
+        layout.is_animating()
+    };
+    assert!(!show(&[0, 1, 2]));
+    assert!(show(&[2, 1, 0]));
+    assert!(show(&[2, 1]));
+    for _ in 0..100 {
+        let _ = layout.advance_animation(FRAME);
+    }
+    assert!(!layout.is_animating());
+    assert_eq!(layout.len(), 2);
+}
+
+#[test]
+fn a_row_on_its_way_out_of_the_view_keeps_its_layout() {
+    let mut list = List::new(&rows(1..=40), 0.0);
+    for id in 1..=40 {
+        list.layout.set_needs_layout(id, false);
+    }
+    let is_far = |list: &List| list.layout.far_items(300.0).any(|place| place.id == 2);
+    list.show(&rows([1].into_iter().chain(3..=40).chain([2])));
+    assert!(!is_far(&list));
+    let _ = list.rest([]);
+    assert!(is_far(&list));
+}
+
+#[test]
+fn a_new_section_that_reaches_below_the_view_opens_with_its_space() {
+    let mut list = List::new(&rows(1..=6), 0.0);
+    let (third, edges) = (list.top(3), list.edges());
+    list.show(&[
+        (1, vec![1]),
+        (2, vec![2]),
+        (9, vec![20, 21, 22, 23]),
+        (3, vec![3]),
+    ]);
+    let section = list
+        .layout
+        .sections_in(0.0..1e6)
+        .find(|place| place.id == 9);
+    assert_near(section.map_or(f64::NAN, |place| place.opacity), 0.0);
+    assert_near(list.top(20), third - SPACE);
+    assert_near(list.edges()[&(2, true)], edges[&(2, true)]);
+    let [tops] = list.rest([20]);
+    assert_goes(&tops, third - SPACE, third);
+    assert_eq!(list.layout.len(), 7);
+    let items = vec![20, 24, 21, 22, 23];
+    list.show(&[(1, vec![1]), (2, vec![2]), (9, items), (3, vec![3])]);
+    let opacity = list.layout.place(20).map(|place| place.opacity);
+    assert_near(opacity.unwrap_or(f64::NAN), 1.0);
+}
+
+#[test]
+fn the_end_counts_the_space_around_a_row_that_goes() {
+    let mut list = List::new(&rows(1..=8), 0.0);
+    let earlier = list.layout.distance_to_end(list.offset).height;
+    list.show(&rows((1..=8).filter(|id| *id != 2)));
+    let coming = list.layout.distance_to_end(list.offset).height;
+    assert_near(coming, earlier - height_of(2) - 2.0 * SPACE);
+}
+
+#[test]
+fn another_row_in_the_only_section_is_there_at_once() {
+    let mut list = List::new(&[(1, vec![1])], 0.0);
+    list.show(&[(1, vec![2])]);
+    assert!(!list.layout.is_animating());
+    let heights = list.layout.sections_in(0.0..1e6).map(|place| place.height);
+    assert_near(heights.sum(), height_of(2));
 }
 
 /// Numbers that look random and are the same in every run.

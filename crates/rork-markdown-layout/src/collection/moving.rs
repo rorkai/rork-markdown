@@ -97,9 +97,22 @@ pub(super) struct EarlierPlaces {
     pub(super) indexes: HashMap<u64, usize>,
     pub(super) sections: Vec<PlacedSection>,
     pub(super) offset: f64,
+    /// Whether one of the items is left, and the update moves it.
+    pub(super) keeps_items: bool,
 }
 
 impl EarlierPlaces {
+    /// Returns whether the items all came after that, or were in a section that did not show in full.
+    pub(super) fn has_no_item_of(&self, items: &[PlacedItem]) -> bool {
+        items.iter().all(|item| {
+            let index = self.indexes.get(&item.id);
+            index.is_none_or(|&index| {
+                let section = &self.sections[self.items[index].section];
+                section.part < 1.0
+            })
+        })
+    }
+
     /// Returns the items that showed a part, from top to bottom.
     fn shown_items(&self, height: f64) -> impl Iterator<Item = &PlacedItem> {
         let shown = self.offset..self.offset + height;
@@ -224,7 +237,10 @@ impl CollectionLayout {
                 .map(|item| item.translation.y.points())
                 .find(|distance| *distance != 0.0);
             let content = content.unwrap_or(0.0);
-            let (top, bottom) = distances_of_edges(&heights, &place, content, height);
+            let (top, mut bottom) = distances_of_edges(&heights, &place, content, height);
+            if heights.is_empty() {
+                bottom = top;
+            }
             let columns = earlier_section.shown_columns();
             let right = section.left + section.width;
             let edges = &mut section.edges;

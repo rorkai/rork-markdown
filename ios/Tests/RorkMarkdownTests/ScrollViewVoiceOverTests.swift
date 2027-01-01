@@ -108,8 +108,10 @@ struct ScrollViewVoiceOverTests {
         calls = []
         screen.documents[3]?.append("\n\n" + ListScreen.text(3))
         _ = try show(isOpen: true)
-        await screen.settle()
         #expect(calls.isEmpty)
+        await screen.settle()
+        #expect(calls == [nil])
+        calls = []
         element = body.accessibilityElements?.last
         #expect(try show(isOpen: false) === body)
         #expect(!elements(of: list).contains(body))

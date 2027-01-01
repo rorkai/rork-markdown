@@ -3,9 +3,12 @@
 use std::ops::Range;
 
 use super::moving::{EdgeDistances, Translation};
-use super::opening::{Lag, Opening};
+use super::opening::{Lag, Opening, spring};
 use super::{ContentChange, ItemSize, Viewport, is_length, length};
 use crate::geometry::Extent;
+
+/// How close to open or closed the space around a section has to be to be so.
+const PART_TOLERANCE: f64 = 0.002;
 
 /// The space around a section or an item.
 ///
@@ -176,6 +179,10 @@ pub(super) struct PlacedSection {
     pub(super) height: f64,
     /// How much of the section shows while all of it comes or goes, from 0 to 1.
     pub(super) part: f64,
+    /// The change of the part per second.
+    speed: f64,
+    /// Whether all items of the section close.
+    closes: bool,
     /// How far the edges of the box show from their places.
     pub(super) edges: EdgeDistances,
 }
@@ -194,6 +201,8 @@ impl PlacedSection {
             width: 0.0,
             height: 0.0,
             part: 1.0,
+            speed: 0.0,
+            closes: false,
             edges: EdgeDistances::default(),
         }
     }
@@ -204,6 +213,65 @@ impl PlacedSection {
 
     pub(super) fn bottom(&self) -> f64 {
         self.top + self.height
+    }
+
+    /// Goes on from how the section showed before an update.
+    ///
+    /// - `earlier` is the section before, if it moved.
+    /// - `opens` tells whether all of it is new and opens over some frames.
+    /// - `closes` tells whether it has only items that close.
+    pub(super) fn go_on_from(&mut self, earlier: Option<&Self>, opens: bool, closes: bool) {
+        if let Some(earlier) = earlier {
+            self.edges = earlier.edges;
+            (self.part, self.speed) = (earlier.part, earlier.speed);
+        } else if opens {
+            self.part = 0.0;
+        }
+        self.closes = closes;
+    }
+
+    /// How much of the section shows once it is open or closed.
+    fn target(&self) -> f64 {
+        if self.closes { 0.0 } else { 1.0 }
+    }
+
+    /// Returns whether the box is at its place and the space around it is all there.
+    ///
+    /// A section that closes goes away with its last item.
+    pub(super) fn is_at_rest(&self) -> bool {
+        self.edges.is_at_rest() && !self.opens()
+    }
+
+    fn opens(&self) -> bool {
+        !self.closes && self.part < 1.0
+    }
+
+    /// Moves on the box and the space around it, and returns whether the space changed.
+    pub(super) fn advance(&mut self, seconds: f64) -> bool {
+        self.edges.advance(seconds);
+        if !self.opens() && !self.closes {
+            return false;
+        }
+        let left;
+        (left, self.speed) = spring(self.part - self.target(), self.speed, seconds);
+        self.part = (self.target() + left).clamp(0.0, 1.0);
+        if left.abs() < PART_TOLERANCE {
+            (self.part, self.speed) = (self.target(), 0.0);
+        }
+        true
+    }
+
+    /// Returns whether items that are closed can leave the section, which waits until the space around it
+    /// is closed too if it has no others.
+    pub(super) fn lets_go_of_closed_items(&self) -> bool {
+        !self.closes || self.part == 0.0
+    }
+
+    /// Returns by how much the space above and below the box still grows until the section is open or
+    /// closed.
+    pub(super) fn coming_margins(&self) -> (f64, f64) {
+        let coming = self.target() - self.part;
+        (self.margins.top * coming, self.margins.bottom * coming)
     }
 
     /// Returns where the left and the right edge of the box show.

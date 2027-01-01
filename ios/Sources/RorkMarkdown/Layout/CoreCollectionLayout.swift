@@ -105,14 +105,16 @@ final class CoreCollectionLayout {
         /// or gets higher, and more while it gets lower.
         var shownHeight: CGFloat
 
+        /// The frame where the item shows now, also with the part of it that is cut off.
+        var currentFrame: CGRect {
+            frame.offsetBy(dx: translation.dx, dy: translation.dy)
+        }
+
         /// Where the part of the item that shows lies now.
         var shownFrame: CGRect {
-            CGRect(
-                x: frame.minX + translation.dx,
-                y: frame.minY + translation.dy,
-                width: frame.width,
-                height: shownHeight
-            )
+            var frame = currentFrame
+            frame.size.height = shownHeight
+            return frame
         }
 
         /// Whether the height is an estimate, as before the item gets its first size.
