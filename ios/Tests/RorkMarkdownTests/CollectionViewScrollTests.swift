@@ -1259,10 +1259,13 @@ func lineStaysIfAListMeasuresARowAfterTheOneBelowIt(rowsBeforeView: Int) async t
 /// With an open keyboard, a list in landscape shows only a few lines.
 ///
 /// The row of the line can then leave the screen as it gets shorter, and the document above it takes the new
-/// width first.
+/// width first. The app can add a row below the line in the same update.
 @MainActor
-@Test("A line stays in place if rows come above it just before its row leaves the screen in a turn")
-func lineStaysIfRowsComeAboveItBeforeItsRowLeavesTheScreen() async throws {
+@Test(
+    "A line stays in place if rows come above it just before its row leaves the screen in a turn",
+    arguments: [[], [150]] as [[CGFloat]]
+)
+func lineStaysIfRowsComeAboveItBeforeItsRowLeavesTheScreen(rowsBelow: [CGFloat]) async throws {
     let heightAtNextWidth = await heightOfLongParagraphs(6, atWidth: 480)
     let list = try await ListWithRowsAroundADocument()
     await list.showTheStartOfTheTextInAShortList()
@@ -1271,7 +1274,7 @@ func lineStaysIfRowsComeAboveItBeforeItsRowLeavesTheScreen() async throws {
 
     list.startTurn(toWidth: 300)
     list.resizeDocument()
-    list.addRowsAbove([500, 700])
+    list.addRows(above: [500, 700], below: rowsBelow, movingOffsetBy: 1_200)
     try #require(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
     let growth = heightAtNextWidth - list.heightOfDocument
     try #require(growth < -list.view.bounds.height)
@@ -1292,7 +1295,7 @@ func scrollByTheHeightOfAllNewRowsCountsInATurn() async throws {
 
     list.startTurn(toWidth: 300)
     list.resizeDocument()
-    list.addRowsAbove([500, 700], scrollingByRowBelow: 150)
+    list.addRows(above: [500, 700], below: [150], movingOffsetBy: 1_350)
     let offset = list.view.contentOffset.y
     list.setWidth(299)
     #expect(list.view.contentOffset.y == offset)
@@ -2826,19 +2829,15 @@ private final class ListWithRowsAroundADocument {
         layoutSynchronously()
     }
 
-    /// Adds rows above the others, and moves the offset by their heights as a layout does that keeps the rows on
-    /// screen in place.
+    /// Adds rows with the given heights above and below the others, and moves the offset in the same update.
     ///
-    /// - Parameters:
-    ///   - heights: The heights of the rows. The last one shows the other document.
-    ///   - heightBelow: The height of a new row below the others, by which the app scrolls in the same update.
-    func addRowsAbove(_ heights: [CGFloat], scrollingByRowBelow heightBelow: CGFloat? = nil) {
+    /// The last row above shows the other document. A layout that keeps the rows on screen in place moves the
+    /// offset by the heights of all rows above.
+    func addRows(above: [CGFloat], below: [CGFloat], movingOffsetBy distance: CGFloat) {
         var snapshot = source.snapshot()
-        snapshot.insertItems(Array(101 - heights.count...100), beforeItem: 0)
-        if heightBelow != nil {
-            snapshot.appendItems([101])
-        }
-        layout.newHeights = heights + layout.heights + [heightBelow].compactMap(\.self)
+        snapshot.insertItems(Array(101 - above.count...100), beforeItem: 0)
+        snapshot.appendItems(Array(101..<101 + below.count))
+        layout.nextRows = (above + layout.heights + below, distance)
         source.apply(snapshot, animatingDifferences: false)
     }
 
@@ -3400,18 +3399,19 @@ private final class RowLayout: UICollectionViewLayout {
     /// Whether every new size of the collection view asks for another layout pass.
     var isInvalidatedByNewSize = false
 
-    /// The heights of all rows once the collection view has the rows that the app adds.
-    var newHeights: [CGFloat]?
+    /// The heights of all rows once the collection view has the rows that the app adds, and the distance by
+    /// which the offset moves then.
+    var nextRows: (heights: [CGFloat], distance: CGFloat)?
 
     /// The distance by which the offset moves in the current update of the collection view.
     private var distanceInUpdate: CGFloat = 0
 
     override func prepare() {
         super.prepare()
-        if let newHeights, collectionView?.numberOfItems(inSection: 0) == newHeights.count {
-            distanceInUpdate = newHeights.reduce(0, +) - heights.reduce(0, +)
-            heights = newHeights
-            self.newHeights = nil
+        if let nextRows, collectionView?.numberOfItems(inSection: 0) == nextRows.heights.count {
+            heights = nextRows.heights
+            distanceInUpdate = nextRows.distance
+            self.nextRows = nil
         }
     }
 

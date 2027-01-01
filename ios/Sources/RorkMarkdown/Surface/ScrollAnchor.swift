@@ -2750,6 +2750,7 @@ final class ScrollAnchor {
             movedToEndInBounce = true
         }
         let earlier = isAtOtherWidth(than: scrollView) ? nil : anchorBeforeMove
+        let movedWithRowOfText = movedWithRowOfText(since: earlier, in: scrollView)
         anchorBeforeMove = nil
         guard !returnToPlaceInRow(of: scrollView, before: earlier) else {
             recognizedGrowth = 0
@@ -2767,8 +2768,9 @@ final class ScrollAnchor {
                 && !wentUpWithNewRows(since: earlier, in: list)
             let growthAbove = growth - growthBelow
             let isMoveForRows =
-                abs(growthAbove) > 0.1 && abs(earlier.distance - growthAbove) < 1
-                && !isRowWithTextUnchanged(since: earlier, in: list)
+                movedWithRowOfText
+                || abs(growthAbove) > 0.1 && abs(earlier.distance - growthAbove) < 1
+                    && !isRowWithTextUnchanged(since: earlier, in: list)
             let isScrollOfApp = earlier.takesNextChange && earlier.distance > 1 && !isMoveForRows
             if isMoveForRows
                 || (earlier.followsEnd || earlier.takesNextChange) && isAtEnd && !isScrollOfApp
@@ -2820,9 +2822,7 @@ final class ScrollAnchor {
         guard viewWithText != nil, let list = scrollView as? UICollectionView else {
             return
         }
-        if Self.rowCount(of: list) == rowCount
-            || earlier.map({ movedWithRowOfText(since: $0, in: list) }) ?? false
-        {
+        if Self.rowCount(of: list) == rowCount || movedWithRowOfText {
             rowCount = Self.rowCount(of: list)
             followRowOffScreen(in: list)
         } else {
@@ -2837,15 +2837,17 @@ final class ScrollAnchor {
     /// stays where it is on screen. An app that scrolls to another row does not move the offset by just that
     /// distance.
     private func movedWithRowOfText(
-        since earlier: AnchorBeforeMove,
-        in list: UICollectionView
+        since earlier: AnchorBeforeMove?,
+        in scrollView: UIScrollView
     ) -> Bool {
-        guard let earlierFrame = earlier.rowWithText,
+        guard let earlier, let earlierFrame = earlier.rowWithText,
+            let list = scrollView as? UICollectionView,
             let frame = frameOfRowWithText(since: earlier, in: list)
         else {
             return false
         }
-        return abs(frame.minY - earlierFrame.minY - earlier.distance) < 1
+        let distance = frame.minY - earlierFrame.minY
+        return abs(distance) > 0.5 && abs(earlier.distance - distance) < 1
     }
 
     /// Returns the frame in the layout of the row that had the reader's text before a move of the offset.
