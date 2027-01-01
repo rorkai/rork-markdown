@@ -11,7 +11,7 @@ import SwiftUI
 struct ScrollViewReleaseCheckApp: App {
     var body: some Scene {
         WindowGroup {
-            Markdown("The total is $t = p \\cdot n$.")
+            Markdown("The total is $t = p \\cdot n$.\n\n```swift\nlet total = price * count\n```")
                 .padding()
                 .writesLabelsAndQuits()
         }
