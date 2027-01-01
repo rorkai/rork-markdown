@@ -278,7 +278,7 @@ extension MarkdownScrollView: TouchedTextView, UITextInteractionDelegate {
             )
         }
         return CollectionTextPosition(
-            .init(item: place.id, position: point.y < place.frame.midY ? .start : .end)
+            .init(item: place.id, position: point.y < place.shownFrame.midY ? .start : .end)
         )
     }
 

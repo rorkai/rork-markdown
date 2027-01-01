@@ -50,14 +50,6 @@ package final class TextElement: Sendable {
         withExtendedLifetime(self) { body(pointer) }
     }
 
-    /// Calls a function of the core with several elements, which stay alive until the call returns.
-    static func withPointers<Result>(
-        to elements: some Collection<TextElement>,
-        _ body: ([OpaquePointer?]) -> Result
-    ) -> Result {
-        withExtendedLifetime(elements) { body(elements.map(\.pointer)) }
-    }
-
     /// The id of the block that holds the element.
     package var block: UInt64 { contents.block }
 
@@ -231,10 +223,6 @@ package struct ElementRecord: Equatable, Sendable {
     /// The UTF-16 offset in the source where the marker of a task starts, such as `[ ]`, or `nil`
     /// for a record that is no task.
     var taskMarkerStart: Int? { kind == .item && flags & 1 != 0 ? Int(values[0]) : nil }
-
-    /// Whether the record is the text from a single `$` on that may still turn out to be a formula
-    /// or a price.
-    var isWaitingFormula: Bool { kind == .inlineMath && flags & 2 != 0 }
 }
 
 /// The records of an element, or a row of a table with only one of its cells, in document order.

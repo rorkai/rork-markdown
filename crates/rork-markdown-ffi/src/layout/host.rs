@@ -8,6 +8,7 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::Arc;
 
+use rork_markdown_core::{Record, RecordKind};
 use rork_markdown_layout::block_text::{CodeColor, ImageRequest};
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
@@ -336,6 +337,17 @@ pub(super) struct Drawn {
     /// The number of UTF-16 code units in the text of the lines.
     pub(super) text_length: usize,
     pub(super) simplification: Simplification,
+    /// The offsets in the source of the images that have boxes, in increasing order, or `None` for
+    /// text that was laid out without any renderer of images.
+    images: Option<Box<[u32]>>,
+}
+
+/// What the images show in the text of a fragment that the core builds again.
+enum ShownImages {
+    /// Every image shows its alternative text, also one whose address is still arriving.
+    AlternativeTexts,
+    /// The images of these records have boxes, in increasing order.
+    Boxes(Arc<[usize]>),
 }
 
 // SAFETY: `make_fragment` promises that `release` takes its objects on any thread. The core reads
@@ -468,6 +480,11 @@ pub(super) struct Platform<'a> {
     layout: Callbacks,
     /// What the latest sources gave, which nothing reads once the host gives others.
     text: Option<TextCallbacks<'a>>,
+    /// What the images show in the fragment whose text the core builds again, or `None` to ask the
+    /// host about each image.
+    shown_images: Option<ShownImages>,
+    /// Whether the latest sources give images boxes.
+    gives_boxes: bool,
     code_colors: Vec<CodeColor>,
     /// The measures that the rows of a table lie in, in the form that the host reads.
     table: Option<RmdTableMeasures>,
@@ -488,6 +505,8 @@ impl<'a> Platform<'a> {
                 splits_ligature: functions.splits_ligature,
             },
             text: None,
+            shown_images: None,
+            gives_boxes: false,
             code_colors: Vec::new(),
             table: None,
         }
@@ -504,6 +523,25 @@ impl<'a> Platform<'a> {
             has_code_views,
             ..Self::of_job(functions.layout, styles)
         }
+    }
+
+    /// Gives boxes to the images of an element that have them in its fragment, or asks the host
+    /// again without one.
+    ///
+    /// The host can know a picture by now whose place still holds its alternative text, or the other
+    /// way round. Offsets in the text that shows would then point to other characters.
+    pub(super) fn keep_images_of(&mut self, fragment: Option<&Fragment>, element: &TextElement) {
+        self.shown_images = fragment.map(|fragment| {
+            let Some(images) = &fragment.drawn().images else {
+                return ShownImages::AlternativeTexts;
+            };
+            let records = element.records.iter().enumerate();
+            let has_box = |record: &Record| {
+                record.kind == RecordKind::Image && images.binary_search(&record.start).is_ok()
+            };
+            let shown = records.filter(|(_, record)| has_box(record));
+            ShownImages::Boxes(shown.map(|(index, _)| index).collect())
+        });
     }
 
     /// Returns the measures of a table in the form that the host reads.
@@ -569,15 +607,24 @@ impl ElementHost for Platform<'_> {
         self.code_colors.clear();
         self.code_colors.extend(colors.iter().map(CodeColor::from));
         let functions = self.functions.text;
+        self.gives_boxes = match self.shown_images {
+            Some(ShownImages::AlternativeTexts) => false,
+            Some(ShownImages::Boxes(_)) => true,
+            None => sources.shows_images && functions.has_images(),
+        };
         let text = self.text.insert(TextCallbacks {
             state: &fonts.state,
             functions,
+            shown_images: match &self.shown_images {
+                Some(ShownImages::Boxes(records)) => Some(Arc::clone(records)),
+                Some(ShownImages::AlternativeTexts) | None => None,
+            },
         });
         Some(TextSources {
             fonts: &fonts.state,
             style: style.style(),
             code_colors: &self.code_colors,
-            shows_images: sources.shows_images && functions.has_images(),
+            shows_images: self.gives_boxes,
             text,
             layout: &self.layout,
         })
@@ -608,6 +655,7 @@ impl ElementHost for Platform<'_> {
             paragraphs: Arc::default(),
             text_length: 0,
             simplification: Simplification::PlainText,
+            images: None,
         };
         let mut touch_targets = TouchTargets::default();
         let (mut text, mut fragment) = (ptr::null_mut(), ptr::null_mut());
@@ -619,6 +667,10 @@ impl ElementHost for Platform<'_> {
                 paragraphs: Arc::clone(layout.paragraphs()),
                 text_length: laid_out.text.text.len(),
                 simplification: laid_out.simplification,
+                images: self.gives_boxes.then(|| {
+                    let images = laid_out.text.attachments.iter();
+                    images.map(|image| image.identity).collect()
+                }),
             };
             text = Box::into_raw(Box::new(RmdAttributedText::new(laid_out.text)));
             fragment = Box::into_raw(Box::new(layout));

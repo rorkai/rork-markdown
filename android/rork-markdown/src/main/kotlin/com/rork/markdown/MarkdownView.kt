@@ -611,7 +611,7 @@ public class MarkdownView @JvmOverloads constructor(
      *
      * They come after "Copy" and "Select all", in the toolbar of a selection and in the menu of a
      * right click. Choosing one ends the selection and runs the action with the text that was
-     * selected.
+     * selected. A selection without text, such as a thematic break alone, offers only "Select all".
      *
      * ```kotlin
      * val quote = MarkdownSelectionAction(context.getString(R.string.quote)) { selection ->

@@ -3,7 +3,7 @@ import Testing
 import UIKit
 
 /// A selection in a document and the HTML that copying it gives after its
-/// ``DocumentExcerpt/opening``.
+/// ``CopiedItems/openingOfHTML``.
 struct HTMLSample: CustomTestStringConvertible, Sendable {
     let testDescription: String
     let text: String
@@ -212,8 +212,8 @@ func copiedHTMLHoldsTheSelectedText(sample: HTMLSample) async throws {
     try #require(range.location != NSNotFound, "The document shows \(text).")
     let lower = try #require(layout.position(start, movedBy: range.location))
     let upper = try #require(layout.position(lower, movedBy: range.length))
-    let html = sample.html.map { DocumentExcerpt.opening + $0 }
-    #expect(layout.excerpt(from: lower, to: upper)?.html() == html)
+    let html = sample.html.map { CopiedItems.openingOfHTML + $0 }
+    #expect(layout.copy(from: lower, to: upper).html == html)
 }
 
 @MainActor
@@ -226,8 +226,8 @@ func copiedHTMLFitsTheShownText() async throws {
     let end = try #require(document.layout.textEnd)
     document.update(text: "**bold** text that arrives", isComplete: false)
     #expect(document.layout.text(from: start, to: end) == "bold te")
-    let html = document.layout.excerpt(from: start, to: end)?.html()
-    #expect(html == DocumentExcerpt.opening + "<strong>bold</strong> te")
+    let html = document.layout.copy(from: start, to: end).html
+    #expect(html == CopiedItems.openingOfHTML + "<strong>bold</strong> te")
 }
 
 @MainActor
@@ -241,6 +241,6 @@ func copiedHTMLKeepsTheTagsOfTextInARefusedFont() async throws {
     await document.layout.waitForLayout()
     let start = try #require(document.layout.textStart)
     let end = try #require(document.layout.textEnd)
-    let html = document.layout.excerpt(from: start, to: end)?.html()
-    #expect(html == DocumentExcerpt.opening + "<strong>bold</strong> a cat")
+    let html = document.layout.copy(from: start, to: end).html
+    #expect(html == CopiedItems.openingOfHTML + "<strong>bold</strong> a cat")
 }

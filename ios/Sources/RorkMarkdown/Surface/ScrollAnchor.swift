@@ -560,6 +560,10 @@ final class ScrollAnchor {
     /// The offset to which UIKit has put a row back, until the views scroll again.
     private var offsetAfterReload: CGFloat?
 
+    /// The offset to which a table view has moved after `reloadData` without a row on screen there, or `nil` if
+    /// the place knows who has moved it.
+    private var offsetWithoutRows: CGFloat?
+
     /// UIKit's scroll back to the end or to the top that runs, or `nil` if none does.
     private var returnOfUIKit: ReturnToEdge?
 
@@ -3147,7 +3151,14 @@ final class ScrollAnchor {
     ///
     /// The table view does not give out the cell by its index path during that move. It must not be asked for
     /// the place of the row either, because it would then measure other rows and move them.
+    ///
+    /// If rows above have taken other heights in the same pass, the table view moves before it lays out the row
+    /// (iOS 26.5 and 27.2 simulators, 2027-01-01). Rows have cells then, but none of them is on screen, as after
+    /// a long scroll by the app. The views therefore wait until the table view has laid out rows there. They
+    /// follow a move to the end in both cases, so they do not wait at the end.
     private func movedAfterReload(_ scrollView: UIScrollView) -> Bool {
+        let earlierOffsetWithoutRows = offsetWithoutRows
+        offsetWithoutRows = nil
         guard followsEnd, followsOtherContent, let table = scrollView as? UITableView,
             !isTouched(table), !table.isDecelerating
         else {
@@ -3163,22 +3174,29 @@ final class ScrollAnchor {
         else {
             return false
         }
-        for cell in table.cellsOfRows {
-            guard let row = RowsOnScreen.Row(in: cell, of: table),
-                rowsOfReaderAtEnd.contains(where: {
-                    $0.isBeforeReload && $0.isInPlace(row, in: table)
-                })
-            else {
-                continue
-            }
-            rowsOfReaderAtEnd.append(RowsOnScreen(rows: [row], of: table))
+        let rows = table.cellsOfRows.compactMap { RowsOnScreen.Row(in: $0, of: table) }
+        let rowInPlace = rows.first { row in
+            rowsOfReaderAtEnd.contains { $0.isBeforeReload && $0.isInPlace(row, in: table) }
+        }
+        if let rowInPlace {
+            rowsOfReaderAtEnd.append(RowsOnScreen(rows: [rowInPlace], of: table))
             movesAfterReload += 1
             offsetAfterReload = offset
             self.offset = offset
             returnToEnd()
             return true
         }
-        return false
+        let cells = rows.compactMap(\.cell).filter { !$0.isHidden }
+        guard !cells.isEmpty, !cells.contains(where: { $0.frame.intersects(table.bounds) }),
+            offset < Self.end(of: table, growth: 0) - 1
+        else {
+            return false
+        }
+        offsetWithoutRows = offset
+        if offset != earlierOffsetWithoutRows {
+            returnToPlace()
+        }
+        return true
     }
 
     /// Notes the rows on screen of a collection view or a table view whose reader follows the end.
@@ -3829,6 +3847,9 @@ final class ScrollAnchor {
     /// UIKit rounds every offset to a pixel, so the method leaves an offset that is within half a pixel
     /// of its target. It allows a thousandth of a pixel more for the rounding error of the comparison.
     ///
+    /// The method does not scroll a table view that has yet to lay out rows after `reloadData`, because only these
+    /// rows tell whether the app has scrolled.
+    ///
     /// - Parameters:
     ///   - scrollView: The scroll view.
     ///   - shift: The distance that the changes moved the text at the anchor.
@@ -3837,6 +3858,9 @@ final class ScrollAnchor {
         returnToEndTime = nil
         takeUnobservedScroll(in: scrollView)
         followsEnd = followsEnd && !hasSelection
+        guard offsetWithoutRows != scrollView.contentOffset.y else {
+            return
+        }
         guard movesOffset(of: scrollView, hasSelection: hasSelection) else {
             offset = scrollView.contentOffset.y
             return
@@ -4045,6 +4069,15 @@ final class ScrollAnchor {
     /// Before the place has seen the scroll view, it only notes the offset, because the first
     /// change of a document sets the place.
     func takeUnobservedScroll(in scrollView: UIScrollView) {
+        guard
+            offsetWithoutRows != scrollView.contentOffset.y || isAtOtherWidth(than: scrollView)
+        else {
+            if !movedAfterReload(scrollView) {
+                take(from: scrollView)
+            }
+            return
+        }
+        offsetWithoutRows = nil
         if let observedOffset, scrollView.contentOffset.y != observedOffset,
             !isAtOtherWidth(than: scrollView), !movedInTurnOfStack(scrollView),
             !offsetsBeforeScrolls.contains(scrollView.contentOffset.y)

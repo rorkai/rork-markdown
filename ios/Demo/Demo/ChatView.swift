@@ -15,7 +15,7 @@ import SwiftUI
 /// The menu of selected text can quote the text below the transcript and copy it as Markdown. A tap
 /// on the box of a task checks it.
 ///
-/// Two scenarios show a UIKit list in place of the transcript.
+/// Three scenarios show a UIKit list in place of the transcript.
 struct ChatView: View {
     @State var conversation: Conversation
     @State private var opensAtEnd = true
@@ -52,7 +52,7 @@ struct ChatView: View {
                         }
                     }
                     ToolbarItem(placement: .bottomBar) {
-                        if [.uikit, .sections].contains(conversation.scenario) {
+                        if [.uikit, .sections, .rows].contains(conversation.scenario) {
                             EmptyView()
                         } else if conversation.isStreaming {
                             Button("Stop", systemImage: "stop.fill") {
@@ -76,6 +76,8 @@ struct ChatView: View {
         } else if conversation.scenario == .sections {
             SectionList(menu: menu)
                 .ignoresSafeArea()
+        } else if conversation.scenario == .rows {
+            RowList()
         } else {
             transcript
         }

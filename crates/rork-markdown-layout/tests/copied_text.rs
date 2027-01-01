@@ -346,6 +346,38 @@ fn a_copy_of_text_that_arrives_leaves_out_what_does_not_show() -> Result {
     Ok(())
 }
 
+#[test]
+fn a_copy_without_a_character_is_empty_in_every_form() -> Result {
+    for (markdown, has_text) in [
+        ("---", false),
+        ("> ***", false),
+        ("```\n```", false),
+        ("```\n```\n\n---", false),
+        ("-", true),
+        ("```\n```\n\nOne", true),
+        ("$x$", true),
+    ] {
+        let layout = lay_out(markdown, true, None)?;
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &[], &mut kept);
+        let whole = text.whole_text().ok_or("no text")?.into();
+        assert_eq!(text.has_text_to_copy(&whole), has_text, "{markdown:?}");
+        let copy = text.copied(&whole);
+        let together = copied_together(&[markdown])?;
+        assert_eq!(copy.has_text(), has_text, "{markdown:?}");
+        assert_eq!(together.has_text(), has_text, "{markdown:?}");
+        for (plain, markup, html) in [
+            (copy.plain_text(), copy.markdown(), copy.html()),
+            (together.plain_text(), together.markdown(), together.html()),
+        ] {
+            assert_eq!(plain.is_empty(), !has_text, "{markdown:?}");
+            assert_eq!(markup.is_empty(), !has_text, "{markdown:?}");
+            assert!(has_text || html.is_none(), "{markdown:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Copies whole documents and the texts of views, where a text that starts with `@` is a view.
 fn copied_together(items: &[&str]) -> Result<CopiedItems> {
     let mut copied = CopiedItems::new();
@@ -455,6 +487,21 @@ fn taken(
         copied.html(),
     ];
     (forms, texts.built)
+}
+
+#[test]
+fn an_image_without_alternative_text_leaves_no_empty_lines_at_the_ends_of_a_copy() -> Result {
+    for (markdown, plain) in [
+        ("![](a.png)\n\nOne", "One"),
+        ("One\n\n![](a.png)", "One"),
+        ("One\n\n![](a.png)\n\nTwo", "One\n\n\n\nTwo"),
+        ("-\n- One", "•\t\n•\tOne"),
+    ] {
+        let layout = lay_out(markdown, true, None)?;
+        let ([text, ..], _) = taken(&layout, layout.width(), None);
+        assert_eq!(text.as_deref(), Some(plain), "{markdown:?}");
+    }
+    Ok(())
 }
 
 /// Asserts that a selection takes each element of a document whole as the platform shows it.

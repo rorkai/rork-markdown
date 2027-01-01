@@ -26,7 +26,7 @@ private func cards(of layout: DocumentLayout) -> [PlacedCard] {
 /// Returns the text that a copy of the whole document holds.
 @MainActor
 private func copiedText(of layout: DocumentLayout) throws -> String {
-    try layout.copiedText(from: #require(layout.textStart), to: #require(layout.textEnd))
+    try layout.copy(from: #require(layout.textStart), to: #require(layout.textEnd)).plainText
 }
 
 /// Returns the distance from the top of the document to the baseline of a fragment's first line.

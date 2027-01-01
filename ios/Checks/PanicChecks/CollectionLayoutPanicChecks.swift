@@ -89,11 +89,11 @@ extension PanicChecks {
                     change
                 )
             },
-            change("advance_heights") { rmd_collection_layout_advance_heights($0, 0, $1) },
-            CollectionCall("has_moving_heights") { layout in
-                var hasMovingHeights = true
-                let status = rmd_collection_layout_has_moving_heights(layout, &hasMovingHeights)
-                return (status, !hasMovingHeights)
+            change("advance_animation") { rmd_collection_layout_advance_animation($0, 0, $1) },
+            CollectionCall("is_animating") { layout in
+                var isAnimating = true
+                let status = rmd_collection_layout_is_animating(layout, &isAnimating)
+                return (status, !isAnimating)
             },
             list("closed_items", of: UInt64(1)) {
                 rmd_collection_layout_closed_items($0, $1, 1, $2)

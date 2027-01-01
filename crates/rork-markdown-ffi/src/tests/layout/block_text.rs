@@ -77,7 +77,6 @@ const OPTIONS: RmdAttributedTextOptions = RmdAttributedTextOptions {
     bullet_bounds: Some(bounds_of_bullet),
     cell: RMD_NO_INDEX,
     is_plain_text: false,
-    locates_records: false,
 };
 
 /// Adds what the core asks for to the vector that a context points to, unless it is null.
@@ -413,7 +412,6 @@ fn a_list_gives_its_markers_with_the_shapes_that_keep_room_for_them() {
     let mut requests: Vec<(&str, u32, u32)> = Vec::new();
     let options = RmdAttributedTextOptions {
         context: (&raw mut requests).cast(),
-        locates_records: true,
         ..OPTIONS
     };
     let (status, text) = block.text(&options);
@@ -423,14 +421,13 @@ fn a_list_gives_its_markers_with_the_shapes_that_keep_room_for_them() {
     assert_eq!(requests, expected);
     let (_, held) = contents(text);
     // SAFETY: The text keeps what it lends until it is freed below.
-    let (markers, shapes, quotes, quoted_text, items, ranges) = unsafe {
+    let (markers, shapes, quotes, quoted_text, items) = unsafe {
         (
             borrowed(held.list_markers, held.list_marker_count),
             borrowed(held.shapes, held.shape_count),
             borrowed(held.quotes, held.quote_count),
             borrowed(held.quoted_text, held.quoted_text_count),
             borrowed(held.list_item_starts, held.list_item_start_count),
-            borrowed(held.record_ranges, held.record_range_count),
         )
     };
     let bounds = RmdGlyphBounds {
@@ -457,11 +454,6 @@ fn a_list_gives_its_markers_with_the_shapes_that_keep_room_for_them() {
         .collect();
     assert_eq!((quotes, quoted_text.len()), (vec![(0, 3)], 1));
     assert_eq!((items[0].offset, items[0].level), (0, 1));
-    let ranges: Vec<_> = ranges
-        .iter()
-        .map(|range| (range.start, range.end))
-        .collect();
-    assert_eq!(ranges, [(0, 3), (0, 3), (2, 3), (2, 3), (2, 3)]);
     free(text);
 }
 
