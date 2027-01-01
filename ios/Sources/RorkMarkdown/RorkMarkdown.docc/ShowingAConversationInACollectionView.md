@@ -65,6 +65,11 @@ Change the text of the message, and set `isComplete` when the reply ends. The me
 so SwiftUI updates the row that shows it, and the cell takes its new height by itself. Apply a
 snapshot only when a message comes or goes.
 
+The row takes the new height of its text at once, without the animation that UIKit gives to other
+changes of a row. It moves only if your app lays the list out in an animation of its own. If the last
+piece of a text and the buttons below it come in one update, the row takes both at once. To animate
+the buttons, show them a moment later, once the row has the height of the text.
+
 ### Open at the latest message
 
 Scroll to the end of the content after you apply the first snapshot.
@@ -118,20 +123,6 @@ update. After two updates, the reader can end up above the end. If your app scro
 end with an animation, add new rows before it or once it has ended. A row that arrives as the scroll
 begins can make UIKit end the scroll, and the table view then rests at its end (iOS 26.5 and 27.2
 simulators, 2026-12-25).
-
-A table view also ignores a finger that lands on a growing row while it animates the new height of
-that row, so a reader often cannot scroll during a reply (iPhone 17 Pro with iOS 27.0.1 and iOS 27.2
-simulator, 2026-12-24). Use a cell that takes its height without the animation.
-
-```swift
-final class ReplyCell: UITableViewCell {
-    override func invalidateIntrinsicContentSize() {
-        UIView.performWithoutAnimation {
-            super.invalidateIntrinsicContentSize()
-        }
-    }
-}
-```
 
 ### Set styles inside the configuration
 
