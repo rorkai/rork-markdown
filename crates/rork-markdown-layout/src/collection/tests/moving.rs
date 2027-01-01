@@ -1,0 +1,535 @@
+//! Rows that come, go and change their places over some frames.
+
+use std::collections::HashMap;
+
+use super::super::{
+    CollectionLayout, CollectionLayoutChange, CollectionUpdate, ContentChange, HorizontalAlignment,
+    Item, Margins, Section,
+};
+use super::opening::assert_moves_evenly;
+use super::{SCREEN, assert_near, size};
+
+const FRAME: f64 = 1.0 / 120.0;
+
+/// The space above and below each section.
+const SPACE: f64 = 8.0;
+
+/// A view with sections of items, whose heights follow from their ids.
+struct List {
+    layout: CollectionLayout,
+    offset: f64,
+}
+
+/// The id of a section with the ids of its items.
+type Row = (u64, Vec<u64>);
+
+fn height_of(id: u64) -> f64 {
+    f64::from(u32::try_from(40 + id * 37 % 80).unwrap_or(0))
+}
+
+/// Returns sections of one item each, with the same ids as the items.
+fn rows(ids: impl IntoIterator<Item = u64>) -> Vec<Row> {
+    ids.into_iter().map(|id| (id, vec![id])).collect()
+}
+
+impl List {
+    fn new(rows: &[Row], offset: f64) -> Self {
+        let mut list = Self {
+            layout: CollectionLayout::new(),
+            offset: 0.0,
+        };
+        let _ = list.layout.set_viewport(SCREEN);
+        list.update_with(rows, CollectionUpdate::default());
+        list.scroll(offset);
+        list
+    }
+
+    fn update_with(&mut self, rows: &[Row], update: CollectionUpdate) {
+        let items: Vec<Vec<Item>> = rows
+            .iter()
+            .map(|(_, ids)| {
+                let item = |&id| Item {
+                    id,
+                    estimated_height: height_of(id),
+                    ..Item::default()
+                };
+                ids.iter().map(item).collect()
+            })
+            .collect();
+        let sections = rows.iter().zip(&items).map(|((id, _), items)| Section {
+            id: *id,
+            margins: Margins {
+                top: SPACE,
+                bottom: SPACE,
+                ..Margins::default()
+            },
+            items,
+            ..Section::default()
+        });
+        let change = self.layout.update_sections(sections, update);
+        self.follow(change);
+        let ids = rows.iter().flat_map(|(_, ids)| ids);
+        let sizes = ids.map(|&id| (id, size(height_of(id), ContentChange::Moved(0.0))));
+        let change = self.layout.set_sizes(sizes);
+        self.follow(change);
+    }
+
+    /// Shows other rows over some frames.
+    fn show(&mut self, rows: &[Row]) {
+        let update = CollectionUpdate {
+            is_animated: true,
+            ..CollectionUpdate::default()
+        };
+        self.update_with(rows, update);
+    }
+
+    fn follow(&mut self, change: CollectionLayoutChange) {
+        self.offset += change.offset_shift;
+        assert_near(self.offset, self.layout.offset());
+    }
+
+    fn scroll(&mut self, offset: f64) {
+        self.layout.scroll(offset);
+        self.offset = self.layout.offset();
+    }
+
+    fn show_frame(&mut self) {
+        let change = self.layout.advance_animation(FRAME);
+        self.follow(change);
+    }
+
+    /// Returns where an item shows in the view.
+    fn top(&self, id: u64) -> f64 {
+        let place = self.layout.place(id);
+        place.map_or(f64::NAN, |place| {
+            place.top + place.translation_y - self.offset
+        })
+    }
+
+    /// Returns where the items in the view show.
+    fn tops(&self) -> HashMap<u64, f64> {
+        let view = self.offset..self.offset + SCREEN.height;
+        self.layout
+            .items_in(view.clone())
+            .filter(|place| {
+                let top = place.top + place.translation_y;
+                place.shown_height > 0.0
+                    && top < view.end - 1.0
+                    && top + place.shown_height > view.start + 1.0
+            })
+            .map(|place| (place.id, self.top(place.id)))
+            .collect()
+    }
+
+    /// Returns where the edges of the boxes show that are in the view.
+    fn edges(&self) -> HashMap<(u64, bool), f64> {
+        let view = self.offset..self.offset + SCREEN.height;
+        self.layout
+            .sections_in(view)
+            .flat_map(|place| {
+                let top = place.top - self.offset;
+                [
+                    ((place.id, false), top),
+                    ((place.id, true), top + place.height),
+                ]
+            })
+            .filter(|(_, edge)| (1.0..SCREEN.height - 1.0).contains(edge))
+            .collect()
+    }
+
+    /// Shows frames until nothing moves, and returns where some items showed in each.
+    fn rest<const COUNT: usize>(&mut self, ids: [u64; COUNT]) -> [Vec<f64>; COUNT] {
+        let mut tops = ids.map(|id| vec![self.top(id)]);
+        let mut count = 0;
+        while self.layout.is_animating() {
+            self.show_frame();
+            for (tops, id) in tops.iter_mut().zip(ids) {
+                tops.push(self.top(id));
+            }
+            count += 1;
+            assert!(count < 200, "The rows never come to rest.");
+        }
+        tops
+    }
+}
+
+fn assert_goes(tops: &[f64], from: f64, to: f64) {
+    assert_near(tops[0], from);
+    assert_moves_evenly(tops, to - from);
+}
+
+#[test]
+fn a_new_row_opens_between_the_others() {
+    let mut list = List::new(&rows([1, 2, 3, 4, 5, 6]), 0.0);
+    let (second, third) = (list.top(2), list.top(3));
+    list.show(&rows([1, 2, 7, 3, 4, 5, 6]));
+    assert!(
+        list.layout
+            .place(7)
+            .is_some_and(|place| place.opacity <= 0.0)
+    );
+    let [second_tops, third_tops] = list.rest([2, 3]);
+    assert!(second_tops.iter().all(|top| (top - second).abs() < 0.001));
+    assert_goes(&third_tops, third, third + height_of(7) + 2.0 * SPACE);
+    assert!(
+        list.layout
+            .place(7)
+            .is_some_and(|place| place.opacity >= 1.0)
+    );
+}
+
+#[test]
+fn a_row_that_goes_closes_between_the_others() {
+    let mut list = List::new(&rows([1, 2, 3, 4, 5, 6]), 0.0);
+    let (first, third) = (list.top(1), list.top(3));
+    list.show(&rows([1, 3, 4, 5, 6]));
+    let mut opacities = Vec::new();
+    while let Some(place) = list.layout.place(2) {
+        opacities.push(place.opacity);
+        list.show_frame();
+        assert_near(list.top(1), first);
+    }
+    assert!(opacities.is_sorted_by(|one, next| one >= next));
+    assert_near(opacities[0], 1.0);
+    let _ = list.rest([]);
+    assert_near(list.top(3), third - height_of(2) - 2.0 * SPACE);
+    assert_eq!(list.layout.sections_in(0.0..1e6).count(), 5);
+}
+
+#[test]
+fn two_rows_change_their_places() {
+    let mut list = List::new(&rows([1, 2, 3, 4, 5]), 0.0);
+    let earlier = [1, 2, 3].map(|id| list.top(id));
+    list.show(&rows([3, 2, 1, 4, 5]));
+    let tops = list.rest([1, 2, 3]);
+    assert_near(list.offset, 0.0);
+    let difference = height_of(3) - height_of(1);
+    let places = [earlier[2] + difference, earlier[1] + difference, earlier[0]];
+    for ((tops, from), to) in tops.iter().zip(earlier).zip(places) {
+        assert_goes(tops, from, to);
+    }
+}
+
+#[test]
+fn a_reader_stays_with_the_closest_row_when_their_own_one_moves() {
+    for (order, stays) in [
+        ([1, 2, 4, 5, 6, 3, 7, 8], 4),
+        ([1, 2, 4, 3, 5, 6, 7, 8], 5),
+        ([3, 1, 2, 4, 5, 6, 7, 8], 4),
+        ([1, 2, 3, 6, 5, 4, 7, 8], 3),
+    ] {
+        let mut list = List::new(&rows(1..=8), 0.0);
+        let offset = list.top(3) + 20.0;
+        list.scroll(offset);
+        let top = list.top(stays);
+        list.show(&rows(order));
+        let [tops] = list.rest([stays]);
+        assert!(
+            tops.iter().all(|now| (now - top).abs() < 0.001),
+            "{order:?}: {tops:?}"
+        );
+    }
+}
+
+#[test]
+fn the_rows_on_the_screen_stay_there_in_the_reverse_order() {
+    for offset in [0.0, 5_000.0, 1e6] {
+        let mut list = List::new(&rows(1..=200), offset);
+        let mut earlier: Vec<u64> = list.tops().into_keys().collect();
+        earlier.sort_unstable();
+        list.show(&rows((1..=200).rev()));
+        let _ = list.rest([]);
+        let now = list.tops();
+        let left = earlier.iter().filter(|id| now.contains_key(id)).count();
+        assert!(left + 1 >= earlier.len(), "{offset}: {earlier:?}, {now:?}");
+    }
+}
+
+#[test]
+fn a_reader_who_follows_the_end_stays_there_in_the_reverse_order() {
+    let mut list = List::new(&rows(1..=200), 1e6);
+    let (top, offset) = (list.top(198), list.offset);
+    let update = CollectionUpdate {
+        is_animated: true,
+        follows_end: true,
+        ..CollectionUpdate::default()
+    };
+    list.update_with(&rows((1..=200).rev()), update);
+    assert_near(list.top(198), top);
+    let _ = list.rest([]);
+    assert_near(list.offset, offset);
+}
+
+#[test]
+fn a_row_from_far_away_comes_in_from_the_edge() {
+    let mut list = List::new(&rows(1..=40), 1_000.0);
+    let stays = *list
+        .tops()
+        .iter()
+        .min_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap_or((&0, &0.0))
+        .0;
+    let order: Vec<u64> = (1..40).collect();
+    let (above, below) = order.split_at(usize::try_from(stays).unwrap_or(0) + 1);
+    let top = list.top(stays);
+    list.show(&rows(
+        above
+            .iter()
+            .copied()
+            .chain([40])
+            .chain(below.iter().copied()),
+    ));
+    assert_near(list.top(40), SCREEN.height);
+    let [stays_tops, tops] = list.rest([stays, 40]);
+    assert!(stays_tops.iter().all(|now| (now - top).abs() < 0.001));
+    let place = tops[tops.len() - 1];
+    assert!((0.0..SCREEN.height).contains(&place));
+    assert_goes(&tops, SCREEN.height, place);
+}
+
+#[test]
+fn a_change_goes_on_from_what_shows_in_the_middle_of_another_one() {
+    let orders: [&[u64]; 5] = [
+        &[1, 2, 3, 4, 5, 6],
+        &[3, 2, 1, 7, 4, 5, 6],
+        &[1, 7, 3, 4, 5, 6],
+        &[7, 1, 8, 2, 3, 4, 5, 6],
+        &[6, 5, 4, 3, 2, 1],
+    ];
+    let mut list = List::new(&rows(orders[0].iter().copied()), 0.0);
+    for order in orders.iter().cycle().skip(1).take(24) {
+        let (tops, edges) = (list.tops(), list.edges());
+        list.show(&rows(order.iter().copied()));
+        for (id, top) in tops {
+            assert_near(list.top(id), top);
+        }
+        let now = list.edges();
+        for (edge, earlier) in edges {
+            assert_near(now.get(&edge).copied().unwrap_or(f64::NAN), earlier);
+        }
+        let mut steps: HashMap<u64, f64> = HashMap::new();
+        for _ in 0..10 {
+            let earlier = list.tops();
+            list.show_frame();
+            let now = list.tops();
+            for (id, top) in earlier {
+                let Some(step) = now.get(&id).map(|now| now - top) else {
+                    steps.remove(&id);
+                    continue;
+                };
+                if let Some(last) = steps.insert(id, step) {
+                    assert!((step - last).abs() < 12.0, "{id}: {last}, {step}");
+                }
+            }
+        }
+    }
+    let _ = list.rest([]);
+    let mut other = List::new(&rows([6, 5, 4, 3, 2, 1]), 0.0);
+    other.show(&rows(orders[24 % 5].iter().copied()));
+    let _ = other.rest([]);
+    for id in orders[24 % 5] {
+        let place = |list: &List| list.layout.place(*id).map(|place| place.top);
+        assert_eq!(place(&list), place(&other));
+    }
+}
+
+#[test]
+fn the_rows_go_on_to_their_places_while_the_reader_scrolls() {
+    let mut list = List::new(&rows(1..=20), 400.0);
+    list.show(&rows((1..=4).chain([9, 5, 6, 7, 8]).chain(10..=20)));
+    for _ in 0..60 {
+        let earlier = list.tops();
+        let offset = list.offset;
+        list.scroll(offset + 3.0);
+        for (id, top) in earlier {
+            assert_near(list.top(id), top - 3.0);
+        }
+        list.show_frame();
+    }
+    assert!(!list.layout.is_animating());
+}
+
+#[test]
+fn a_row_moves_to_another_section_and_the_boxes_follow() {
+    let mut list = List::new(&[(1, vec![1, 2]), (2, vec![3]), (3, vec![4])], 0.0);
+    let (tops, edges) = (list.tops(), list.edges());
+    list.show(&[(1, vec![1]), (2, vec![3, 2]), (3, vec![4])]);
+    for (id, top) in tops {
+        assert_near(list.top(id), top);
+    }
+    assert_eq!(edges.len(), list.edges().len());
+    for (edge, now) in list.edges() {
+        assert_near(now, edges[&edge]);
+    }
+    let _ = list.rest([]);
+    for place in list.layout.sections_in(0.0..1e6) {
+        let items: f64 = place
+            .items
+            .filter_map(|index| list.layout.items_in(0.0..1e6).nth(index))
+            .map(|item| item.height)
+            .sum();
+        assert_near(place.height, items);
+    }
+}
+
+#[test]
+fn other_rows_come_at_once_when_none_is_left() {
+    let mut list = List::new(&rows(1..=8), 300.0);
+    list.show(&rows(11..=18));
+    assert!(!list.layout.is_animating());
+    assert_eq!(list.layout.len(), 8);
+}
+
+/// Numbers that look random and are the same in every run.
+struct Numbers(u64);
+
+impl Numbers {
+    fn next(&mut self, count: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(self.0 >> 33).unwrap_or(0) % count
+    }
+}
+
+/// Changes the order of the rows in one of the ways in which an app does.
+fn change_rows(rows: &mut Vec<Row>, numbers: &mut Numbers, new_id: u64) {
+    let index = numbers.next(rows.len());
+    let other = numbers.next(rows.len());
+    match numbers.next(6) {
+        0 | 1 => rows.insert(index, (new_id, vec![new_id])),
+        2 => {
+            let _ = rows.remove(index);
+        }
+        3 => rows.swap(index, other),
+        4 => {
+            let row = rows.remove(index);
+            rows.insert(other.min(rows.len()), row);
+        }
+        _ => rows[index..].reverse(),
+    }
+}
+
+/// Adds an item to a row, takes one away or moves it to another row.
+fn change_items(rows: &mut [Row], numbers: &mut Numbers, new_id: u64) {
+    let index = numbers.next(rows.len());
+    let other = numbers.next(rows.len());
+    match numbers.next(3) {
+        1 if rows[index].1.len() > 1 => {
+            let _ = rows[index].1.pop();
+        }
+        2 if rows[index].1.len() > 1 => {
+            let item = rows[index].1.pop();
+            rows[other].1.extend(item);
+        }
+        _ => rows[index].1.push(new_id),
+    }
+}
+
+/// Asserts that everything in the view shows where it did.
+fn assert_goes_on(list: &List, tops: &HashMap<u64, f64>, edges: &HashMap<(u64, bool), f64>) {
+    for (id, top) in tops {
+        let now = list.top(*id);
+        let is_gone = now.is_nan();
+        assert!(is_gone || (now - top).abs() < 0.3, "{id}: {top}, {now}");
+    }
+    let now = list.edges();
+    for (edge, earlier) in edges {
+        let now = now.get(edge).copied().unwrap_or(*earlier);
+        assert!((now - earlier).abs() < 0.3, "{edge:?}: {earlier}, {now}");
+    }
+}
+
+/// Asserts that the edges of a box in the view are those of the item in it.
+fn assert_boxes_fit(list: &List) {
+    let items: Vec<_> = list.layout.items_in(-1e9..1e9).collect();
+    for (id, edge) in list.edges() {
+        let (id, is_bottom) = id;
+        let Some(item) = items.iter().find(|item| item.section_id == id) else {
+            continue;
+        };
+        let top = item.top + item.translation_y - list.offset;
+        let shown = if is_bottom { item.shown_height } else { 0.0 };
+        assert!((top + shown - edge).abs() < 1.0, "{id}: {top}, {edge}");
+    }
+}
+
+#[test]
+fn nothing_jumps_in_any_order_of_changes() {
+    for seed in 0..60 {
+        let has_rows_of_one_item = seed % 2 == 0;
+        let mut numbers = Numbers(seed);
+        let mut rows = rows(1..=14);
+        let mut list = List::new(&rows, 300.0);
+        for step in 0..60 {
+            if has_rows_of_one_item || numbers.next(2) == 0 {
+                change_rows(&mut rows, &mut numbers, 100 + step);
+            } else {
+                change_items(&mut rows, &mut numbers, 100 + step);
+            }
+            let (tops, edges) = (list.tops(), list.edges());
+            list.show(&rows);
+            assert_goes_on(&list, &tops, &edges);
+            for _ in 0..numbers.next(20) {
+                list.show_frame();
+                if has_rows_of_one_item {
+                    assert_boxes_fit(&list);
+                }
+            }
+            if numbers.next(4) == 0 {
+                let distance = f64::from(u32::try_from(numbers.next(300)).unwrap_or(0));
+                list.scroll(list.offset + distance - 150.0);
+            }
+        }
+        let _ = list.rest([]);
+        let mut other = List::new(&rows, 0.0);
+        let _ = other.rest([]);
+        for id in rows.iter().flat_map(|(_, ids)| ids) {
+            let place = |list: &List| list.layout.place(*id).map(|place| place.top.round());
+            assert_eq!(place(&list), place(&other), "{seed}, {id}");
+        }
+        assert_eq!(list.layout.len(), other.layout.len());
+    }
+}
+
+#[test]
+fn a_row_goes_to_the_other_side_with_its_box() {
+    let sections = |order: [(u64, HorizontalAlignment); 2]| {
+        order.map(|(id, alignment)| Section {
+            id,
+            maximum_width: Some(100.0),
+            alignment,
+            ..Section::default()
+        })
+    };
+    let items = [1, 2].map(|id| Item {
+        id,
+        estimated_height: 50.0,
+        ..Item::default()
+    });
+    let mut layout = CollectionLayout::new();
+    let _ = layout.set_viewport(SCREEN);
+    let (leading, trailing) = (HorizontalAlignment::Leading, HorizontalAlignment::Trailing);
+    for (alignment, lefts) in [(leading, [0.0; 2]), (trailing, [0.0, 300.0])] {
+        let mut sections = sections([(1, alignment), (2, trailing)]);
+        for (section, item) in sections.iter_mut().zip(&items) {
+            section.items = std::slice::from_ref(item);
+        }
+        let update = CollectionUpdate {
+            is_animated: true,
+            ..CollectionUpdate::default()
+        };
+        let _ = layout.update_sections(sections, update);
+        for left in lefts {
+            let item = layout.place(1);
+            let item = item.map(|place| place.content_left + place.translation_x);
+            assert_near(item.unwrap_or(f64::NAN), left);
+            let section = layout.sections_in(0.0..1.0).next();
+            assert_near(section.map_or(f64::NAN, |place| place.left), left);
+            while layout.is_animating() {
+                let _ = layout.advance_animation(FRAME);
+            }
+        }
+    }
+}

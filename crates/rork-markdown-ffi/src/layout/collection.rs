@@ -201,6 +201,13 @@ pub struct RmdItemPlace {
     pub content_left: f64,
     /// The width to lay out the content at, which is the largest one that the item can have.
     pub content_width: f64,
+    /// How far to the right of its place the item shows, or to the left if it is less than 0, while it
+    /// moves there.
+    pub translation_x: f64,
+    /// How far below its place the item shows, or above it if it is less than 0, while it moves there.
+    pub translation_y: f64,
+    /// How opaque the item is, from 0 to 1. It is less than 1 while all of its section comes or goes.
+    pub opacity: f64,
     /// Whether the height is an estimate, as before the item gets its first size.
     pub is_estimated: bool,
 }
@@ -212,15 +219,19 @@ pub struct RmdCollectionUpdate {
     /// The id of the item that stays where the reader sees it, such as the title of a row that opens.
     pub anchor: u64,
     /// Whether the update names an item that stays. Otherwise, the item of an earlier update stays as
-    /// long as heights change. If there is none, or if the collection does not have the item before
-    /// and after, the text at the reader's place stays. An item that came with other sizes stays only
-    /// until the next update of the sections.
+    /// long as the collection moves. If there is none, or if the collection does not have the item
+    /// before and after, the text at the reader's place stays. If that text moves to another place
+    /// among the items, the closest item that does not stays instead. An item that came with other
+    /// sizes stays only until the next update of the sections.
     pub has_anchor: bool,
-    /// Whether heights change over some frames.
+    /// Whether the reader follows the end of the content, and stays there when the text at their place
+    /// moves to another place among the items.
+    pub follows_end: bool,
+    /// Whether the items take their new places and heights over some frames.
     ///
-    /// A new item opens if its section was there before with one of the items that it has now. An item
-    /// that is gone closes if its section is still there with another one. All others come and go at
-    /// once, and so does what is outside the view. Items that open or close already go on in any case.
+    /// New items open, items that are gone close, and all others go from where they were to their new
+    /// places. What is outside the view before and after is there at once, and so is everything if none
+    /// of the earlier items is left. Items that move already go on in any case.
     ///
     /// The items below one with another size follow it to their new places.
     pub is_animated: bool,
@@ -230,12 +241,13 @@ impl From<RmdCollectionUpdate> for CollectionUpdate {
     fn from(update: RmdCollectionUpdate) -> Self {
         Self {
             anchor: update.has_anchor.then_some(update.anchor),
+            follows_end: update.follows_end,
             is_animated: update.is_animated,
         }
     }
 }
 
-/// Where the box of a section lies, in points.
+/// Where the box of a section shows, in points, which is on the way to its place while it moves.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RmdSectionPlace {
@@ -255,6 +267,8 @@ pub struct RmdSectionPlace {
     pub width: f64,
     /// The height with the margins of the items.
     pub height: f64,
+    /// How opaque the box is, from 0 to 1. It is less than 1 while all of the section comes or goes.
+    pub opacity: f64,
 }
 
 /// Where the content lies in the scroll view at one moment, as distances in points from the top edge
@@ -387,10 +401,10 @@ pub unsafe extern "C" fn rmd_collection_layout_free(
 /// comes again. If the item at the reader's place is gone, the reader goes on with the next one that
 /// is still there, or at the end of the content without one.
 ///
-/// If `update` is animated, some items open and others close. An item that closes keeps its place below
-/// the item that was above it until it is closed, and opens again from where it is if it comes back
-/// meanwhile. The host then calls `rmd_collection_layout_advance_heights` in each frame until
-/// `rmd_collection_layout_has_moving_heights` gives false.
+/// If `update` is animated, new items open, others close and the rest moves to new places. An item that
+/// closes keeps its place below the item that was above it until it is closed, and opens again from
+/// where it is if it comes back meanwhile. The host then calls `rmd_collection_layout_advance_animation` in each frame until
+/// `rmd_collection_layout_is_animating` gives false.
 ///
 /// The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is null, when `sections` or
 /// `items` is null with a nonzero count, when the sections together have another number of items than
@@ -436,31 +450,31 @@ pub unsafe extern "C" fn rmd_collection_layout_set_sections(
     })
 }
 
-/// Gives whether an item opens or closes, so that the host has to advance the heights in the next
-/// frame.
+/// Gives whether an item opens, closes, moves or changes its height, so that the host has to advance
+/// the animation in the next frame.
 ///
-/// The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_has_moving_heights` is null and
-/// `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves `*out_has_moving_heights` false.
+/// The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_is_animating` is null and
+/// `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves `*out_is_animating` false.
 ///
 /// # Safety
 ///
 /// `layout` is null or a layout from `rmd_collection_layout_create` that no other thread uses.
-/// `out_has_moving_heights` is null or points to storage for a `bool`, which may be uninitialized.
+/// `out_is_animating` is null or points to storage for a `bool`, which may be uninitialized.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_collection_layout_has_moving_heights(
+pub unsafe extern "C" fn rmd_collection_layout_is_animating(
     layout: Option<&RmdCollectionLayout>,
-    out_has_moving_heights: Option<&mut MaybeUninit<bool>>,
+    out_is_animating: Option<&mut MaybeUninit<bool>>,
 ) -> RmdStatus {
     read(
-        Function::CollectionLayoutHasMovingHeights,
+        Function::CollectionLayoutIsAnimating,
         layout,
-        out_has_moving_heights,
+        out_is_animating,
         false,
-        CollectionLayout::has_moving_heights,
+        CollectionLayout::is_animating,
     )
 }
 
-/// Moves on the items that open or close, and gives what that changed.
+/// Moves on the items that open, close, move or change their heights, and gives what that changed.
 ///
 /// The item that the latest `rmd_collection_layout_set_sections` named stays where the reader sees it,
 /// or else the text at the reader's place. If the item at that place closes, the reader ends at the item
@@ -473,7 +487,7 @@ pub unsafe extern "C" fn rmd_collection_layout_has_moving_heights(
 ///
 /// As for `rmd_collection_layout_set_viewport`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_collection_layout_advance_heights(
+pub unsafe extern "C" fn rmd_collection_layout_advance_animation(
     layout: Option<&RmdCollectionLayout>,
     seconds: f64,
     out_change: Option<&mut MaybeUninit<RmdCollectionLayoutChange>>,
@@ -481,15 +495,15 @@ pub unsafe extern "C" fn rmd_collection_layout_advance_heights(
     guarded(RMD_PANIC, || {
         let out_change = clear(out_change, NO_CHANGE);
         change(
-            Function::CollectionLayoutAdvanceHeights,
+            Function::CollectionLayoutAdvanceAnimation,
             layout.filter(|_| !seconds.is_nan()),
             out_change,
-            |layout| layout.advance_heights(seconds),
+            |layout| layout.advance_animation(seconds),
         )
     })
 }
 
-/// Gives the ids of the items that closed in the latest `rmd_collection_layout_advance_heights`, whose
+/// Gives the ids of the items that closed in the latest `rmd_collection_layout_advance_animation`, whose
 /// content the host can free.
 ///
 /// The call writes its ids and returns its statuses as `rmd_collection_layout_items_in` does.
@@ -545,8 +559,8 @@ fn sections_of<'a>(sections: &[RmdSection], items: &'a [Item]) -> Option<Vec<Sec
 
 /// Gives items other sizes.
 ///
-/// If `update` is animated, the host then calls `rmd_collection_layout_advance_heights` in each frame
-/// until `rmd_collection_layout_has_moving_heights` gives false.
+/// If `update` is animated, the host then calls `rmd_collection_layout_advance_animation` in each frame
+/// until `rmd_collection_layout_is_animating` gives false.
 ///
 /// The call leaves out each item that the collection does not have, and each one whose height is not
 /// a finite number from 0 on. It returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is
@@ -885,7 +899,8 @@ pub unsafe extern "C" fn rmd_collection_layout_next_item(
     )
 }
 
-/// Gives the places of the items that lie in some heights of the content, from top to bottom.
+/// Gives the places of the items that lie in some heights of the content, and of those that show there
+/// while they move to another place, in the order of their places.
 ///
 /// The call writes up to `capacity` places to `out_places` and sets `*out_count` to the number of
 /// items that there are, which can exceed `capacity`. A caller whose array was too small calls again
@@ -927,8 +942,8 @@ pub unsafe extern "C" fn rmd_collection_layout_items_in(
     )
 }
 
-/// Gives the places of the sections whose boxes lie in some heights of the content, from top to
-/// bottom.
+/// Gives the places of the sections whose boxes lie in some heights of the content, and of those that
+/// show there while they move to another place, in the order of their places.
 ///
 /// The call writes its places and returns its statuses as `rmd_collection_layout_items_in` does.
 ///
@@ -1002,6 +1017,9 @@ const NO_PLACE: RmdItemPlace = RmdItemPlace {
     shown_height: 0.0,
     content_left: 0.0,
     content_width: 0.0,
+    translation_x: 0.0,
+    translation_y: 0.0,
+    opacity: 0.0,
     is_estimated: false,
 };
 
@@ -1057,6 +1075,9 @@ impl From<ItemPlace> for RmdItemPlace {
             shown_height: place.shown_height,
             content_left: place.content_left,
             content_width: place.content_width,
+            translation_x: place.translation_x,
+            translation_y: place.translation_y,
+            opacity: place.opacity,
             is_estimated: place.is_estimated,
         }
     }
@@ -1073,6 +1094,7 @@ impl From<SectionPlace> for RmdSectionPlace {
             top: place.top,
             width: place.width,
             height: place.height,
+            opacity: place.opacity,
         }
     }
 }

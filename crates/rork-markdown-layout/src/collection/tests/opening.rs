@@ -77,6 +77,7 @@ impl Rows {
         let update = CollectionUpdate {
             anchor,
             is_animated,
+            ..CollectionUpdate::default()
         };
         let change = self.layout.update_sections(sections, update);
         self.follow(change);
@@ -102,6 +103,7 @@ impl Rows {
         let update = CollectionUpdate {
             anchor,
             is_animated: true,
+            ..CollectionUpdate::default()
         };
         let size = size(height, ContentChange::Scaled);
         let change = self.layout.update_sizes([(id, size)], update);
@@ -114,14 +116,14 @@ impl Rows {
     }
 
     fn show_frame(&mut self) {
-        let change = self.layout.advance_heights(FRAME);
+        let change = self.layout.advance_animation(FRAME);
         self.follow(change);
     }
 
     /// Shows frames until nothing opens or closes, and returns where an item was in the view in each.
     fn rest(&mut self, id: u64) -> Vec<f64> {
         let mut tops = vec![self.top(id)];
-        while self.layout.has_moving_heights() {
+        while self.layout.is_animating() {
             self.show_frame();
             tops.push(self.top(id));
             assert!(tops.len() < 100, "The rows never come to rest.");
@@ -141,7 +143,7 @@ impl Rows {
 }
 
 /// Asserts that something goes one way, and never far from one frame to the next.
-fn assert_moves_evenly(tops: &[f64], distance: f64) {
+pub(super) fn assert_moves_evenly(tops: &[f64], distance: f64) {
     let moves: Vec<f64> = tops.windows(2).map(|tops| tops[1] - tops[0]).collect();
     assert_near(tops[tops.len() - 1] - tops[0], distance);
     for (index, step) in moves.iter().enumerate() {
@@ -205,7 +207,7 @@ fn a_late_frame_delays_a_row() {
     let [late, punctual] = [0.5, 1.0 / 30.0].map(|seconds| {
         let mut rows = Rows::new(4, 100.0);
         rows.update(&[2], Some(2), true);
-        let _ = rows.layout.advance_heights(seconds);
+        let _ = rows.layout.advance_animation(seconds);
         rows.shown_height(body(2))
     });
     assert_eq!(late, punctual);
@@ -232,7 +234,7 @@ fn other_items_in_a_section_come_and_go_at_once() {
             ..CollectionUpdate::default()
         };
         let _ = layout.update_sections([section], update);
-        assert!(!layout.has_moving_heights());
+        assert!(!layout.is_animating());
         assert_near(layout.height(), TEXT);
     }
 }
@@ -246,7 +248,7 @@ fn a_long_body_opens_and_closes_as_fast_as_the_screen_shows() {
         rows.update(open, Some(2), true);
         let mut edges = vec![rows.top(2) + TITLE + rows.shown_height(body(2)).unwrap_or(0.0)];
         edges[0] = edges[0].min(SCREEN.height);
-        while rows.layout.has_moving_heights() {
+        while rows.layout.is_animating() {
             rows.show_frame();
             let shown = rows.shown_height(body(2)).unwrap_or(0.0);
             edges.push((rows.top(2) + TITLE + shown).min(SCREEN.height));
@@ -282,7 +284,7 @@ fn the_last_item_can_stay_for_a_reader_at_the_end() {
     let (text, title) = (rows.top(204), rows.top(4));
     assert_near(rows.layout.distance_to_end(rows.offset).height, 0.0);
     rows.update(&[4], Some(204), true);
-    while rows.layout.has_moving_heights() {
+    while rows.layout.is_animating() {
         rows.show_frame();
         assert_near(rows.top(204), text);
         assert_near(rows.layout.distance_to_end(rows.offset).height, 0.0);
@@ -296,13 +298,13 @@ fn a_row_that_opens_at_the_end_tells_how_far_the_end_goes() {
     rows.layout.scroll(10_000.0);
     rows.offset = rows.layout.offset();
     rows.update(&[4], Some(4), true);
-    while rows.layout.has_moving_heights() {
+    while rows.layout.is_animating() {
         assert_near(rows.layout.distance_to_end(rows.offset).height, 150.0);
         rows.show_frame();
     }
     assert_near(rows.layout.distance_to_end(rows.offset).height, 150.0);
     rows.update(&[], Some(4), true);
-    while rows.layout.has_moving_heights() {
+    while rows.layout.is_animating() {
         assert_near(rows.layout.distance_to_end(rows.offset).height, 0.0);
         rows.show_frame();
     }
@@ -355,7 +357,7 @@ fn a_long_body_that_closes_around_the_reader_goes_evenly_to_its_title() {
     let title = rows.top(1);
     rows.update(&[], None, true);
     assert_near(rows.top(1), title);
-    while rows.layout.has_moving_heights() {
+    while rows.layout.is_animating() {
         rows.show_frame();
         let left = (inset - rows.top(1)) / (inset - title);
         let end = inset + TITLE;
@@ -382,7 +384,7 @@ fn a_body_that_is_closed_first_leaves_the_reader_in_the_other_one() {
         rows.layout.closed_items() == [body(2)]
     });
     assert!(is_closed);
-    assert!(rows.layout.has_moving_heights());
+    assert!(rows.layout.is_animating());
     let _ = rows.rest(1);
     assert_near(rows.top(1), 0.0);
 }
@@ -439,7 +441,7 @@ fn a_title_whose_body_opens_off_the_screen_does_not_stay_in_later_updates() {
     let mut rows = Rows::new(6, 2.0 * (TITLE + TEXT) - title);
     assert_near(rows.top(3), title);
     rows.update(&[3], Some(3), true);
-    assert!(!rows.layout.has_moving_heights());
+    assert!(!rows.layout.is_animating());
     rows.update(&[2, 3], None, false);
     assert_near(rows.top(3), title + 150.0);
 }
@@ -461,7 +463,7 @@ fn a_body_that_opens_again_around_the_reader_goes_on_from_where_it_is() {
     assert_near(rows.top(1), title);
     assert_near(rows.top(201), end);
     let mut earlier = end;
-    while rows.layout.has_moving_heights() {
+    while rows.layout.is_animating() {
         rows.show_frame();
         assert_near(rows.top(1), title);
         let next = rows.top(201).min(SCREEN.height);
@@ -487,7 +489,7 @@ fn a_body_that_closes_before_it_is_open_takes_the_reader_along() {
         assert_near(rows.top(1), title);
         assert_near(rows.top(201), end);
         let mut earlier = end;
-        while rows.layout.has_moving_heights() {
+        while rows.layout.is_animating() {
             rows.show_frame();
             let next = rows.top(201);
             assert!((next - earlier).abs() < 25.0, "{next} after {earlier}");
@@ -507,7 +509,7 @@ fn a_scroll_lets_go_of_a_title_that_leaves_the_view() {
     rows.offset = rows.layout.offset();
     let text = rows.top(201);
     assert!(rows.top(1) + TITLE < 0.0 && text < 0.0);
-    while rows.layout.has_moving_heights() {
+    while rows.layout.is_animating() {
         rows.show_frame();
         assert_near(rows.top(201), text);
     }
@@ -518,7 +520,7 @@ fn a_body_without_a_known_height_opens_once_it_has_one() {
     let mut rows = Rows::new(4, 200.0);
     rows.height = 0.0;
     rows.update(&[2], None, true);
-    let _ = rows.layout.advance_heights(0.0);
+    let _ = rows.layout.advance_animation(0.0);
     let change = rows
         .layout
         .set_size(body(2), size(150.0, ContentChange::Scaled));
@@ -546,6 +548,7 @@ fn a_section_gets_narrow_again_without_the_body_that_closed() {
         let update = CollectionUpdate {
             anchor: Some(1),
             is_animated: true,
+            ..CollectionUpdate::default()
         };
         let _ = layout.update_sections([section], update);
     };
@@ -561,8 +564,8 @@ fn a_section_gets_narrow_again_without_the_body_that_closed() {
     show(&mut layout, &[title, body]);
     set_width(&mut layout, 2, 300.0);
     show(&mut layout, &[title]);
-    while layout.has_moving_heights() {
-        let _ = layout.advance_heights(FRAME);
+    while layout.is_animating() {
+        let _ = layout.advance_animation(FRAME);
     }
     let widths = layout.sections_in(0.0..100.0).map(|place| place.width);
     assert_eq!(widths.collect::<Vec<_>>(), [80.0]);
@@ -675,10 +678,10 @@ fn a_row_that_closes_is_open_at_once_after_an_update_without_an_animation() {
     rows.show_frame();
     rows.show_frame();
     rows.update(&[2], None, false);
-    assert!(!rows.layout.has_moving_heights());
+    assert!(!rows.layout.is_animating());
     assert_eq!(rows.shown_height(body(2)), Some(150.0));
     assert_eq!(
-        rows.layout.advance_heights(FRAME),
+        rows.layout.advance_animation(FRAME),
         CollectionLayoutChange::default()
     );
 }
@@ -736,7 +739,7 @@ fn an_item_that_stops_on_its_way_starts_slowly_again() {
         rows.set_height(body(2), shown + *step);
         rows.show_frame();
         assert_near(rows.top(202) - top, *step);
-        assert!(!rows.layout.has_moving_heights());
+        assert!(!rows.layout.is_animating());
     }
     assert!(steps[0] > 0.0);
     assert_near(steps[0], steps[1]);
@@ -768,7 +771,7 @@ fn a_reader_in_an_item_that_gets_higher_keeps_their_place_in_it() {
     rows.change_below(201, 1_000.0);
     assert_near(rows.top(2), below);
     let end = rows.layout.distance_to_end(rows.offset).height;
-    while rows.layout.has_moving_heights() {
+    while rows.layout.is_animating() {
         assert_near(rows.top(201), top);
         assert_near(rows.layout.distance_to_end(rows.offset).height, end);
         rows.show_frame();
@@ -790,7 +793,7 @@ fn a_reader_in_an_item_that_gets_much_lower_ends_below_it() {
         latest = top;
     }
     assert_near(rows.top(2), 0.0);
-    assert!(!rows.layout.has_moving_heights());
+    assert!(!rows.layout.is_animating());
 }
 
 #[test]
@@ -932,12 +935,13 @@ fn the_last_item_can_stay_below_one_that_changes_its_height() {
     let update = CollectionUpdate {
         anchor: Some(204),
         is_animated: false,
+        ..CollectionUpdate::default()
     };
     let higher = size(130.0, ContentChange::Scaled);
     let change = rows.layout.update_sizes([(4, higher)], update);
     rows.follow(change);
     assert_near(rows.top(204), last);
-    assert!(!rows.layout.has_moving_heights());
+    assert!(!rows.layout.is_animating());
     let change = rows
         .layout
         .set_size(4, size(150.0, ContentChange::Moved(0.0)));
@@ -975,6 +979,7 @@ fn an_item_does_not_stay_after_a_change_that_ends_at_once() {
         let update = CollectionUpdate {
             anchor,
             is_animated: false,
+            ..CollectionUpdate::default()
         };
         let size = size(height, ContentChange::Moved(0.0));
         let change = rows.layout.update_sizes([(202, size)], update);
@@ -1020,9 +1025,9 @@ fn the_end_counts_the_height_that_comes() {
     rows.layout.scroll(10_000.0);
     rows.offset = rows.layout.offset();
     rows.set_height(4, 100.0);
-    assert!(rows.layout.has_moving_heights());
+    assert!(rows.layout.is_animating());
     assert_near(rows.layout.distance_to_end(rows.offset).height, 60.0);
-    while rows.layout.has_moving_heights() {
+    while rows.layout.is_animating() {
         assert_near(rows.layout.distance_to_end(rows.offset).height, 60.0);
         rows.show_frame();
     }

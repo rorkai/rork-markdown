@@ -47,6 +47,7 @@ fn time_of_moves(count: u64, height: f64) -> (Duration, usize) {
         let update = CollectionUpdate {
             anchor: Some(count),
             is_animated: true,
+            ..CollectionUpdate::default()
         };
         let section = Section {
             items,
@@ -55,7 +56,7 @@ fn time_of_moves(count: u64, height: f64) -> (Duration, usize) {
         let _ = layout.update_sections([section], update);
         let _ = layout.set_sizes(items.iter().map(|item| (item.id, size)));
         for _ in 0..4 {
-            let _ = layout.advance_heights(1.0 / 120.0);
+            let _ = layout.advance_animation(1.0 / 120.0);
             let offset = layout.offset();
             let shown = layout.items_in(offset..offset + VIEWPORT.height);
             most = most.max(shown.count());

@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use super::moving::{EdgeDistances, Translation};
 use super::opening::{Lag, Opening};
 use super::{ContentChange, ItemSize, Viewport, is_length, length};
 use crate::geometry::Extent;
@@ -139,7 +140,7 @@ pub struct Item {
     pub estimated_height: f64,
 }
 
-/// Where the box of a section lies.
+/// Where the box of a section shows, which is on the way to its place while it moves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SectionPlace {
     /// The id of the section.
@@ -156,6 +157,8 @@ pub struct SectionPlace {
     pub width: f64,
     /// The height with the margins of the items.
     pub height: f64,
+    /// How opaque the box is, from 0 to 1. It is less than 1 while all of the section comes or goes.
+    pub opacity: f64,
 }
 
 /// A section with its box.
@@ -171,6 +174,10 @@ pub(super) struct PlacedSection {
     pub(super) top: f64,
     pub(super) width: f64,
     pub(super) height: f64,
+    /// How much of the section shows while all of it comes or goes, from 0 to 1.
+    pub(super) part: f64,
+    /// How far the edges of the box show from their places.
+    pub(super) edges: EdgeDistances,
 }
 
 impl PlacedSection {
@@ -186,6 +193,8 @@ impl PlacedSection {
             top: 0.0,
             width: 0.0,
             height: 0.0,
+            part: 1.0,
+            edges: EdgeDistances::default(),
         }
     }
 
@@ -197,15 +206,37 @@ impl PlacedSection {
         self.top + self.height
     }
 
+    /// Returns where the left and the right edge of the box show.
+    pub(super) fn shown_columns(&self) -> Range<f64> {
+        let right = self.left + self.width + self.edges.right.points();
+        self.left + self.edges.left.points()..right
+    }
+
+    /// Returns where the top and the bottom of the box show.
+    pub(super) fn shown_heights(&self) -> Range<f64> {
+        self.top + self.edges.top.points()..self.bottom() + self.edges.bottom.points()
+    }
+
+    /// Returns the space above and below the box as far as it shows, which comes and goes with the
+    /// section.
+    pub(super) fn shown_margins(&self) -> (f64, f64) {
+        (
+            self.margins.top * self.part,
+            self.margins.bottom * self.part,
+        )
+    }
+
     pub(super) fn place(&self, index: usize) -> SectionPlace {
+        let (columns, heights) = (self.shown_columns(), self.shown_heights());
         SectionPlace {
             id: self.id,
             index,
             items: self.items.clone(),
-            left: self.left,
-            top: self.top,
-            width: self.width,
-            height: self.height,
+            left: columns.start,
+            top: heights.start,
+            width: (columns.end - columns.start).max(0.0),
+            height: (heights.end - heights.start).max(0.0),
+            opacity: self.part,
         }
     }
 
@@ -274,6 +305,8 @@ pub(super) struct PlacedItem {
     pub(super) opening: Option<Opening>,
     /// How far what shows is behind the latest height.
     pub(super) lag: Lag,
+    /// How far the item shows from its place.
+    pub(super) translation: Translation,
 }
 
 impl PlacedItem {
@@ -291,6 +324,7 @@ impl PlacedItem {
             is_estimated: true,
             opening: None,
             lag: Lag::default(),
+            translation: Translation::default(),
         }
     }
 
@@ -374,6 +408,12 @@ impl PlacedItem {
     /// Returns the lower edge of what shows.
     pub(super) fn bottom(&self) -> f64 {
         self.top + self.shown_height()
+    }
+
+    /// Returns the heights where the item shows, which differ from its place while it moves.
+    pub(super) fn shown_heights(&self) -> Range<f64> {
+        let shift = self.translation.y.points();
+        self.top + shift..self.bottom() + shift
     }
 
     /// Returns the heights of the item with its margins, as far as they show.
