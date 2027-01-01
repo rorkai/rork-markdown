@@ -1,66 +1,89 @@
-package import RorkMarkdown
-package import UIKit
+public import RorkMarkdown
+public import UIKit
 
 extension MarkdownScrollView {
     /// Neighboring items with one place, one width and one background.
     ///
-    /// A text alone on its background is a section with one item. A picture, a text and a row of
-    /// buttons on one background are a section with three. A plain list is one section with
-    /// everything in it.
-    package struct Section {
+    /// A plain list is one section with everything in it. A text alone on its background is a section
+    /// with one item. A picture, a text and a row of buttons on one background are a section with three.
+    ///
+    /// ```swift
+    /// var section = MarkdownScrollView.Section(id: note.id, items: [
+    ///     .init(id: note.id, document: note.document)
+    /// ])
+    /// section.margins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
+    /// section.background = .listCell()
+    /// ```
+    public struct Section {
         /// The id, which no other section of the view has.
-        package var id: AnyHashable
+        public var id: AnyHashable
 
         /// The items from top to bottom.
-        package var items: [Item]
-
-        /// The space around the background.
         ///
-        /// A large margin on the side away from the section limits its width. That limit follows the
-        /// view when it turns, so an app does not apply other sections then.
-        package var margins = NSDirectionalEdgeInsets.zero
+        /// A section without items takes no space.
+        public var items: [Item]
 
-        /// The largest width of the background, or `nil` for all the width between the margins.
+        /// The space in points around the background.
         ///
-        /// It keeps the lines short in a wide view, where the margins leave too much.
-        package var maximumWidth: CGFloat?
+        /// A large margin on one side leaves a narrower column at the other side. It follows the view
+        /// when it turns, so you don't apply other sections then. The default is no space.
+        public var margins = NSDirectionalEdgeInsets.zero
 
-        /// The side of the view where the section lies when it is narrower than the space between
-        /// the margins.
-        package var alignment = HorizontalAlignment.leading
+        /// The largest width of the background in points, or `nil` for all the width between the
+        /// margins.
+        ///
+        /// It keeps the lines short in a wide view, such as on an iPad. The default is `nil`.
+        public var maximumWidth: CGFloat?
+
+        /// The side where the section lies if it is narrower than the space between the margins.
+        ///
+        /// The default is ``MarkdownScrollView/HorizontalAlignment/leading``.
+        public var alignment = HorizontalAlignment.leading
 
         /// Whether the background is only as wide as the widest line in the section.
         ///
-        /// A code block, a table and a view of the app take the largest width. The background keeps
-        /// its width when a text gets another line, although the word that moved there made the
-        /// longest line shorter.
-        package var hugsContent = false
+        /// A code block, a table and a view of your app take the largest width. The background never gets
+        /// narrower while a text grows. The default is `false`.
+        public var hugsContent = false
 
         /// What lies behind the items, or `nil` for nothing.
         ///
-        /// A `customView` of the configuration can draw anything. Touches go through it.
-        package var background: UIBackgroundConfiguration?
+        /// A `customView` of the configuration can draw anything, and touches go through it. The default
+        /// is `nil`.
+        public var background: UIBackgroundConfiguration?
 
-        /// The color of the highlight of selected text, or `nil` for the one that UIKit makes from the
-        /// tint color of the view.
+        /// The color over selected text, or `nil` for the one that UIKit makes from the tint color of the
+        /// view.
         ///
-        /// Nobody sees the highlight on a background of nearly its color. The color covers the text,
-        /// so it needs transparency.
-        package var selectionHighlightColor: UIColor?
+        /// Set it for a background of nearly that color, where nobody would see the selection. The color
+        /// covers the text, so it needs transparency. The default is `nil`.
+        public var selectionHighlightColor: UIColor?
 
-        package init(id: AnyHashable, items: [Item]) {
+        /// Creates a section without margins and without a background.
+        ///
+        /// - Parameters:
+        ///   - id: The id, which no other section of the view has.
+        ///   - items: The items from top to bottom.
+        public init(id: AnyHashable, items: [Item]) {
             self.id = id
             self.items = items
         }
     }
 
     /// The side of the view where a section lies.
-    package enum HorizontalAlignment {
-        case leading, center, trailing
+    public enum HorizontalAlignment {
+        /// The side where a line of text starts in the layout direction of the view.
+        case leading
+
+        /// The middle between the margins.
+        case center
+
+        /// The side where a line of text ends in the layout direction of the view.
+        case trailing
     }
 
-    /// What the view shows at one place.
-    package struct Item {
+    /// A document or a view of your app at one place in the scroll view.
+    public struct Item {
         /// The content of an item.
         ///
         /// A configuration has many parts, so an item holds it by reference. Swift writes several
@@ -74,22 +97,26 @@ extension MarkdownScrollView {
             }
         }
 
-        /// The id, which no other item of the view has.
-        package var id: AnyHashable
+        /// The id, which no other item of the view has, also not in another section.
+        public var id: AnyHashable
 
-        /// The space between the item and the items above and below it or the edges of the
-        /// background.
-        package var margins: NSDirectionalEdgeInsets
+        /// The space in points between the item and its neighbors or the edges of the background.
+        public var margins: NSDirectionalEdgeInsets
         let content: Content
 
         /// Creates an item that shows a document.
         ///
+        /// The view follows the document by itself. Append text to it or set another text, and call
+        /// ``MarkdownScrollView/apply(_:animatingDifferences:anchor:)`` only if items come, go or move.
+        ///
         /// - Parameters:
-        ///   - id: The id of the item.
-        ///   - document: The document, which only this item shows.
-        ///   - configuration: The look of the document, or `nil` for the one of the scroll view.
-        ///   - margins: The space around the text.
-        package init(
+        ///   - id: The id of the item, which stays the same while the text of the document changes.
+        ///   - document: The document, which only this item shows. If another scroll view gets it later,
+        ///     the item stays empty at its height.
+        ///   - configuration: The look of the document, or `nil` for
+        ///     ``MarkdownScrollView/configuration``.
+        ///   - margins: The space around the text in points.
+        public init(
             id: AnyHashable,
             document: MarkdownDocument,
             configuration: MarkdownView.Configuration? = nil,
@@ -100,19 +127,30 @@ extension MarkdownScrollView {
             content = .document(document, configuration: configuration)
         }
 
-        /// Creates an item that shows a view of the app.
+        /// Creates an item that shows a view of your app.
+        ///
+        /// A `UIHostingConfiguration` shows a SwiftUI view.
+        ///
+        /// ```swift
+        /// MarkdownScrollView.Item(id: "photo", view: UIHostingConfiguration { PhotoView(url) })
+        /// ```
+        ///
+        /// The scroll view makes the view within a screen of the visible part, and uses it for other
+        /// items once it is farther away. State that only the view knows, such as the `@State` of a
+        /// SwiftUI view, is lost then, so keep it in your own data.
         ///
         /// - Parameters:
-        ///   - id: The id of the item, under which the view shows a new configuration in place.
-        ///   - view: The configuration that makes the view, for example a `UIHostingConfiguration`.
-        ///   - estimatedHeight: The height that the item has until the view measured itself.
-        ///   - text: The text that stands for the view in a copy, or `nil` to leave the view out. A
-        ///     selection that goes over the view shows it as selected only with a text.
-        ///   - margins: The space around the view.
-        package init(
+        ///   - id: The id of the item. An item that had this id before shows the new configuration in
+        ///     the same view if it can.
+        ///   - view: The configuration that makes the view.
+        ///   - estimatedHeight: The height in points that the item has until its view is measured.
+        ///   - text: The text that stands for the view when the reader copies a selection over it. A view
+        ///     without a text stays out of the copy and never looks selected.
+        ///   - margins: The space around the view in points.
+        public init(
             id: AnyHashable,
             view: any UIContentConfiguration,
-            estimatedHeight: CGFloat,
+            estimatedHeight: CGFloat = 44,
             text: String? = nil,
             margins: NSDirectionalEdgeInsets = .zero
         ) {

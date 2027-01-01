@@ -327,6 +327,45 @@ final class CoreCollectionLayout {
         _ = rmd_collection_layout_scroll(layout, offset)
     }
 
+    /// Returns the offset that shows an item, as far as the ends of the content allow it, or `nil` if
+    /// the layout does not have the item.
+    ///
+    /// - Parameters:
+    ///   - id: The id of the item.
+    ///   - position: Where the item goes in the part of the view that no bar covers. Without one of
+    ///     the vertical positions, it goes the shortest way until all of it shows.
+    /// - Returns: The offset, which can lie between two pixels.
+    func offset(
+        ofItem id: UInt64,
+        at position: UICollectionView.ScrollPosition
+    ) -> CGFloat? {
+        func offset(at position: Int32) -> CGFloat? {
+            var offset = 0.0
+            var hasItem = false
+            _ = rmd_collection_layout_offset_of_item(
+                layout,
+                id,
+                RmdScrollPosition(position),
+                &offset,
+                &hasItem
+            )
+            return hasItem ? offset : nil
+        }
+        if position.contains(.top) {
+            return offset(at: RMD_SCROLL_POSITION_TOP)
+        }
+        if position.contains(.centeredVertically) {
+            return offset(at: RMD_SCROLL_POSITION_CENTER)
+        }
+        guard let bottom = offset(at: RMD_SCROLL_POSITION_BOTTOM) else {
+            return nil
+        }
+        guard !position.contains(.bottom), let top = offset(at: RMD_SCROLL_POSITION_TOP) else {
+            return bottom
+        }
+        return min(max(self.offset, min(top, bottom)), max(top, bottom))
+    }
+
     /// Returns where an item lies, or `nil` if the layout does not have it.
     func place(of id: UInt64) -> Place? {
         var place = RmdItemPlace()

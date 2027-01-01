@@ -28,6 +28,9 @@ final class CoreEndFollower {
         /// The reader opened a row that stays in place, and what it shows takes the end off the screen.
         case rowOpened
 
+        /// The app scrolls to the end, which the reader follows from then on.
+        case sentToEnd
+
         /// Other documents took the place of the ones that the reader saw.
         case documentReplaced
 
@@ -107,6 +110,7 @@ final class CoreEndFollower {
             case .textSelected: (RMD_SCROLL_EVENT_TEXT_SELECTED, 0)
             case .selectionEnded: (RMD_SCROLL_EVENT_SELECTION_ENDED, 0)
             case .rowOpened: (RMD_SCROLL_EVENT_ROW_OPENED, 0)
+            case .sentToEnd: (RMD_SCROLL_EVENT_SENT_TO_END, 0)
             case .documentReplaced: (RMD_SCROLL_EVENT_DOCUMENT_REPLACED, 0)
             case .resized: (RMD_SCROLL_EVENT_RESIZED, 0)
             }

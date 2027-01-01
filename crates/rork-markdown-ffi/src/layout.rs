@@ -138,12 +138,12 @@ pub use document_style::{
 pub use end_follower::{
     RMD_SCROLL_EVENT_DOCUMENT_REPLACED, RMD_SCROLL_EVENT_FLUNG, RMD_SCROLL_EVENT_LET_GO,
     RMD_SCROLL_EVENT_RESIZED, RMD_SCROLL_EVENT_ROW_OPENED, RMD_SCROLL_EVENT_SCROLLED,
-    RMD_SCROLL_EVENT_SELECTION_ENDED, RMD_SCROLL_EVENT_TEXT_FINISHED, RMD_SCROLL_EVENT_TEXT_GREW,
-    RMD_SCROLL_EVENT_TEXT_SELECTED, RMD_SCROLL_EVENT_TOUCHED, RmdEndDistance, RmdEndFollower,
-    RmdScrollEvent, rmd_end_follower_create, rmd_end_follower_follows_end,
-    rmd_end_follower_follows_other_content, rmd_end_follower_free, rmd_end_follower_handle,
-    rmd_end_follower_needs_frame, rmd_end_follower_return_to_end, rmd_end_follower_set_glides,
-    rmd_end_follower_stays_at_end, rmd_end_follower_step,
+    RMD_SCROLL_EVENT_SELECTION_ENDED, RMD_SCROLL_EVENT_SENT_TO_END, RMD_SCROLL_EVENT_TEXT_FINISHED,
+    RMD_SCROLL_EVENT_TEXT_GREW, RMD_SCROLL_EVENT_TEXT_SELECTED, RMD_SCROLL_EVENT_TOUCHED,
+    RmdEndDistance, RmdEndFollower, RmdScrollEvent, rmd_end_follower_create,
+    rmd_end_follower_follows_end, rmd_end_follower_follows_other_content, rmd_end_follower_free,
+    rmd_end_follower_handle, rmd_end_follower_needs_frame, rmd_end_follower_return_to_end,
+    rmd_end_follower_set_glides, rmd_end_follower_stays_at_end, rmd_end_follower_step,
 };
 pub use formulas::{RmdFormula, RmdFormulas, RmdSizedFontCallback, RmdTextFonts};
 pub(crate) use fragment::pointer;

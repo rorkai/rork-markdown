@@ -75,6 +75,9 @@ pub const RMD_SCROLL_EVENT_RESIZED: RmdScrollEvent = 9_u8;
 
 /// The reader opened a row that stays in place, and what it shows takes the end off the screen.
 pub const RMD_SCROLL_EVENT_ROW_OPENED: RmdScrollEvent = 10_u8;
+/// The app scrolls to the end for the reader, who follows it from then on, also if they selected text
+/// before. The content glides there, but from far away only over the last two screens.
+pub const RMD_SCROLL_EVENT_SENT_TO_END: RmdScrollEvent = 11_u8;
 
 /// Creates a follower for a scroll view that nobody has seen yet.
 ///
@@ -351,6 +354,7 @@ fn event_of(event: RmdScrollEvent, distance: f64) -> Option<ScrollEvent> {
         RMD_SCROLL_EVENT_DOCUMENT_REPLACED => ScrollEvent::DocumentReplaced,
         RMD_SCROLL_EVENT_RESIZED => ScrollEvent::Resized,
         RMD_SCROLL_EVENT_ROW_OPENED => ScrollEvent::RowOpened,
+        RMD_SCROLL_EVENT_SENT_TO_END => ScrollEvent::SentToEnd,
         _ => return None,
     })
 }

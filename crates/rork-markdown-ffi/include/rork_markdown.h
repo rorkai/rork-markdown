@@ -5219,6 +5219,12 @@ typedef struct {
 #define RMD_SCROLL_EVENT_ROW_OPENED 10
 
 /**
+ * The app scrolls to the end for the reader, who follows it from then on, also if they selected text
+ * before. The content glides there, but from far away only over the last two screens.
+ */
+#define RMD_SCROLL_EVENT_SENT_TO_END 11
+
+/**
  * The rectangle is a background behind text.
  */
 #define RMD_RECTANGLE_BACKGROUND 1u

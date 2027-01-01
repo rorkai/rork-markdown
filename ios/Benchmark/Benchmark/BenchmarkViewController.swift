@@ -474,7 +474,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         )
         section.margins.bottom = Self.inset
         list.configuration = MarkdownViewCell.configuration
-        list.apply([section])
+        list.apply([section], animatingDifferences: false)
         list.layoutIfNeeded()
     }
 

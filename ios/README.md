@@ -5,7 +5,7 @@ This folder holds the Swift package, two apps and the programs that check the pa
 | Folder | What it holds | Command |
 | --- | --- | --- |
 | `Sources/RorkMarkdown` | The library that an app imports, and its documentation. | `make build`, `make docs` |
-| `Sources/RorkMarkdownScrollView` | A scroll view for many documents with one selection, which apps cannot use yet. | `make build`, `make docs` |
+| `Sources/RorkMarkdownScrollView` | A scroll view for many documents with one selection, and its documentation. | `make build`, `make docs` |
 | `Sources/CRorkMarkdown` | The C module of the Rust core, and the script that builds the core for it. | `make xcframework` |
 | `Tests/RorkMarkdownTests` | The tests of both libraries. | `make test` |
 | `Demo` | An app that shows the view in a chat. | `make demo` |

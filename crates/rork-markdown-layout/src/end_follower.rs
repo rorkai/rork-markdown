@@ -148,6 +148,9 @@ pub enum ScrollEvent {
     TextSelected(bool),
     /// The reader opened a row that stays in place, and what it shows takes the end off the screen.
     RowOpened,
+    /// The app scrolls to the end for the reader, who follows it from then on, also if they selected
+    /// text before. The content glides there, but from far away only over the last two screens.
+    SentToEnd,
     /// Another document took the place of the one that the reader saw.
     DocumentReplaced,
     /// The scrolling view got another size, or its rows took new heights for it.
@@ -203,6 +206,21 @@ enum Way {
     /// They go there at once in the next step, because the latest one left its frame to a scroll of
     /// the reader or the app.
     AtOnceAfterScroll,
+    /// The app sent them there. The content glides over the last screens, and takes them along with
+    /// everything that comes in below until they arrive.
+    Sent,
+}
+
+impl Way {
+    /// Returns the way in a step, which depends on whether somebody scrolled in its frame.
+    fn next(self, end: EndDistance, goes_at_once: bool, has_scrolled: bool) -> Self {
+        match (goes_at_once, has_scrolled) {
+            (true, false) => Self::AtOnce,
+            (true, true) => Self::AtOnceAfterScroll,
+            (false, false) if self == Self::Sent && EndFollower::is_away(end) => Self::Sent,
+            (false, _) => Self::Glide,
+        }
+    }
 }
 
 /// What happened in the scrolling view so far.
@@ -510,6 +528,12 @@ impl EndFollower {
                 self.distance = None;
                 self.motion.stop();
             }
+            ScrollEvent::SentToEnd => {
+                self.hold.is_selected = false;
+                self.fling = None;
+                self.return_to_end();
+                self.way = Way::Sent;
+            }
             ScrollEvent::DocumentReplaced => {
                 *self = Self {
                     glides: self.glides,
@@ -566,7 +590,8 @@ impl EndFollower {
         let growth = end.height - earlier.height;
         let has_more = earlier.is_exact && (growth > self.units.pixel / 2.0 || !end.is_exact);
         let follows_all = self.activity == Activity::TextSinceTouch;
-        let is_followed = follows_all || has_text || is_resized;
+        let is_sent = self.way == Way::Sent;
+        let is_followed = follows_all || has_text || is_resized || is_sent;
         if has_more && self.place == Place::AtEnd && !is_followed {
             self.place = if has_scrolled {
                 Place::Above
@@ -591,12 +616,8 @@ impl EndFollower {
         let is_far = end.height > FARTHEST_GLIDE * height;
         let goes_at_once = self.place == Place::AtEnd
             && Self::is_away(end)
-            && (self.way != Way::Glide || is_resized || is_far);
-        self.way = match (goes_at_once, has_scrolled) {
-            (true, false) => Way::AtOnce,
-            (true, true) => Way::AtOnceAfterScroll,
-            (false, _) => Way::Glide,
-        };
+            && (is_resized || !is_sent && (self.way != Way::Glide || is_far));
+        self.way = self.way.next(end, goes_at_once, has_scrolled);
         let is_measured = self.follows() && !is_resized;
         self.motion
             .measure(if is_measured { growth } else { 0.0 }, seconds);
@@ -615,14 +636,21 @@ impl EndFollower {
                 Way::AtOnce
             };
             end.height + if end.is_exact { 0.0 } else { height }
+        } else if is_sent && is_far {
+            self.motion.stop();
+            self.units.whole(end.height - FARTHEST_GLIDE * height)
         } else {
             let seconds = seconds.min(LONGEST_STEP);
             self.motion.step(end, seconds, self.units)
         };
-        self.distance = Some(EndDistance {
+        let left = EndDistance {
             height: (end.height - distance).max(0.0),
             ..end
-        });
+        };
+        if is_sent && !Self::is_away(left) {
+            self.way = Way::Glide;
+        }
+        self.distance = Some(left);
         if let Some(fling) = &mut self.fling {
             fling.past_end += distance;
         }

@@ -4,8 +4,8 @@
 use rork_markdown_layout::end_follower::{EndDistance, EndFollower, ScrollEvent, Units};
 
 use ScrollEvent::{
-    DocumentReplaced, Flung, LetGo, Resized, RowOpened, Scrolled, TextFinished, TextGrew,
-    TextSelected, Touched,
+    DocumentReplaced, Flung, LetGo, Resized, RowOpened, Scrolled, SentToEnd, TextFinished,
+    TextGrew, TextSelected, Touched,
 };
 
 const HEIGHT: f64 = 800.0;
@@ -1143,6 +1143,62 @@ fn a_reader_stays_at_an_end_that_is_not_exact_unless_the_app_scrolls() {
     };
     let _distance = screen.follower.step(end, HEIGHT, FRAME);
     assert!(!screen.follower.stays_at_end());
+}
+
+#[test]
+fn a_reader_whom_the_app_sends_to_the_end_follows_it_from_then_on() {
+    let mut screen = Screen::new(500.0);
+    screen.play(Event(TextSelected(true)));
+    screen.play(Event(SentToEnd));
+    for _ in 0..4 {
+        screen.play(Frame);
+        screen.play(Content(20.0));
+    }
+    assert!(screen.distance > 0.0);
+    screen.play(Rest);
+    assert_eq!(screen.distance, 0.0);
+    assert!(screen.follower.follows_end());
+
+    screen.play(Content(300.0));
+    screen.play(Rest);
+    assert_eq!(screen.distance, 300.0);
+    screen.play(Event(SentToEnd));
+    screen.play(Text(40.0));
+    screen.play(Rest);
+    assert_eq!(screen.distance, 0.0);
+}
+
+#[test]
+fn a_reader_far_from_the_end_sees_the_last_two_screens_glide() {
+    for is_exact in [true, false] {
+        let mut screen = Screen::new(20_000.0);
+        screen.play(Event(SentToEnd));
+        screen.is_exact = is_exact;
+        screen.play(Frame);
+        assert_eq!(screen.distance, 2.0 * HEIGHT);
+        screen.is_exact = true;
+        screen.play(Frame);
+        assert!(screen.distance > HEIGHT);
+        screen.play(Rest);
+        assert_eq!(screen.distance, 0.0);
+    }
+
+    let mut screen = Screen::new(20_000.0);
+    screen.follower.set_glides(false);
+    screen.play(Event(SentToEnd));
+    screen.play(Frame);
+    assert_eq!(screen.distance, 0.0);
+}
+
+#[test]
+fn a_scroll_up_ends_the_way_to_the_end() {
+    let mut screen = Screen::new(500.0);
+    screen.play(Event(SentToEnd));
+    screen.play(Frame);
+    screen.play(Scroll(-10.0));
+    let distance = screen.distance;
+    screen.play(Rest);
+    assert_eq!(screen.distance, distance);
 }
 
 #[test]
