@@ -137,6 +137,28 @@ func reloadForEachPieceKeepsTheReaderAtTheEnd(rowCount: Int, cells: CellKind) as
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
+/// A row seems to be 52 points high at first, so all rows seem to fit on a screen of 700 points.
+@MainActor
+@Test(
+    "A reader of a grown text goes to the new end if the app reloads the list once or twice in a row",
+    arguments: [1, 2],
+    [CGFloat(480), 700]
+)
+func reloadsInARowTakeTheReaderAlong(calls: Int, height: CGFloat) async throws {
+    let list = try await ListOfDocuments(kind: .collectionView, height: height)
+    let document = MarkdownDocument(isComplete: false)
+    await list.addRows([document]) { $0.scrollToEnd() }
+    try await list.write(document)
+    try await list.finishAnimations()
+    for _ in 0..<calls {
+        list.reload(adding: [MarkdownDocument(paragraphs(2))])
+        list.view.layoutIfNeeded()
+    }
+    await list.settle()
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
 /// Lets a text grow in the last row, reloads the list with new rows and expects the reader at the new end.
 @MainActor
 private func reloadAfterAGrowingText(kind: ListKind, rowCount: Int, isAtRest: Bool) async throws {
@@ -440,6 +462,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
     /// its height with the next new row (iOS 27.2 simulator, 2026-12-31).
     init(
         kind: ListKind,
+        height: CGFloat = 480,
         barHeight: CGFloat = 40,
         cells: CellKind = .markdownView,
         steps: Int = 8
@@ -450,7 +473,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
             MarkdownDocument("Row \($0)\n\n" + paragraphs(isHosted ? 1 + $0 % 4 : 3))
         }
         window = try makeWindow()
-        let frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        let frame = CGRect(x: 0, y: 0, width: 320, height: height)
         switch kind {
         case .collectionView:
             var look = UICollectionLayoutListConfiguration(appearance: .plain)
@@ -481,7 +504,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         window.addSubview(view)
         window.isHidden = false
         await scrollToEnd(steps: steps)
-        try #require(end > 480 && abs(view.contentOffset.y - end) < 1)
+        try #require(end > height && abs(view.contentOffset.y - end) < 1)
     }
 
     /// The largest content offset at which the list rests.
