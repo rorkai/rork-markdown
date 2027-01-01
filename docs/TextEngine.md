@@ -906,7 +906,7 @@ VoiceOver goes on to an element only once its view is there. While it runs, the 
 | A row opens | It stays on the title. The next flick goes into the body. |
 | A body closes while VoiceOver reads it | To the title, or to the closest item above it that is left. |
 | An item gets another view | To the new view, if VoiceOver read the earlier one. |
-| A growing text moves what VoiceOver reads off the screen | It stays there. The item keeps its view, and the next flick goes on from it. A collection view uses the cell for other content, and the next flick then lands somewhere else (iOS 27.2 simulator, 2026-12-31). |
+| A growing text moves what VoiceOver reads off the screen | It stays there. The item and those beside it keep their views, and the next flick goes on from it. A collection view uses the cell for other content, and the next flick then lands somewhere else (iOS 27.2 simulator, 2026-12-31). |
 | A document gets more text | It stays on its element, and the new text follows it. |
 
 The view posts `layoutChanged` when items come, go or get another view, once the new views are there. It posts nothing for new text, for a scroll and for an update that leaves the items as they are. The notification alone is not enough, and neither is an order of the elements. UIKit keeps the elements that it found last until it hears of a change. Without an order from the view, it sorts them by their places at that moment, and a body that has just begun to open lies where the next title is. VoiceOver then left out the body (iOS 27.2 simulator, 2027-01-01).
