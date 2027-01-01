@@ -145,6 +145,16 @@ struct PlaceBetweenDocumentsTests {
         #expect(abs(row.distanceBelowSteps - 450) < 1)
     }
 
+    @Test("Steps stay at the top if the app hides a text that covers them")
+    func stepsStayUnderAHiddenText() async throws {
+        let row = try await RowWithWaitingText(paragraphs: 30, paragraphsBeside: 60)
+        row.hideTextBeside()
+        row.scroll(toSteps: 450)
+        row.turn()
+        await row.layOutText()
+        #expect(abs(row.distanceBelowSteps - 450) < 1)
+    }
+
     /// The longer text begins higher, because both are centered.
     @Test("Steps stay at the top if a row goes away as the texts above them change their order")
     func stepsStayIfARowGoesAwayAsTheTextsChangeTheirOrder() async throws {
@@ -561,9 +571,9 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
         documents[0].layout.height
     }
 
-    /// The height of the longer text, below which the steps begin.
+    /// The height of the longer text that shows, below which the steps begin.
     var heightOfTexts: CGFloat {
-        documents.map(\.layout.height).max() ?? 0
+        zip(documents, surfaces).filter { !$1.isHidden }.map(\.0.layout.height).max() ?? 0
     }
 
     /// Whether a part of the text has no exact height for the width yet.
@@ -583,6 +593,12 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
 
     func scroll(toSteps distance: CGFloat) {
         view.contentOffset.y = heightOfTexts + distance
+        layOut()
+    }
+
+    /// Hides the text beside the other one, which keeps its place in the cell.
+    func hideTextBeside() {
+        surfaces[1].isHidden = true
         layOut()
     }
 

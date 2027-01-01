@@ -1016,9 +1016,9 @@ final class ScrollAnchor {
         startTurn(of: scrollView)
     }
 
-    /// Returns the Markdown views in a cell, from the top down.
+    /// Returns the Markdown views in a cell that the app does not hide, from the top down.
     private func documents(in cell: UIView) -> [MarkdownSurfaceView] {
-        views.allObjects.filter { $0.enclosingCell === cell }
+        views.allObjects.filter { $0.enclosingCell === cell && !$0.isInHiddenView }
             .map { (view: $0, top: $0.convert(CGPoint.zero, to: cell).y) }
             .sorted { $0.top < $1.top }
             .map(\.view)
@@ -3504,7 +3504,7 @@ final class ScrollAnchor {
     /// Returns the content offset closest to another one at which the row with the text of the place is
     /// on screen, or every row on screen that still has to grow if the place is only an offset.
     ///
-    /// For a place in the space of a row, only that row counts.
+    /// For a place in the space of a row, only that row counts, and only if it holds documents.
     ///
     /// A cell that has not taken its new height yet centers the taller view, so the text can be
     /// outside the row. If the views scrolled there, the list would hide the cell. The cell
@@ -3519,9 +3519,12 @@ final class ScrollAnchor {
             return offset
         }
         if let placeInRow {
-            return scrollView.frameOfRow(at: placeInRow.indexPath).map { row in
-                max(row.minY - scrollView.bounds.height + 1, min(offset, row.maxY - 1))
-            } ?? offset
+            guard placeInRow.hasDocuments,
+                let row = scrollView.frameOfRow(at: placeInRow.indexPath)
+            else {
+                return offset
+            }
+            return max(row.minY - scrollView.bounds.height + 1, min(offset, row.maxY - 1))
         }
         let movedViews =
             viewWithText.map { [$0] } ?? views.allObjects.filter { $0.growthBeforeCell != 0 }
