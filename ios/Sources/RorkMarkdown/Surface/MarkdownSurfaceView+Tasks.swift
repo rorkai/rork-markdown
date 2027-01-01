@@ -11,23 +11,23 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
     /// Remembers the link or the task that a finger lands on, for the tap that can follow.
     ///
     /// A finger that lands on neither can still mean a link close beside it. A ``touchView`` asks each
-    /// of its documents about every touch, also about one on a part of a document that does not show.
+    /// of its documents about every touch. It gets those itself that land beside links and boxes, and
+    /// those on a handle of the selection, which can lie over a link.
     package func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldReceive touch: UITouch
     ) -> Bool {
-        touchedTask = nil
-        touchedLink = nil
-        isBesideLink = false
         let point = touch.location(in: self)
+        let isOnTouchView = touchView != nil && touch.view === touchView
         guard touchView == nil || self.point(inside: point, with: nil) else {
             return false
         }
-        let box = reactingTaskBox(at: point)
+        let box = isOnTouchView ? nil : reactingTaskBox(at: point)
         touchedTask = box.flatMap {
             taskResponder?.task(markedAt: $0.markerStart, isChecked: $0.isChecked)
         }
-        touchedLink = link(at: point)?.destination
+        touchedLink = isOnTouchView ? nil : link(at: point)?.destination
+        isBesideLink = false
         if touchedLink == nil, box == nil {
             touchedLink = link(beside: touch)?.destination
             isBesideLink = touchedLink != nil
@@ -41,15 +41,19 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
     /// A text view opens its links from about as far away, and only for a finger and not for a
     /// pointer (iOS 27.2, 2027-01-01). A finger on a view of the app, such as an image, means that
     /// view. While text is selected, a tap beside a link ends the selection, as it does elsewhere. A
-    /// view that opens no links leaves the tap to the views around it.
+    /// view that opens no links leaves the tap to the views around it. At the edge of a row that
+    /// closes, the link can be one that does not show anymore.
     private func link(beside touch: UITouch) -> PlacedLink? {
         let view: any UIView & UITextInput = touchView ?? self
+        let point = touch.location(in: self)
+        let reach: CGFloat = 5
         guard onOpenLink != nil, touch.type == .direct, touch.view === view,
-            view.selectedTextRange?.isEmpty != false
+            view.selectedTextRange?.isEmpty != false,
+            shows(CGPoint(x: point.x, y: point.y + reach))
         else {
             return nil
         }
-        return layout?.link(at: touch.location(in: self), within: 5, scrolledBy: cardOffsets)
+        return layout?.link(at: point, within: reach, scrolledBy: cardOffsets)
     }
 
     /// Returns whether the tap that opens a link waits until another gesture fails.

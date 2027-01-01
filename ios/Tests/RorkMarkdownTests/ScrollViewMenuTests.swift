@@ -204,8 +204,10 @@ struct ScrollViewMenuTests {
         #expect(try tap(4, besideLinkOf: first, on: list) == [true, false])
         #expect(try tap(4, besideLinkOf: second, on: list) == [false, true])
         #expect(try tap(6, besideLinkOf: first, on: list) == [false, false])
-        first.showTop(5)
-        #expect(try tap(-4, besideLinkOf: first, on: list) == [false, false])
+        first.showTop(link.midY - 2)
+        #expect(try tap(4, besideLinkOf: first, on: list) == [false, false])
+        first.showTop(link.midY + 2)
+        #expect(try tap(4, besideLinkOf: first, on: list) == [false, false])
         first.showTop(nil)
 
         #expect(try tap(4, besideLinkOf: first, on: list) == [true, false])
@@ -218,6 +220,11 @@ struct ScrollViewMenuTests {
 
         screen.select(from: try screen.position(0, in: 1), to: try screen.position(2, in: 1))
         #expect(try tap(4, besideLinkOf: first, on: list) == [false, false])
+        #expect(try tap(-4, besideLinkOf: first, on: list) == [false, false])
+        #expect(try tap(-4, besideLinkOf: first, on: first) == [true, false])
+        finger.place = second.convert(CGPoint(x: 5, y: link.midY), to: nil)
+        #expect(!first.gestureRecognizer(recognizer, shouldReceive: finger))
+        #expect(first.gestureRecognizerShouldBegin(recognizer))
         list.isSelectable = false
         #expect(first.gestureRecognizers?.contains { $0.delegate === first } == true)
     }
