@@ -3174,22 +3174,19 @@ final class ScrollAnchor {
         else {
             return false
         }
-        for cell in table.cellsOfRows {
-            guard let row = RowsOnScreen.Row(in: cell, of: table),
-                rowsOfReaderAtEnd.contains(where: {
-                    $0.isBeforeReload && $0.isInPlace(row, in: table)
-                })
-            else {
-                continue
-            }
-            rowsOfReaderAtEnd.append(RowsOnScreen(rows: [row], of: table))
+        let rows = table.cellsOfRows.compactMap { RowsOnScreen.Row(in: $0, of: table) }
+        let rowInPlace = rows.first { row in
+            rowsOfReaderAtEnd.contains { $0.isBeforeReload && $0.isInPlace(row, in: table) }
+        }
+        if let rowInPlace {
+            rowsOfReaderAtEnd.append(RowsOnScreen(rows: [rowInPlace], of: table))
             movesAfterReload += 1
             offsetAfterReload = offset
             self.offset = offset
             returnToEnd()
             return true
         }
-        let cells = table.cellsOfRows.filter { !$0.isHidden && table.indexPathOfRow(in: $0) != nil }
+        let cells = rows.compactMap(\.cell).filter { !$0.isHidden }
         guard !cells.isEmpty, !cells.contains(where: { $0.frame.intersects(table.bounds) }),
             offset < Self.end(of: table, growth: 0) - 1
         else {

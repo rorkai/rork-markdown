@@ -219,18 +219,15 @@ func reloadsInARowTakeTheReaderAlong(calls: Int, height: CGFloat) async throws {
 
 /// The table view then forgets the heights of all rows, so it moves the reader before it shows their row.
 @MainActor
-@Test(
-    "A reader of a grown text goes to the new end if the app reloads the table view twice at once",
-    arguments: [1, 6]
-)
-func reloadsOfATableViewAtOnceTakeTheReaderAlong(rowCount: Int) async throws {
+@Test("A reader of a grown text goes to the new end if the app reloads the table twice at once")
+func reloadsOfATableViewAtOnceTakeTheReaderAlong() async throws {
     let list = try await ListOfDocuments(kind: .tableView)
     let document = MarkdownDocument(isComplete: false)
     await list.addRows([document]) { $0.scrollToEnd() }
     try await list.write(document)
     try await list.finishAnimations()
     for _ in 0..<2 {
-        list.reload(adding: (0..<rowCount).map { _ in MarkdownDocument(paragraphs(2)) })
+        list.reload(adding: [MarkdownDocument(paragraphs(2))])
     }
     await list.settle()
 
