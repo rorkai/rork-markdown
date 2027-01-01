@@ -11,6 +11,13 @@ extension MarkdownSurfaceView {
         /// dragged through long documents (iOS 27.2 simulator, 2026-12-26).
         static let mostRequests = 10
 
+        /// The requests that the view makes in one frame before the check at the next one.
+        ///
+        /// UIKit ignores more than two anyway. Without a limit, a cell that tries another width in its
+        /// layout pass would change the height of the document and bring the view to ask again, without an
+        /// end.
+        static let mostEarlyRequests = 2
+
         /// The largest difference that the view accepts between the heights, in points.
         ///
         /// A host can round the height of a cell to a whole point, which adds less than 1 point. A view that
@@ -32,6 +39,25 @@ extension MarkdownSurfaceView {
         ///
         /// New text starts the count over, even if the document ends at the same height.
         var requests = 0
+
+        /// The height of the document at the latest check or request.
+        var latestHeight: CGFloat?
+
+        /// How often the view has asked in this frame before the check at the next one.
+        var earlyRequests = 0
+
+        /// How often a check has found the row without the height that an earlier one asked for, since the
+        /// row last had the height that its content needs.
+        ///
+        /// A document that grows in every frame counts for nothing, because its row can take each height
+        /// and still be behind the next one.
+        var ignoredRequests = 0
+
+        /// Whether the list keeps the row at another height than its content needs, as a layout does
+        /// that sets the heights itself.
+        ///
+        /// A list that takes the heights of its rows can still ignore a request or two.
+        var isIgnored: Bool { ignoredRequests > 2 }
     }
 
     /// Compares the height of the row with the height that the content needs at the next frame, and
@@ -68,6 +94,7 @@ extension MarkdownSurfaceView {
     /// the cell once without a comparison. It also asks a header or a footer of a collection view
     /// once, because the height that the list gives it is not known.
     private func checkRowHeight() {
+        rowHeightCheck.earlyRequests = 0
         let isInHeaderOrFooter = isInHeaderOrFooter
         guard rowHeightCheck.isPending, window != nil, let cell = enclosingCell,
             isInHeaderOrFooter || !isInCellWithoutRow
@@ -75,6 +102,7 @@ extension MarkdownSurfaceView {
             return
         }
         let height = intrinsicContentSize.height
+        rowHeightCheck.latestHeight = height
         if height != rowHeightCheck.height {
             rowHeightCheck.height = height
             rowHeightCheck.requests = 0
@@ -91,7 +119,7 @@ extension MarkdownSurfaceView {
             rowHeightCheck.followsChange = false
             if asks {
                 rowHeightCheck.requests += 1
-                cell.invalidateIntrinsicContentSize()
+                measureAgain(cell)
             }
             return
         }
@@ -99,11 +127,62 @@ extension MarkdownSurfaceView {
         guard abs(missingHeight) > RowHeightCheck.largestDifference || awaitsFirstPixel else {
             rowHeightCheck.isPending = false
             rowHeightCheck.followsChange = false
+            rowHeightCheck.ignoredRequests = 0
             return
         }
+        rowHeightCheck.ignoredRequests += rowHeightCheck.requests > 0 ? 1 : 0
         rowHeightCheck.requests += 1
-        cell.invalidateIntrinsicContentSize()
+        measureAgain(cell)
         checkRowHeightAtNextFrame()
+    }
+
+    /// Gives the row the new height of the document without an animation of UIKit, if it has another one.
+    ///
+    /// The text shows its new lines at once. If UIKit animated the height of the row, the row below would
+    /// cover them meanwhile. A cell with a hosting configuration also keeps its content in the middle, so
+    /// the text would jump up and slide back. SwiftUI tells the cell about the new height later, and by
+    /// then UIKit has the request of the view.
+    ///
+    /// An app that changes something else in the row in the same update gets that at once too, because
+    /// UIKit measures the cell as a whole.
+    func giveRowItsHeightAtOnce() {
+        let height = intrinsicContentSize.height
+        guard height != rowHeightCheck.latestHeight, window != nil, !hasDocumentHeight,
+            let cell = enclosingCell, cell !== Self.measuredCell, !listKeepsRowHeights,
+            !rowHeightCheck.isIgnored,
+            rowHeightCheck.earlyRequests < RowHeightCheck.mostEarlyRequests,
+            isInHeaderOrFooter || !isInCellWithoutRow
+        else {
+            return
+        }
+        rowHeightCheck.latestHeight = height
+        rowHeightCheck.earlyRequests += 1
+        rowHeightCheck.isPending = true
+        measureAgain(cell)
+        checkRowHeightAtNextFrame()
+    }
+
+    /// Makes a cell measure its content again, and its row take the new height without an animation of
+    /// UIKit.
+    ///
+    /// UIKit animates the height unless animations are off at the first request in a commit (iOS 26.5 and
+    /// 27.2 simulators, 2027-01-01). An animation that runs around the call stays, such as that of a turn
+    /// of the phone.
+    ///
+    /// If the list ignores the view, the request stays as SwiftUI makes it. UIKit then takes both for one,
+    /// and a layout that sets the heights itself has to answer only once.
+    private func measureAgain(_ cell: UIView) {
+        let cellAround = Self.measuredCell
+        Self.measuredCell = cell
+        defer { Self.measuredCell = cellAround }
+        let isAnimated = UIView.areAnimationsEnabled && UIView.inheritedAnimationDuration > 0
+        guard !isAnimated, !rowHeightCheck.isIgnored else {
+            cell.invalidateIntrinsicContentSize()
+            return
+        }
+        UIView.performWithoutAnimation {
+            cell.invalidateIntrinsicContentSize()
+        }
     }
 
     /// Whether the enclosing list ignores every request of a cell to measure its content again.
@@ -143,13 +222,14 @@ extension MarkdownSurfaceView {
     /// takes another layout pass, which starts a check if the document has kept another height.
     private func missingHeight(of cell: UIView) -> CGFloat? {
         let earlierHeight = intrinsicContentSize.height
+        let cellAround = Self.measuredCell
         Self.measuredCell = cell
         defer {
             if intrinsicContentSize.height != earlierHeight {
                 cell.layoutIfNeeded()
                 setNeedsLayout()
             }
-            Self.measuredCell = nil
+            Self.measuredCell = cellAround
         }
         if let list = scrollView as? UICollectionView {
             guard let cell = cell as? UICollectionViewCell, let path = list.indexPath(for: cell),
