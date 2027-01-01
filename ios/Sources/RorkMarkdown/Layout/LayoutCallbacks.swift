@@ -14,6 +14,9 @@ final class LayoutCallbacks: TextRequests {
     /// text of every image.
     var documentImageRenderer: ImageRenderer?
 
+    /// The sizes of the pictures that the document knows, or `nil` while it knows none.
+    var documentImageSizes: CoreImageSizes?
+
     /// The colors of the code blocks that have any.
     var codeColors: [DocumentLayout.BlockVersion: CodeColors] = [:]
 
@@ -69,10 +72,12 @@ final class LayoutCallbacks: TextRequests {
         codeColorRuns.deallocate()
     }
 
-    /// Returns answers for a job, with the colors and the renderer of images that these have now.
+    /// Returns answers for a job, with the colors, the renderer of images and the sizes of pictures
+    /// that these have now.
     func makeCopy() -> LayoutCallbacks {
         let copy = LayoutCallbacks(fonts: fonts)
         copy.documentImageRenderer = documentImageRenderer
+        copy.documentImageSizes = documentImageSizes
         copy.codeColors = codeColors
         return copy
     }
@@ -165,7 +170,8 @@ final class LayoutCallbacks: TextRequests {
             state: fonts,
             style: style,
             simplification: simplification,
-            imageRenderer: element == nil ? nil : documentImageRenderer
+            imageRenderer: element == nil ? nil : documentImageRenderer,
+            imageSizes: documentImageSizes
         )
         colors = style.colors
         let runs = codeColors[block.version]?.runs(ofElement: request.index, adding: &colors) ?? []
@@ -304,7 +310,7 @@ final class LayoutCallbacks: TextRequests {
             lineHeight: lineHeight,
             dynamicTypeSize: DynamicTypeSize.allCases[Int(textSize)]
         )
-        return documentImageRenderer.size(of: image, in: context)
+        return documentImageRenderer.size(of: image, in: context, with: documentImageSizes)
     }
 
     /// Returns the image whose record is at a position in an element without a layout.

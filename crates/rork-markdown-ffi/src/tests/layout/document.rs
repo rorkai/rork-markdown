@@ -65,7 +65,7 @@ pub(super) fn output<T>(
 
 /// Returns the output of an export that succeeds.
 #[track_caller]
-fn value<T>(call: impl FnOnce(Option<&mut MaybeUninit<T>>) -> RmdStatus) -> T {
+pub(super) fn value<T>(call: impl FnOnce(Option<&mut MaybeUninit<T>>) -> RmdStatus) -> T {
     let (status, value) = output(call);
     assert_eq!(status, RMD_OK);
     value

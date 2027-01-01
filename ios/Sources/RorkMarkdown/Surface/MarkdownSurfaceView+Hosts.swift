@@ -179,7 +179,10 @@ extension MarkdownSurfaceView {
     }
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
-        let host = ImageHost(image, environment: rendererEnvironment)
+        let host = ImageHost(image, environment: rendererEnvironment) { [weak self] host, size in
+            self?.layout?.rememberPictureSize(size, from: host)
+            self?.setNeedsLayout()
+        }
         if let start = fadeStart(of: .image(Int(image.id))) {
             host.view.layer.fadeIn(from: start)
         }

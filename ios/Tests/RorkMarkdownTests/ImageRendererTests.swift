@@ -131,8 +131,11 @@ private struct CachedRenderer: MarkdownImageRenderer {
 
     let cache: Cache
 
-    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
-        CGSize(width: 100, height: 100)
+    nonisolated func size(
+        of image: MarkdownImage,
+        in context: MarkdownImageContext
+    ) -> MarkdownImageSize {
+        .fixed(CGSize(width: 100, height: 100))
     }
 
     func makeBody(image: MarkdownImage) -> some View {
@@ -404,11 +407,14 @@ private struct ChangingRenderer: MarkdownImageRenderer {
     /// Returns one size for every image, and makes the change of the test.
     ///
     /// Isolation holds because the renderer looks at the thread first, as jobs also ask for sizes.
-    nonisolated func size(of image: MarkdownImage, in context: MarkdownImageContext) -> CGSize? {
+    nonisolated func size(
+        of image: MarkdownImage,
+        in context: MarkdownImageContext
+    ) -> MarkdownImageSize {
         if Thread.isMainThread {
             MainActor.assumeIsolated { source.make() }
         }
-        return CGSize(width: 40, height: 60)
+        return .fixed(CGSize(width: 40, height: 60))
     }
 
     func makeBody(image: MarkdownImage) -> some View {

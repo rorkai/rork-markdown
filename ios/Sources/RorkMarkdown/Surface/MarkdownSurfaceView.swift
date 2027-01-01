@@ -731,6 +731,7 @@ package final class MarkdownSurfaceView: UIView {
                 moveText(by: keepsEndInPlace ? layout.height - height : layout.anchor - anchor)
             }
         }
+        layout?.takePictureSizes()
         performPendingScroll()
         updateAreaBeforeResize()
         latestPassArea = visibleRect()

@@ -16,6 +16,7 @@ mod document;
 mod end_follower;
 mod formulas;
 mod fragment;
+mod image_sizes;
 mod job;
 mod touch;
 
