@@ -202,7 +202,7 @@ extension MarkdownScrollView {
         guard let place = layout.place(of: end.item) else {
             return .null
         }
-        return CGRect(origin: place.frame.origin, size: .zero)
+        return CGRect(origin: place.shownFrame.origin, size: .zero)
     }
 
     /// Selects the text between two places and tells UIKit, which draws the handles.
