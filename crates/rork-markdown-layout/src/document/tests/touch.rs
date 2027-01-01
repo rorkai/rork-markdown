@@ -306,7 +306,7 @@ fn a_link_beside_a_touch_opens_up_to_its_reach() {
     assert_eq!(at(70.0, top + 25.0), None);
     assert_eq!(near(40.0, 10.0, 0.0, &[]), None);
 
-    let between = (20.0 + top) / 2.0;
+    let between = f64::midpoint(20.0, top);
     let wide = |y| near(50.0, y, 20.0, &[]);
     assert_eq!(wide(between - 1.0).as_deref(), Some("/a"));
     assert_eq!(wide(between + 1.0).as_deref(), Some("/b"));
