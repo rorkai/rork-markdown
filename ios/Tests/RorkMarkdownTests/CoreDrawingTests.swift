@@ -859,6 +859,7 @@ func coreGeometryMatchesTextKit() throws {
         }
     }
     for block in matched {
+        let name = block.name
         let core = block.core
         let placed = PlacedText(block.place.fragment, of: block.place.document)
         let textKit = block.textKit
@@ -870,7 +871,7 @@ func coreGeometryMatchesTextKit() throws {
         let isASCII = text.utf8.count == text.utf16.count
         func checkHeights(of rects: [CGRect], _ kind: String) {
             wrongHeights += rects.filter { !coreLines.isAsTallAsItsLine($0) }.map {
-                "\(block.name) \(kind) at \($0)"
+                "\(name) \(kind) at \($0)"
             }
         }
         var boundaries = text.indices.map { $0.utf16Offset(in: text) }
@@ -897,7 +898,7 @@ func coreGeometryMatchesTextKit() throws {
             if abs(caret.minY - expected.minY) <= 0.01, abs(caret.maxY - expected.maxY) <= 0.01 {
                 checked["caret as tall as TextKit 2's", default: 0] += 1
             } else if isASCII {
-                wrongHeights.append("\(block.name) caret at \(caret), TextKit \(expected)")
+                wrongHeights.append("\(name) caret at \(caret), TextKit \(expected)")
             }
             let line = coreLines.line(of: caret)
             var edges = [expected.minX]
@@ -926,14 +927,14 @@ func coreGeometryMatchesTextKit() throws {
             record(
                 "caret",
                 result,
-                "\(block.name) caret at \(offset): \(caret), TextKit \(expected)"
+                "\(name) caret at \(offset): \(caret), TextKit \(expected)"
             )
         }
         for (index, line) in core.lines.enumerated() {
             for x in stride(from: 0.5, through: core.width - 0.5, by: 3) {
                 let point = CGPoint(x: x, y: line.bounds.midY)
                 guard let offset = placed.offset(closestTo: point) else {
-                    record("hit", .unexplained, "\(block.name) hit at \(point): none")
+                    record("hit", .unexplained, "\(name) hit at \(point): none")
                     continue
                 }
                 let expected = textKit.offset(closestTo: point)
@@ -955,7 +956,7 @@ func coreGeometryMatchesTextKit() throws {
                 record(
                     "hit",
                     result,
-                    "\(block.name) hit at \(point): \(offset), TextKit \(expected)"
+                    "\(name) hit at \(point): \(offset), TextKit \(expected)"
                 )
             }
         }
@@ -995,7 +996,7 @@ func coreGeometryMatchesTextKit() throws {
             {
                 result = .known(.brokenSequence)
             }
-            record("selection", result, "\(block.name) selection of \(range)")
+            record("selection", result, "\(name) selection of \(range)")
         }
         for (link, other) in zip(core.links, textKit.links) {
             checkHeights(of: link.frames, "link")
@@ -1033,9 +1034,9 @@ func coreGeometryMatchesTextKit() throws {
             {
                 result = .known(.ligature)
             }
-            record("link", result, "\(block.name) link \(link.frames), TextKit \(other.frames)")
+            record("link", result, "\(name) link \(link.frames), TextKit \(other.frames)")
         }
-        #expect(core.links.count == textKit.links.count, "\(block.name)")
+        #expect(core.links.count == textKit.links.count, "\(name)")
     }
     print("Checked \(checked), known \(known)")
     #expect(unexplained.isEmpty, "\(unexplained.count) differ unexplained: \(unexplained)")
