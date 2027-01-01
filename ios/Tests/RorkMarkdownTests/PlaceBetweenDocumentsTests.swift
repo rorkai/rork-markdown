@@ -1,0 +1,534 @@
+import SwiftUI
+import Testing
+import UIKit
+
+@testable import RorkMarkdown
+
+/// The tests that turn a list whose reader is in a row with documents, but not in one of them.
+///
+/// The documents are the texts of a message, and the app shows steps of its work beside them. The tests run one
+/// at a time, because all views of the process share the time for first layouts.
+@Suite(.serialized)
+@MainActor
+struct PlaceBetweenDocumentsTests {
+    /// The steps are above, between and below the documents of the row.
+    ///
+    /// Near the start of steps, a tall screen shows the text below them and a low one does not.
+    @Test(
+        "The steps of a message stay at the top in a turn there and back",
+        arguments: ListKind.allCases,
+        [
+            PlaceInSteps(steps: 0, distance: 100), PlaceInSteps(steps: 1, distance: 100),
+            PlaceInSteps(steps: 1, distance: 300), PlaceInSteps(steps: 2, distance: 100),
+        ]
+    )
+    func stepsStayAtTheTop(kind: ListKind, place: PlaceInSteps) async throws {
+        let list = try await ListOfSteps(
+            [.steps(500), .text(2), .steps(500), .text(3), .steps(900)],
+            kind: kind
+        )
+        try await list.scroll(toSteps: place.steps, below: place.distance)
+        for _ in 0..<2 {
+            await list.turn()
+            #expect(abs(try list.distance(belowSteps: place.steps) - place.distance) < 1)
+        }
+    }
+
+    @Test(
+        "The same part of steps that take another height is at the top after a turn there and back",
+        arguments: ListKind.allCases
+    )
+    func partOfStepsStaysAtTheTop(kind: ListKind) async throws {
+        let list = try await ListOfSteps(
+            [.text(2), .stepsWithText(area: 320_000), .text(3)],
+            kind: kind
+        )
+        try await list.scroll(toSteps: 0, below: 400)
+        let part = try list.partAbove(ofSteps: 0)
+        for _ in 0..<2 {
+            await list.turn()
+            #expect(abs(try list.partAbove(ofSteps: 0) - part) < 0.005)
+        }
+    }
+
+    @Test("Steps between texts that are side by side stay at the top in a turn there and back")
+    func stepsBetweenTextsSideBySideStayAtTheTop() async throws {
+        let list = try await ListOfSteps([.texts(3, 1), .steps(500), .texts(1, 3)])
+        try await list.scroll(toSteps: 0, below: 100)
+        for _ in 0..<2 {
+            await list.turn()
+            #expect(abs(try list.distance(belowSteps: 0) - 100) < 1)
+        }
+    }
+
+    /// The text above the steps still waits for its height as the phone turns back.
+    @Test("Steps stay at the top if the phone turns back before the turn has ended")
+    func stepsStayIfThePhoneTurnsBackInATurn() async throws {
+        let row = try await RowWithWaitingText(paragraphs: 60)
+        row.scroll(toSteps: 100)
+        row.turn()
+        await row.showFrames(2)
+        try #require(row.waitsForHeight)
+        row.turn()
+        await row.layOutText()
+        #expect(abs(row.distanceBelowSteps - 100) < 1)
+    }
+
+    /// The turn has no animation, so only the text that waits for its layout keeps the turn going.
+    @Test(
+        "Steps stay at the top until a long text above or below them has its exact height",
+        arguments: [false, true]
+    )
+    func stepsStayUntilTheTextHasItsHeight(isTextBelow: Bool) async throws {
+        let row = try await RowWithWaitingText(paragraphs: 60, isTextBelow: isTextBelow)
+        row.scroll(toSteps: 100)
+        row.turn()
+        await row.showFrames(40)
+        try #require(row.waitsForHeight)
+        #expect(abs(row.distanceBelowSteps - 100) < 1)
+        let height = row.heightOfText
+        await row.layOutText()
+        try #require(abs(row.heightOfText - height) > 20)
+        #expect(abs(row.distanceBelowSteps - 100) < 1)
+    }
+
+    @Test(
+        "A scroll ends the place in the steps while a text waits for its height",
+        arguments: [false, true]
+    )
+    func scrollEndsThePlaceInTheSteps(isFinger: Bool) async throws {
+        let row = try await RowWithWaitingText(paragraphs: 60)
+        row.scroll(toSteps: 100)
+        row.turn()
+        await row.showFrames(2)
+        try #require(row.waitsForHeight)
+        row.view.isTouched = isFinger
+        row.scroll(toSteps: 160)
+        row.view.isTouched = false
+        await row.showFrames(4)
+        #expect(abs(row.distanceBelowSteps - 160) < 1)
+    }
+}
+
+/// A place in the steps of a message, by the number of the steps and the distance below their start.
+struct PlaceInSteps {
+    let steps: Int
+    let distance: CGFloat
+}
+
+/// A list on a screen of 320 by 640 points whose third row has steps of the app beside its documents.
+@MainActor
+private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionViewDataSource {
+    /// A part of the row with steps.
+    enum Part: Hashable {
+        /// A document with a number of paragraphs.
+        case text(Int)
+
+        /// Two documents side by side, with a number of paragraphs each.
+        case texts(Int, Int)
+
+        /// Steps with a height.
+        case steps(CGFloat)
+
+        /// Steps that cover an area, as a text does that wraps at the width.
+        case stepsWithText(area: CGFloat)
+    }
+
+    private static var count = 0
+    private static let row = 2
+    private static let rowCount = 5
+
+    private let view: UIScrollView
+    private let parts: [Part]
+    private let window: UIWindow
+
+    /// Line breaks that do not show and make the texts of each list different, because only one view takes
+    /// the layout that is prepared for a text.
+    private let ending: String
+
+    init(_ parts: [Part], kind: ListKind = .collectionView) async throws {
+        self.parts = parts
+        Self.count += 1
+        ending = String(repeating: "\n", count: Self.count)
+        window = try makeWindow()
+        let frame = CGRect(x: 0, y: 0, width: 320, height: 640)
+        switch kind {
+        case .collectionView:
+            var look = UICollectionLayoutListConfiguration(appearance: .plain)
+            look.showsSeparators = false
+            view = UICollectionView(
+                frame: frame,
+                collectionViewLayout: UICollectionViewCompositionalLayout.list(using: look)
+            )
+        case .tableView:
+            view = UITableView(frame: frame)
+        }
+        super.init()
+        view.contentInsetAdjustmentBehavior = .never
+        if let table = view as? UITableView {
+            table.separatorStyle = .none
+            table.register(TableCell.self, forCellReuseIdentifier: "row")
+            table.dataSource = self
+        } else if let list = view as? UICollectionView {
+            list.register(ListCell.self, forCellWithReuseIdentifier: "row")
+            list.dataSource = self
+        }
+        await prepareTexts()
+        window.addSubview(view)
+        window.isHidden = false
+        await settle()
+    }
+
+    /// Lays the texts out for the tall screen, so that each row has its exact height as soon as it appears.
+    private func prepareTexts() async {
+        var environment = EnvironmentValues()
+        environment.dynamicTypeSize = .large
+        environment.legibilityWeight = .regular
+        for row in 0..<Self.rowCount {
+            for (index, part) in parts(ofRow: row).enumerated() {
+                if case .text(let paragraphs) = part {
+                    let text = text(Self.name(ofPart: index, inRow: row), paragraphs: paragraphs)
+                    await Markdown.prepareForDisplay(
+                        text,
+                        width: view.bounds.width,
+                        environment: environment
+                    )
+                }
+            }
+        }
+    }
+
+    private func parts(ofRow row: Int) -> [Part] {
+        row == Self.row ? parts : [.text(1)]
+    }
+
+    private static func name(ofPart index: Int, inRow row: Int) -> String {
+        "Row \(row), part \(index)"
+    }
+
+    func collectionView(_ view: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        Self.rowCount
+    }
+
+    func collectionView(
+        _ view: UICollectionView,
+        cellForItemAt indexPath: IndexPath
+    ) -> UICollectionViewCell {
+        let cell = view.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath)
+        cell.contentConfiguration = content(ofRow: indexPath.item)
+        return cell
+    }
+
+    func tableView(_ view: UITableView, numberOfRowsInSection section: Int) -> Int {
+        Self.rowCount
+    }
+
+    func tableView(_ view: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = view.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        cell.contentConfiguration = content(ofRow: indexPath.row)
+        return cell
+    }
+
+    private func content(ofRow row: Int) -> some UIContentConfiguration {
+        let parts = parts(ofRow: row)
+        return UIHostingConfiguration {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(parts.indices, id: \.self) { index in
+                    self.content(of: parts[index], name: Self.name(ofPart: index, inRow: row))
+                }
+            }
+            .dynamicTypeSize(.large)
+        }
+        .margins(.all, 0)
+    }
+
+    @ViewBuilder
+    private func content(of part: Part, name: String) -> some View {
+        switch part {
+        case .text(let paragraphs):
+            Markdown(text(name, paragraphs: paragraphs))
+        case .texts(let first, let second):
+            HStack {
+                Markdown(text(name + ", left", paragraphs: first))
+                Markdown(text(name + ", right", paragraphs: second))
+            }
+        case .steps(let height):
+            Steps(height: height, area: 0)
+        case .stepsWithText(let area):
+            Steps(height: 0, area: area)
+        }
+    }
+
+    private func text(_ name: String, paragraphs: Int) -> String {
+        let sentences = String(repeating: "The gauge was clean at the visit. ", count: 9)
+        return (0..<paragraphs).map { "\(name), paragraph \($0). " + sentences }
+            .joined(separator: "\n\n") + ending
+    }
+
+    /// Returns the frame of steps in the content, by their number in the row.
+    private func frame(ofSteps number: Int) throws -> CGRect {
+        let steps = Self.views(StepsView.self, in: view).map { $0.convert($0.bounds, to: view) }
+            .sorted { $0.minY < $1.minY }
+        try #require(steps.count > number)
+        return steps[number]
+    }
+
+    /// Returns how far below the start of some steps the visible area begins.
+    func distance(belowSteps number: Int) throws -> CGFloat {
+        view.contentOffset.y - (try frame(ofSteps: number)).minY
+    }
+
+    /// Returns the part of some steps that lies above the visible area.
+    func partAbove(ofSteps number: Int) throws -> CGFloat {
+        try distance(belowSteps: number) / frame(ofSteps: number).height
+    }
+
+    /// Scrolls until the visible area begins at a distance below the start of some steps.
+    func scroll(toSteps number: Int, below distance: CGFloat) async throws {
+        for _ in 0..<3 {
+            let row = IndexPath(item: Self.row, section: 0)
+            if let table = view as? UITableView, table.cellForRow(at: row) == nil {
+                table.scrollToRow(at: row, at: .top, animated: false)
+            } else if let list = view as? UICollectionView, list.cellForItem(at: row) == nil {
+                list.scrollToItem(at: row, at: .top, animated: false)
+            } else {
+                view.contentOffset.y = try frame(ofSteps: number).minY + distance
+            }
+            await settle()
+        }
+        try #require(abs(self.distance(belowSteps: number) - distance) < 1)
+    }
+
+    /// Turns the list with an animation, and returns once it has ended and the texts have their heights.
+    func turn() async {
+        UIView.animate(withDuration: 3_600) {
+            self.view.frame.size = CGSize(
+                width: self.view.frame.height,
+                height: self.view.frame.width
+            )
+            self.window.layoutIfNeeded()
+        }
+        CATransaction.flush()
+        await showFrames(4)
+        var layers = [view.layer]
+        while let layer = layers.popLast() {
+            layer.removeAllAnimations()
+            layers += layer.sublayers ?? []
+        }
+        await settle()
+    }
+
+    private func showFrames(_ count: Int) async {
+        for _ in 0..<count {
+            window.layoutIfNeeded()
+            CATransaction.flush()
+            await nextFrame()
+        }
+    }
+
+    /// Shows frames until the texts on screen have their layouts and their rows the heights.
+    ///
+    /// Text off screen waits for its height at a larger width until the animation of the turn has ended.
+    private func settle() async {
+        for _ in 0..<4 {
+            await showFrames(1)
+            for surface in Self.views(MarkdownSurfaceView.self, in: view) {
+                await surface.layout?.waitForLayout()
+            }
+        }
+        await showFrames(1)
+        window.layoutIfNeeded()
+    }
+
+    /// Returns the views of a type in a view, without those in cells that the list hides for later.
+    private static func views<View: UIView>(_ type: View.Type, in view: UIView) -> [View] {
+        view.subviews.filter { !$0.isHidden }.flatMap { subview in
+            (subview as? View).map { [$0] } ?? views(type, in: subview)
+        }
+    }
+}
+
+/// A row in a collection view with a long text above or below steps, whose layout waits until the test starts
+/// it.
+///
+/// The text has long words, which leave space at the ends of lines. Its estimated height at another width is
+/// therefore smaller than its exact one.
+@MainActor
+private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
+    UICollectionViewDelegateFlowLayout
+{
+    private static let heightOfSteps: CGFloat = 900
+
+    let view: TouchedList
+    private let document: DocumentStorage
+    private let isTextBelow: Bool
+    private let surface = MarkdownSurfaceView()
+    private let jobs = HeldJobs(isHolding: false)
+    private let window: UIWindow
+
+    init(paragraphs: Int, isTextBelow: Bool = false) async throws {
+        self.isTextBelow = isTextBelow
+        document = DocumentStorage(
+            width: 320,
+            style: TextSize.standard.style,
+            schedule: jobs.schedule
+        )
+        window = try makeWindow()
+        let layout = UICollectionViewFlowLayout()
+        layout.minimumLineSpacing = 0
+        view = TouchedList(
+            frame: CGRect(x: 0, y: 0, width: 320, height: 640),
+            collectionViewLayout: layout
+        )
+        super.init()
+        view.contentInsetAdjustmentBehavior = .never
+        view.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "row")
+        view.dataSource = self
+        view.delegate = self
+        surface.keepsVisibleContentInPlace = true
+        surface.layout = document.layout
+        let words = String(repeating: "Incomprehensibilities ", count: 20)
+        let text = (0..<paragraphs).map { "Paragraph \($0). " + words }
+        document.update(text: text.joined(separator: "\n\n"), isComplete: true)
+        await document.layout.waitForLayout()
+        window.addSubview(view)
+        window.isHidden = false
+        layOut()
+    }
+
+    func collectionView(_ view: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        2
+    }
+
+    func collectionView(
+        _ view: UICollectionView,
+        cellForItemAt indexPath: IndexPath
+    ) -> UICollectionViewCell {
+        let cell = view.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath)
+        if indexPath.item == 0 {
+            cell.contentView.addSubview(surface)
+        }
+        return cell
+    }
+
+    func collectionView(
+        _ view: UICollectionView,
+        layout: UICollectionViewLayout,
+        sizeForItemAt indexPath: IndexPath
+    ) -> CGSize {
+        CGSize(
+            width: view.bounds.width,
+            height: indexPath.item == 0 ? heightOfText + Self.heightOfSteps : 400
+        )
+    }
+
+    var heightOfText: CGFloat {
+        document.layout.height
+    }
+
+    /// Whether a part of the text has no exact height for the width yet.
+    var waitsForHeight: Bool {
+        document.layout.awaitsHeightsForWidth
+    }
+
+    private var topOfSteps: CGFloat {
+        isTextBelow ? 0 : heightOfText
+    }
+
+    /// How far below the start of the steps the visible area begins.
+    var distanceBelowSteps: CGFloat {
+        view.contentOffset.y - topOfSteps
+    }
+
+    func scroll(toSteps distance: CGFloat) {
+        view.contentOffset.y = topOfSteps + distance
+        layOut()
+    }
+
+    /// Turns the collection view without an animation and holds the layout of the text at the new width back.
+    func turn() {
+        jobs.isHolding = true
+        view.frame.size = CGSize(width: view.frame.height, height: view.frame.width)
+        layOut()
+    }
+
+    /// Lays the text out at the new width and gives the row the exact height.
+    func layOutText() async {
+        jobs.isHolding = false
+        while jobs.isHoldingAJob {
+            jobs.startNext()
+        }
+        await document.layout.waitForLayout()
+        layOut()
+        await showFrames(4)
+    }
+
+    /// Shows a number of frames, as the display does, with the height that the text has by then.
+    func showFrames(_ count: Int) async {
+        for _ in 0..<count {
+            await nextFrame()
+            layOut()
+        }
+    }
+
+    private func layOut() {
+        let top = isTextBelow ? Self.heightOfSteps : 0
+        surface.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: heightOfText)
+        surface.layoutIfNeeded()
+        surface.frame.size.height = heightOfText
+        view.collectionViewLayout.invalidateLayout()
+        window.layoutIfNeeded()
+        CATransaction.flush()
+    }
+}
+
+/// Returns when the display shows its next frame.
+@MainActor
+private func nextFrame() async {
+    await withCheckedContinuation { continuation in
+        NextFrame.main.schedule {
+            continuation.resume()
+        }
+    }
+}
+
+/// The view of an app that shows the steps of its work.
+private final class StepsView: UIView {}
+
+private struct Steps: UIViewRepresentable {
+    let height: CGFloat
+
+    /// The area that the steps cover at every width, in place of ``height``.
+    let area: CGFloat
+
+    func makeUIView(context: Context) -> StepsView {
+        StepsView()
+    }
+
+    func updateUIView(_ view: StepsView, context: Context) {}
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: StepsView,
+        context: Context
+    ) -> CGSize? {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        return CGSize(width: width, height: height + area / max(1, width))
+    }
+}
+
+/// The margins of a cell do not depend on its place under the status bar without the safe area.
+private final class ListCell: UICollectionViewListCell {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+
+private final class TableCell: UITableViewCell {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+
+/// A collection view that the test can touch.
+private final class TouchedList: UICollectionView {
+    var isTouched = false
+
+    override var isTracking: Bool { isTouched }
+}
