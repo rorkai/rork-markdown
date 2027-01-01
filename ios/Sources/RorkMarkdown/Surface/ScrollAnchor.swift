@@ -3309,8 +3309,9 @@ final class ScrollAnchor {
     /// A row that ended above the screen before the pass can have a cell too, and the list need not move for
     /// it. So the rows also count without such rows.
     ///
-    /// UIKit can measure a row after one below it, and the list then moves in that order too (iOS 27.2
-    /// simulator, 2027-01-01). Only the rows that it measured since its latest move count for such a move.
+    /// UIKit can measure a row after one below it as the phone turns, and the list then moves in that order too
+    /// (iOS 27.2 simulator, 2027-01-01). Only the rows that it measured since its latest move count for such a
+    /// move.
     private func isGrowth(
         _ distance: CGFloat,
         from offset: CGFloat,
@@ -3329,12 +3330,15 @@ final class ScrollAnchor {
     }
 
     /// Returns whether a distance is the growth of the rows that the layout has measured since the latest move
-    /// in this pass that the views recognized.
+    /// in this pass that the views recognized, while they settle at a new width.
+    ///
+    /// If the list does not move for such a row and the app scrolls by just its growth in the same pass, the two
+    /// look the same. At any other time than right after a new width, that counts as a scroll.
     private func isGrowthSinceLatestMove(
         _ distance: CGFloat,
         of rows: ArraySlice<ChangedRow>
     ) -> Bool {
-        guard let movesInPass else {
+        guard isSettlingAtNewWidth, let movesInPass else {
             return false
         }
         let growth = rows.reduce(0) { growth, row in
