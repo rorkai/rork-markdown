@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 58u
+#define RMD_ABI_VERSION 59u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -287,6 +287,20 @@ typedef struct RmdParser RmdParser;
 typedef struct RmdRecentLayouts RmdRecentLayouts;
 
 /**
+ * What a selection keeps of the texts that it lies in.
+ *
+ * A document keeps no lines, so it lays an element out again when a finger asks for a place there.
+ * The results stay here for the next question. They are those of at most 128 elements, of any
+ * number of documents. The texts of the elements with the two ends stay here too, because a change
+ * of the text before an end ends the selection.
+ *
+ * A view creates one with `rmd_selected_texts_create` when a selection starts and frees it with
+ * `rmd_selected_texts_free` when the selection ends. One thread at a time can use it, with the
+ * documents that it is passed along with. The host never reads its fields.
+ */
+typedef struct RmdSelectedTexts RmdSelectedTexts;
+
+/**
  * The widths of the text in a table's cells and the columns that fit them.
  *
  * The core lends one with each row that it laid out, in `RmdLaidOutElement`. It never changes.
@@ -306,6 +320,19 @@ typedef struct RmdTableMeasures RmdTableMeasures;
  * A callback only lends an element. `rmd_text_element_copy` gives a host its own one to keep.
  */
 typedef struct RmdTextElement RmdTextElement;
+
+/**
+ * The text that a finger landed on.
+ *
+ * Text can move while a finger rests on it, when new text arrives or the document gets another width.
+ * The finger then means the text that it landed on, not the one below it now. Every scroll and every
+ * tap starts with a finger that lands, so the core looks for the character under it only when
+ * `rmd_document_layout_touched_point` asks after the text changed.
+ *
+ * Create one with `rmd_document_layout_touched_text` and free it with `rmd_touched_text_free`. One
+ * thread at a time can use it. The host never reads its fields.
+ */
+typedef struct RmdTouchedText RmdTouchedText;
 
 /**
  * A status code that every export except `rmd_abi_version` returns.
@@ -3862,6 +3889,23 @@ typedef struct {
    */
   double offset;
 } RmdTouchCard;
+
+/**
+ * A place in the text of a document with the line that its caret lies on.
+ *
+ * The end of a wrapped line and the start of the next line are the same place, and so are the two
+ * sides of a change of direction.
+ */
+typedef struct {
+  /**
+   * The place, whose fragment has the `version` 0 when there is none.
+   */
+  RmdDocumentPosition position;
+  /**
+   * Whether the caret belongs to the text before the place and not to the text after it.
+   */
+  bool is_upstream;
+} RmdCaret;
 
 /**
  * The link under a touch.
@@ -8069,6 +8113,261 @@ RmdStatus rmd_document_layout_card_place(const RmdDocumentLayout *layout,
                                          RmdQuoteRule *out_rules,
                                          size_t capacity,
                                          size_t *out_count);
+
+/**
+ * Creates the texts of a selection, which hold nothing yet.
+ *
+ * The result is null only after a panic. Free it with `rmd_selected_texts_free`.
+ */
+RmdSelectedTexts *rmd_selected_texts_create(void);
+
+/**
+ * Frees the texts of a selection, or does nothing for null.
+ *
+ * # Safety
+ *
+ * `texts` is null or comes from `rmd_selected_texts_create`. No call uses it now, and none does
+ * afterward.
+ */
+void rmd_selected_texts_free(RmdSelectedTexts *texts);
+
+/**
+ * Notes the text that lies closest to a point where a finger landed.
+ *
+ * On `RMD_OK`, `*out_touched` is the text, or null in a document that shows none and for a point that
+ * is not finite. On another status, it is null too. The other arguments and the statuses are those of
+ * `rmd_document_layout_caret_at`. The result stays valid when the document changes or is freed.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`, with storage for a pointer.
+ */
+RmdStatus rmd_document_layout_touched_text(const RmdDocumentLayout *layout,
+                                           double x,
+                                           double y,
+                                           const RmdTouchCard *cards,
+                                           size_t card_count,
+                                           RmdTouchedText **out_touched);
+
+/**
+ * Returns where a finger would be if it had moved along with the character that it landed on.
+ *
+ * `x` and `y` of `rmd_document_layout_touched_text` are the place of the finger then. The character
+ * moves with its element until the text of the element changes. Only after that does the core lay out
+ * the element that the reader saw, once, to find the character in it.
+ *
+ * `*out_has_point` is false once the document changed the text before the character or removed it. The
+ * other arguments and the statuses are those of `rmd_document_layout_caret_at`, and a null `touched`
+ * or output is an invalid argument too.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`, without cards. `touched` is null or comes from
+ * `rmd_document_layout_touched_text` of the same document, and no other thread uses it. `out_x`,
+ * `out_y` and `out_has_point` are null or point to aligned storage, which may be uninitialized.
+ */
+RmdStatus rmd_document_layout_touched_point(const RmdDocumentLayout *layout,
+                                            const RmdSelectedTexts *texts,
+                                            const RmdTouchedText *touched,
+                                            double *out_x,
+                                            double *out_y,
+                                            bool *out_has_point);
+
+/**
+ * Frees the text that a finger landed on, or does nothing for null.
+ *
+ * # Safety
+ *
+ * `touched` is null or comes from `rmd_document_layout_touched_text`. No call uses it now, and none
+ * does afterward.
+ */
+void rmd_touched_text_free(RmdTouchedText *touched);
+
+/**
+ * Finds the place in the text that lies closest to a point of the document.
+ *
+ * `x` and `y` count in points from the top left corner of the document. Beside a card, the closest
+ * text that the card shows has the place, and so does it in a table whose card shows only the space
+ * around a cell there.
+ *
+ * `cards` holds the cards at the height of the point, and can hold others. `texts` holds the texts
+ * of the selection, or is null to keep nothing for the next question.
+ *
+ * On `RMD_OK`, `*out_caret` is the place, or has a fragment with the `version` 0 in a document that
+ * shows no text and for a point that is not finite. On another status, it has that too. The call
+ * returns `RMD_INVALID_ARGUMENT` for null `layout` or `out_caret` and for null `cards` with a nonzero
+ * count. It returns `RMD_RECURSIVE_CALL` while a call on the document or on `texts` runs, and
+ * `RMD_PANIC` or `RMD_POISONED` as `RmdDocumentLayout` describes. It reads the cards only while it
+ * runs and keeps no pointer.
+ *
+ * # Safety
+ *
+ * `layout` is null or a document from `rmd_document_layout_create`, and `texts` is null or comes
+ * from `rmd_selected_texts_create`. No other thread uses the two. `cards` points to `card_count`
+ * readable cards unless `card_count` is 0. `out_caret` is null or points to aligned storage for an
+ * `RmdCaret`, which may be uninitialized. Nothing writes the cards or uses that storage during the
+ * call, and the two do not overlap.
+ */
+RmdStatus rmd_document_layout_caret_at(const RmdDocumentLayout *layout,
+                                       const RmdSelectedTexts *texts,
+                                       double x,
+                                       double y,
+                                       const RmdTouchCard *cards,
+                                       size_t card_count,
+                                       RmdCaret *out_caret);
+
+/**
+ * Finds the character that lies closest to a point of the document.
+ *
+ * A formula counts as one character. At the edge of a card, this is the closest character on the
+ * line that shows 8 points or half of it. In an empty cell of a table, it is the closest one of the
+ * row.
+ *
+ * The arguments and the statuses are those of `rmd_document_layout_caret_at`. `*out_range` has both
+ * ends, or none when the closest element has no text and for a point that is not finite.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`, with storage for an `RmdDocumentSelection`.
+ */
+RmdStatus rmd_document_layout_character_at(const RmdDocumentLayout *layout,
+                                           const RmdSelectedTexts *texts,
+                                           double x,
+                                           double y,
+                                           const RmdTouchCard *cards,
+                                           size_t card_count,
+                                           RmdDocumentSelection *out_range);
+
+/**
+ * Returns where the caret of a place lies, as tall as its line.
+ *
+ * The frame starts at the caret and is `width` points wide. It counts from the top left corner of
+ * the document, with the text of a card where the reader scrolled it. It ends at the edges of the
+ * card, so a caret that the card hides has no width at the closer edge.
+ *
+ * `cards` holds the card of the line, and can hold others. `*out_has_frame` is false when the
+ * document has no such place and while its element is not laid out. The other arguments and the
+ * statuses are those of `rmd_document_layout_caret_at`, and a null `caret` or `out_has_frame` is an
+ * invalid argument too.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`. `caret` is null or points to a readable `RmdCaret`, which
+ * nothing writes during the call. `out_frame` and `out_has_frame` are null or point to aligned
+ * storage, which may be uninitialized, and none of the storage overlaps.
+ */
+RmdStatus rmd_document_layout_caret_frame(const RmdDocumentLayout *layout,
+                                          const RmdSelectedTexts *texts,
+                                          const RmdCaret *caret,
+                                          double width,
+                                          const RmdTouchCard *cards,
+                                          size_t card_count,
+                                          RmdFrame *out_frame,
+                                          bool *out_has_frame);
+
+/**
+ * Moves a caret by a number of characters or lines, back or up with a negative one.
+ *
+ * A formula counts as one character, and so does the step from one element into the next. A move by
+ * lines ends on the last of them, at the place that lies closest below or above the caret. In a
+ * table, the line below the last line of a cell is in the next row. Every move passes the elements
+ * that are not laid out.
+ *
+ * `cards` holds the cards at the heights of the caret and of the move, and can hold others.
+ * `*out_caret` is the new place, or has a fragment with the `version` 0 when the text ends before the
+ * move does. The other arguments and the statuses are those of `rmd_document_layout_caret_at`, and a
+ * null `caret` is an invalid argument too.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`. `caret` is null or points to a readable `RmdCaret`, which
+ * nothing writes during the call and which does not overlap the storage of `out_caret`.
+ */
+RmdStatus rmd_document_layout_move_caret(const RmdDocumentLayout *layout,
+                                         const RmdSelectedTexts *texts,
+                                         const RmdCaret *caret,
+                                         int64_t count,
+                                         bool is_by_lines,
+                                         const RmdTouchCard *cards,
+                                         size_t card_count,
+                                         RmdCaret *out_caret);
+
+/**
+ * Moves the ends of a selection to the edges of the characters and the formulas that hold them.
+ *
+ * A selection without text stays without text. `*out_selection` has the ends of `selection`, or none
+ * when the document no longer has one of them. The other arguments and the statuses are those of
+ * `rmd_document_layout_caret_at`, and a null `selection` is an invalid argument too.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`, without cards. `selection` is null or points to a readable
+ * selection, which nothing writes during the call and which does not overlap the storage of
+ * `out_selection`.
+ */
+RmdStatus rmd_document_layout_whole_characters(const RmdDocumentLayout *layout,
+                                               const RmdSelectedTexts *texts,
+                                               const RmdDocumentSelection *selection,
+                                               RmdDocumentSelection *out_selection);
+
+/**
+ * Remembers the texts of the elements that hold the ends of a selection, for
+ * `rmd_document_layout_kept_selection`.
+ *
+ * An end outside the document leaves what `texts` holds for that end. A selection that goes over
+ * several documents therefore holds its start with one call and its end with another.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` for a null argument, and the other statuses of
+ * `rmd_document_layout_caret_at`.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`. `selection` is null or points to a readable selection, which
+ * nothing writes during the call.
+ */
+RmdStatus rmd_document_layout_hold_selection(const RmdDocumentLayout *layout,
+                                             const RmdSelectedTexts *texts,
+                                             const RmdDocumentSelection *selection);
+
+/**
+ * Returns a selection after the text of a document changed, or none when the change ended it.
+ *
+ * The selection goes on while the text before each of its ends is still the text that
+ * `rmd_document_layout_hold_selection` remembered. When new text joins the last selected character,
+ * such as an accent after a letter, the selection holds all of it. An end outside the document is
+ * left as it is.
+ *
+ * `*out_selection` has the ends of `selection`, or none when the selection ended. The arguments and
+ * the statuses are those of `rmd_document_layout_whole_characters`, and a null `texts` is an invalid
+ * argument too.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_whole_characters`.
+ */
+RmdStatus rmd_document_layout_kept_selection(const RmdDocumentLayout *layout,
+                                             const RmdSelectedTexts *texts,
+                                             const RmdDocumentSelection *selection,
+                                             RmdDocumentSelection *out_selection);
+
+/**
+ * Returns the order of two places in the text as -1, 0 or 1, where `*out_has_order` is false when
+ * the document no longer has one of them.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` for a null argument, `RMD_RECURSIVE_CALL` while a call on
+ * the document runs and `RMD_POISONED` after a panic. Any other status than `RMD_OK` leaves zeros in
+ * the outputs.
+ *
+ * # Safety
+ *
+ * `layout` is null or a document from `rmd_document_layout_create` that no other thread uses.
+ * `out_order` and `out_has_order` are null or point to storage, which may be uninitialized.
+ */
+RmdStatus rmd_document_layout_position_order(const RmdDocumentLayout *layout,
+                                             RmdDocumentPosition first,
+                                             RmdDocumentPosition second,
+                                             int8_t *out_order,
+                                             bool *out_has_order);
 
 /**
  * Finds the link that a touch at a point of the document means.

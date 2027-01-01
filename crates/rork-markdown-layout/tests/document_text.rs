@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use rork_markdown_layout::document::{
-    CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, PlacedCard,
+    CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, LineHost, PlacedCard,
     TextPosition, TextSelection, TextUnit,
 };
 use rork_markdown_layout::element_geometry::SelectionArea;
@@ -524,6 +524,47 @@ fn a_selection_stays_while_the_text_before_its_ends_does() -> Result {
         let found = found.and_then(|kept| kept.start.zip(kept.end));
         let found = found.map(|(start, end)| (start.offset, end.offset));
         assert_eq!(found, kept.map(|end| (1, end)), "{piece:?}");
+    }
+    Ok(())
+}
+
+/// Returns where a finger on a point of a text lies once a piece arrived, and how often that laid out
+/// the text before it.
+fn moved_finger(
+    text: &str,
+    (x, y): (f64, f64),
+    piece: &str,
+) -> Result<(Option<(f64, f64)>, usize)> {
+    let mut document = WrittenDocument::new(None)?;
+    document.push(text, false);
+    let mut shown = KeptText(&document.layout);
+    let landed = DocumentText::new(&document.layout, &[], &mut shown).touched_text(x, y);
+    let mut touched = landed.ok_or("no text")?;
+    document.push(piece, false);
+    let mut shown = KeptText(&document.layout);
+    let mut moved = DocumentText::new(&document.layout, &[], &mut shown);
+    let mut platform = Platform::new(None)?;
+    let mut count = 0;
+    let mut point = None;
+    for _ in 0..2 {
+        point = moved.touched_point(&mut touched, |touched| {
+            count += 1;
+            touched.lay_out(&mut ElementLayouts::new(&mut LineHost(&mut platform)))
+        });
+    }
+    Ok((point, count))
+}
+
+#[test]
+fn a_finger_stays_on_the_character_that_it_landed_on() -> Result {
+    let long = "a".repeat(30);
+    for (text, point, piece, moved) in [
+        ("aa aa", (7.0, 5.0), "\n\nb", (Some((7.0, 5.0)), 0)),
+        ("aa aa", (20.0, 5.0), &long, (Some((5.0, 15.0)), 1)),
+        ("aa &am", (2.0, 5.0), "p; c", (Some((2.0, 5.0)), 1)),
+        ("aa &am", (25.0, 5.0), "p; c", (None, 1)),
+    ] {
+        assert_eq!(moved_finger(text, point, piece)?, moved, "{text:?}");
     }
     Ok(())
 }

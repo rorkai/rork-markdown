@@ -57,11 +57,10 @@ impl LaidOutText for SelectedTexts<'_> {
         let shown = place
             .as_ref()
             .and_then(|place| place.fragment.value.as_ref());
-        let with_images = place.as_ref().filter(|_| element.has_images);
         let look = TextLook {
             width: self.layout.width(),
             style: self.elements.document_style(),
-            images: with_images.map(|place| place.serial),
+            fragment: place.as_ref().map(|place| place.serial),
         };
         self.kept.text(element, look.clone(), || {
             let simplification = shown.map_or(Simplification::None, |shown| shown.simplification);

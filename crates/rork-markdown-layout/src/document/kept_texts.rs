@@ -57,16 +57,17 @@ pub struct TextLook {
     pub width: f64,
     /// The style of the block.
     pub style: Arc<DocumentStyle>,
-    /// The serial number of the fragment that shows an element with images, because the text also
-    /// depends on which of them have boxes there, or `None` for any other element.
-    pub images: Option<u64>,
+    /// The serial number of the fragment that shows the element, or `None` for an element that is not
+    /// laid out. A fragment decides which of its images have boxes and how much of the style its
+    /// text gives up.
+    pub fragment: Option<u64>,
 }
 
 impl PartialEq for TextLook {
     fn eq(&self, other: &Self) -> bool {
         self.width.total_cmp(&other.width).is_eq()
             && Arc::ptr_eq(&self.style, &other.style)
-            && self.images == other.images
+            && self.fragment == other.fragment
     }
 }
 

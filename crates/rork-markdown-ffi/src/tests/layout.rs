@@ -18,6 +18,7 @@ mod formulas;
 mod fragment;
 mod image_sizes;
 mod job;
+mod selection;
 mod touch;
 
 /// A paragraph style without a width, so that lines end only where the text ends a line, and

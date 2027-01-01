@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use super::block::{Block, PlacedFragment};
-use super::{CardInsets, DocumentLayout, DocumentLayoutChange, Fragment, Host, MeasuredTable};
+use super::{
+    CardInsets, DocumentLayout, DocumentLayoutChange, Fragment, Host, MeasuredTable, take_serial,
+};
 use crate::fragment::FragmentLines;
 use crate::script_sample::{SampledScript, ScriptSample};
 use crate::table::TableColumns;
@@ -131,7 +133,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         let mut placed = Vec::with_capacity(added_count);
         for fragment in added {
             placed.push(PlacedFragment {
-                serial: self.take_serial(),
+                serial: take_serial(),
                 fragment,
                 offset: 0.0,
             });

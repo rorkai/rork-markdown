@@ -131,7 +131,7 @@ pub trait LaidOutText {
 /// whose content lies where the reader scrolled it.
 pub struct DocumentText<'a, T> {
     pub(super) document: &'a DocumentLayout<T>,
-    cards: &'a [PlacedCard],
+    pub(super) cards: &'a [PlacedCard],
     pub(super) texts: &'a mut dyn LaidOutText,
 }
 
@@ -173,10 +173,21 @@ impl<'a, T> DocumentText<'a, T> {
     pub fn caret_at(&mut self, x: f64, y: f64) -> Option<Caret> {
         let place = self.closest_fragment(x, y)?;
         let element = self.texts.laid_out(place.id)?;
-        let geometry = self.geometry(place.id, &element);
-        let y = y - place.top;
+        Some(self.caret_in(place.id, &element, x, y - place.top))
+    }
+
+    /// Returns the caret of an element that lies closest to a point, whose height counts from the top
+    /// of the element.
+    pub(super) fn caret_in(
+        &self,
+        fragment: FragmentId,
+        element: &LaidOutElement,
+        x: f64,
+        y: f64,
+    ) -> Caret {
+        let geometry = self.geometry(fragment, element);
         let is_row = !element.text.cells.is_empty();
-        let x = match self.point_on_card(place.id, &geometry, x, y) {
+        let x = match self.point_on_card(fragment, &geometry, x, y) {
             Some(point) if point.is_beside || is_row && point.is_by_hidden_text(&geometry) => {
                 let shown = point.closest_shown(&geometry, |_| true);
                 shown.map_or(point.x, |edges| point.x.max(edges.start).min(edges.end))
@@ -184,7 +195,7 @@ impl<'a, T> DocumentText<'a, T> {
             Some(point) => point.x,
             None => x,
         };
-        Some(caret(place.id, geometry.position_at(x, y)))
+        caret(fragment, geometry.position_at(x, y))
     }
 
     /// Returns the unit of text under a point, or the closest one on the line that the height of the
@@ -284,13 +295,38 @@ impl<'a, T> DocumentText<'a, T> {
     ///
     /// On a card, the frame lies where the reader scrolled the text, also when the card hides it.
     pub fn caret_frame(&mut self, caret: Caret) -> Option<Frame> {
+        Some(self.caret_on_card(caret)?.0)
+    }
+
+    /// Returns the caret of a place as a frame of some width that starts where the caret lies, or
+    /// `None` as [`caret_frame`](Self::caret_frame) does.
+    ///
+    /// On a card, the frame ends at the edges of the card. A caret that the card hides is a frame
+    /// without width at the closer edge.
+    pub fn shown_caret_frame(&mut self, caret: Caret, width: f64) -> Option<Frame> {
+        let (frame, card) = self.caret_on_card(caret)?;
+        let (mut left, mut right) = (frame.left, frame.left + width);
+        if let Some(card) = card {
+            let Range { start, end } = card.columns;
+            left = left.min(end).max(start);
+            right = right.min(end).max(start);
+        }
+        Some(Frame {
+            left,
+            right,
+            ..frame
+        })
+    }
+
+    /// Returns the caret of a place where the reader scrolled it, and the card that it lies on.
+    fn caret_on_card(&mut self, caret: Caret) -> Option<(Frame, Option<&'a PlacedCard>)> {
         let place = self.document.fragment(caret.position.fragment)?;
         let element = self.texts.laid_out(place.id)?;
         let geometry = self.geometry(place.id, &element);
         let frame = geometry.caret_frame(position(caret))?;
-        let line = geometry.line_of(position(caret));
-        let shift = self.card_of(place.id, line).map_or(0.0, |card| card.offset);
-        Some(frame.moved(-shift, place.top))
+        let card = self.card_of(place.id, geometry.line_of(position(caret)));
+        let shift = card.map_or(0.0, |card| card.offset);
+        Some((frame.moved(-shift, place.top), card))
     }
 
     /// Returns the end of the unit of text after a caret, or `None` at the end of the document.
@@ -604,7 +640,7 @@ impl<'a, T> DocumentText<'a, T> {
     /// For a point on the card of a block, only the text of that block counts. The row above some code
     /// can be closer to the text above the card. The markers beside a card count only for a point
     /// beside the card.
-    fn closest_fragment(&self, x: f64, y: f64) -> Option<FragmentPlace<'a, T>> {
+    pub(super) fn closest_fragment(&self, x: f64, y: f64) -> Option<FragmentPlace<'a, T>> {
         if !x.is_finite() || !y.is_finite() {
             return None;
         }
@@ -655,7 +691,7 @@ impl<'a, T> DocumentText<'a, T> {
     }
 
     /// Returns the geometry of an element, which has no right edge when its text scrolls on a card.
-    fn geometry<'e>(
+    pub(super) fn geometry<'e>(
         &self,
         fragment: FragmentId,
         element: &'e LaidOutElement,
@@ -1033,7 +1069,7 @@ fn downstream(position: TextPosition) -> Caret {
     }
 }
 
-fn position(caret: Caret) -> Position {
+pub(super) fn position(caret: Caret) -> Position {
     Position {
         offset: caret.position.offset,
         affinity: caret.affinity,
