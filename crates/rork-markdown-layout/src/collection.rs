@@ -534,7 +534,11 @@ impl CollectionLayout {
         sections: impl IntoIterator<Item = Section<'a>>,
         mut closing: EarlierSections,
     ) -> EarlierPlaces {
-        let sections: Vec<Section<'a>> = sections.into_iter().collect();
+        let mut section_ids = HashSet::new();
+        let sections = sections.into_iter();
+        let sections: Vec<Section<'a>> = sections
+            .filter(|section| section_ids.insert(section.id))
+            .collect();
         let mut earlier = EarlierPlaces {
             keeps_items: false,
             offset: self.offset(),
@@ -547,15 +551,11 @@ impl CollectionLayout {
             .filter(|section| !section.edges.is_at_rest())
             .map(|section| (section.id(), section.edges))
             .collect();
-        let mut section_ids = HashSet::new();
         closing.note_new_sections(&sections, &earlier.items);
         let moves_items = closing.is_animated();
         let mut closing_sections = closing.closing_sections(&earlier);
         self.push_closing_sections(closing_sections.remove(&None));
         for section in &sections {
-            if !section_ids.insert(section.id) {
-                continue;
-            }
             let mut closing = closing.of(section.id, &earlier.items);
             let opens_new_items = closing.opens_new_items;
             let first = self.items.len();

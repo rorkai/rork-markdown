@@ -616,6 +616,23 @@ fn a_reader_of_a_removed_row_stays_when_the_row_above_it_moves_away() {
 }
 
 #[test]
+fn a_reader_of_a_removed_row_stays_when_all_rows_above_it_change_places() {
+    let pairs = (3..=100).step_by(2).flat_map(|id| [id + 1, id]);
+    let pairs: Vec<u64> = [1, 2].into_iter().chain(pairs).collect();
+    let reversed: Vec<u64> = [1].into_iter().chain((2..=100).rev()).collect();
+    for above in [pairs, reversed] {
+        let mut list = List::new(&rows(1..=120), 0.0);
+        list.scroll(list.top(101) + 20.0);
+        let tops = list.tops();
+        list.show(&rows(above.into_iter().chain(102..=120)));
+        assert_goes_on(&list, &tops, &HashMap::new());
+        let _ = list.rest([]);
+        let top = list.top(102);
+        assert!((-SPACE..SCREEN.height).contains(&top), "{top}");
+    }
+}
+
+#[test]
 fn an_anchor_stays_while_rows_above_it_change_their_order() {
     let mut list = List::new(&rows(1..=5), 0.0);
     let top = list.top(4);

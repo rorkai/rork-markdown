@@ -6675,9 +6675,10 @@ RmdStatus rmd_collection_layout_free(RmdCollectionLayout **layout);
  * is still there, or at the end of the content without one.
  *
  * If `update` is animated, new items open, others close and the rest moves to new places. An item that
- * closes keeps its place below the item that was above it until it is closed, and opens again from
- * where it is if it comes back meanwhile. The host then calls `rmd_collection_layout_advance_animation` in each frame until
- * `rmd_collection_layout_is_animating` gives false.
+ * closes stays below the closest item above it that keeps its place in the order, and opens again from
+ * where it is if it comes back meanwhile. The host then calls
+ * `rmd_collection_layout_advance_animation` in each frame until `rmd_collection_layout_is_animating`
+ * gives false.
  *
  * The call returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is null, when `sections` or
  * `items` is null with a nonzero count, when the sections together have another number of items than

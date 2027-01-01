@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use super::moving::{EarlierPlaces, items_that_stay, overlap};
+use super::moving::{EarlierPlaces, longest_run, overlap};
 use super::section::{PlacedItem, PlacedSection};
 use super::{CollectionLayout, CollectionLayoutChange, Place, Section, length};
 
@@ -227,8 +227,8 @@ impl CollectionLayout {
     /// update says.
     ///
     /// The rules for ids, sizes, the reader's place and the selection are those of
-    /// [`set_sections`](Self::set_sections). An item that closes keeps its place below the item that
-    /// was above it until it is closed, and so does a section. It is no longer part of the selection.
+    /// [`set_sections`](Self::set_sections). An item that closes stays below the closest item above it
+    /// that keeps its place in the order, and so does a section. It is no longer part of the selection.
     /// If it comes back meanwhile, it opens again from where it is.
     ///
     /// The host calls [`advance_animation`](Self::advance_animation) in each frame until
@@ -620,8 +620,8 @@ pub(super) struct EarlierSections {
     new_sections: HashMap<u64, u64>,
     /// The ids of the sections after the update, also of those without items.
     kept_sections: HashSet<u64>,
-    /// The ids of the items that stay while others change their order, or `None` if no item tells for
-    /// sure that it does.
+    /// The ids of the most items that can stay while the others go to other places in the order, or
+    /// `None` if all of them keep it.
     staying: Option<HashSet<u64>>,
     /// Whether the update opens and closes items, which it does if an earlier item is left.
     is_animated: bool,
@@ -670,15 +670,12 @@ impl EarlierSections {
             .filter_map(|item| Some((item.id, *places.get(&item.id)?)))
             .unzip();
         if !places.is_sorted() {
-            let stays = ids.into_iter().zip(items_that_stay(&places));
-            let staying: HashSet<u64> = stays
-                .filter_map(|(id, stays)| stays.then_some(id))
-                .collect();
-            self.staying = Some(staying).filter(|staying| !staying.is_empty());
+            let run = longest_run(&places);
+            self.staying = Some(run.into_iter().map(|index| ids[index]).collect());
         }
     }
 
-    /// Returns whether an item that closes can stay below another one, which does not move to another
+    /// Returns whether an item that closes can lie below another one, which is still there and keeps its
     /// place in the order.
     fn stays(&self, item: &PlacedItem) -> bool {
         let staying = self.staying.as_ref();

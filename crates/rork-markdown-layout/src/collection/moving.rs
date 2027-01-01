@@ -362,9 +362,9 @@ impl CollectionLayout {
     /// when it did not.
     ///
     /// Most items keep their order, and the others moved. The closest item to the reader that did not
-    /// move then stays where it was. An item that closes around the reader lies below one that did not
-    /// move, so the reader stays in it. If no item tells for sure that it stayed, as after the reverse
-    /// order, the items in the view stay there as well as they can.
+    /// move then stays where it was. If no item tells for sure that it stayed, as after the reverse
+    /// order, the items in the view stay there as well as they can. A reader in an item that closes stays
+    /// in it, unless that is more than a screen away from there.
     pub(super) fn offset_after_moves(&self, earlier: &EarlierPlaces) -> Option<f64> {
         let reader = self.place?.id;
         let (left, indexes): (Vec<&PlacedItem>, Vec<usize>) = earlier
@@ -401,24 +401,31 @@ impl CollectionLayout {
             );
             now.start - before.start
         };
-        if let Some(index) = closest {
-            return (index != place && !closes).then(|| earlier.offset + shift(index));
-        }
-        let view = earlier.offset..earlier.offset + self.viewport.height;
-        let (mut height, mut moment) = (0.0, 0.0);
-        for (index, item) in left.iter().enumerate() {
-            if overlap(&item.shown_heights(), &view) {
-                let item_height = item.shown_outer_height();
-                height += item_height;
-                moment += item_height * shift(index);
+        let offset = if let Some(index) = closest {
+            earlier.offset + shift(index)
+        } else {
+            let view = earlier.offset..earlier.offset + self.viewport.height;
+            let (mut height, mut moment) = (0.0, 0.0);
+            for (index, item) in left.iter().enumerate() {
+                if overlap(&item.shown_heights(), &view) {
+                    let item_height = item.shown_outer_height();
+                    height += item_height;
+                    moment += item_height * shift(index);
+                }
             }
-        }
-        (height > 0.0).then(|| earlier.offset + moment / height)
+            earlier.offset + if height > 0.0 { moment / height } else { 0.0 }
+        };
+        let stays = if closes {
+            (self.offset() - offset).abs() <= self.viewport.height
+        } else {
+            closest == Some(place)
+        };
+        (!stays).then_some(offset)
     }
 }
 
 /// Returns for each number whether every longest run of increasing numbers has it.
-pub(super) fn items_that_stay(numbers: &[usize]) -> Vec<bool> {
+fn items_that_stay(numbers: &[usize]) -> Vec<bool> {
     let up_to = lengths_of_runs(numbers.iter().copied());
     let from = lengths_of_runs(numbers.iter().rev().map(|number| usize::MAX - number));
     let longest = up_to.iter().copied().max().unwrap_or(0);
@@ -434,6 +441,21 @@ pub(super) fn items_that_stay(numbers: &[usize]) -> Vec<bool> {
         .zip(is_in_a_run)
         .map(|(length, is_in)| is_in && counts[*length] == 1)
         .collect()
+}
+
+/// Returns the indexes of a longest run of increasing numbers.
+pub(super) fn longest_run(numbers: &[usize]) -> HashSet<usize> {
+    let lengths = lengths_of_runs(numbers.iter().copied());
+    let mut length = lengths.iter().copied().max().unwrap_or(0);
+    let mut next = usize::MAX;
+    let mut run = HashSet::with_capacity(length);
+    for (index, &number) in numbers.iter().enumerate().rev() {
+        if length > 0 && lengths[index] == length && number < next {
+            run.insert(index);
+            (length, next) = (length - 1, number);
+        }
+    }
+    run
 }
 
 /// Returns for each number the length of the longest run of increasing numbers that ends there.
