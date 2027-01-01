@@ -46,12 +46,16 @@ final class CoreEndFollower {
         var isExact = false
     }
 
+    /// The shortest length in points by which the follower moves the content.
+    let pixel: CGFloat
+
     private var follower: OpaquePointer?
 
     /// Creates a follower for a scroll view that nobody has seen yet.
     ///
     /// - Parameter pixel: The shortest length in points by which the scroll view can scroll.
     init(pixel: CGFloat) {
+        self.pixel = pixel
         _ = rmd_end_follower_create(pixel, &follower)
     }
 

@@ -219,6 +219,50 @@ struct ScrollViewScrollTests {
         #expect(scrolls.count == 1)
     }
 
+    @Test("An app that puts the content elsewhere while it scrolls ends the scroll")
+    func scrollInsideAScroll() throws {
+        let screen = try makeScreen()
+        let list = screen.list
+        for id in [28, 30] {
+            list.scrollToItem(id, at: .top, animated: false)
+        }
+        let offset = list.contentOffset.y - 100
+        var isMoved = false
+        scrolls.onScroll = {
+            if !isMoved {
+                isMoved = true
+                list.contentOffset.y = offset
+                list.apply([.init(id: 0, items: screen.rows)])
+            }
+        }
+        list.delegate = scrolls
+        list.scrollToItem(33, at: .top, animated: true)
+        _ = screen.offsetsUntilRest()
+        #expect(isMoved)
+        #expect(list.contentOffset.y == offset)
+        #expect(scrolls.count == 0)
+    }
+
+    @Test("A scroll is over when its item is there, also while other rows open and close")
+    func scrollEndsWhileRowsMove() throws {
+        let screen = try makeScreen()
+        let list = screen.list
+        list.scrollToItem(30, at: .top, animated: false)
+        list.delegate = scrolls
+        list.scrollToItem(31, at: .top, animated: true)
+        for frame in 0..<120 {
+            var rows = screen.rows
+            if frame.isMultiple(of: 2) {
+                rows.insert(Self.row(100), at: 34)
+            }
+            list.apply([.init(id: 0, items: rows)])
+            screen.frames.show()
+        }
+        #expect(screen.frames.isWaiting)
+        #expect(list.frame(ofItem: 31)?.minY == list.contentOffset.y)
+        #expect(scrolls.count == 1)
+    }
+
     @Test("The same sections again do not hold a reader with selected text above the end")
     func updateWithASelection() async throws {
         let screen = try ListScreen(Array(1...12))
