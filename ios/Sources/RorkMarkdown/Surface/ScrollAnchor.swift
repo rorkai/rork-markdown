@@ -394,7 +394,7 @@ final class ScrollAnchor {
             offset = scrollView.contentOffset.y
         }
 
-        /// Notes the rows whose cells have an index path.
+        /// Notes the rows, or none if one of them has a cell without an index path.
         ///
         /// Only two cells are asked for their index paths, because the search for one is slow.
         convenience init(of scrollView: UIScrollView) {
@@ -417,10 +417,8 @@ final class ScrollAnchor {
             if scrollView is UICollectionView, first?.cell !== last?.cell {
                 cells.append(last?.cell)
             }
-            self.init(
-                rows: cells.compactMap { $0.flatMap { Row(in: $0, of: scrollView) } },
-                of: scrollView
-            )
+            let rows = cells.compactMap { $0.flatMap { Row(in: $0, of: scrollView) } }
+            self.init(rows: rows.count == cells.count ? rows : [], of: scrollView)
         }
 
         /// Returns another note of the same rows at the same places.
@@ -451,12 +449,31 @@ final class ScrollAnchor {
             return true
         }
 
-        /// Returns whether a cell still shows the last of the rows, which stays on screen for a reader at the
-        /// end.
-        func haveCells(in scrollView: UIScrollView) -> Bool {
-            rows.last.map { row in
-                row.cell.map { scrollView.indexPathOfRow(in: $0) == row.indexPath } ?? false
-            } ?? true
+        /// What has become of the cell of the last row, which stays on screen for a reader at the end.
+        enum LastCell {
+            case shown, lost
+
+            /// The collection view lays out its cells and has not come to this one yet, so it does not tell its
+            /// index path (iOS 27.2 simulator, 2027-01-01).
+            case inLayout
+        }
+
+        /// Returns what has become of the cell of the last row.
+        ///
+        /// `reloadData` takes its index path too, but it also hides the cell or takes it out of the list.
+        func lastCell(in scrollView: UIScrollView) -> LastCell {
+            guard let row = rows.last else {
+                return .shown
+            }
+            guard let cell = row.cell else {
+                return .lost
+            }
+            if let indexPath = scrollView.indexPathOfRow(in: cell) {
+                return indexPath == row.indexPath ? .shown : .lost
+            }
+            let isInLayout =
+                scrollView is UICollectionView && !cell.isHidden && cell.superview === scrollView
+            return isInLayout ? .inLayout : .lost
         }
 
         /// Removes the rows that the app has removed, and returns whether the last one was among them.
@@ -2982,8 +2999,10 @@ final class ScrollAnchor {
             rowsOfReaderAtEnd = []
             return
         }
-        noteReload(of: scrollView)
         guard rowsOfReaderAtEnd.last?.follow(scrollView) != true else {
+            return
+        }
+        guard noteReload(of: scrollView) else {
             return
         }
         let rows = RowsOnScreen(of: scrollView)
@@ -3001,11 +3020,16 @@ final class ScrollAnchor {
     /// cell. The note stays until the layout pass of the next frame has ended, or until the scroll view has cells
     /// again. An app that reloads for each piece of a text can do so again in that time, and UIKit then puts back
     /// the row that was there at that moment.
-    private func noteReload(of scrollView: UIScrollView) {
-        guard let rows = rowsOfReaderAtEnd.last, !rows.isBeforeReload,
-            !rows.haveCells(in: scrollView)
-        else {
-            return
+    ///
+    /// - Returns: Whether the cells can have index paths now.
+    @discardableResult
+    private func noteReload(of scrollView: UIScrollView) -> Bool {
+        guard let rows = rowsOfReaderAtEnd.last, !rows.isBeforeReload else {
+            return true
+        }
+        let cell = rows.lastCell(in: scrollView)
+        guard cell == .lost else {
+            return cell == .shown
         }
         rows.isBeforeReload = true
         if scrollView is UITableView {
@@ -3025,6 +3049,7 @@ final class ScrollAnchor {
                 }
             }
         }
+        return true
     }
 
     /// Clears ``rowsBeforeEstimates`` after the layout pass of the next frame, because a list can put its
