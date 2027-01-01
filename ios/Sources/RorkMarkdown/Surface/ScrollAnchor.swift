@@ -2786,10 +2786,11 @@ final class ScrollAnchor {
             rowsBeforeEstimates = earlierRows
         } else {
             guard followsOtherContent || isInTurn,
-                let rows = rowsKeptInEstimates(from: observedOffset, in: list)
+                let keptRows = rowsKeptInEstimates(from: observedOffset, in: list)
             else {
                 return false
             }
+            let rows = RowsOnScreen(rows: keptRows.rows)
             if earlierRows == nil {
                 heightAfterReload = nil
             }
@@ -2943,7 +2944,9 @@ final class ScrollAnchor {
             return
         }
         rows.isBeforeReload = true
-        movesAfterReload = 0
+        if scrollView is UITableView {
+            movesAfterReload = 0
+        }
         NextFrame.main.schedule { [weak self, weak scrollView] in
             NextFrame.main.schedule { [weak self, weak scrollView] in
                 guard let self, let scrollView, rowsOfReaderAtEnd.contains(where: { $0 === rows })

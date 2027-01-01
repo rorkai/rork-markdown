@@ -1721,8 +1721,8 @@ func listThatHoldsItsOffsetWinsWhileRowsArrive(count: Int) async throws {
 
 /// The rows come back to the same place on the screen each time, as they do when UIKit puts them back.
 @MainActor
-@Test("A list that holds its offset wins after reloadData")
-func listThatHoldsItsOffsetWinsAfterAReload() async throws {
+@Test("A list that holds its offset wins after reloadData", arguments: [300, 3_000] as [CGFloat])
+func listThatHoldsItsOffsetWinsAfterAReload(heightOfNewRow: CGFloat) async throws {
     let list = try await ListWithRowsAroundADocument()
     await list.stream(titled(40))
     list.scrollToEnd()
@@ -1730,7 +1730,7 @@ func listThatHoldsItsOffsetWinsAfterAReload() async throws {
     let offset = list.view.contentOffset.y
 
     list.view.heldOffset = offset
-    await list.reloadData(addingRowWithHeight: 300)
+    await list.reloadData(addingRowWithHeight: heightOfNewRow)
     await showFrames(2)
     #expect(list.view.holdCount < 10)
     #expect(abs(list.view.contentOffset.y - offset) < 1)
