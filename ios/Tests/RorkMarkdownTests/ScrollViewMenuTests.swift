@@ -209,6 +209,25 @@ struct ScrollViewMenuTests {
         #expect(list.selectedTextRange == nil)
     }
 
+    @Test("A right click selects the word below it, or the closer one between two words")
+    func rightClickSelectsTheWordUnderIt() throws {
+        let screen = try ListScreen(items: [#"Use (\(x\)y) here now"#])
+        let list = screen.list
+        func select(_ distance: CGFloat, from offset: Int) throws -> String? {
+            list.selectedTextRange = nil
+            let caret = list.caretRect(for: try screen.position(offset, in: 0))
+            _ = list.hitTest(
+                CGPoint(x: caret.minX + distance, y: caret.midY),
+                with: Click(.secondary, keys: [])
+            )
+            return list.selectedTextRange.flatMap(list.text)
+        }
+        #expect(try select(-1, from: 8)?.contains("x") == true)
+        #expect(try select(1, from: 5)?.contains("x") == true)
+        #expect(try select(1, from: 15) == "here")
+        #expect(try select(-1, from: 16) == "now")
+    }
+
     @Test("VoiceOver offers the entries of the app's menu for a text")
     func voiceOverOffersTheMenu() throws {
         let screen = try ListScreen(items: ["@Weather", "A walk."])

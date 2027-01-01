@@ -233,8 +233,8 @@ extension MarkdownScrollView {
         guard let textInteraction, interactionShouldBegin(textInteraction, at: point),
             let place = closestPosition(to: point),
             !isSelected(place),
-            let word = word(at: place, .forward) ?? word(at: place, .backward),
-            rects(for: word).contains(where: { $0.rect.insetBy(dx: -8, dy: -8).contains(point) }),
+            let word = word(at: place, under: point, reach: 0)
+                ?? word(at: place, under: point, reach: 8),
             becomeFirstResponder()
         else {
             return
@@ -242,11 +242,21 @@ extension MarkdownScrollView {
         moveSelection(from: word.start, to: word.end)
     }
 
+    /// Returns the word before or after a place that a point lies on, or that is no farther from it
+    /// than `reach`, as between two words.
     private func word(
         at place: UITextPosition,
-        _ direction: UITextStorageDirection
+        under point: CGPoint,
+        reach: CGFloat
     ) -> UITextRange? {
-        tokenizer.rangeEnclosingPosition(place, with: .word, inDirection: .storage(direction))
+        let words = [UITextStorageDirection.forward, .backward].compactMap {
+            tokenizer.rangeEnclosingPosition(place, with: .word, inDirection: .storage($0))
+        }
+        return words.first { word in
+            rects(for: word).contains {
+                $0.rect.insetBy(dx: -reach, dy: -reach).contains(point)
+            }
+        }
     }
 
     /// Returns whether a place in the text lies in the selection.
