@@ -12,9 +12,11 @@ final class SectionSteps {
     var onChange: (AnyHashable?) -> Void = { _ in }
 
     private var steps: [Step]
+    private let states: (open: String, closed: String)
     private let log = MarkdownDocument("```text\n", isComplete: false)
 
     init(texts: SectionTexts) {
+        states = texts.stepStates
         steps = [
             Step(title: texts.steps[0], state: .done) {
                 .init(id: "guide", document: MarkdownDocument(texts.guide), margins: Step.margins)
@@ -44,9 +46,11 @@ final class SectionSteps {
     /// The steps as sections, each with a title and with a body while it is open.
     var sections: [MarkdownScrollView.Section] {
         steps.indices.map { index in
+            let isOpen = steps[index].isOpen
             let title = StepTitle(step: steps[index]) { [weak self] in
                 self?.toggle(index)
             }
+            .accessibilityValue(isOpen ? states.open : states.closed)
             let view = UIHostingConfiguration { title }.margins(.all, 0)
             var section = MarkdownScrollView.Section(
                 id: "step \(index)",
