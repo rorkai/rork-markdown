@@ -77,6 +77,46 @@ struct ScrollViewMoveTests {
         #expect(screen.top(4) > fourth + 40)
     }
 
+    @Test("A row that comes in from below with other content does not move the others at once")
+    func rowComesInWithOtherContent() throws {
+        let screen = try MovingScreen(Array(1...30))
+        try #require(screen.view(of: 28) == nil)
+        screen.documents[28] = MarkdownDocument(String(repeating: "Other words. ", count: 60))
+        let tops = (1...4).map(screen.top)
+        screen.show([1, 28] + Array(2...27) + [29, 30])
+        #expect((1...4).map(screen.top) == tops)
+        var earlier = tops
+        while screen.frames.isWaiting {
+            screen.frames.show()
+            let now = (1...4).map(screen.top)
+            for (top, before) in zip(now, earlier) where !top.isNaN && !before.isNaN {
+                try #require(abs(top - before) < 60)
+            }
+            earlier = now
+        }
+        #expect(screen.top(28) > tops[0] && screen.top(28) < tops[2])
+    }
+
+    @Test("The rows below go at once with a text that grows after it took the place of another one")
+    func rowsGoWithGrowingText() async throws {
+        let screen = try MovingScreen([1, 2, 3])
+        let document = MarkdownDocument("One line", isComplete: false)
+        screen.documents[1] = document
+        screen.show([1, 2, 3])
+        for line in 0..<4 {
+            screen.frames.show()
+            let (top, height) = (screen.top(2), document.height)
+            document.append("\n\nLine \(line)")
+            await document.storage?.layout.waitForLayout()
+            screen.window.layoutIfNeeded()
+            try #require(document.height > height + 10)
+            #expect(abs(screen.top(2) - top - (document.height - height)) < 1)
+        }
+        screen.frames.showAll()
+        let end = try #require(screen.view(of: 1)?.frame.maxY)
+        #expect(abs(screen.top(2) + screen.list.contentOffset.y - end - 24) < 1)
+    }
+
     @Test("The handles and the highlight go along with the text of a row")
     func selectionGoesAlong() throws {
         let screen = try MovingScreen([1, 2, 3, 4, 5])

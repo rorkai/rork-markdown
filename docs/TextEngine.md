@@ -930,13 +930,13 @@ An update with an animation takes each row of the internal scroll view on iOS fr
 | A row is off the screen before and after | Nothing. It is at its new place at once. |
 | No row is left | The new rows at once. |
 
-The core gives every row its new place at once and keeps how far from it the row still shows. This distance goes to 0 with the spring of a row that opens. An update in the middle of another one therefore goes on from what shows at that moment, and at its speed. The layout has the new places all the time, so a scroll or a text that grows meanwhile needs no rule of its own. The edges of the box around a section go the same way. The view puts its rows, their backgrounds, the highlight and the handles of a selection and the frames for VoiceOver where the rows show.
+The core gives every row its new place at once and keeps how far from it the row still shows. This distance goes to 0 with the spring of a row that opens. An update in the middle of another one therefore goes on from what shows at that moment, and at its speed. One without an animation does too, but only for the rows that already move. The layout has the new places all the time, so a scroll or a text that grows meanwhile needs no rule of its own. The edges of the box around a section go the same way. The view puts its rows, their backgrounds, the highlight and the handles of a selection and the frames for VoiceOver where the rows show.
 
 The text at the top of the screen stays where it is. If its row goes to another place in the order, the reader does not go with it, because a list that scrolls after a move is hard to follow. Most rows keep their order, and the closest one of them stays instead. In the reverse order, none of them does, and the rows on the screen then stay on it. A reader who follows the end stays there.
 
 A row fades only if all of its section comes or goes. A body that opens below its title shows with its full color and is cut off at its lower edge. If the reader has turned animations off, a new row fades in at its place and all others are at theirs at once.
 
-A selection stays as long as its start lies above its end. If a row with one of its ends goes, that end moves to the closest text that is left in the selection. The selection ends if nothing is left in it, if its ends change their order, or if a row with one of them gets other content.
+A selection stays as long as its start lies above its end. If a row with one of its ends goes, that end moves to the closest text that is left in the selection. The selection ends if nothing is left in it, if its ends change their order, or if another text takes the place of the one that holds one of them. After Select All, the other text is selected too.
 
 ### Reading with VoiceOver
 

@@ -353,7 +353,7 @@ impl CollectionLayout {
     pub fn distance_to_end(&self, offset: f64) -> EndDistance {
         let first = self.first_below(offset + self.viewport.top_inset);
         EndDistance {
-            height: (self.offset_at_end(self.coming_height()) - offset).max(0.0),
+            height: self.coming_distance_to_end(offset).max(0.0),
             is_exact: !self.items[first..]
                 .iter()
                 .any(|item| item.is_estimated && !item.closes()),
@@ -544,7 +544,7 @@ impl CollectionLayout {
         };
         let moving_sections = earlier.sections.iter();
         let moving_sections: HashMap<u64, &PlacedSection> = moving_sections
-            .filter(|section| !section.is_at_rest())
+            .filter(|section| section.part < 1.0 || !section.edges.is_at_rest())
             .map(|section| (section.id(), section))
             .collect();
         let mut section_ids = HashSet::new();
@@ -578,9 +578,14 @@ impl CollectionLayout {
             if first < self.items.len() {
                 let mut placed = PlacedSection::new(section, first..self.items.len());
                 let items = &self.items[first..];
-                let opens = opens_new_items && earlier.has_no_item_of(items);
-                let earlier = moving_sections.get(&section.id).copied();
-                placed.go_on_from(earlier, opens, items.iter().all(PlacedItem::closes));
+                let moving = moving_sections.get(&section.id).copied();
+                if let Some(moving) = moving {
+                    placed.edges = moving.edges;
+                }
+                if !earlier.showed_in_full(items) {
+                    placed.go_on_from(moving, opens_new_items);
+                }
+                placed.closes = items.iter().all(PlacedItem::closes);
                 self.sections.push(placed);
             }
             self.push_closing_sections(closing_sections.remove(&Some(section.id)));

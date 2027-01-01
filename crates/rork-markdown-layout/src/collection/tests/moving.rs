@@ -502,6 +502,110 @@ fn another_row_in_the_only_section_is_there_at_once() {
     assert_near(heights.sum(), height_of(2));
 }
 
+#[test]
+fn a_section_that_closes_goes_on_after_another_update() {
+    let closing = [(1, vec![1]), (2, vec![]), (3, vec![3])];
+    for is_animated in [false, true] {
+        let mut list = List::new(&rows(1..=3), 0.0);
+        let opacity = |list: &List| {
+            let place = list
+                .layout
+                .sections_in(0.0..1e6)
+                .find(|place| place.id == 2);
+            place.map(|place| place.opacity)
+        };
+        list.show(&closing);
+        for _ in 0..12 {
+            list.show_frame();
+        }
+        let earlier = opacity(&list);
+        assert!(earlier.is_some_and(|opacity| (0.2..0.8).contains(&opacity)));
+        let update = CollectionUpdate {
+            is_animated,
+            ..CollectionUpdate::default()
+        };
+        let tops = list.tops();
+        list.update_with(&closing, update);
+        assert_eq!(opacity(&list), earlier);
+        assert_goes_on(&list, &tops, &HashMap::new());
+        list.update_with(&rows(1..=3), update);
+        assert_eq!(opacity(&list), earlier);
+        list.update_with(&closing, update);
+        let _ = list.rest([]);
+        assert_eq!(opacity(&list), None);
+        assert_near(list.top(3), height_of(1) + 3.0 * SPACE);
+    }
+}
+
+#[test]
+fn sections_off_the_screen_are_there_at_once() {
+    let mut list = List::new(&rows(1..=20), 0.0);
+    list.show(&rows(1..=2_000));
+    assert!(!list.layout.is_animating());
+    let sections = list.layout.sections_in(0.0..1e6);
+    assert_near(sections.map(|place| place.opacity).sum(), 2_000.0);
+}
+
+#[test]
+fn an_item_that_goes_to_a_section_that_opens_still_shows() {
+    let mut list = List::new(&[(1, vec![1, 2]), (3, vec![3])], 0.0);
+    list.show(&[(1, vec![1, 2]), (4, vec![4]), (3, vec![3])]);
+    let tops = list.tops();
+    list.show(&[(1, vec![1]), (4, vec![2, 4]), (3, vec![3])]);
+    assert_goes_on(&list, &tops, &HashMap::new());
+    let place = list.layout.place(2);
+    assert_eq!(place.map(|place| place.opacity), Some(1.0));
+}
+
+#[test]
+fn the_end_is_known_while_the_section_of_the_reader_closes() {
+    let mut list = List::new(&rows(1..=8), 0.0);
+    list.scroll(list.top(3) + 10.0);
+    list.show(&rows((1..=8).filter(|id| *id != 3)));
+    let coming = list.layout.distance_to_end(list.offset).height;
+    while list.layout.is_animating() {
+        list.show_frame();
+        assert_near(list.layout.distance_to_end(list.offset).height, coming);
+    }
+}
+
+#[test]
+fn an_anchor_stays_while_rows_above_it_change_their_order() {
+    let mut list = List::new(&rows(1..=5), 0.0);
+    let top = list.top(4);
+    let update = CollectionUpdate {
+        anchor: Some(4),
+        is_animated: true,
+        ..CollectionUpdate::default()
+    };
+    list.update_with(&rows([2, 1, 3, 4, 5]), update);
+    list.show_frame();
+    let change = list
+        .layout
+        .set_size(1, size(height_of(1) + 50.0, ContentChange::Moved(0.0)));
+    list.follow(change);
+    while list.layout.is_animating() {
+        assert_near(list.top(4), top);
+        list.show_frame();
+    }
+    assert_near(list.top(4), top);
+}
+
+#[test]
+fn rows_go_on_from_where_they_show_to_other_places_without_an_animation() {
+    let mut list = List::new(&rows(1..=5), 0.0);
+    let place = list.top(1);
+    list.show(&rows([3, 2, 1, 4, 5]));
+    for _ in 0..12 {
+        list.show_frame();
+    }
+    let (tops, edges) = (list.tops(), list.edges());
+    list.update_with(&rows(1..=5), CollectionUpdate::default());
+    assert_goes_on(&list, &tops, &edges);
+    let _ = list.rest([]);
+    assert_near(list.top(1), place);
+}
+
 /// Numbers that look random and are the same in every run.
 struct Numbers(u64);
 
@@ -591,8 +695,17 @@ fn nothing_jumps_in_any_order_of_changes() {
                 change_items(&mut rows, &mut numbers, 100 + step);
             }
             let (tops, edges) = (list.tops(), list.edges());
-            list.show(&rows);
-            assert_goes_on(&list, &tops, &edges);
+            if numbers.next(5) == 0 {
+                let moving = list.layout.items_in(-1e9..1e9);
+                let moving = moving.filter(|place| place.translation_y != 0.0);
+                let moving: Vec<u64> = moving.map(|place| place.id).collect();
+                let tops = tops.into_iter().filter(|(id, _)| moving.contains(id));
+                list.update_with(&rows, CollectionUpdate::default());
+                assert_goes_on(&list, &tops.collect(), &HashMap::new());
+            } else {
+                list.show(&rows);
+                assert_goes_on(&list, &tops, &edges);
+            }
             for _ in 0..numbers.next(20) {
                 list.show_frame();
                 if has_rows_of_one_item {

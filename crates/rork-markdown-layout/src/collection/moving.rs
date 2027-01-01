@@ -97,20 +97,15 @@ pub(super) struct EarlierPlaces {
     pub(super) indexes: HashMap<u64, usize>,
     pub(super) sections: Vec<PlacedSection>,
     pub(super) offset: f64,
-    /// Whether one of the items is left, and the update moves it.
+    /// Whether the update is animated and one of the items is left.
     pub(super) keeps_items: bool,
 }
 
 impl EarlierPlaces {
-    /// Returns whether the items all came after that, or were in a section that did not show in full.
-    pub(super) fn has_no_item_of(&self, items: &[PlacedItem]) -> bool {
-        items.iter().all(|item| {
-            let index = self.indexes.get(&item.id);
-            index.is_none_or(|&index| {
-                let section = &self.sections[self.items[index].section];
-                section.part < 1.0
-            })
-        })
+    /// Returns whether one of the items was in a section that showed in full.
+    pub(super) fn showed_in_full(&self, items: &[PlacedItem]) -> bool {
+        let mut indexes = items.iter().filter_map(|item| self.indexes.get(&item.id));
+        indexes.any(|&index| self.sections[self.items[index].section].part >= 1.0)
     }
 
     /// Returns the items that showed a part, from top to bottom.
@@ -174,7 +169,8 @@ impl CollectionLayout {
     /// Has everything that the reader saw before an update or sees now go from where it was to its
     /// place.
     ///
-    /// Something that comes from far away comes in from the edge of the view.
+    /// Something that comes from far away comes in from the edge of the view. Without an animation, only
+    /// what moved before goes on, and everything else is at its place.
     pub(super) fn move_from(&mut self, earlier: &EarlierPlaces) {
         let offset = self.offset();
         let height = self.viewport.height;
@@ -198,6 +194,9 @@ impl CollectionLayout {
                 continue;
             };
             let earlier_item = &earlier.items[earlier_index];
+            if !earlier.keeps_items && earlier_item.translation.is_at_rest() {
+                continue;
+            }
             let heights = shifted(earlier_item.shown_heights(), -earlier.offset);
             let start = heights.start + distance_to_view(&heights, height);
             let left = self.content_left(&item, &self.sections[item.section]);
@@ -220,7 +219,10 @@ impl CollectionLayout {
             .map(|section| (section.id(), section))
             .collect();
         for section in &mut self.sections {
-            let Some(earlier_section) = earlier_sections.get(&section.id()) else {
+            let earlier_section = earlier_sections.get(&section.id());
+            let earlier_section = earlier_section
+                .filter(|section| earlier.keeps_items || !section.edges.is_at_rest());
+            let Some(earlier_section) = earlier_section else {
                 continue;
             };
             let heights = shifted(earlier_section.shown_heights(), -earlier.offset);

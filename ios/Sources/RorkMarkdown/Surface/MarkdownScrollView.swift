@@ -232,8 +232,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// The numbers of the sections that are gone but still close, by their ids.
     private var closingSections: [AnyHashable: UInt64] = [:]
 
-    /// The items on the screen that got other content, until their heights are known and the items below
-    /// them are at their new places.
+    /// The items on the screen that got other content, until their heights are known.
     ///
     /// A document learns its exact height only from its lines and a view of the app only when it is
     /// measured, and the items below then go on to it.
@@ -615,7 +614,6 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Forgets items that have closed, and their sections once nothing moves anymore.
     private func removeClosedItems(_ numbers: [UInt64]) {
-        forgetItemsWithKnownHeights()
         if !closingSections.isEmpty, !layout.isAnimating {
             for number in closingSections.values {
                 backgrounds[number] = nil
@@ -647,7 +645,7 @@ package final class MarkdownScrollView: UIScrollView {
             }
             if !view.show(configuration) {
                 putAwayContentView(of: number)
-                if isAnimated, isVisible(layout.place(of: number)?.shownFrame) {
+                if isAnimated, showsOrWillShow(number) {
                     itemsWithOtherContent.insert(number)
                 }
             }
@@ -964,7 +962,7 @@ package final class MarkdownScrollView: UIScrollView {
     ) {
         let moving = Set(
             sizes.map(\.id).filter {
-                numbers.contains($0) && isVisible(layout.place(of: $0)?.shownFrame)
+                numbers.contains($0) && showsOrWillShow($0)
             }
         )
         follow(layout.setSizes(sizes.filter { !moving.contains($0.id) }))
@@ -974,11 +972,8 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Forgets the items with other content once they have their heights and nothing moves.
+    /// Forgets the items with other content once they have their heights.
     private func forgetItemsWithKnownHeights() {
-        guard !itemsWithOtherContent.isEmpty, !layout.isAnimating else {
-            return
-        }
         itemsWithOtherContent = itemsWithOtherContent.filter { number in
             guard let document = items[number]?.content.document else {
                 return needsView(number)
@@ -1425,6 +1420,12 @@ package final class MarkdownScrollView: UIScrollView {
             return false
         }
         return visibleHeights.overlaps(frame.minY..<max(frame.maxY, frame.minY + 1))
+    }
+
+    /// Returns whether an item is on the screen or moves there.
+    private func showsOrWillShow(_ number: UInt64) -> Bool {
+        let place = layout.place(of: number)
+        return isVisible(place?.shownFrame) || isVisible(place?.frame)
     }
 
     /// Returns the closest offset that shows the text field with the focus, or `nil` if the field shows
@@ -2064,7 +2065,7 @@ package final class MarkdownScrollView: UIScrollView {
     private func movesHeight(ofViewIn number: UInt64) -> Bool {
         window != nil && UIView.areAnimationsEnabled && !reducesMotion()
             && contentViews[number]?.hasFocus != true
-            && isVisible(layout.place(of: number)?.shownFrame)
+            && showsOrWillShow(number)
     }
 
     /// Gives the item of a view another height.

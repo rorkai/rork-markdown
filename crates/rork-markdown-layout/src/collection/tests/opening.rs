@@ -746,7 +746,7 @@ fn an_item_that_stops_on_its_way_starts_slowly_again() {
 }
 
 #[test]
-fn an_item_that_changes_at_once_ends_the_motion_of_an_earlier_change() {
+fn an_item_that_gets_lower_at_once_ends_the_motion_of_an_earlier_change() {
     let mut rows = Rows::new(4, 200.0);
     rows.update(&[2], None, false);
     rows.set_height(body(2), 200.0);
@@ -760,6 +760,26 @@ fn an_item_that_changes_at_once_ends_the_motion_of_an_earlier_change() {
         rows.follow(change);
         assert_eq!(rows.shown_height(body(2)), Some(height));
         assert_near(rows.top(202), rows.top(2) + TITLE + height);
+    }
+}
+
+#[test]
+fn a_text_that_grows_leaves_the_motion_of_an_earlier_change_as_it_is() {
+    for height in [100.0, 170.0] {
+        let mut rows = Rows::new(4, 200.0);
+        rows.update(&[2], None, false);
+        rows.set_height(body(2), height);
+        for _ in 0..8 {
+            rows.show_frame();
+        }
+        let top = rows.top(202);
+        let change = rows
+            .layout
+            .set_size(body(2), size(height + 20.0, ContentChange::Moved(0.0)));
+        rows.follow(change);
+        assert_near(rows.top(202), top + 20.0);
+        let _ = rows.rest(2);
+        assert_near(rows.top(202), rows.top(2) + TITLE + height + 20.0);
     }
 }
 

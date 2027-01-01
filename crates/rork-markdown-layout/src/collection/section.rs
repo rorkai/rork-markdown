@@ -182,7 +182,7 @@ pub(super) struct PlacedSection {
     /// The change of the part per second.
     speed: f64,
     /// Whether all items of the section close.
-    closes: bool,
+    pub(super) closes: bool,
     /// How far the edges of the box show from their places.
     pub(super) edges: EdgeDistances,
 }
@@ -215,19 +215,18 @@ impl PlacedSection {
         self.top + self.height
     }
 
-    /// Goes on from how the section showed before an update.
-    ///
-    /// - `earlier` is the section before, if it moved.
-    /// - `opens` tells whether all of it is new and opens over some frames.
-    /// - `closes` tells whether it has only items that close.
-    pub(super) fn go_on_from(&mut self, earlier: Option<&Self>, opens: bool, closes: bool) {
+    /// Shows as much of the section as before an update, or nothing of a new one that opens.
+    pub(super) fn go_on_from(&mut self, earlier: Option<&Self>, opens: bool) {
         if let Some(earlier) = earlier {
-            self.edges = earlier.edges;
             (self.part, self.speed) = (earlier.part, earlier.speed);
         } else if opens {
             self.part = 0.0;
         }
-        self.closes = closes;
+    }
+
+    /// Shows all of the section at once.
+    pub(super) fn open_at_once(&mut self) {
+        (self.part, self.speed) = (1.0, 0.0);
     }
 
     /// How much of the section shows once it is open or closed.
@@ -522,11 +521,12 @@ impl PlacedItem {
     /// Takes a new size.
     ///
     /// With a `space`, which is the largest height of the item that somebody can see, the height that
-    /// shows follows over some frames.
+    /// shows follows over some frames. Without one, it changes at once. What is left of an earlier change
+    /// goes on if the item gets higher, as a text that grows, and ends if the item gets lower.
     pub(super) fn set_size(&mut self, size: &ItemSize, space: Option<f64>) {
         let earlier = self.shown_outer_height();
-        let has_other_height = size.height.total_cmp(&self.height).is_ne();
-        if size.height < self.height || size.content == ContentChange::Scaled {
+        let gets_lower = size.height < self.height;
+        if gets_lower || size.content == ContentChange::Scaled {
             self.kept_width = 0.0;
         } else if size.height > self.height
             && let Some(extent) = self.extent
@@ -540,7 +540,7 @@ impl PlacedItem {
             .and_then(|extent| extent.within(self.content_width));
         match space {
             Some(space) => self.lag.note_change(earlier, self.settled_height(), space),
-            None if has_other_height => self.lag = Lag::default(),
+            None if gets_lower => self.lag = Lag::default(),
             None => {}
         }
     }
