@@ -129,6 +129,10 @@ package final class MarkdownScrollView: UIScrollView {
     private var sectionIDs = NumberedIDs()
     private var latestNumber: UInt64 = 0
 
+    /// How many times the view got sections, which tells whether the app gave it some while it made a
+    /// view.
+    private var updateCount = 0
+
     /// The sections as the core has them, without those that close.
     private var placedSections: [CoreCollectionLayout.Section] = []
 
@@ -415,7 +419,8 @@ package final class MarkdownScrollView: UIScrollView {
     /// Shows sections in their order.
     ///
     /// The items that the view has already keep their heights and their views, which show their new
-    /// configurations. A section and an item whose id comes again are left out.
+    /// configurations. Each section and each item needs an id of its own, and each item a document of
+    /// its own. Otherwise the app stops with a message that names the ids.
     ///
     /// A row that opens is a section with a title, whose body comes in as a second item. If the call
     /// animates the differences, the body opens below the title and moves what is below it, and it closes
@@ -439,6 +444,7 @@ package final class MarkdownScrollView: UIScrollView {
         animatingDifferences: Bool = false,
         anchor: AnyHashable? = nil
     ) {
+        updateCount += 1
         updateViewport()
         noteScroll()
         let earlierEnd = layout.distanceToEnd(from: contentOffset.y).height
@@ -704,10 +710,18 @@ package final class MarkdownScrollView: UIScrollView {
         let numbers = update.newItems.union(update.changedItems.keys).union(lostDocuments)
         for number in numbers {
             let earlier = update.changedItems[number] ?? items[number]
-            let isNew = update.newItems.contains(number)
-            guard let document = items[number]?.content.document, document.scrollView !== self,
-                document.scrollView == nil || isNew || document !== earlier?.content.document
-            else {
+            guard let document = items[number]?.content.document else {
+                continue
+            }
+            let isOther =
+                update.newItems.contains(number) || document !== earlier?.content.document
+            guard document.scrollView !== self else {
+                if isOther {
+                    checkItems(with: document)
+                }
+                continue
+            }
+            guard document.scrollView == nil || isOther else {
                 continue
             }
             document.scrollView?.giveUp(document)
@@ -715,6 +729,22 @@ package final class MarkdownScrollView: UIScrollView {
             newDocuments.insert(number)
             lostDocuments.remove(number)
         }
+    }
+
+    /// Stops the app if several items have the same document, which shows in one place only.
+    private func checkItems(with document: MarkdownDocument) {
+        let ids = order.compactMap { items[$0] }
+            .filter { $0.content.document === document }
+            .map { String(reflecting: $0.id.base) }
+        guard ids.count > 1 else {
+            return
+        }
+        fatalError(
+            """
+            Items have the same document: \(ids.joined(separator: ", ")). Give each item a document \
+            of its own.
+            """
+        )
     }
 
     func giveUp(_ document: MarkdownDocument) {
@@ -776,20 +806,25 @@ package final class MarkdownScrollView: UIScrollView {
     /// Takes the sections with their items and tells what changed.
     private func takeSections(_ sections: [Section]) -> Update {
         var update = Update()
-        let sectionChange = sectionIDs.update(to: sections.map(\.id)) { id in
-            closingSections[id] ?? nextNumber()
-        }
-        var sections = sections
-        if sectionChange.hasRepeatedIDs {
-            var seen = Set<AnyHashable>()
-            sections.removeAll { !seen.insert($0.id).inserted }
-        }
-        let itemChange = itemIDs.update(to: sections.flatMap { $0.items.map(\.id) }) { id in
-            guard let number = numbersOfClosingItems[id] else {
-                return nextNumber()
+        let sectionChange: NumberedIDs.Change
+        let itemChange: NumberedIDs.Change
+        do {
+            sectionChange = try sectionIDs.update(to: sections.map(\.id)) { id in
+                closingSections[id] ?? nextNumber()
             }
-            update.reopenedItems.insert(number)
-            return number
+        } catch {
+            fatalError("Sections have the same id: \(error). Give each section an id of its own.")
+        }
+        do {
+            itemChange = try itemIDs.update(to: sections.flatMap { $0.items.map(\.id) }) { id in
+                guard let number = numbersOfClosingItems[id] else {
+                    return nextNumber()
+                }
+                update.reopenedItems.insert(number)
+                return number
+            }
+        } catch {
+            fatalError("Items have the same id: \(error). Give each item an id of its own.")
         }
         let isKept = itemChange.earlierPlaces.contains { $0 != nil }
         update.keepsItems = isKept || !update.reopenedItems.isEmpty
@@ -813,11 +848,6 @@ package final class MarkdownScrollView: UIScrollView {
             )
             placed.items.reserveCapacity(section.items.count)
             for item in section.items {
-                if itemChange.hasRepeatedIDs,
-                    place == itemIDs.ids.count || itemIDs.ids[place] != item.id
-                {
-                    continue
-                }
                 let number = itemIDs.numbers[place]
                 place += 1
                 take(item, number, &update)
@@ -1984,8 +2014,8 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Fades in the view of a new item if it does not open in an animation.
     private func fadeIn(_ number: UInt64) {
-        guard fadingItems.remove(number) != nil,
-            let view = view(of: number)
+        guard let view = view(of: number),
+            fadingItems.remove(number) != nil
         else {
             return
         }
@@ -2141,19 +2171,34 @@ package final class MarkdownScrollView: UIScrollView {
     }
 
     /// Makes the view of the app for an item and gives the item its height.
+    ///
+    /// The code of the app can apply other sections meanwhile. The item can then be gone, have a view or
+    /// show something else. A view for its latest configuration comes only once more, because an app that
+    /// applies sections for each configuration would never let this end.
     private func showView(_ configuration: any UIContentConfiguration, of number: UInt64) {
-        let index = spareContentViews.lastIndex { $0.reuse(for: configuration) }
-        let view = index.map { spareContentViews.remove(at: $0) } ?? ContentItemView(configuration)
+        let earlierUpdates = updateCount
+        var view = newContentView(for: configuration)
+        if updateCount != earlierUpdates, case .view(let latest, _, _) = items[number]?.content {
+            keepForOtherItems(view)
+            view = newContentView(for: latest)
+        }
+        guard contentViews[number] == nil, case .view = items[number]?.content else {
+            keepForOtherItems(view)
+            return
+        }
         view.onHeightChange = { [weak self] height, isSeen in
             self?.setHeight(ofViewIn: number, to: height, isSeen: isSeen)
         }
         contentViews[number] = view
+        layout.setNeedsLayout(false, of: number)
         add(view)
         if layout.selection != nil {
             setNeedsSelectionLayout()
         }
-        layout.setNeedsLayout(false, of: number)
         let height = view.measure(at: layout.place(of: number)?.frame.width ?? 0)
+        guard contentViews[number] === view else {
+            return
+        }
         place(view, of: number)
         setHeight(ofViewIn: number, to: height)
     }
@@ -2215,6 +2260,22 @@ package final class MarkdownScrollView: UIScrollView {
         guard let view = contentViews.removeValue(forKey: number) else {
             return
         }
+        keepForOtherItems(view)
+        layout.setNeedsLayout(true, of: number)
+    }
+
+    /// Returns a view that shows a configuration, and uses one again that no item needs.
+    private func newContentView(for configuration: any UIContentConfiguration) -> ContentItemView {
+        guard let index = spareContentViews.lastIndex(where: { $0.supports(configuration) }) else {
+            return ContentItemView(configuration)
+        }
+        let view = spareContentViews.remove(at: index)
+        view.reuse(for: configuration)
+        return view
+    }
+
+    /// Hides a view of the app until another item needs one.
+    private func keepForOtherItems(_ view: ContentItemView) {
         view.isHidden = true
         view.highlightColor = nil
         view.onHeightChange = nil
@@ -2222,7 +2283,6 @@ package final class MarkdownScrollView: UIScrollView {
         if spareContentViews.count > Self.maximumSpareContentViews {
             spareContentViews.removeFirst().removeFromSuperview()
         }
-        layout.setNeedsLayout(true, of: number)
     }
 }
 
