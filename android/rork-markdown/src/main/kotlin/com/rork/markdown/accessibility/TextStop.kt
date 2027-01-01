@@ -24,6 +24,9 @@ internal class TextStop(bytes: ByteArray) {
         CODE_LANGUAGE,
         COPY_BUTTON,
         CODE_VIEW,
+
+        /** A cell of a table that holds nothing but an image. */
+        IMAGE_CELL,
     }
 
     /** A part of what a stop says. */

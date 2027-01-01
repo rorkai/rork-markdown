@@ -58,7 +58,8 @@ internal class KeyboardFocusTest {
             |![A tower](tower.png)
             """.trimMargin()
         val links = listOf("one", "two", "milk", "Copy", "three", "four")
-        val all = listOf("one", "two", "Buy milk", "milk", "Copy", "three", "four", "A tower")
+        val pictures = listOf("A bridge", "A tower")
+        val all = listOf("one", "two", "Buy milk", "milk", "Copy", "three", "four") + pictures
         for (listens in listOf(false, true)) {
             taps.clear()
             val view = view(text)
@@ -84,7 +85,7 @@ internal class KeyboardFocusTest {
             val tapped = if (listens) opened.toMutableList() else opened
             if (listens) {
                 (tapped as MutableList).add(2, "task")
-                tapped += "tower.png"
+                tapped += listOf("bridge.png", "tower.png")
             }
             assertEquals(tapped, taps)
         }
@@ -443,6 +444,23 @@ internal class KeyboardFocusTest {
             screen.rest()
             assertEquals("One", screen.focus(view))
             assertTrue(screen.onScreen { view.showsFocus() })
+        }
+    }
+
+    /** The first picture fills its cell, and the second one is out of sight beside words. */
+    @Test
+    fun aTableScrollsToThePictureWithTheFocus() {
+        val words = "many words of a column ".repeat(8)
+        val view = view("| ![](one) | $words | Text ![](two) |\n|---|---|---|\n| a | b | c |")
+        onMainThread { view.listen() }
+        keyboardScreen(view).use { screen ->
+            screen.press(KeyEvent.KEYCODE_TAB)
+            screen.press(KeyEvent.KEYCODE_ENTER)
+            screen.press(KeyEvent.KEYCODE_TAB)
+            assertTrue(screen.onScreen { view.offset(view.cards.single()) } > 0)
+            assertTrue(screen.onScreen { view.showsFocus() })
+            screen.press(KeyEvent.KEYCODE_ENTER)
+            assertEquals(listOf("one", "two"), taps)
         }
     }
 

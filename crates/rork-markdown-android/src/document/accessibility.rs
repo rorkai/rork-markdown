@@ -205,8 +205,8 @@ impl Document {
     /// These numbers come first.
     ///
     /// 1. What the stop is: 0 for text, 1 for a formula, 2 for a link, 3 for an image, 4 for a
-    ///    cell, 5 for the name of the language in the row above code, 6 for the button there and 7
-    ///    for code that a view of the app shows.
+    ///    cell, 5 for the name of the language in the row above code, 6 for the button there, 7
+    ///    for code that a view of the app shows and 8 for a cell that holds nothing but an image.
     /// 2. The level of the heading that it is, or -1.
     /// 3. The place in its list of the item that it starts, or the row of a cell, or -1.
     /// 4. The column of a cell, or -1.
@@ -251,6 +251,7 @@ impl Document {
             AccessibilityKind::Formula => (1, None),
             AccessibilityKind::Link { destination } => (2, Some(destination)),
             AccessibilityKind::Image => (3, None),
+            AccessibilityKind::Cell { is_image: true, .. } => (8, None),
             AccessibilityKind::Cell { destination, .. } => (4, destination),
             AccessibilityKind::CodeLanguage => (5, None),
             AccessibilityKind::CopyButton => (6, None),

@@ -176,6 +176,24 @@ internal enum class Sample(val text: String) {
         ![The view from the summit](demo:summit#1080x2340)
 
         Take a jacket ![jacket](demo:🧥) even in July.
+
+        ## The paths
+
+        | Path | State | Signs | Water | Hut |
+        | --- | --- | --- | --- | --- |
+        | Ridge | ![open](demo:badge-open) | ![2 signs missing](demo:badge-2_signs_missing) | ![3 springs](demo:badge-3_springs) | ![open on weekends](demo:badge-open_on_weekends) |
+        | Stream | ![closed](demo:badge-closed) | ![new signs](demo:badge-new_signs) | ![1 spring](demo:badge-1_spring) | [![closed until May](demo:badge-closed_until_May)](https://example.com/hut) |
+        | Lake ![ice](demo:❄️) | ![open](demo:badge-open) | ![all signs](demo:badge-all_signs) | ![no water](lake.jpg) | none |
+
+        | Look for | What it means |
+        | --- | --- |
+        | ![A tree](demo:🌲) | The path goes through the forest. |
+        | ![A goat](demo:🐐) | Goats graze here from June to September. Keep your dog on a leash, close each gate behind you and walk around the herd, never through it. |
+
+        | In the morning | In the evening |
+        | --- | --- |
+        | ![The summit at sunrise](demo:sunrise#1080x2340) | ![The summit at sunset](demo:dusk#1080x2340) |
+        | The view at six | The view at nine |
         """.trimIndent(),
     ),
     CHARTS(

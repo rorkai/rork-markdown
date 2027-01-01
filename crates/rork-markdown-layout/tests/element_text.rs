@@ -363,7 +363,7 @@ fn a_row_with_something_out_of_place_is_refused() -> Result {
         });
         refuses(&ElementText {
             attachments: &[Attachment {
-                offset: 0,
+                offset: 5,
                 identity: 0,
                 width: 1.0,
                 height: 1.0,

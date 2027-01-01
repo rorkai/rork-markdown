@@ -609,7 +609,7 @@ pub unsafe extern "C" fn rmd_document_layout_images_changed(
         Function::DocumentLayoutImagesChanged,
         layout,
         out_change,
-        |layout, platform| layout.images_changed(platform),
+        |layout, platform| layout.images_changed(None, platform),
     )
 }
 

@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import com.rork.markdown.MarkdownView
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.CodeRows
+import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.drawing.highlightColor
 import com.rork.markdown.drawing.pressedColor
@@ -392,9 +393,10 @@ internal class KeyboardFocus(private val view: MarkdownView, private val taps: T
     }
 
     /** Returns what marks an image that has the focus or lies in a link with it, or `null`. */
-    fun markOf(place: PlacedImage): Paint? {
+    fun markOf(place: PlacedImage, card: DocumentPlaces.Card?): Paint? {
         val mark = mark?.takeIf { it.button == null } ?: return null
-        val (x, y) = place.frame.exactCenterX() to place.frame.exactCenterY()
+        val frame = view.shownFrame(place, card) ?: return null
+        val (x, y) = frame.exactCenterX() to frame.exactCenterY()
         if (mark.frames.none { it.contains(x, y) }) return null
         return taps.pressedImage.apply { color = view.context.pressedColor() }
     }

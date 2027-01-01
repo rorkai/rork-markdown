@@ -78,12 +78,14 @@ pub trait MeasureCells {
 }
 
 /// What the measures of a table depend on besides its rows.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct TableOptions<'a> {
     /// The measures of the table's latest layout in the same style, or `None` to measure every row.
     pub earlier: Option<&'a Arc<TableMeasures>>,
-    /// The number of rows from the top that did not change since `earlier`.
-    pub unchanged_rows: usize,
+    /// The rows that changed since `earlier`, or `None` when none did.
+    ///
+    /// The range can end past the last row, as when a change reached the end of the table.
+    pub changed_rows: Option<Range<usize>>,
     /// The part of the width of the text that the columns can take.
     pub room: AvailableTableWidth,
     /// The size of the text and the space beside it.
@@ -168,7 +170,8 @@ impl TableMeasures {
         }
         let earlier = options.earlier;
         let known = earlier.map_or(0, |earlier| {
-            let unchanged = options.unchanged_rows.min(rows.len());
+            let changed = options.changed_rows.as_ref();
+            let unchanged = changed.map_or(rows.len(), |changed| changed.start.min(rows.len()));
             unchanged.min(earlier.current_rows)
         });
         let placed = earlier.filter(|earlier| earlier.room == options.room);
@@ -179,9 +182,15 @@ impl TableMeasures {
         {
             return Some(Arc::clone(placed));
         }
+        let has_known_end = |earlier: &&Arc<Self>| earlier.current_rows == rows.len();
+        let known_end = earlier.filter(has_known_end).map_or(rows.len(), |_| {
+            let changed = options.changed_rows.as_ref();
+            changed.map_or(rows.len(), |changed| changed.end.clamp(known, rows.len()))
+        });
         let table = Table {
             rows,
             known,
+            known_end,
             columns,
             options,
         };
@@ -246,6 +255,8 @@ struct Table<'a> {
     rows: &'a [&'a TextElement],
     /// The number of rows from the top that have widths already.
     known: usize,
+    /// The index of the first row after the changed ones that has widths already.
+    known_end: usize,
     /// The number of columns, which is that of the cells in the header row.
     columns: usize,
     options: &'a TableOptions<'a>,
@@ -254,7 +265,7 @@ struct Table<'a> {
 impl Table<'_> {
     /// Returns whether the rows to measure hold more cells or more source than a frame measures.
     fn holds_more(&self, longest_row: usize) -> bool {
-        let rows = &self.rows[self.known..];
+        let rows = &self.rows[self.known..self.known_end];
         let mut total = 0;
         rows.len() * self.columns > LARGEST_SAMPLE
             || rows.iter().any(|row| {
@@ -268,6 +279,10 @@ impl Table<'_> {
     fn measure(&self, cells: &mut impl MeasureCells) -> Option<TableMeasures> {
         let mut known = KnownRows::new(self);
         for (row, element) in self.rows.iter().enumerate().skip(self.known) {
+            if row >= self.known_end {
+                known.keep(row);
+                continue;
+            }
             if !cells.should_continue() {
                 return None;
             }
@@ -414,6 +429,22 @@ impl<'a> KnownRows<'a> {
         known
     }
 
+    /// Adds the widths that a row after the changed ones had before.
+    fn keep(&mut self, row: usize) {
+        let Some(earlier) = self.earlier else {
+            return;
+        };
+        let narrower = earlier.narrower_rows.get(&row);
+        if let Some(narrower) = narrower.filter(|_| self.is_resized) {
+            self.rows.push(narrower);
+            return;
+        }
+        self.rows.push_from(&earlier.rows, row);
+        if let Some(narrower) = narrower {
+            self.narrower.insert(row, narrower.clone());
+        }
+    }
+
     /// Measures a row, which keeps the widest widths that it had in the same room.
     fn measure(
         &mut self,
@@ -469,6 +500,17 @@ impl Rows {
             end: self.cells.len(),
             direction: row.direction,
         });
+    }
+
+    /// Adds a row of other ones.
+    fn push_from(&mut self, others: &Self, row: usize) {
+        if let Some((cells, other)) = others.cells(row).zip(others.rows.get(row)) {
+            self.cells.extend_from_slice(cells);
+            self.rows.push(Row {
+                end: self.cells.len(),
+                direction: other.direction,
+            });
+        }
     }
 
     /// Returns the indexes of the cells of a row.
@@ -587,7 +629,7 @@ fn row_index(element: &TextElement) -> Option<usize> {
 }
 
 /// Returns the number of cells in a row.
-fn cell_count(element: &TextElement) -> usize {
+pub(crate) fn cell_count(element: &TextElement) -> usize {
     let is_cell = |record: &&Record| record.kind == RecordKind::Cell;
     element.records.iter().filter(is_cell).count()
 }

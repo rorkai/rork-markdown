@@ -29,7 +29,7 @@ use crate::code_header::{HeaderStyle, HeaderText, line_of};
 use crate::drawing::{self, Drawing};
 use crate::font_state::{FontState, FontStyle};
 use crate::formula::WideFormula;
-use crate::images::{Images, PlacedImage};
+use crate::images::{Images, PlacedImage, Row};
 use crate::style::{self, Color, LONGEST_CODE_LINE, Sizes, TextSizes};
 
 /// What the document keeps for an element that is laid out.
@@ -217,6 +217,20 @@ impl Elements {
     /// Returns the colors for a change, which a job that runs does not see.
     pub fn code_colors_mut(&mut self) -> &mut HashMap<(u64, u64), Arc<[CodeColor]>> {
         Arc::make_mut(&mut self.code_colors)
+    }
+
+    /// Reads the images of an element, unless the document shows their alternative texts.
+    fn read_images(&mut self, element: &ElementRequest<'_>) {
+        let Some(images) = &mut self.style_fonts.images else {
+            return;
+        };
+        let records = &element.element.records;
+        let is_row = records.first().map(|root| root.kind) == Some(RecordKind::Table);
+        let row = is_row.then_some(Row {
+            table: (element.block.block, element.block.version),
+            index: element.index,
+        });
+        images.read(element.element, row);
     }
 
     /// Lays out the images from now on with what the document knows about them.
@@ -479,9 +493,7 @@ impl ElementHost for Elements {
         simplification: Simplification,
     ) -> Option<TextSources<'_>> {
         let is_quoted = !element.block.card_insets.quote_rules.is_empty();
-        if let Some(images) = &mut self.style_fonts.images {
-            images.read(element.element);
-        }
+        self.read_images(element);
         self.element_colors.clear();
         let block = (element.block.block, element.block.version);
         if let Some(colors) = self.code_colors.get(&block) {
@@ -500,6 +512,10 @@ impl ElementHost for Elements {
             text: &mut self.style_fonts,
             layout: &*self.fonts.fonts,
         })
+    }
+
+    fn shows_images_in_cells(&self) -> bool {
+        self.style_fonts.images.is_some()
     }
 
     /// The text of every row stays clear of the line above it, which is the border of the card above
@@ -547,9 +563,11 @@ impl ElementHost for Elements {
             let groups = drawing::line_groups(layout);
             if table.is_none() {
                 formulas = WideFormula::all_in(layout, &groups);
-                if let Some(known) = &self.style_fonts.images {
-                    images = PlacedImage::all_in(known, &text.attachments, layout, &groups);
-                }
+            }
+            self.read_images(element);
+            if let Some(known) = &self.style_fonts.images {
+                images =
+                    PlacedImage::all_in(known, &text.attachments, layout, &groups, table.is_some());
             }
             drawing::draw_text(
                 &mut drawing,
@@ -560,6 +578,9 @@ impl ElementHost for Elements {
                 self.sizes(),
                 width,
             );
+            if let Some(known) = &mut self.style_fonts.images {
+                known.forget_row();
+            }
             line_starts = layout.fragment.line_starts().collect();
             targets = TouchTargets::from_layout(text, layout);
             drop(groups);
@@ -593,7 +614,7 @@ impl ElementHost for Elements {
         image: &ImageRequest,
         _: u32,
     ) -> Option<(f64, f64)> {
-        self.style_fonts.images.as_mut()?.read(element);
+        self.style_fonts.images.as_mut()?.read(element, None);
         block_text::Host::image_size(&mut self.style_fonts, image)
     }
 

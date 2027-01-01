@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rork_markdown_core::RecordKind;
 use rork_markdown_layout::accessibility::{AccessibilityElement, AccessibilityKind};
-use rork_markdown_layout::document::{self, FragmentId, PlacedCard};
+use rork_markdown_layout::document::{self, CardContent, FragmentId, PlacedCard};
 use rork_markdown_layout::focus::{ArrowKey, next_part};
 
 use super::accessibility::Answer;
@@ -313,8 +313,10 @@ impl Shown {
         };
         let reacts = match stop.part.kind {
             AccessibilityKind::Link { destination } => has_address(destination),
+            AccessibilityKind::Cell { is_image: true, .. } | AccessibilityKind::Image => {
+                listening.images
+            }
             AccessibilityKind::Cell { destination, .. } => destination.is_some_and(has_address),
-            AccessibilityKind::Image => listening.images,
             AccessibilityKind::CopyButton => true,
             AccessibilityKind::CodeView => {
                 let number = i32::try_from(stop.number).unwrap_or(i32::MAX);
@@ -479,16 +481,23 @@ impl Shown {
                 });
                 frame.into_iter().collect()
             }
-            AccessibilityKind::Image => {
+            AccessibilityKind::Cell { is_image: true, .. } | AccessibilityKind::Image => {
                 let frame = self.layout.fragment(id).and_then(|place| {
                     let images = &place.fragment.value.as_ref()?.images;
                     let offset = part.range.start;
                     let index = images.binary_search_by_key(&offset, |image| image.text_offset);
                     let frame = images[index.ok()?].frame;
-                    Some(document::Frame {
-                        left: frame.left,
+                    let on_card = CardContent::Block(id.block);
+                    let card = cards.iter().find(|card| card.content == on_card);
+                    let (mut left, mut right) = (frame.left, frame.right);
+                    if let Some(card) = card {
+                        left = (left - card.offset).max(card.columns.start);
+                        right = (right - card.offset).min(card.columns.end);
+                    }
+                    (left < right).then_some(document::Frame {
+                        left,
                         top: place.top + frame.top,
-                        right: frame.right,
+                        right,
                         bottom: place.top + frame.bottom,
                     })
                 });

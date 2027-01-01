@@ -632,7 +632,7 @@ fn a_table_measures_the_rows_that_changed_and_those_that_an_estimate_passed_over
     let measure = |rows: usize, earlier: Option<&Arc<TableMeasures>>, unchanged, is_frame: bool| {
         let options = TableOptions {
             earlier,
-            unchanged_rows: unchanged,
+            changed_rows: Some(unchanged..usize::MAX),
             room: AvailableTableWidth {
                 left: 0.0,
                 right: 370.0,
