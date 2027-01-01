@@ -57,6 +57,19 @@ package enum CardKind: Sendable {
         case .formulaPiece: nil
         }
     }
+
+    /// Returns the part of a card that shows its content.
+    ///
+    /// - Parameters:
+    ///   - extent: Where the card lies, in points from the left edge of the document.
+    ///   - style: The style that gives the card its borders.
+    /// - Returns: The part between the left and the right border that lies in the document.
+    func columns(of extent: Range<CGFloat>, in style: LayoutStyle) -> Range<CGFloat> {
+        let background = background(in: style)
+        let left = max(0, extent.lowerBound + (background?.borderWidth(on: .left) ?? 0))
+        let right = extent.upperBound - (background?.borderWidth(on: .right) ?? 0)
+        return left..<max(left, right)
+    }
 }
 
 /// A card and the columns that a caret or a selection on it can cover.

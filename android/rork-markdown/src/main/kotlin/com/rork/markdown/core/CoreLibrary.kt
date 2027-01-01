@@ -207,6 +207,9 @@ internal object CoreLibrary {
         cardOffset: Int,
     ): ByteArray
 
+    /** Returns whether the document has a link to an address, which is UTF-8. */
+    external fun documentHasLink(document: Long, address: ByteArray): Boolean
+
     /**
      * Returns the offset of the marker of the task whose box a finger at a point means, or -1
      * without one.

@@ -71,6 +71,7 @@ package final class MarkdownSurfaceView: UIView {
             heightAfterLatestPass = nil
             shownResets = layout?.resets ?? 0
             shownUpdateCount = layout?.updateCount ?? 0
+            touchedLink = nil
             touchedTask = nil
             showsNewDocument = true
             replacesDocumentInRow = oldValue != nil && isInRowOfList
@@ -267,6 +268,12 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Gives the pointer of an iPad its shape on the boxes of tasks, or `nil` while no box reacts.
     var taskPointerView: TaskPointerView?
+
+    /// The address of the link under the finger that touched the view last, or `nil` when it touched
+    /// none.
+    ///
+    /// The text can move until the finger lifts, and another link can then lie under it.
+    var touchedLink: String?
 
     /// The task under the finger that touched the view last, or `nil` when it touched none.
     ///
@@ -780,23 +787,22 @@ package final class MarkdownSurfaceView: UIView {
 
     /// Returns whether a gesture can begin where it is.
     ///
-    /// A tap begins only on a link and on the box of a task that reacts, so taps elsewhere reach the
-    /// views below. A right click on a link opens the link's menu, so the text interaction does not
-    /// take it. Both would accept the click, and UIKit then opens the link's menu or the edit menu of
-    /// the text at random (iPadOS 27.2, 2026-12-23).
+    /// A tap begins only where the finger landed on a link or on the box of a task that reacts, so
+    /// taps elsewhere reach the views below. A right click on a link opens the link's menu, so the
+    /// text interaction does not take it. Both would accept the click, and UIKit then opens the
+    /// link's menu or the edit menu of the text at random (iPadOS 27.2, 2026-12-23).
     ///
     /// UIKit also asks the view about the recognizers of its ancestors, such as the pan of an
     /// enclosing scroll view, and those begin as they would without the view.
     package override func gestureRecognizerShouldBegin(
         _ gestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        let point = gestureRecognizer.location(in: self)
         if gestureRecognizer === tap {
-            return touchedTask != nil || link(at: point) != nil
+            return touchedTask != nil || touchedLink != nil
         }
         if gestureRecognizer.view === self, gestureRecognizer.buttonMask.contains(.secondary),
             let linkMenu, !linkMenu.gestureRecognizers.contains(gestureRecognizer),
-            shownLink(at: point) != nil
+            shownLink(at: gestureRecognizer.location(in: self)) != nil
         {
             return false
         }

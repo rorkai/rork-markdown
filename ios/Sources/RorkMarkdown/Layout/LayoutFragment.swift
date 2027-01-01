@@ -111,9 +111,6 @@ package protocol LayoutFragment: AnyObject {
     /// The text has only a tab in the place of a box.
     var tasks: [TaskBoxSpan] { get }
 
-    /// The places of the boxes of ``tasks``, in the same order.
-    var taskBoxes: [TaskBox] { get }
-
     /// The headings in ``text``, in the order of the text.
     var headings: [HeadingSpan] { get }
 

@@ -53,7 +53,7 @@ use selection::{KeptTexts, Selected};
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
-pub fn functions() -> [NativeMethod; 36] {
+pub fn functions() -> [NativeMethod; 37] {
     [
         NativeMethod::new(c"documentCreate", c"(I)J", create as *const _),
         NativeMethod::new(c"documentAppend", c"(J[B)I", append as *const _),
@@ -123,6 +123,7 @@ pub fn functions() -> [NativeMethod; 36] {
             c"(JFFJIII)[B",
             touch::link_at as *const _,
         ),
+        NativeMethod::new(c"documentHasLink", c"(J[B)Z", touch::has_link as *const _),
         NativeMethod::new(
             c"documentTaskAt",
             c"(JFF[FJIII)I",

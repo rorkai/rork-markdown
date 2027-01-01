@@ -371,3 +371,34 @@ struct TextTouchTests {
         #expect(others.allSatisfy { !touch.canPrevent($0) && !touch.canBePrevented(by: $0) })
     }
 }
+
+@MainActor
+@Test(
+    "A tap opens the link that the finger landed on, unless the text no longer has it",
+    arguments: [
+        ("[Other](/second)\n\n[Address](/first)", ["/first"]),
+        ("[Address](/first) and more", ["/first"]),
+        ("[Address](/second)", []),
+        ("Address /first", []),
+    ]
+)
+private func tapOpensTheLinkUnderTheLanding(newText: String, expected: [String]) async throws {
+    let hosted = try await HostedSurface(text: "[Address](/first)", isComplete: false)
+    var opened: [String] = []
+    hosted.surface.onOpenLink = { opened.append($0) }
+    let finger = Finger()
+    finger.place = hosted.surface.convert(CGPoint(x: 5, y: 10), to: nil)
+    let tap = try #require(
+        hosted.surface.gestureRecognizers?.first { $0 is UITapGestureRecognizer }
+    )
+    #expect(hosted.surface.gestureRecognizer(tap, shouldReceive: finger))
+    await hosted.update(text: newText, isComplete: false)
+    #expect(hosted.surface.gestureRecognizerShouldBegin(tap))
+    hosted.surface.didTap()
+    hosted.surface.didTap()
+    #expect(opened == expected)
+
+    finger.place = hosted.surface.convert(CGPoint(x: 300, y: 10), to: nil)
+    #expect(hosted.surface.gestureRecognizer(tap, shouldReceive: finger))
+    #expect(!hosted.surface.gestureRecognizerShouldBegin(tap))
+}

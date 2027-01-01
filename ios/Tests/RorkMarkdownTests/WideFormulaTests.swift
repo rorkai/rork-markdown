@@ -98,6 +98,20 @@ func geometryFollowsEachScrolledFormula() async throws {
 }
 
 @MainActor
+@Test("The card of a wide formula hides its link also at the very top of the text")
+func cardHidesLinkAtTheTop() async throws {
+    let hosted = try await HostedSurface(
+        text: "[\\(\\frac{\(sum) + \(product)}{2}\\)](https://example.com)",
+        mathDelimiters: .all
+    )
+    let card = try #require(hosted.surface.cards.first)
+    let fragment = try #require(hosted.document.layout.allFragments().first)
+    let top = fragment.verticalExtent.lowerBound
+    #expect(hosted.surface.link(at: CGPoint(x: card.frame.maxX - 8, y: top)) != nil)
+    #expect(hosted.surface.link(at: CGPoint(x: card.frame.maxX + 8, y: top)) == nil)
+}
+
+@MainActor
 @Test("A tap and VoiceOver find a link where a scrolled formula shows it")
 func linkMovesWithAScrolledFormula() async throws {
     let hosted = try await HostedSurface(

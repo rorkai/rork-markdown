@@ -24,8 +24,8 @@ import kotlin.math.hypot
  * does what a tap on it does.
  *
  * A tap goes to the link or the image that the finger landed on, also when text that arrives moved
- * it before the finger lifted. The box of a task counts only while the text up to it stays the
- * same.
+ * it before the finger lifted. A link counts only while the text has one to the same address, and
+ * the box of a task only while the text up to it stays the same.
  */
 internal class TextTaps(private val view: MarkdownView) {
     var linkListener: MarkdownView.OnLinkClickListener? = null
@@ -108,7 +108,7 @@ internal class TextTaps(private val view: MarkdownView) {
         isOnTask = false
         cancel()
         if (link != null) {
-            openLink(link.destination)
+            if (core.hasLink(link.destination)) openLink(link.destination)
         } else if (image != null) {
             openImage(image)
         } else if (button != null) {
@@ -266,13 +266,12 @@ internal class TextTaps(private val view: MarkdownView) {
         return LinkPress(destination, PointF(event.x, event.y), isMouse)
     }
 
-    /** Returns the link at a point of the view, unless its address is empty. */
+    /** Returns the link at a point of the view. */
     private fun linkAt(x: Float, y: Float): TouchedLink? {
         val core = view.document?.core?.takeIf { view.drawsText } ?: return null
         val card = view.cardAt(x, y)
         val offset = card?.let(view::offset) ?: 0
-        val link = core.linkAt(view.textX(x), view.textY(y), card, offset)
-        return link?.takeIf { it.destination.isNotEmpty() }
+        return core.linkAt(view.textX(x), view.textY(y), card, offset)
     }
 
     /** Returns the image whose box has a point of the view, if the app wants taps on images. */

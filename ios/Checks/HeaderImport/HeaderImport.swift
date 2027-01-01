@@ -808,6 +808,7 @@ private func callEveryDocumentLayoutExport(update: OpaquePointer?) -> [RmdStatus
     statuses += changeEveryPart(of: layout, update: update, style: style)
     statuses += layOutBlocks(of: layout, host: host) + callEveryCodeExport(layout)
     statuses += readEveryBlock(of: layout) + readEveryFragment(of: layout)
+    statuses += touch(layout)
     return statuses + [
         rmd_document_layout_free(&layout),
         rmd_document_style_free(&style),
@@ -964,6 +965,36 @@ private func readEveryBlock(of layout: OpaquePointer?) -> [RmdStatus] {
         && heights.allSatisfy(\.isFinite) && counts.allSatisfy { $0 >= 0 }
         && (block.kind == 0 || recordKinds().contains(block.kind)) && flags.contains(false)
         && block.id <= block.version && !block.fragments_width.isInfinite && block.style == nil
+    return statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
+}
+
+private func touch(_ layout: OpaquePointer?) -> [RmdStatus] {
+    let frame = RmdFrame(left: 0, top: 0, right: 100, bottom: 40)
+    let cards: [RmdTouchCard] = [
+        RmdTouchCard(
+            fragment: RmdFragmentId(block: 1, version: 1, element: 0),
+            line: 0,
+            is_formula_part: false,
+            frame: frame,
+            left: 1,
+            right: 99,
+            offset: 0
+        )
+    ]
+    var reach = RmdTaskReach(shortest_side: 44, past_left: 8, past_right: 8)
+    var link = RmdTouchedLink()
+    var taskBox = RmdTouchedTaskBox()
+    let address: [UInt8] = Array("https://example.com".utf8)
+    var hasLink: Bool = true
+    let statuses: [RmdStatus] = [
+        rmd_document_layout_link_at(layout, 5, 5, cards, cards.count, &link),
+        rmd_document_layout_task_box_at(layout, 5, 5, &reach, cards, cards.count, &taskBox),
+        rmd_document_layout_has_link(layout, address, address.count, &hasLink),
+    ]
+    let isKnown =
+        link.fragment.version == 0 && link.text_start == 0 && taskBox.fragment.version == 0
+        && taskBox.marker_start == 0 && !taskBox.is_checked && taskBox.frame.left == 0
+        && taskBox.touch_area.right == 0 && !hasLink
     return statuses + [isKnown ? RMD_OK : RMD_INVALID_ARGUMENT]
 }
 

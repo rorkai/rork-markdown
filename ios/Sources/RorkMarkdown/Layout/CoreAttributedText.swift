@@ -529,3 +529,10 @@ extension CoreFontState {
         )
     }
 }
+
+extension RmdListMarker {
+    /// Whether the marker is the box of a task and not a bullet.
+    fileprivate var isTask: Bool {
+        kind == RMD_LIST_MARKER_TASK || kind == RMD_LIST_MARKER_COMPLETED_TASK
+    }
+}

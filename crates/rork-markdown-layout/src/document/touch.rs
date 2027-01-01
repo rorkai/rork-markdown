@@ -270,8 +270,8 @@ pub struct TaskReach {
 pub struct TouchedLink<'a> {
     /// The fragment that holds the link.
     pub fragment: FragmentId,
-    /// The index of the link in the text of the fragment, as [`BlockText::links`] counts it.
-    pub index: usize,
+    /// The offsets of the link in the text of the fragment, in UTF-16 code units.
+    pub range: Range<u32>,
     /// The address, with its backslash escapes and character references resolved.
     pub destination: &'a str,
     /// The parts of the link that show, line after line, from the top left corner of the document.
@@ -444,6 +444,23 @@ impl<T> DocumentLayout<T> {
                 && record.values[0] == marker_start
         })
     }
+
+    /// Returns whether a block has a link to an address, which is that of a [`TouchedLink`].
+    ///
+    /// A finger that lifts opens the link that it landed on only then, because the text can change
+    /// in between. The link can lie elsewhere by now, and it counts even if it is not laid out yet.
+    /// While the document [waits for growth](Self::wait_for_growth), the blocks that the reader
+    /// still sees count. The call reads every record of the document.
+    #[must_use]
+    pub fn has_link(&self, destination: &str) -> bool {
+        let mut elements = self.blocks.iter().flat_map(|block| block.elements.items());
+        elements.any(|element| {
+            element.records.iter().any(|record| {
+                record.kind == RecordKind::Link
+                    && element.string(record.values[0]) == Some(destination)
+            })
+        })
+    }
 }
 
 /// Returns the link of a fragment at a point of the document.
@@ -460,7 +477,7 @@ fn link_in<'a, T: Touchable>(
     let link = targets.links.get(index)?;
     Some(TouchedLink {
         fragment: place.id,
-        index,
+        range: link.range.clone(),
         destination: place.fragment.element.string(link.destination)?,
         frames: frames_of(place, targets, index, cards),
     })

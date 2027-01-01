@@ -203,6 +203,32 @@ extension PanicChecks {
                 )
                 return (status, place.right == 0 && count == 0)
             },
+            DocumentCall(name: "rmd_document_layout_link_at") { document in
+                var link = RmdTouchedLink()
+                link.fragment.version = 1
+                let status = rmd_document_layout_link_at(document.layout, 0, 0, nil, 0, &link)
+                return (status, link.fragment.version == 0)
+            },
+            DocumentCall(name: "rmd_document_layout_task_box_at") { document in
+                var reach = RmdTaskReach()
+                var box = RmdTouchedTaskBox()
+                box.fragment.version = 1
+                let status = rmd_document_layout_task_box_at(
+                    document.layout,
+                    0,
+                    0,
+                    &reach,
+                    nil,
+                    0,
+                    &box
+                )
+                return (status, box.fragment.version == 0)
+            },
+            DocumentCall(name: "rmd_document_layout_has_link") { document in
+                var hasLink = true
+                let status = rmd_document_layout_has_link(document.layout, nil, 0, &hasLink)
+                return (status, !hasLink)
+            },
             DocumentCall(name: "rmd_document_layout_take_dropped") { document in
                 var dropped = unwritten
                 var byteCount = 9
