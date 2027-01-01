@@ -117,7 +117,12 @@ internal class CodeViewsTest {
         }
     }
 
-    /** Each view takes longer than a frame has time for views ahead of the screen. */
+    /**
+     * Each view takes longer than a frame has time for views ahead of the screen.
+     *
+     * The time passes too while a busy device runs something else, so a frame can have none left for
+     * a view. The next frame then goes on.
+     */
     @Test
     fun theBlocksAheadOfTheScreenShareTheTimeOfAFrame() {
         val charts = Charts()
@@ -126,15 +131,17 @@ internal class CodeViewsTest {
         val view = view(text, charts)
         TestScreen(view).use { screen ->
             screen.rest()
-            charts.bound.clear()
-            screen.onScreen { view.document = MarkdownDocument(text).apply { finish() } }
             val counts = ArrayList<Int>()
-            screen.frames {
+            screen.frames { step ->
+                if (step == 0) {
+                    charts.bound.clear()
+                    view.document = MarkdownDocument(text).apply { finish() }
+                }
                 counts += charts.bound.size
-                it < 6
+                step == 0 || !view.hasViewsNearTheScreen()
             }
             val steps = counts.dropWhile { it == 0 }.zipWithNext { before, after -> after - before }
-            assertTrue(steps.size > 3 && steps.all { it == 1 }, "$counts")
+            assertTrue(steps.size > 3 && steps.all { it <= 1 }, "$counts")
             assertTrue(counts.first { it > 0 } > 4, "$counts")
         }
     }
@@ -313,6 +320,13 @@ internal class CodeViewsTest {
             view.document = document
         }
         return view
+    }
+
+    /** Returns whether every block has its view down to half a window below the window. */
+    private fun MarkdownView.hasViewsNearTheScreen(): Boolean {
+        val place = IntArray(2).also(::getLocationInWindow)
+        val bottom = rootView.height * 3 / 2 - place[1] - textTop
+        return document!!.core.codeViews(0, bottom).all { codeViews.viewOf(it.id.block) != null }
     }
 
     private fun MarkdownDocument.show(text: String) {
