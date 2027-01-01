@@ -48,6 +48,37 @@ func openedListStaysAtItsTop() async throws {
     #expect(page.list.contentOffset.y == -page.list.contentInset.top)
 }
 
+/// A reader above such a row in a longer list follows the next text that grows too.
+@MainActor
+@Test(
+    "A reader of a list that fits follows its text after a new row makes the list too tall",
+    arguments: [NewRow.text, .view]
+)
+func readerOfAShortListFollowsATextAfterANewRow(_ row: NewRow) async throws {
+    let window = try makeWindow()
+    let page = PageWithList(
+        OpenedList(cells: .markdownView, rowCount: 2, lineCount: 1, scrollsToEnd: false)
+    )
+    await page.layoutRows(2, compatibleWith: window.traitCollection)
+    window.rootViewController = page
+    window.isHidden = false
+    await page.settle()
+    let top = -page.list.contentInset.top
+    try #require(page.list.contentSize.height < page.list.bounds.height / 2)
+    await page.addRow(row)
+    try #require(page.list.contentSize.height > page.list.bounds.height + 200)
+    #expect(page.list.contentOffset.y == top)
+    await page.growText(ofRow: 1)
+    #expect(
+        abs(page.list.contentOffset.y - page.list.contentSize.height + page.list.bounds.height) < 1
+    )
+}
+
+/// What a new row of a list shows.
+enum NewRow {
+    case text, view
+}
+
 /// UIKit gives the cell its new height around its center and then moves the offset, as if the row had grown
 /// above the reader.
 @MainActor
@@ -125,6 +156,10 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
     private let scrollsToEnd: Bool
     private let hasTextBehindBar: Bool
     private let documents: [MarkdownDocument]
+    private var newRow: NewRow?
+    private let newDocument = MarkdownDocument(
+        String(repeating: "electroencephalographically ", count: 50)
+    )
 
     /// Creates the page.
     ///
@@ -185,7 +220,7 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
 
     /// Lays out the documents of the first rows, while all others take their heights once they are on screen.
     func layoutRows(_ count: Int, compatibleWith traitCollection: UITraitCollection) async {
-        for document in documents.prefix(max(0, count)) {
+        for document in documents.prefix(max(0, count)) + [newDocument] {
             await document.prepareForDisplay(
                 width: LayoutSample.width - (cells == .markdownView ? 0 : 32),
                 configuration: MarkdownView().configuration,
@@ -196,6 +231,17 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
         for document in documents.dropFirst(max(0, count)) {
             document.setAppearance(appearance).layout.synchronousBudget = .zero
         }
+    }
+
+    /// Adds a tall row below the others, without a scroll.
+    func addRow(_ row: NewRow) async {
+        UIView.performWithoutAnimation {
+            list.performBatchUpdates {
+                newRow = row
+                list.insertItems(at: [IndexPath(item: documents.count, section: 0)])
+            }
+        }
+        await settle()
     }
 
     /// Adds two lines to the text of a row.
@@ -221,16 +267,27 @@ private final class PageWithList: UIViewController, UICollectionViewDataSource {
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int)
         -> Int
     {
-        documents.count
+        documents.count + (newRow == nil ? 0 : 1)
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath)
         -> UICollectionViewCell
     {
+        let isNewView = indexPath.item == documents.count && newRow == .view
         let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: cells == .markdownView ? "view" : "hosted",
+            withReuseIdentifier: cells == .markdownView && !isNewView ? "view" : "hosted",
             for: indexPath
         )
+        guard indexPath.item < documents.count else {
+            if let cell = cell as? MarkdownCell {
+                cell.markdownView.document = newDocument
+            } else if let cell = cell as? UICollectionViewListCell {
+                cell.contentConfiguration = UIHostingConfiguration {
+                    Color.orange.frame(height: 1_200)
+                }
+            }
+            return cell
+        }
         let document = documents[indexPath.item]
         if let cell = cell as? MarkdownCell {
             cell.markdownView.document = document

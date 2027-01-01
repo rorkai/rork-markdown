@@ -137,8 +137,8 @@ final class ScrollAnchor {
     /// the size is not changing.
     private var heightBeforeResize: CGFloat?
 
-    /// Whether the scroll view was at its top before the current change of its content size.
-    private var wasAtTopBeforeResize = false
+    /// The offset of the scroll view's top before the current change of its content size.
+    private var topBeforeResize: CGFloat = 0
 
     /// Whether the content size of the scroll view is changing.
     var isResizing: Bool {
@@ -254,7 +254,8 @@ final class ScrollAnchor {
     ///
     /// This is so where the end was before the app added rows with finished documents below it. It is also so
     /// while all of the content fits on the screen. Its top is its end too then, but the reader has not chosen the
-    /// end. If the content gets taller for another reason, the reader stays at the top.
+    /// end. This ends, and the reader no longer follows the end, if the content gets too tall for another reason
+    /// than a growing document or a new row.
     private var staysUntilGrowth = false
 
     /// Whether the views scroll to the end when the content of a table view changes its height.
@@ -2279,20 +2280,40 @@ final class ScrollAnchor {
     /// Returns whether a scroll view shows its whole content and rests at its top, which is its end
     /// too then.
     private static func showsWholeContent(_ scrollView: UIScrollView) -> Bool {
-        isAtTop(scrollView)
-            && end(of: scrollView, growth: 0) <= 1 - scrollView.adjustedContentInset.top
+        isAtTop(scrollView) && fitsOnScreen(scrollView)
     }
 
-    /// Takes the offset of a scroll view with a stack that was at its top before the content got its new size and
-    /// still is.
+    /// Returns whether a scroll view is tall enough for all of its content.
+    private static func fitsOnScreen(_ scrollView: UIScrollView) -> Bool {
+        end(of: scrollView, growth: 0) <= 1 - scrollView.adjustedContentInset.top
+    }
+
+    /// Moves the place of a reader at the top of a stack to the new top, if UIKit has changed the inset there with
+    /// the size of the content.
     ///
     /// UIKit gives the scroll view an inset for a bar only while the content does not fit on the screen. When the
     /// phone turns back to portrait, the content has its height for landscape at first, and can fit with it. As
     /// the documents take their heights, the inset comes back and UIKit moves the offset by it (iOS 26.5 and 27.2
     /// simulators, 2027-01-01). The earlier offset would then put the first line under the bar.
+    ///
+    /// UIKit also moves the scroll view to its top while the content is too short for a moment. The place of a
+    /// reader below the top stays as it is then.
     private func takeNewTop(of scrollView: UIScrollView) {
-        if wasAtTopBeforeResize, Self.isAtTop(scrollView), !scrollView.isListOrTable {
+        if offset <= topBeforeResize + 1, Self.isAtTop(scrollView), !scrollView.isListOrTable {
             offset = scrollView.contentOffset.y
+        }
+    }
+
+    /// Lets a reader stay at the top for good if the content gets too tall for the screen before a document there
+    /// has grown.
+    ///
+    /// A new row is the exception, whatever it shows. A chat that starts short goes on to follow its texts that
+    /// way, as a longer one does whose reader is at the end.
+    private func stopWaitingForGrowth(in scrollView: UIScrollView) {
+        let hasNewRows = scrollView.numberOfRows > rowsAtEnd?.count ?? 0
+        if staysUntilGrowth, !hasNewRows, !Self.fitsOnScreen(scrollView) {
+            followsEnd = false
+            staysUntilGrowth = false
         }
     }
 
@@ -2812,7 +2833,7 @@ final class ScrollAnchor {
                 }
             }
             if heightBeforeResize == nil {
-                wasAtTopBeforeResize = Self.isAtTop(scrollView)
+                topBeforeResize = -scrollView.adjustedContentInset.top
             }
             heightBeforeResize = heightBeforeResize ?? scrollView.contentSize.height
             return
@@ -2821,6 +2842,7 @@ final class ScrollAnchor {
             return
         }
         takeNewTop(of: scrollView)
+        stopWaitingForGrowth(in: scrollView)
         if takesNextChange {
             takePlaceAtNextFrame(in: scrollView)
         }

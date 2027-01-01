@@ -35,6 +35,19 @@ struct OpenedPageTests {
         #expect(abs(page.view.contentOffset.y - page.end) < 1)
     }
 
+    /// The app shows a picture below the text, for example.
+    @Test("A page stays at its top if other content makes it too tall before its text grows")
+    func textThatGrowsInAPageThatIsTooTallIsNotFollowed() async throws {
+        let page = try OpenedPage(sentenceCount: 1, isComplete: false)
+        await page.settle()
+        try #require(page.end == page.top)
+        page.addView(height: 1_200)
+        await page.settle()
+        try #require(page.end > 200)
+        await page.grow(sentenceCount: 3)
+        #expect(page.view.contentOffset.y == page.top)
+    }
+
     /// The text has its height for landscape at first when the phone turns back, and fits on the screen with it.
     @Test("A page at its top is there again after the phone turns to landscape and back")
     func topStaysInTwoTurns() async throws {
@@ -56,6 +69,7 @@ struct OpenedPageTests {
 @MainActor
 private final class OpenedPage {
     let view = UIScrollView()
+    private let stack: UIStackView
     private let window: UIWindow
     private let document: MarkdownDocument
 
@@ -65,7 +79,7 @@ private final class OpenedPage {
         document = MarkdownDocument(Self.sentences(sentenceCount), isComplete: isComplete)
         let text = MarkdownView()
         text.document = document
-        let stack = UIStackView(arrangedSubviews: [text])
+        stack = UIStackView(arrangedSubviews: [text])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -95,6 +109,13 @@ private final class OpenedPage {
             top,
             view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height
         )
+    }
+
+    /// Adds a view of the app below the text.
+    func addView(height: CGFloat) {
+        let other = UIView()
+        other.heightAnchor.constraint(equalToConstant: height).isActive = true
+        stack.addArrangedSubview(other)
     }
 
     func grow(sentenceCount: Int) async {
