@@ -8,18 +8,29 @@ use rork_markdown_layout::collection::CopiedItems;
 
 use super::super::document::RmdDocumentLayout;
 use super::RmdDocumentSelection;
-use crate::excerpt::{RMD_EXPORT_HTML, RMD_EXPORT_MARKDOWN, RmdExportFormat};
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RMD_RECURSIVE_CALL, RmdBuffer, RmdStatus,
     clear, guarded, panic_if_selected,
 };
 
-/// The text as a reader sees it, without its formatting.
+/// A format that `rmd_copied_items_export` writes.
+pub type RmdExportFormat = u32;
+
+/// Markdown that shows the selection as the document does.
 ///
-/// Only `rmd_copied_items_export` writes it.
+/// Its blocks have an empty line between them, and none follows the last one.
+pub const RMD_EXPORT_MARKDOWN: RmdExportFormat = 0_u32;
+
+/// HTML for apps that paste text with its formatting, without a document around it.
+///
+/// It names no typeface and no color. It is empty when the selection has no formatting, because
+/// plain text then pastes the same.
+pub const RMD_EXPORT_HTML: RmdExportFormat = 1_u32;
+
+/// The text as a reader sees it, without its formatting.
 pub const RMD_EXPORT_PLAIN_TEXT: RmdExportFormat = 2_u32;
 
-/// The selected text of several items for the clipboard.
+/// The selected text of one or more items for the clipboard.
 ///
 /// Create one with `rmd_copied_items_create`, add the items of the selection from top to bottom,
 /// write it in each format and free it with `rmd_copied_items_free`. It keeps the text of its
@@ -159,6 +170,37 @@ pub unsafe extern "C" fn rmd_copied_items_push_view(
         };
         panic_if_selected(Function::CopiedItemsPushView);
         items.push_view(String::from_utf8_lossy(text));
+        RMD_OK
+    })
+}
+
+/// Tells whether the copy has any text, which one of a thematic break or of empty code does not.
+///
+/// Without text, `rmd_copied_items_export` writes nothing in any format. The answer costs little,
+/// because the search ends at the first text.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` for a null argument and `RMD_RECURSIVE_CALL` while
+/// another call on the copy runs. Any other status than `RMD_OK` leaves `*out_has_text` false.
+///
+/// # Safety
+///
+/// `copy` is null or a copy from `rmd_copied_items_create` that no other thread uses. `out_has_text`
+/// is null or points to storage for a `bool`, which may be uninitialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_copied_items_has_text(
+    copy: Option<&RmdCopiedItems>,
+    out_has_text: Option<&mut MaybeUninit<bool>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_has_text = clear(out_has_text, false);
+        let (Some(copy), Some(out_has_text)) = (copy, out_has_text) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let Ok(items) = copy.items.try_borrow() else {
+            return RMD_RECURSIVE_CALL;
+        };
+        panic_if_selected(Function::CopiedItemsHasText);
+        *out_has_text = items.has_text();
         RMD_OK
     })
 }

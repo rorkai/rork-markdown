@@ -123,7 +123,7 @@ func selectionGoesOverItems() async throws {
     #expect(screen.selectedText?.hasSuffix("•\tb") == true)
     #expect(
         screen.list.copiedItems().html
-            == DocumentExcerpt.opening + """
+            == CopiedItems.openingOfHTML + """
                 <h2>Plan</h2><p>One <em>two</em></p><blockquote><p>Later</p></blockquote>\
                 <p>Is it *new*?</p><ul><li>a</li><li>b</li></ul>
                 """

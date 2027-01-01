@@ -24,13 +24,18 @@ use gestures::{Handle, caret, joined};
 pub(super) use texts::{KeptTexts, SelectedTexts};
 
 /// Returns the functions that `CoreLibrary` declares for the selection in a document.
-pub fn functions() -> [NativeMethod; 7] {
+pub fn functions() -> [NativeMethod; 8] {
     [
         NativeMethod::new(c"documentSelect", c"(JFFI[B)Z", select as *const _),
         NativeMethod::new(c"documentDragSelection", c"(JFF[B)V", drag as *const _),
         NativeMethod::new(c"documentGrabHandle", c"(JZ)V", grab_handle as *const _),
         NativeMethod::new(c"documentClearSelection", c"(J)V", clear as *const _),
         NativeMethod::new(c"documentSelectedPart", c"(J)I", selected_part as *const _),
+        NativeMethod::new(
+            c"documentHasTextToCopy",
+            c"(J)Z",
+            has_text_to_copy as *const _,
+        ),
         NativeMethod::new(c"documentSelectionAreas", c"(JII[B)[B", areas as *const _),
         NativeMethod::new(c"documentSelectedText", c"(JI)[B", copy as *const _),
     ]
@@ -229,6 +234,18 @@ impl Document {
             text.whole_text().map(TextSelection::from)
         });
         whole.flatten() == Some(*selection)
+    }
+
+    /// Returns whether a copy of the selection has any text, which one of a thematic break or of
+    /// empty code does not.
+    fn has_text_to_copy(&mut self) -> bool {
+        let Some(selection) = self.selection() else {
+            return false;
+        };
+        let has_text = self.ask(&ScrolledCards(Vec::new()), None, |text| {
+            text.has_text_to_copy(&selection)
+        });
+        has_text.unwrap_or_default()
     }
 
     fn copied(&mut self) -> Option<CopiedText> {
@@ -457,6 +474,20 @@ pub(super) unsafe extern "system" fn selected_part(
                     Some(_) => 1,
                 })
             })
+        })
+    }
+}
+
+/// Returns what [`Document::has_text_to_copy`] describes.
+pub(super) unsafe extern "system" fn has_text_to_copy(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+) -> bool {
+    // SAFETY: As in `select`.
+    unsafe {
+        call(environment, |_| {
+            with_document(document, |document| Ok(document.has_text_to_copy()))
         })
     }
 }

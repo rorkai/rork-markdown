@@ -114,12 +114,12 @@ func copiedImageIsItsAlternativeText() async throws {
     let layout = await imageDocument(source, renderer: BoxRenderer()).layout
     let start = try #require(layout.textStart)
     let end = try #require(layout.textEnd)
-    #expect(layout.copiedText(from: start, to: end) == "A red cat sleeps.\n\n\n\nx")
+    #expect(layout.copy(from: start, to: end).plainText == "A red cat sleeps.\n\n\n\nx")
     let image = (
         DocumentTextPosition(fragment: start.fragment, offset: 2),
         DocumentTextPosition(fragment: start.fragment, offset: 3)
     )
-    #expect(layout.copiedText(from: image.0, to: image.1) == "red cat")
+    #expect(layout.copy(from: image.0, to: image.1).plainText == "red cat")
 }
 
 /// Shows an image from a cache in red, and a gray placeholder until the cache has it.

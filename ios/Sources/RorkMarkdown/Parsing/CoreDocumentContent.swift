@@ -143,11 +143,6 @@ package enum PartID {
         !isPlainText(first) && !isPlainText(second)
             && (first ^ second) & (1 << RMD_PART_BLOCK_BITS - 1) == 0
     }
-
-    /// Returns whether a part is the piece right after another one in the same block.
-    static func isPart(_ part: UInt64, rightAfter other: UInt64) -> Bool {
-        part == other + 1 << RMD_PART_BLOCK_BITS
-    }
 }
 
 /// What changed in the parts of a document.

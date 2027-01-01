@@ -108,6 +108,10 @@ func openImageShowsItsAlternativeText(drawsImages: Bool) async throws {
     await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first).layout
     #expect(layout.text == (drawsImages ? "See " : "See cat"))
+
+    let start = try #require(document.layout.textStart)
+    let end = try #require(document.layout.textEnd)
+    #expect(document.layout.copy(from: start, to: end).plainText == layout.text)
 }
 
 @MainActor

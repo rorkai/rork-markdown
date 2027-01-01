@@ -625,6 +625,23 @@ internal class TextSelectionTest {
         }
     }
 
+    /** A narrow view has no room for the markers of all lists that the item starts with. */
+    @Test
+    fun aSelectionEndsWhenAnotherWidthShowsMoreMarkersBeforeIt() {
+        val view = viewInWindow("- ".repeat(6) + "One")
+        TestScreen(view).use { screen ->
+            fun setWidth(width: Int) =
+                screen.frame { view.layoutParams = view.layoutParams.apply { this.width = width } }
+            val width = screen.onScreen { view.width }
+            setWidth(width / 3)
+            val line = screen.onScreen { view.line(0) }
+            screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+            assertEquals("One", screen.onScreen(view::selectedText))
+            setWidth(width)
+            assertNull(screen.onScreen(view::selectedText))
+        }
+    }
+
     @Test
     fun aSelectionEndsWithTheBackKeyAndInTheViewThatWasSelectedBefore() {
         val views = listOf("One", "Two").map(::viewInWindow)
@@ -671,6 +688,58 @@ internal class TextSelectionTest {
             }
             screen.frame { }
             assertEquals(1, callback.closings)
+        }
+    }
+
+    @Test
+    fun aSelectionWithoutTextOffersOnlyToSelectAll() {
+        val view = viewInWindow("```\n```")
+        view.onMain { selectionActions = listOf(MarkdownSelectionAction("Ask") {}) }
+        TestScreen(view).use { screen ->
+            val (copy, all) =
+                listOf(android.R.string.copy, android.R.string.selectAll).map(view.context::getString)
+            fun assertShows(vararg titles: String) {
+                screen.waitFor { toolbarButtons().map { "${it.text}" } == titles.toList() }
+            }
+            screen.onScreen {
+                view.context.copyText("Before", null)
+                repeat(2) { view.tap(view.width / 2, view.height / 2) }
+            }
+            assertShows(all)
+            assertEquals("", screen.onScreen(view::selectedText))
+            screen.onScreen { view.onKeyDown(KeyEvent.KEYCODE_COPY, KeyEvent(0, 0)) }
+            assertEquals("Before", screen.copiedText())
+
+            screen.frame { view.document!!.append("\n\nOne") }
+            screen.onScreen { (toolbarButtons().single().parent as View).performClick() }
+            assertShows(copy, "Ask")
+        }
+    }
+
+    @Test
+    fun theToolbarLeavesOutACopyThatTheAppHid() {
+        val view = viewInWindow("```\n```")
+        val callback =
+            object : ActionMode.Callback by Commands() {
+                override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                    menu.findItem(android.R.id.copy).isVisible = false
+                    return true
+                }
+            }
+        view.onMain {
+            selectionActions = listOf(MarkdownSelectionAction("Ask") {})
+            setCustomSelectionActionModeCallback(callback)
+        }
+        TestScreen(view).use { screen ->
+            val all = view.context.getString(android.R.string.selectAll)
+            fun assertShows(title: String) {
+                screen.waitFor { toolbarButtons().map { "${it.text}" } == listOf(title) }
+            }
+            screen.onScreen { repeat(2) { view.tap(view.width / 2, view.height / 2) } }
+            assertShows(all)
+            screen.frame { view.document!!.append("\n\nOne") }
+            screen.onScreen { (toolbarButtons().single().parent as View).performClick() }
+            assertShows("Ask")
         }
     }
 

@@ -1,12 +1,27 @@
 import CRorkMarkdown
+package import Foundation
 import Synchronization
+import UIKit
+import UniformTypeIdentifiers
 
-/// The selected text of several items, which the core joins for the clipboard.
+/// The selected text of a document or of several items, which the core writes for the clipboard.
 ///
 /// The copy keeps the text of its moment, also after the documents changed. To add an item costs
 /// little beside reading the text, which the core builds when something first reads it. Any thread can
 /// read it.
-final class CopiedItems: Sendable {
+package final class CopiedItems: Sendable {
+    /// The start of every copy as HTML, which sets its encoding and asks for the system's body
+    /// font.
+    ///
+    /// iOS 27.2 turns HTML into styled text before a text view or a web page inserts it
+    /// (2026-12-23). Text without a font becomes Times New Roman there, and outside tables it also
+    /// grows. The style prevents both, and the document type makes tables take the style on. An app
+    /// that does not know the font's keyword ignores it and uses its own font.
+    static let openingOfHTML = """
+        <!DOCTYPE html><meta charset="utf-8">\
+        <body style="font: -apple-system-body; -webkit-text-size-adjust: none">
+        """
+
     /// The copy in the core, which takes one call at a time.
     private nonisolated(unsafe) let copy: OpaquePointer?
 
@@ -24,10 +39,19 @@ final class CopiedItems: Sendable {
         _ = rmd_copied_items_free(&copy)
     }
 
-    /// Adds the selected part of a document below the items that the copy has.
+    /// Adds the part of a document between two places below the items that the copy has.
+    ///
+    /// - Parameters:
+    ///   - start: The start of the part, or `nil` if the selection comes from the item above.
+    ///   - end: The end of the part, or `nil` if the selection goes on in the item below.
+    ///   - document: The document.
     @MainActor
-    func append(_ selection: CoreCollectionLayout.SelectedItem, of document: DocumentLayout) {
-        var selection = RmdDocumentSelection(selection)
+    func append(
+        from start: DocumentTextPosition?,
+        to end: DocumentTextPosition?,
+        of document: DocumentLayout
+    ) {
+        var selection = RmdDocumentSelection(from: start, to: end)
         lock.withLock { _ in
             document.ask { rmd_copied_items_push_document(copy, $0, &selection) }
         }
@@ -43,19 +67,30 @@ final class CopiedItems: Sendable {
         }
     }
 
+    /// Whether the copy has any text, which one of a thematic break or of empty code does not.
+    ///
+    /// The answer costs little, because the search ends at the first text.
+    package var hasText: Bool {
+        var hasText = false
+        lock.withLock { _ in
+            _ = rmd_copied_items_has_text(copy, &hasText)
+        }
+        return hasText
+    }
+
     /// The text as the reader sees it, with an empty line between two items.
-    var plainText: String {
+    package var plainText: String {
         written(as: RMD_EXPORT_PLAIN_TEXT)
     }
 
-    var markdown: String {
+    package var markdown: String {
         written(as: RMD_EXPORT_MARKDOWN)
     }
 
-    /// The text as HTML after the ``DocumentExcerpt/opening``, or `nil` without any formatting.
-    var html: String? {
+    /// The text as HTML after the ``openingOfHTML``, or `nil` without any formatting.
+    package var html: String? {
         let html = written(as: RMD_EXPORT_HTML)
-        return html.isEmpty ? nil : DocumentExcerpt.opening + html
+        return html.isEmpty ? nil : Self.openingOfHTML + html
     }
 
     private func written(as format: RmdExportFormat) -> String {
@@ -71,5 +106,50 @@ final class CopiedItems: Sendable {
             return ""
         }
         return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+    }
+}
+
+extension CopiedItems {
+    /// The copy as HTML and as plain text, or `nil` when it has no text.
+    ///
+    /// The HTML comes first, so that an app that pastes formatted text finds it before the plain
+    /// text. Text without any formatting has no HTML and takes on the look of the text around it.
+    package var itemProvider: NSItemProvider? {
+        guard hasText else {
+            return nil
+        }
+        let provider = NSItemProvider()
+        if let html {
+            provider.registerDataRepresentation(for: .html) { completion in
+                completion(Data(html.utf8), nil)
+                return nil
+            }
+        }
+        provider.registerObject(plainText as NSString, visibility: .all)
+        return provider
+    }
+
+    /// Puts the copy on the general pasteboard, which stays as it is when the copy has no text.
+    @MainActor
+    func putOnPasteboard() {
+        if let itemProvider {
+            UIPasteboard.general.setItemProviders(
+                [itemProvider],
+                localOnly: false,
+                expirationDate: nil
+            )
+        }
+    }
+}
+
+extension DocumentLayout {
+    /// Copies the text between two positions.
+    ///
+    /// - Returns: The copy, which has no text if `end` does not come after `start`.
+    package func copy(from start: DocumentTextPosition, to end: DocumentTextPosition) -> CopiedItems
+    {
+        let copy = CopiedItems()
+        copy.append(from: start, to: end, of: self)
+        return copy
     }
 }

@@ -57,12 +57,37 @@ impl CopiedElement {
             }
         })
     }
+
+    fn selected_text(&self) -> SelectedText<'_> {
+        let selected = self.selected();
+        SelectedText {
+            part: self.part,
+            is_marker: self.is_marker,
+            element: &self.element,
+            text: &selected.text,
+            range: selected.range.clone(),
+        }
+    }
 }
 
 impl CopiedText {
+    /// Returns whether the selection holds any text, which one of a thematic break or of empty code
+    /// does not.
+    ///
+    /// Without text there is nothing to copy, so the selection is empty in every form, unless it goes
+    /// on in another document. The answer costs little, because the search ends at the first text.
+    #[must_use]
+    pub fn has_text(&self) -> bool {
+        let mut elements = self.elements.iter();
+        elements.any(|copied| copied.selected_text().has_text())
+    }
+
     /// Returns the selection as [plain text](excerpt::plain_text).
     #[must_use]
     pub fn plain_text(&self) -> String {
+        if self.holds_nothing() {
+            return String::new();
+        }
         self.plain_text_that_goes_on(self.goes_on)
     }
 
@@ -73,6 +98,9 @@ impl CopiedText {
     /// Returns the selection as [Markdown](excerpt::markdown), which is empty without text.
     #[must_use]
     pub fn markdown(&self) -> String {
+        if self.holds_nothing() {
+            return String::new();
+        }
         self.markdown_that_goes_on(self.goes_on)
     }
 
@@ -85,6 +113,9 @@ impl CopiedText {
     /// Returns the selection as [HTML](excerpt::html), or `None` when it has no formatting.
     #[must_use]
     pub fn html(&self) -> Option<String> {
+        if self.holds_nothing() {
+            return None;
+        }
         self.html_that_goes_on(self.goes_on)
     }
 
@@ -93,8 +124,13 @@ impl CopiedText {
         excerpt::html(&self.selected_elements(), &range, goes_on)
     }
 
-    /// Returns whether the selection holds any text.
-    pub(crate) fn has_text(&self) -> bool {
+    fn holds_nothing(&self) -> bool {
+        !self.goes_on && !self.has_text()
+    }
+
+    /// Returns whether the selection holds a part of any element, which can also be a thematic break
+    /// or empty code.
+    pub(crate) fn holds_part(&self) -> bool {
         self.elements
             .iter()
             .any(|copied| !copied.selected().range.is_empty())
@@ -113,16 +149,7 @@ impl CopiedText {
     fn selection(&self) -> Vec<SelectedText<'_>> {
         self.elements
             .iter()
-            .map(|copied| {
-                let selected = copied.selected();
-                SelectedText {
-                    part: copied.part,
-                    is_marker: copied.is_marker,
-                    element: &copied.element,
-                    text: &selected.text,
-                    range: selected.range.clone(),
-                }
-            })
+            .map(CopiedElement::selected_text)
             .collect()
     }
 
@@ -157,36 +184,47 @@ impl<T> DocumentText<'_, T> {
     ///
     /// The copy is empty when the document no longer has an end that lies inside it.
     pub fn copied(&mut self, selection: &TextSelection) -> CopiedText {
-        let mut elements = Vec::new();
-        let order = |range: &Range<TextPosition>| {
-            let order = self.document.position_order(range.start, range.end);
-            order == Some(Ordering::Less)
-        };
-        let Some(range) = self.reach(selection).filter(order) else {
-            return CopiedText::default();
-        };
-        let offset_in = |end: Option<TextPosition>, id: FragmentId| {
-            end.filter(|end| end.fragment == id).map(|end| end.offset)
-        };
-        let document = self.document;
-        for (id, block) in document.elements_between(range.start.fragment, range.end.fragment) {
-            let ends = [selection.start, selection.end].map(|end| offset_in(end, id));
-            if let Some(element) = block.element(id.element)
-                && let Some(selected) = self.selected_part(id, element, ends)
-            {
-                elements.push(CopiedElement {
-                    part: id.block,
-                    is_marker: block.is_marker(),
-                    element: Arc::clone(element),
-                    first: block.first_element(id.element).cloned(),
-                    selected,
-                });
-            }
-        }
         CopiedText {
-            elements,
+            elements: self.copied_elements(selection).collect(),
             goes_on: selection.goes_on(),
         }
+    }
+
+    /// Returns what [`CopiedText::has_text`] tells about a copy of a selection, without the copy.
+    ///
+    /// It looks at no element after the first text, so it also fits a selection that moves with a
+    /// finger.
+    pub fn has_text_to_copy(&mut self, selection: &TextSelection) -> bool {
+        let mut elements = self.copied_elements(selection);
+        elements.any(|copied| copied.selected_text().has_text())
+    }
+
+    /// Returns the elements that a selection reaches, each of which is built when it is its turn.
+    fn copied_elements(
+        &mut self,
+        selection: &TextSelection,
+    ) -> impl Iterator<Item = CopiedElement> {
+        let document = self.document;
+        let order = |range: &Range<TextPosition>| {
+            let order = document.position_order(range.start, range.end);
+            order == Some(Ordering::Less)
+        };
+        let range = self.reach(selection).filter(order);
+        let ends = [selection.start, selection.end];
+        let elements = range
+            .into_iter()
+            .flat_map(|range| document.elements_between(range.start.fragment, range.end.fragment));
+        elements.filter_map(move |(id, block)| {
+            let element = block.element(id.element)?;
+            let ends = ends.map(|end| end.filter(|end| end.fragment == id).map(|end| end.offset));
+            Some(CopiedElement {
+                part: id.block,
+                is_marker: block.is_marker(),
+                element: Arc::clone(element),
+                first: block.first_element(id.element).cloned(),
+                selected: self.selected_part(id, element, ends)?,
+            })
+        })
     }
 
     /// Returns the first and the last place that a selection can reach, or `None` when the document
