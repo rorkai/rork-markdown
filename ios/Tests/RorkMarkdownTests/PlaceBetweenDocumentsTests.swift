@@ -34,6 +34,20 @@ struct PlaceBetweenDocumentsTests {
         }
     }
 
+    /// The message gets so much shorter that the steps would lie below it at their earlier place.
+    @Test(
+        "Steps near the end of a long message stay at the top in a turn there and back",
+        arguments: ListKind.allCases
+    )
+    func stepsNearTheEndStayAtTheTop(kind: ListKind) async throws {
+        let list = try await ListOfSteps([.text(12), .steps(500), .text(1)], kind: kind)
+        try await list.scroll(toSteps: 0, below: 100)
+        for _ in 0..<2 {
+            await list.turn()
+            #expect(abs(try list.distance(belowSteps: 0) - 100) < 1)
+        }
+    }
+
     @Test(
         "The same part of steps that take another height is at the top after a turn there and back",
         arguments: ListKind.allCases

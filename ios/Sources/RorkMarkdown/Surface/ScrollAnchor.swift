@@ -1051,9 +1051,9 @@ final class ScrollAnchor {
     /// Returns where the space of a place is in its cell now, for a row with a height.
     ///
     /// The place moves with the content of the cell, as a line of a document does. The list can know the
-    /// height of the row before the cell has its new content. If the space reaches the end of the row, it then
-    /// keeps its earlier height, because the place would otherwise be below the row. It stays as it was while
-    /// no cell shows the row.
+    /// height of the row before the cell has its new content. The space can then lie below the row, and UIKit
+    /// would take the cell away at an offset there. So the space moves up until it ends in the row. It stays as
+    /// it was while no cell shows the row.
     private func space(
         of place: PlaceInRow,
         inRowOfHeight height: CGFloat,
@@ -1072,12 +1072,15 @@ final class ScrollAnchor {
         let heights = documents.map { $0.convert($0.bounds, to: cell) }
         let content = content(of: cell, with: documents, atHeight: height)
         let start = heights.prefix(place.documentsAbove).map(\.maxY).max() ?? content.lowerBound
-        if let end = heights.dropFirst(place.documentsAbove).map(\.minY).min() {
-            return start..<max(start, end)
+        let below = heights.dropFirst(place.documentsAbove).map(\.minY).min()
+        guard cell.bounds.height != height else {
+            return start..<max(start, below ?? content.upperBound)
         }
-        let end = content.upperBound
         let length = place.space.upperBound - place.space.lowerBound
-        return min(start, cell.bounds.height == height ? end : end - length)..<end
+        let end = max(start, below ?? start + length)
+        let overhang = max(0, end - content.upperBound)
+        let top = max(content.lowerBound, start - overhang)
+        return top..<max(top, end - overhang)
     }
 
     /// Returns the cell that shows the row of a place, or `nil` if UIKit has given it to another row.
