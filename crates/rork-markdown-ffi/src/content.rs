@@ -995,9 +995,15 @@ impl RmdTextElementContents {
                 Some(WritingDirection::RightToLeft) => RMD_WRITING_DIRECTION_RIGHT_TO_LEFT,
                 None => RMD_WRITING_DIRECTION_NATURAL,
             },
-            has_images: element.has_images,
+            has_images: element.has_images && !is_table_row(element),
         }
     }
+}
+
+/// Returns whether an element is a row of a table.
+fn is_table_row(element: &TextElement) -> bool {
+    let root = element.records.first();
+    root.is_some_and(|root| root.kind == RecordKind::Table)
 }
 
 /// Returns what a part of a block holds as the C ABI holds it.

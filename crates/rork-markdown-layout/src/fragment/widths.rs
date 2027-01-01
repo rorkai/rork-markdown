@@ -19,7 +19,8 @@ pub struct TextWidths {
     pub text: f64,
     /// The width of the widest measured word, which is at most that of the text.
     pub word: f64,
-    /// The width of the widest piece of a formula that no line can break, or 0 without formulas.
+    /// The width of the widest image or piece of a formula, which no line can break, or 0 without
+    /// any.
     ///
     /// A piece counts with the space between it and the piece before it on its line.
     pub piece: f64,
@@ -46,10 +47,7 @@ impl TextWidths {
             widths.text = widths.text.max(line.reach).max(line.left + line.width);
             let mut inline_box_starts = Vec::new();
             for (group, part) in parts(text.line_groups(line.paragraph), line) {
-                for inline_box in group
-                    .inline_boxes_of(&part)
-                    .filter(|inline_box| !inline_box.is_attachment)
-                {
+                for inline_box in group.inline_boxes_of(&part) {
                     widths.piece = widths
                         .piece
                         .max(f64::from(inline_box.right - inline_box.left));

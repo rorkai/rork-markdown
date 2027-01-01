@@ -97,8 +97,8 @@ impl FontState {
     /// # Errors
     ///
     /// Returns the errors of [`Self::layout_element`]. It also returns [`Error::InvalidText`] for
-    /// text without cells, for cells that do not come in the order of the text, for a formula that
-    /// lies in no cell, and for text with an attachment or a shape.
+    /// text without cells, for cells that do not come in the order of the text, for a formula or an
+    /// attachment that lies in no cell, and for text with a shape.
     pub fn measure_row(
         &self,
         text: &ElementText<'_>,
@@ -179,7 +179,8 @@ impl FontState {
     ) -> Result<Option<Arc<ElementLayout>>, Error> {
         let is_estimate = least_wrapping_width > 0.0;
         let can_wrap = place.width >= least_wrapping_width;
-        let can_need_room = is_estimate && !(can_wrap && cell.text().formulas.is_empty());
+        let has_pieces = !cell.text().formulas.is_empty() || !cell.text().attachments.is_empty();
+        let can_need_room = is_estimate && (!can_wrap || has_pieces);
         let unwrapped = match known {
             None if can_need_room || place.text_width <= place.width => {
                 let layout = self.layout_text(&cell.text(), cell.measured_words(), host)?;

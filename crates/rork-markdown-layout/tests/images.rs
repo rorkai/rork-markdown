@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use rork_markdown_core::{MathDelimiters, Parser};
-use rork_markdown_layout::block_text::ImageRequest;
+use rork_markdown_layout::block_text::{CellRoom, ImageRequest};
 use rork_markdown_layout::content::DocumentContent;
 use rork_markdown_layout::images::{BoxShape, Image, ImageBox, ImageSize, ImageSizes};
 
@@ -12,6 +12,7 @@ const REQUEST: ImageRequest = ImageRequest {
     record: 0,
     maximum_width: 300.0,
     line_height: 20.0,
+    cell: None,
 };
 
 /// Returns the images in the first element of a text that can go on.
@@ -69,7 +70,7 @@ fn an_image_tells_its_address_its_texts_and_the_link_around_it() {
 
 #[test]
 fn an_image_is_alone_without_text_on_its_line() {
-    let cases: [(&str, &[bool]); 7] = [
+    let cases: [(&str, &[bool]); 10] = [
         ("![a](b)\n", &[true]),
         ("![a](b) [![c](d)](e)\n", &[true, true]),
         ("Look: ![a](b)\n", &[false]),
@@ -77,6 +78,9 @@ fn an_image_is_alone_without_text_on_its_line() {
         ("- ![a](b)\n", &[true]),
         ("![a ![b](c)](d)\n", &[true]),
         ("![a](b) ![c](d", &[true]),
+        ("a<br>![a](b)\n", &[false]),
+        ("| ![a](b) | x |\n|-|-|\n", &[true]),
+        ("| ![a](b)<br>x ![a](b) |\n|-|\n", &[true, false]),
     ];
     for (text, expected) in cases {
         let alone: Vec<_> = images(text).iter().map(|image| image.is_alone).collect();
@@ -142,6 +146,59 @@ fn a_box_takes_the_shape_of_the_picture() {
         let known = whole_box_of(&sizes, true, ImageSize::Known(30.0, 40.0)).unwrap();
         assert_eq!((known.width, known.height), (30.0, 40.0));
         assert_eq!(known.shape, BoxShape::App);
+    }
+}
+
+/// The text is as wide as on a phone and has 17 points, in two columns with 12 points of space on
+/// each side.
+#[test]
+fn a_box_in_a_cell_does_not_depend_on_the_width_of_its_column() {
+    let in_cell = ImageRequest {
+        maximum_width: 272.0,
+        cell: Some(CellRoom {
+            point_size: 17.0,
+            column_share: 161.0,
+        }),
+        ..REQUEST
+    };
+    let image = |is_alone| images(if is_alone { "![a](b)\n" } else { "x ![a](b)\n" }).remove(0);
+    let find = |sizes: &ImageSizes, is_alone| {
+        let found = sizes.box_of(&image(is_alone), &in_cell, 1.0, || ImageSize::Unknown);
+        found.unwrap()
+    };
+    let unknown = ImageSizes::default();
+    let unknown_boxes = [true, false].map(|is_alone| {
+        let found = find(&unknown, is_alone);
+        (found.width, found.height)
+    });
+    assert_eq!(unknown_boxes, [(20.0, 20.0), (20.0, 20.0)]);
+
+    let room = find(&unknown, true);
+    let room = (room.largest_width, room.largest_height);
+    assert_eq!(room, (272.0, 322.0));
+    let cases = [
+        ((76.0, 20.0), (76.0, 20.0)),
+        ((146.0, 20.0), (146.0, 20.0)),
+        ((48.0, 48.0), (48.0, 48.0)),
+        ((1_170.0, 2_532.0), (149.0, 322.0)),
+        ((1_600.0, 900.0), (161.0, 91.0)),
+        ((600.0, 60.0), (272.0, 27.0)),
+    ];
+    for (picture, expected) in cases {
+        let scale = (room.0 / picture.0).min(room.1 / picture.1).min(1.0);
+        let loaded = (picture.0 * scale, picture.1 * scale);
+        for (size, room) in [(picture, (f64::INFINITY, f64::INFINITY)), (loaded, room)] {
+            let mut sizes = ImageSizes::default();
+            assert!(sizes.learn(&Arc::from("b"), size, room));
+            let found = find(&sizes, true);
+            assert_eq!(
+                (found.width.round(), found.height.round()),
+                expected,
+                "{picture:?}"
+            );
+            assert!(sizes.is_current(&image(true), &found, 1.0));
+            assert!(find(&sizes, false).height <= 20.0);
+        }
     }
 }
 

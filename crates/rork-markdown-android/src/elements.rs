@@ -502,6 +502,10 @@ impl ElementHost for Elements {
         })
     }
 
+    fn shows_images_in_cells(&self) -> bool {
+        false
+    }
+
     /// The text of every row stays clear of the line above it, which is the border of the card above
     /// the header row.
     fn row_metrics(&self, _: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {

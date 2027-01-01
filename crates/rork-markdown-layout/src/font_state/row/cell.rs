@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use crate::attributed_text::{StyledParagraphs, is_boundary};
-use crate::block_text::CellText;
+use crate::block_text::{Attachment, CellText};
 use crate::font_state::element::{ElementText, TextFormula, part, take_before};
 use crate::fragment::TextRun;
 use crate::table::MeasuredWords;
@@ -19,6 +19,7 @@ pub(super) struct Cell<'a> {
     runs: Vec<TextRun>,
     styles: Vec<StyledParagraphs<'a>>,
     formulas: Vec<TextFormula>,
+    attachments: Vec<Attachment>,
     measured_words: Option<MeasuredWords>,
 }
 
@@ -42,26 +43,32 @@ impl<'a> Cell<'a> {
             || row.cells.is_empty() && length > 0
             || row.styles.last().map_or(0, |style| style.end) != length
             || row.styles.windows(2).any(|pair| pair[1].end < pair[0].end)
-            || !row.attachments.is_empty()
             || !row.shapes.is_empty()
         {
             return None;
         }
-        let mut formulas = row.formulas;
+        let (mut formulas, mut attachments) = (row.formulas, row.attachments);
         let cells = row
             .cells
             .iter()
             .map(|cell| {
                 let end = cell.range.end;
-                let own = take_before(&mut formulas, |formula| formula.range.start < end);
-                Self::new(row, cell, own)
+                let formulas = take_before(&mut formulas, |formula| formula.range.start < end);
+                let attachments = take_before(&mut attachments, |image| image.offset < end);
+                Self::new(row, cell, formulas, attachments)
             })
             .collect::<Option<_>>()?;
-        formulas.is_empty().then_some(cells)
+        (formulas.is_empty() && attachments.is_empty()).then_some(cells)
     }
 
-    /// Returns a cell with its formulas, or `None` when one of them does not lie in it.
-    fn new(row: &'a ElementText<'a>, cell: &CellText, formulas: &[TextFormula]) -> Option<Self> {
+    /// Returns a cell with its formulas and attachments, or `None` when one of them does not lie in
+    /// it.
+    fn new(
+        row: &'a ElementText<'a>,
+        cell: &CellText,
+        formulas: &[TextFormula],
+        attachments: &[Attachment],
+    ) -> Option<Self> {
         let Range { start, end } = cell.range;
         let own_formulas = formulas.iter().map(|formula| {
             let range = &formula.range;
@@ -72,6 +79,13 @@ impl<'a> Cell<'a> {
             })
         });
         let own_formulas = own_formulas.collect::<Option<Vec<_>>>()?;
+        let own_attachments = attachments.iter().map(|attachment| {
+            (attachment.offset >= start).then(|| Attachment {
+                offset: attachment.offset - start,
+                ..*attachment
+            })
+        });
+        let own_attachments = own_attachments.collect::<Option<Vec<_>>>()?;
         let first_style = row.styles.partition_point(|style| style.end <= start);
         let first_style = first_style.min(row.styles.len().checked_sub(1)?);
         let (text, runs) = if cell.range.is_empty() {
@@ -114,6 +128,7 @@ impl<'a> Cell<'a> {
             runs,
             styles,
             formulas: own_formulas,
+            attachments: own_attachments,
             measured_words: (!cell.range.is_empty()).then_some(cell.measured_words),
         };
         cell.wrap(f64::INFINITY);
@@ -127,7 +142,7 @@ impl<'a> Cell<'a> {
             runs: &self.runs,
             styles: &self.styles,
             formulas: &self.formulas,
-            attachments: &[],
+            attachments: &self.attachments,
             shapes: &[],
             cells: &[],
             scrolls_formulas: false,

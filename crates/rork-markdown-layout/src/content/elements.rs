@@ -116,7 +116,7 @@ pub struct TextElement {
     pub card_containers: Box<[Record]>,
     /// The counts of the element's text.
     pub counts: ElementCounts,
-    /// Whether the element holds an image outside the cells of a table.
+    /// Whether the element holds an image.
     pub has_images: bool,
     strings: Strings,
 }
@@ -220,11 +220,8 @@ impl TextElement {
             content,
             direction: part.and_then(|part| part.direction),
             has_images: records
-                .first()
-                .is_some_and(|root| root.kind != RecordKind::Table)
-                && records
-                    .iter()
-                    .any(|record| record.kind == RecordKind::Image),
+                .iter()
+                .any(|record| record.kind == RecordKind::Image),
             cuts: part.map_or_else(Box::default, |part| cuts(part, places, &own)),
             open_quotes: part.map_or_else(Box::default, |part| open_quotes(part, places, &own)),
             records: records.into(),

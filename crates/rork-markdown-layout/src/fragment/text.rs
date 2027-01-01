@@ -280,13 +280,13 @@ fn holds_only_line_ends(text: &[u16], run: &display_list::Run) -> bool {
 }
 
 /// Returns whether a code unit is white space or a zero-width space.
-fn is_white_space(unit: u16) -> bool {
+pub(super) fn is_white_space(unit: u16) -> bool {
     char::from_u32(u32::from(unit))
         .is_some_and(|character| character.is_whitespace() || character == '\u{200B}')
 }
 
 /// Returns a range of offsets as indices.
-fn bounds(range: &Range<u32>) -> Range<usize> {
+pub(super) fn bounds(range: &Range<u32>) -> Range<usize> {
     let index = |offset: u32| usize::try_from(offset).unwrap_or(usize::MAX);
     index(range.start)..index(range.end)
 }

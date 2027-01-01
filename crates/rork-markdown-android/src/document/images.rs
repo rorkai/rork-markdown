@@ -108,7 +108,7 @@ impl Document {
         if let Some(shown) = &mut self.shown {
             shown.elements.set_images(images);
             let mut elements = ElementLayouts::new(&mut shown.elements);
-            let change = shown.layout.images_changed(&mut elements);
+            let change = shown.layout.images_changed(None, &mut elements);
             shown.kept = KeptTexts::default();
             shown.stops.forget_texts();
             shown.follow(change);

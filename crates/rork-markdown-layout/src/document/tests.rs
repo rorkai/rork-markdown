@@ -459,7 +459,7 @@ fn the_text_below_a_box_across_the_anchor_stays_when_the_box_changes() {
     install_image(&mut page, 200.0);
     for new_height in [900.0, 20.0] {
         page.layout.set_visible_area(page.tops()[2] - 50.0, 300.0);
-        page.layout.images_changed(&mut page.app);
+        page.layout.images_changed(None, &mut page.app);
         page.layout
             .set_visible_area(page.layout.anchor() + 10.0, 300.0);
         install_image(&mut page, new_height);

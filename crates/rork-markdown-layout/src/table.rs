@@ -61,6 +61,7 @@ use crate::shape::{decimal, narrow};
 use crate::typesetter::is_tab_whitespace;
 
 pub use columns::{AvailableTableWidth, CellMetrics, ColumnPlace, TableColumns};
+pub(crate) use measures::cell_count;
 pub use measures::{MeasureCells, RowWidths, TableMeasures, TableOptions, row_direction};
 
 /// The widths of columns that show their whole text grow in steps of this many points, so that a

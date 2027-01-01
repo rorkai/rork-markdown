@@ -57,7 +57,7 @@ pub const MAX_DEPTH: u16 = 32;
 /// The index of the row in an element that is a table row, after the record of its table.
 const ROW: usize = 1;
 
-const LINE_FEED: u16 = 0x0A;
+pub(crate) const LINE_FEED: u16 = 0x0A;
 const CARRIAGE_RETURN: u16 = 0x0D;
 
 /// What the text of an element asks the host while it is built.
@@ -92,10 +92,23 @@ pub trait Host {
 pub struct ImageRequest {
     /// The index of the image's record in the element.
     pub record: usize,
-    /// The width of the lines of the image's paragraph.
+    /// The width of the lines of the image's paragraph, or the largest width of a box in a cell.
     pub maximum_width: f64,
     /// The height of a line of letters around the image, in whole points.
     pub line_height: f64,
+    /// The room in a table cell, or `None` for an image outside a table.
+    pub cell: Option<CellRoom>,
+}
+
+/// What the room for an image in a table cell depends on.
+///
+/// The width of the column is no part of it, because the columns make room for the images.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellRoom {
+    /// The size of the letters of the table.
+    pub point_size: f64,
+    /// The width that each column has if all of them share the width of the text equally.
+    pub column_share: f64,
 }
 
 /// Returns the size of the box of an image, or `None` if the host gave one that is not positive and
@@ -122,8 +135,11 @@ pub struct BlockTextOptions<'a> {
     /// The formulas that show their source, by their [identities](Formula::identity) in ascending
     /// order.
     pub source_formulas: &'a [u32],
-    /// Whether the host shows images. Their alternative texts show otherwise, as in table cells.
+    /// Whether the host shows images. Their alternative texts show otherwise.
     pub shows_images: bool,
+    /// The room for the images in the cells of a table row, or `None` to show their alternative
+    /// texts.
+    pub cell_room: Option<CellRoom>,
     /// Whether the paragraphs take the default style in place of that of the block, for text that
     /// the typesetter refuses in the style. Images then show their alternative texts.
     pub is_plain_text: bool,

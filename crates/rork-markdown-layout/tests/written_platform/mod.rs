@@ -17,6 +17,7 @@ use rork_markdown_layout::element_layout::{
 };
 use rork_markdown_layout::font_state::{self, CellPlacement, FontState, FormulaFonts};
 use rork_markdown_layout::fragment::{FragmentLines, LineStart, RowMetrics};
+use rork_markdown_layout::images::{Image, ImageSize, ImageSizes};
 use rork_markdown_layout::style::{
     CodeSpanStyle, FontTraits, LIST_LEVELS, LayoutStyle, LineHeight, LinkStyle, ListStyle, Padding,
     QuoteStyle, StyleFont, TextStyle,
@@ -94,6 +95,11 @@ pub struct Fonts {
     state: Arc<FontState>,
     /// The size of the box of every image, or `None` when the images show their alternative texts.
     pub image_size: Option<(f64, f64)>,
+    /// What the document knows about its pictures, whose images then get boxes by the rules of
+    /// every platform, also in tables.
+    pub pictures: Option<ImageSizes>,
+    /// The images of the element that is laid out.
+    images: Vec<Image>,
 }
 
 impl block_text::Host for Fonts {
@@ -105,8 +111,14 @@ impl block_text::Host for Fonts {
         None
     }
 
-    fn image_size(&mut self, _: &ImageRequest) -> Option<(f64, f64)> {
-        self.image_size
+    fn image_size(&mut self, request: &ImageRequest) -> Option<(f64, f64)> {
+        let Some(pictures) = &self.pictures else {
+            return self.image_size;
+        };
+        let mut images = self.images.iter();
+        let image = images.find(|image| image.record == request.record)?;
+        let size = pictures.box_of(image, request, 1.0, || ImageSize::Unknown)?;
+        Some((size.width, size.height))
     }
 
     fn measure(&mut self, text: &str, font: u16) -> Option<MeasuredLine> {
@@ -159,12 +171,19 @@ impl FragmentLines for Shown {
 impl ElementHost for Platform {
     type Fragment = Shown;
 
-    fn sources(&mut self, _: &ElementRequest<'_>, _: Simplification) -> Option<TextSources<'_>> {
+    fn sources(
+        &mut self,
+        request: &ElementRequest<'_>,
+        _: Simplification,
+    ) -> Option<TextSources<'_>> {
+        if self.fonts.pictures.is_some() {
+            self.fonts.images = Image::all_in(request.element);
+        }
         Some(TextSources {
             fonts: &self.state,
             style: &STYLE,
             code_colors: &[],
-            shows_images: self.fonts.image_size.is_some(),
+            shows_images: self.fonts.image_size.is_some() || self.fonts.pictures.is_some(),
             text: &mut self.fonts,
             layout: &NoOtherFonts,
         })
@@ -198,6 +217,10 @@ impl ElementHost for Platform {
         Shown(laid_out.map(Arc::new))
     }
 
+    fn shows_images_in_cells(&self) -> bool {
+        self.fonts.pictures.is_some()
+    }
+
     fn has_code_views(&self) -> bool {
         self.code_view.is_some()
     }
@@ -217,6 +240,8 @@ impl Platform {
             fonts: Fonts {
                 state: Arc::clone(&state),
                 image_size: None,
+                pictures: None,
+                images: Vec::new(),
             },
             state,
             cells: cells.map(Arc::from),
@@ -254,7 +279,7 @@ pub fn document_style() -> Arc<DocumentStyle> {
 
 /// A document that is 100 points wide and whose text arrives piece by piece.
 pub struct WrittenDocument {
-    platform: Platform,
+    pub platform: Platform,
     pub parser: Parser,
     pub content: DocumentContent,
     pub layout: DocumentLayout<Shown>,

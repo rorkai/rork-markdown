@@ -1,6 +1,9 @@
 //! New widths, styles and images, after which the blocks need another layout.
 
+use std::mem;
 use std::sync::Arc;
+
+use rork_markdown_core::RecordKind;
 
 use super::block::Block;
 use super::estimate::EstimateMetrics;
@@ -398,30 +401,44 @@ impl<T: FragmentLines> DocumentLayout<T> {
             .is_some_and(|(first, last)| (first..=last).contains(&index))
     }
 
-    /// Lays out the blocks with images again, after the host started to draw images in another way.
+    /// Lays out the elements with images again, after the host started to draw images in another way
+    /// or learned the size of a picture.
     ///
-    /// Until then they keep the boxes that they show. Elements without a fragment get new estimated
-    /// heights at once.
+    /// With a `source`, only the images with that address changed. A table whose columns stay then
+    /// lays out only the rows from the first to the last of them. Until the new layout, the elements
+    /// keep the boxes that they show. Elements without a fragment get new estimated heights at once.
     ///
     /// A box across the anchor grows or shrinks above it, so the text below it stays in place.
-    pub fn images_changed(&mut self, host: &mut dyn Host) -> DocumentLayoutChange {
+    pub fn images_changed(
+        &mut self,
+        source: Option<&str>,
+        host: &mut dyn Host,
+    ) -> DocumentLayoutChange {
+        let shows_images_in_cells = host.shows_images_in_cells();
+        let showed_images_in_cells =
+            mem::replace(&mut self.shows_images_in_cells, shows_images_in_cells);
         let anchor = self.locate_anchor(None);
         let mut first_changed = self.blocks.len();
         for index in 0..self.block_count {
             let block = &mut self.blocks[index];
-            let first = block.elements.first_with_images();
-            let Some(first) = first.filter(|_| !block.is_in_view()) else {
+            let shows_images = shows_images_in_cells
+                || showed_images_in_cells
+                || block.elements.kind() != Some(RecordKind::Table);
+            let changed = block.elements.range_with_images(source);
+            let Some(changed) = changed.filter(|_| shows_images && !block.is_in_view()) else {
                 continue;
             };
-            block.estimated_heights.discard(first);
+            block.estimated_heights.discard(changed.start);
+            block.discard_rows(changed.clone());
             if block.estimate() > 0.0 {
                 let first = block.fragments_end();
                 self.estimate_from(index, first, host);
                 first_changed = first_changed.min(index);
             }
-            self.invalidate(index, first);
+            self.invalidate(index, changed.start);
             let block = &mut self.blocks[index];
             block.images_revision = Some(block.revision);
+            block.elements_changed(changed);
             self.changed.add(index);
         }
         self.restack(first_changed);
