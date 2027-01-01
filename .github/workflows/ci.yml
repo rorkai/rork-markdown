@@ -55,7 +55,7 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Install typos
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           version: 2026.11.14
           install_args: typos
@@ -84,7 +84,7 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Install the tools that mise.toml pins
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           version: 2026.11.14
       - name: Keep the pinned downloads
@@ -124,11 +124,11 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Install the tools that mise.toml pins
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           version: 2026.11.14
       - name: Validate the Gradle wrapper and cache Gradle's downloads
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
       - name: Build the core for Android and check the Android library
@@ -160,11 +160,11 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Install the tools that mise.toml pins
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           version: 2026.11.14
       - name: Validate the Gradle wrapper and cache Gradle's downloads
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-provider: basic
       - name: Let the emulators use the processor's virtualization
@@ -270,7 +270,7 @@ jobs:
         run: make -o xcframework check-abi-build
       - name: Install cbindgen
         if: matrix.suite == 'Integration'
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           version: 2026.11.14
           install_args: cargo:cbindgen
