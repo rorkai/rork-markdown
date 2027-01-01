@@ -223,6 +223,39 @@ extension MarkdownScrollView {
         return layout.selection.map { $0.start == position || $0.end == position } ?? false
     }
 
+    /// Selects the word below a right click, before the menu for the selection opens.
+    ///
+    /// The text interaction selects nothing here. It takes the place of the word from offsets in the
+    /// text of the whole view (iPadOS 27.2, 2027-01-01), which the view would have to build from every
+    /// document. A click in the selection or beside all text leaves the selection as it is.
+    func selectWord(atClick point: CGPoint) {
+        guard let textInteraction, interactionShouldBegin(textInteraction, at: point),
+            let place = closestPosition(to: point),
+            !isSelected(place),
+            let word = word(at: place, .forward) ?? word(at: place, .backward)
+        else {
+            return
+        }
+        _ = becomeFirstResponder()
+        moveSelection(from: word.start, to: word.end)
+    }
+
+    private func word(
+        at place: UITextPosition,
+        _ direction: UITextStorageDirection
+    ) -> UITextRange? {
+        tokenizer.rangeEnclosingPosition(place, with: .word, inDirection: .storage(direction))
+    }
+
+    /// Returns whether a place in the text lies in the selection.
+    private func isSelected(_ place: UITextPosition) -> Bool {
+        guard let range = selectedTextRange, !range.isEmpty else {
+            return false
+        }
+        return compare(range.start, to: place) != .orderedDescending
+            && compare(place, to: range.end) != .orderedDescending
+    }
+
     /// Shows the menu for the selection, which UIKit does only after its own gestures.
     func showEditMenu() {
         guard let selection = layout.selection, selection.start != selection.end else {
@@ -465,24 +498,20 @@ extension MarkdownScrollView {
     ///
     /// The view first shows the latest text, so that the app gets the text that the reader then sees.
     func menuOfSelection(_ suggestedActions: [UIMenuElement]) -> UIMenu? {
-        guard let markdownEditMenu else {
+        guard let editMenuProvider else {
             return nil
         }
         layoutIfNeeded()
-        return selectedText.flatMap { markdownEditMenu.provider($0, suggestedActions) }
-    }
-
-    /// The selected text of all items, or `nil` if the selection holds none.
-    private var selectedText: MarkdownSelection? {
-        let parts = layout.selectedItems
-        if parts.count == 1, let part = parts.first, let document = layoutOfDocument(part.id),
-            let start = part.start ?? document.textStart, let end = part.end ?? document.textEnd
-        {
-            return document.markdownSelection(from: start, to: end)
+        guard !firstSelectedText.isEmpty else {
+            return nil
         }
-        let copy = copiedItems(parts)
-        let text = copy.plainText
-        return text.isEmpty ? nil : MarkdownSelection(text: text, markdown: copy.markdown)
+        let parts = layout.selectedItems
+        return editMenuProvider(
+            self,
+            MarkdownSelection(copiedItems(parts)),
+            parts.compactMap { items[$0.id]?.id },
+            suggestedActions
+        )
     }
 
     /// Returns the text of all items in any range.

@@ -69,18 +69,3 @@ struct DocumentExcerpt: Sendable {
         return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
     }
 }
-
-extension DocumentLayout {
-    /// Returns the text between two positions for the app's menu, or `nil` if there is none to copy.
-    func markdownSelection(
-        from start: DocumentTextPosition,
-        to end: DocumentTextPosition
-    ) -> MarkdownSelection? {
-        let text = copiedText(from: start, to: end)
-        guard !text.isEmpty else {
-            return nil
-        }
-        return excerpt(from: start, to: end).map { MarkdownSelection(text: text, excerpt: $0) }
-            ?? MarkdownSelection(text: text, markdown: text)
-    }
-}

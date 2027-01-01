@@ -99,31 +99,24 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Returns the menu for selected text, or `nil` for the menu of the system.
     ///
-    /// The closure gets the view, the selection and the entries that the system suggests. A selection
-    /// over several items holds the text of all of them. The view also calls it for the actions that
-    /// VoiceOver offers for a text.
+    /// The closure gets the view, the selection, the ids of the selected items from top to bottom and
+    /// the entries that the system suggests. A selection over several items holds the text of all of
+    /// them, which is written only when the closure or an entry of the menu reads it. The view also
+    /// calls the closure for the actions that VoiceOver offers for a text.
     package var editMenuProvider:
         (
             (
                 _ view: MarkdownScrollView, _ selection: MarkdownSelection,
-                _ suggestedActions: [UIMenuElement]
+                _ itemIDs: [AnyHashable], _ suggestedActions: [UIMenuElement]
             ) -> UIMenu?
         )?
     {
         didSet {
-            markdownEditMenu = editMenuProvider.map { provider in
-                MarkdownEditMenu { [weak self] selection, suggestedActions in
-                    self.flatMap { provider($0, selection, suggestedActions) }
-                }
-            }
-            for view in documentViews.values {
-                view.editMenu = markdownEditMenu
+            for (number, view) in documentViews {
+                updateEditMenu(of: view, number)
             }
         }
     }
-
-    /// The menu that ``editMenuProvider`` makes, as the views of the documents need it.
-    private(set) var markdownEditMenu: MarkdownEditMenu?
 
     /// Whether the menu of a link to a web page shows a preview, which loads the page.
     package var showsLinkPreviews = false {
@@ -279,7 +272,7 @@ package final class MarkdownScrollView: UIScrollView {
         UIAccessibility.post(notification: .layoutChanged, argument: $0)
     }
 
-    private var textInteraction: UITextInteraction?
+    private(set) var textInteraction: UITextInteraction?
     private var handleDrag: HandleDrag?
     private(set) var textTouch: TextTouch?
     private(set) lazy var editMenu = UIEditMenuInteraction(delegate: self)
@@ -1660,6 +1653,9 @@ package final class MarkdownScrollView: UIScrollView {
         if let document = view as? MarkdownSurfaceView, documentViews.values.contains(document),
             !document.reactsToTouch(at: convert(point, to: document))
         {
+            if event?.isSecondaryClick == true {
+                selectWord(atClick: point)
+            }
             return self
         }
         return isAtHandle(point) ? self : view
@@ -1847,8 +1843,8 @@ package final class MarkdownScrollView: UIScrollView {
         view.appearance = document.appearance
         view.touchView = isSelectable ? self : nil
         view.onOpenLink = { [weak self] in self?.openLink($0, of: number) }
-        view.editMenu = markdownEditMenu
         view.showsLinkPreviews = showsLinkPreviews
+        updateEditMenu(of: view, number)
         updateTaskResponder(of: view, number)
         view.onCardScroll = { [weak self] in
             if let self, layout.selection != nil {
@@ -1892,6 +1888,21 @@ package final class MarkdownScrollView: UIScrollView {
         view.taskResponder = TaskResponder(document: storage, taskAction: action)
     }
 
+    /// Gives the view of an item the app's menu, which VoiceOver offers for each of its texts.
+    private func updateEditMenu(of view: MarkdownSurfaceView, _ number: UInt64) {
+        guard editMenuProvider != nil else {
+            view.editMenu = nil
+            return
+        }
+        view.editMenu = MarkdownEditMenu { [weak self] selection, suggestedActions in
+            self.flatMap { list in
+                list.items[number].flatMap {
+                    list.editMenuProvider?(list, selection, [$0.id], suggestedActions)
+                }
+            }
+        }
+    }
+
     private func putAwayDocumentView(of number: UInt64) {
         guard let view = documentViews.removeValue(forKey: number) else {
             return
@@ -1900,6 +1911,7 @@ package final class MarkdownScrollView: UIScrollView {
         view.showHighlight([])
         view.onOpenLink = nil
         view.taskResponder = nil
+        view.editMenu = nil
         view.document = nil
         spareDocumentViews.append(view)
     }

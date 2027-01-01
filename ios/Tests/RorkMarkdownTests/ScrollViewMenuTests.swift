@@ -69,9 +69,11 @@ struct ScrollViewMenuTests {
         screen.select(from: try screen.position(4, in: 0), to: try screen.position(6, in: 2))
         #expect(try titles() == [nil, nil])
         var selections: [MarkdownSelection] = []
-        list.editMenuProvider = { view, selection, suggestedActions in
+        var selectedIDs: [AnyHashable] = []
+        list.editMenuProvider = { view, selection, itemIDs, suggestedActions in
             #expect(view === list)
             selections.append(selection)
+            selectedIDs = itemIDs
             return UIMenu(children: [UIAction(title: "Quote") { _ in }] + suggestedActions)
         }
         #expect(try titles() == [["Quote", "Copy"], ["Quote", "Copy"]])
@@ -80,21 +82,121 @@ struct ScrollViewMenuTests {
             markdown: "**bold word** two\n\nWeather\n\n- Milk"
         )
         #expect(selections == [all, all])
+        #expect(selectedIDs == [0, 1, 2])
         selections = []
         screen.select(from: try screen.position(4, in: 0), to: try screen.position(8, in: 0))
         #expect(try titles() == [["Quote", "Copy"], ["Quote", "Copy"]])
         let word = MarkdownSelection(text: "bold", markdown: "**bold**")
         #expect(selections == [word, word])
+        #expect(selectedIDs == [0])
+    }
+
+    @Test("The app can read the selected text later, as it was when the menu opened, on any thread")
+    func selectionKeepsItsText() async throws {
+        let screen = try ListScreen(items: ["One **bold** word", "@Weather", "Let $x^2$ be."])
+        let list = screen.list
+        var selection: MarkdownSelection?
+        list.editMenuProvider = {
+            selection = $1
+            return UIMenu(children: $3)
+        }
+        list.selectAll(nil)
+        #expect(list.menuOfSelection([]) != nil)
+        for document in screen.documents.values {
+            document.text = "Other"
+        }
+        list.apply([])
+        let kept = try #require(selection)
+        let forms = await Task.detached { [kept.text, kept.markdown] }.value
+        #expect(
+            forms == [
+                "One bold word\n\nWeather\n\nLet $x^2$ be.",
+                "One **bold** word\n\nWeather\n\nLet $x^2$ be.",
+            ]
+        )
+        selection = nil
+        #expect(list.menuOfSelection([]) == nil)
+        #expect(selection == nil)
+    }
+
+    @Test(
+        "A selection without text, and no selection, open the menu of the system",
+        arguments: [["---", "@"], ["", "@ "]]
+    )
+    func menuNeedsText(items: [String]) throws {
+        let screen = try ListScreen(items: items)
+        screen.list.editMenuProvider = { _, _, _, _ in
+            Issue.record("The app got a selection without text")
+            return nil
+        }
+        #expect(screen.list.menuOfSelection([]) == nil)
+        screen.list.selectAll(nil)
+        #expect(screen.list.menuOfSelection([]) == nil)
+    }
+
+    @Test(
+        "A tap opens a link of a document only if the text still has it when the finger lifts",
+        arguments: ["[Other](/second)\n\n[Map](/first)", "Map"]
+    )
+    func tapOpensTheLinkThatIsStillThere(newText: String) throws {
+        let screen = try ListScreen(items: ["[Map](/first)"])
+        let list = screen.list
+        var opened: [URL] = []
+        list.linkHandler = { _, url, _ in opened.append(url) }
+        let view = try #require(list.documentViews.values.first)
+        let finger = Finger()
+        finger.place = view.convert(CGPoint(x: 5, y: 10), to: nil)
+        #expect(list.hitTest(list.convert(finger.place, from: nil), with: nil) === view)
+        #expect(list.hitTest(CGPoint(x: 200, y: 10), with: nil) === list)
+        let tap = try #require(view.gestureRecognizers?.first { $0 is UITapGestureRecognizer })
+        #expect(view.gestureRecognizer(tap, shouldReceive: finger))
+        screen.documents.values.first?.text = newText
+        screen.window.layoutIfNeeded()
+        view.didTap()
+        #expect(opened == (newText == "Map" ? [] : [URL(string: "/first")]))
+    }
+
+    @Test("A right click selects the word below it, and nothing on a link or in the selection")
+    func rightClickSelectsAWord() throws {
+        let screen = try ListScreen(items: ["[Map](/map) and **more** text", "@View"])
+        let list = screen.list
+        func click(at offset: Int, _ button: UIEvent.ButtonMask = .secondary) throws -> String {
+            let character = try screen.position(offset, in: 0)
+            let caret = list.caretRect(for: character)
+            _ = list.hitTest(
+                CGPoint(x: caret.midX + 2, y: caret.midY),
+                with: Click(button, keys: [])
+            )
+            return list.selectedTextRange.flatMap(list.text) ?? ""
+        }
+        #expect(try click(at: 9, .primary) == "")
+        #expect(try click(at: 1) == "")
+        #expect(try click(at: 9) == "more")
+        #expect(try click(at: 1) == "more")
+        #expect(try click(at: 5) == "and")
+        list.selectAll(nil)
+        let all = try #require(list.selectedTextRange)
+        #expect(try click(at: 9) == list.text(in: all))
+        list.selectedTextRange = nil
+        let place = try #require(list.frame(ofItem: 1))
+        _ = list.hitTest(
+            CGPoint(x: place.midX, y: place.midY),
+            with: Click(.secondary, keys: [])
+        )
+        #expect(list.selectedTextRange == nil)
     }
 
     @Test("VoiceOver offers the entries of the app's menu for a text")
     func voiceOverOffersTheMenu() throws {
-        let screen = try ListScreen(items: ["A walk."])
-        screen.list.editMenuProvider = { _, _, suggestedActions in
-            UIMenu(children: [UIAction(title: "Quote") { _ in }] + suggestedActions)
+        let screen = try ListScreen(items: ["@Weather", "A walk."])
+        var ids: [AnyHashable] = []
+        screen.list.editMenuProvider = { _, _, itemIDs, suggestedActions in
+            ids = itemIDs
+            return UIMenu(children: [UIAction(title: "Quote") { _ in }] + suggestedActions)
         }
         let view = try #require(screen.list.documentViews.values.first)
         let element = try #require(view.accessibilityElements?.first as? NSObject)
         #expect(element.accessibilityCustomActions?.map(\.name) == ["Quote", "Copy"])
+        #expect(ids == [1])
     }
 }

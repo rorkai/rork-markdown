@@ -395,8 +395,25 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
             return nil
         }
         showLatestLayoutNow()
-        return selection.flatMap { layout?.markdownSelection(from: $0.start, to: $0.end) }
+        return selection.flatMap { markdownSelection(from: $0.start, to: $0.end) }
             .flatMap { editMenu.provider($0, suggestedActions) }
+    }
+
+    /// Returns the text between two positions for the app's menu, or `nil` when there is none.
+    func markdownSelection(
+        from start: DocumentTextPosition,
+        to end: DocumentTextPosition
+    ) -> MarkdownSelection? {
+        guard let layout else {
+            return nil
+        }
+        let text = layout.copiedText(from: start, to: end)
+        guard !text.isEmpty else {
+            return nil
+        }
+        return layout.excerpt(from: start, to: end)
+            .map { MarkdownSelection(text: text, excerpt: $0) }
+            ?? MarkdownSelection(text: text, markdown: text)
     }
 
     /// Returns whether the view can copy the selection, and leaves other actions to its

@@ -17,7 +17,7 @@ extension MarkdownSurfaceView {
     func textActions(of element: CardContentAccessibilityElement) -> [UIAccessibilityCustomAction]?
     {
         guard allowsTextSelection || touchView != nil, let range = element.textRange,
-            let selection = layout?.markdownSelection(from: range.start, to: range.end)
+            let selection = markdownSelection(from: range.start, to: range.end)
         else {
             return nil
         }

@@ -15,7 +15,7 @@ struct SectionList: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: SectionListController, context: Context) {
-        controller.list.editMenuProvider = { menu($1, $2) }
+        controller.list.editMenuProvider = { menu($1, $3) }
     }
 }
 
