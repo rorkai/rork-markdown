@@ -121,6 +121,46 @@ impl EarlierPlaces {
     }
 }
 
+/// The indexes of what opens, closes, moves or changes its height, from top to bottom.
+///
+/// A frame of an animation looks only at these, however many items nobody sees.
+#[derive(Clone, Debug, Default)]
+pub(super) struct MovingIndexes {
+    pub(super) items: Vec<usize>,
+    pub(super) sections: Vec<usize>,
+}
+
+impl MovingIndexes {
+    pub(super) const fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.sections.is_empty()
+    }
+
+    pub(super) fn add_item(&mut self, index: usize) {
+        if let Err(place) = self.items.binary_search(&index) {
+            self.items.insert(place, index);
+        }
+    }
+
+    /// Returns the items from one on.
+    pub(super) fn items_from(&self, first: usize) -> &[usize] {
+        &self.items[self.items.partition_point(|&index| index < first)..]
+    }
+}
+
+/// Returns the indexes of a range, and those around it that move and that `shows` picks, in their order.
+pub(super) fn with_moving(
+    range: Range<usize>,
+    moving: &[usize],
+    shows: impl Fn(usize) -> bool,
+) -> impl Iterator<Item = usize> {
+    let (above, rest) = moving.split_at(moving.partition_point(|&index| index < range.start));
+    let below = &rest[rest.partition_point(|&index| index < range.end)..];
+    let indexes = above.iter().copied().chain(range.clone());
+    indexes
+        .chain(below.iter().copied())
+        .filter(move |index| range.contains(index) || shows(*index))
+}
+
 /// Where the items and the boxes that move show in the view, by their indexes.
 pub(super) struct MovingPlaces {
     items: Vec<(usize, f64)>,
@@ -212,6 +252,7 @@ impl CollectionLayout {
             translation.y.start(start - (item.top - offset));
         }
         self.move_boxes_from(earlier, offset);
+        self.find_what_moves();
         self.stop_what_nobody_sees();
     }
 
@@ -285,6 +326,7 @@ impl CollectionLayout {
         for (item, shown) in lefts {
             let distance = shown - left(self, item);
             self.items[item].translation.x.start(distance);
+            self.moving.add_item(item);
         }
     }
 
@@ -293,21 +335,54 @@ impl CollectionLayout {
     /// Nothing below an item that leaves the view may then change its place at once, because it can
     /// still show in the view.
     pub(super) fn moves_items(&self) -> bool {
-        let mut items = self.items.iter();
-        self.is_animating && items.any(|item| !item.translation.is_at_rest())
+        let mut items = self.moving.items.iter();
+        items.any(|&index| !self.items[index].translation.is_at_rest())
+    }
+
+    /// Looks at everything for what opens, closes, moves or changes its height.
+    pub(super) fn find_what_moves(&mut self) {
+        let items = self.items.iter().enumerate();
+        let sections = self.sections.iter().enumerate();
+        self.moving.items.clear();
+        self.moving.items.extend(
+            items
+                .filter(|(_, item)| item.moves() || !item.translation.is_at_rest())
+                .map(|(index, _)| index),
+        );
+        self.moving.sections.clear();
+        self.moving.sections.extend(
+            sections
+                .filter(|(_, section)| section.moves())
+                .map(|(index, _)| index),
+        );
+    }
+
+    /// Forgets what came to rest, and lets go of the item that stays once nothing moves.
+    pub(super) fn forget_what_rests(&mut self) {
+        self.moving.items.retain(|&index| {
+            let item = &self.items[index];
+            item.moves() || !item.translation.is_at_rest()
+        });
+        let sections = &self.sections;
+        self.moving
+            .sections
+            .retain(|&index| sections[index].moves());
+        self.held = self.held.filter(|_| !self.moving.is_empty());
     }
 
     /// Returns where everything that moves shows in the view.
     pub(super) fn what_moves(&self) -> MovingPlaces {
         let offset = self.offset();
-        let items = self.items.iter().enumerate();
-        let sections = self.sections.iter().enumerate();
+        let items = self.moving.items.iter();
+        let sections = self.moving.sections.iter();
         MovingPlaces {
             items: items
+                .map(|&index| (index, &self.items[index]))
                 .filter(|(_, item)| !item.translation.is_at_rest())
                 .map(|(index, item)| (index, item.shown_heights().start - offset))
                 .collect(),
             sections: sections
+                .map(|&index| (index, &self.sections[index]))
                 .filter(|(_, section)| !section.edges.is_at_rest())
                 .map(|(index, section)| (index, shifted(section.shown_heights(), -offset)))
                 .collect(),
@@ -336,7 +411,8 @@ impl CollectionLayout {
     pub(super) fn stop_what_nobody_sees(&mut self) {
         let offset = self.offset();
         let height = self.viewport.height;
-        for item in &mut self.items {
+        for &index in &self.moving.items {
+            let item = &mut self.items[index];
             if !item.translation.is_at_rest() {
                 let place = shifted(item.top..item.bottom(), -offset);
                 if is_outside(&shifted(item.shown_heights(), -offset), &place, height) {
@@ -344,7 +420,8 @@ impl CollectionLayout {
                 }
             }
         }
-        for section in &mut self.sections {
+        for &index in &self.moving.sections {
+            let section = &mut self.sections[index];
             if !section.edges.is_at_rest() {
                 let place = shifted(section.top..section.bottom(), -offset);
                 if is_outside(&shifted(section.shown_heights(), -offset), &place, height) {

@@ -54,7 +54,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 pub use copy::CopiedItems;
-use moving::{EarlierPlaces, EdgeDistances, overlap};
+use moving::{EarlierPlaces, EdgeDistances, MovingIndexes, overlap, with_moving};
 pub use opening::CollectionUpdate;
 use opening::{ClosingSection, EarlierSections, space_of};
 pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
@@ -240,8 +240,8 @@ pub struct CollectionLayout {
     /// Whether the last scroll went up.
     scrolls_up: bool,
     selection: Option<CollectionSelection>,
-    /// Whether an item opens, closes, moves or changes its height.
-    is_animating: bool,
+    /// What opens, closes, moves or changes its height.
+    moving: MovingIndexes,
     /// The item that stays where the reader sees it while heights change.
     held: Option<u64>,
     /// Whether other sizes named the item that stays, and not an update of the sections.
@@ -268,7 +268,7 @@ impl CollectionLayout {
             place: None,
             scrolls_up: false,
             selection: None,
-            is_animating: false,
+            moving: MovingIndexes::default(),
             held: None,
             is_held_for_sizes: false,
             closed_items: Vec::new(),
@@ -438,9 +438,8 @@ impl CollectionLayout {
             let item = &self.items[index];
             !item.translation.is_at_rest() && overlap(&item.shown_heights(), &heights)
         };
-        self.searched(first..end.max(first), self.items.len())
-            .filter(move |(index, lies_there)| *lies_there || shows(*index))
-            .map(|(index, _)| self.place_at(index))
+        with_moving(first..end.max(first), &self.moving.items, shows)
+            .map(|index| self.place_at(index))
     }
 
     /// Returns the sections whose boxes lie in some heights, and those that show there while they move
@@ -459,21 +458,8 @@ impl CollectionLayout {
             let section = &self.sections[index];
             !section.edges.is_at_rest() && overlap(&section.shown_heights(), &heights)
         };
-        self.searched(first..end.max(first), self.sections.len())
-            .filter(move |(index, lies_there)| *lies_there || shows(*index))
-            .map(|(index, _)| self.sections[index].place(index))
-    }
-
-    /// Returns the indexes that can show in some heights, each with whether its place lies there.
-    ///
-    /// Only an animation shows something away from its place, and then all of them can.
-    fn searched(&self, lying: Range<usize>, count: usize) -> impl Iterator<Item = (usize, bool)> {
-        let searched = if self.is_animating {
-            0..count
-        } else {
-            lying.clone()
-        };
-        searched.map(move |index| (index, lying.contains(&index)))
+        with_moving(first..end.max(first), &self.moving.sections, shows)
+            .map(|index| self.sections[index].place(index))
     }
 
     /// Returns the index of the first item that ends below a height.
@@ -589,7 +575,7 @@ impl CollectionLayout {
             }
             self.push_closing_sections(closing_sections.remove(&Some(section.id)));
         }
-        self.is_animating = self.moves();
+        self.find_what_moves();
         self.fit_sections();
         self.stack(0);
         self.keep_ends(&earlier.items, &earlier.indexes);
@@ -689,7 +675,9 @@ impl CollectionLayout {
                 space_of(item, index, fixed, end)
             };
             item.set_size(&size, update.is_animated.then_some(space));
-            self.is_animating |= item.moves();
+            if item.moves() {
+                self.moving.add_item(index);
+            }
             changed_sections.insert(item.section);
             if earlier_height.total_cmp(&size.height).is_ne() {
                 first = first.min(index);
@@ -710,7 +698,7 @@ impl CollectionLayout {
         let has_update = update.is_animated || update.anchor.is_some();
         let is_last = held.is_some() && held == self.items.last().map(|item| item.id);
         self.keep_in_place(anchor.filter(|_| has_update || !is_last));
-        self.held = held.filter(|_| self.is_animating);
+        self.held = held.filter(|_| self.is_animating());
         self.open_items_outside_the_view();
         self.change_since(earlier)
     }

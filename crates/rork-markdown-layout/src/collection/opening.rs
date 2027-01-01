@@ -251,7 +251,7 @@ impl CollectionLayout {
                 .closes()
                 .then_some(Place { distance, ..place })
         });
-        let closing = if update.is_animated || self.is_animating {
+        let closing = if update.is_animated || self.is_animating() {
             EarlierSections::new(self, update.is_animated)
         } else {
             EarlierSections::default()
@@ -271,26 +271,12 @@ impl CollectionLayout {
         let held = held.filter(|id| self.indexes.contains_key(id));
         self.held = held;
         self.open_items_outside_the_view();
-        if places.keeps_items || self.is_animating {
+        if places.keeps_items || self.is_animating() {
             self.move_from(&places);
         }
         self.held = held;
-        self.note_motion();
+        self.forget_what_rests();
         self.change_since(earlier)
-    }
-
-    /// Returns whether an item or a box is not at its place or does not have its height yet.
-    pub(super) fn moves(&self) -> bool {
-        let mut items = self.items.iter();
-        let mut sections = self.sections.iter();
-        items.any(|item| item.moves() || !item.translation.is_at_rest())
-            || sections.any(|section| !section.is_at_rest())
-    }
-
-    /// Notes whether anything still moves, and lets go of the item that stays once nothing does.
-    fn note_motion(&mut self) {
-        self.is_animating = self.moves();
-        self.held = self.held.filter(|_| self.is_animating);
     }
 
     /// Takes the reader to the place where an item lies as far below the top of the view as before.
@@ -309,7 +295,11 @@ impl CollectionLayout {
     pub(super) fn open_items_outside_the_view(&mut self) {
         let fixed = self.held.or(self.place.map(|place| place.id));
         let fixed = fixed.and_then(|id| self.indexes.get(&id).copied());
-        let Some(fixed) = fixed.filter(|_| self.is_animating) else {
+        let is_new = |index: &usize| {
+            let opening = self.items[*index].opening;
+            opening.is_some_and(|opening| opening.is_new())
+        };
+        let Some(fixed) = fixed.filter(|_| self.moving.items.iter().any(is_new)) else {
             return;
         };
         let offset = self.offset();
@@ -321,10 +311,7 @@ impl CollectionLayout {
             .enumerate()
             .filter(|(_, heights)| heights.end <= shown.start || heights.start >= shown.end)
             .map(|(index, _)| index)
-            .filter(|index| {
-                let opening = self.items[*index].opening;
-                opening.is_some_and(|opening| opening.is_new())
-            })
+            .filter(is_new)
             .collect();
         let Some(&first) = outside.first() else {
             return;
@@ -341,7 +328,7 @@ impl CollectionLayout {
             self.place = self.place_of(self.items[fixed].top - top);
         }
         self.go_on_from(moving);
-        self.note_motion();
+        self.forget_what_rests();
     }
 
     /// Opens at once the new sections of some items that are open now, and returns whether there is one.
@@ -368,8 +355,7 @@ impl CollectionLayout {
     /// where it is in the view as far as the ends of the content allow it.
     fn coming_view(&self, fixed: usize, offset: f64) -> Range<f64> {
         let item = &self.items[fixed];
-        let heights = self.coming_heights();
-        let start = heights.get(fixed).map_or(0.0, |heights| heights.start);
+        let start = item.outer_heights().start + self.coming_height_above(fixed);
         let start = if item.closes() && self.held.is_none() {
             start - self.height_of_title_above(fixed) - self.viewport.top_inset
         } else {
@@ -392,7 +378,7 @@ impl CollectionLayout {
             for item in &self.items[section.items.clone()] {
                 let start = item.outer_heights().start + shift;
                 let height = item.coming_outer_height();
-                shift += height - item.shown_outer_height();
+                shift += item.coming_growth();
                 heights.push(start..start + height);
             }
             shift += below;
@@ -408,10 +394,11 @@ impl CollectionLayout {
 
     /// Returns by how much one item and everything below it still grow until every item is open or closed.
     fn coming_height_from(&self, first: usize) -> f64 {
-        let items = self.items[first..].iter().filter(|item| item.moves());
-        let items = items.map(|item| item.coming_outer_height() - item.shown_outer_height());
-        let sections = self.sections.iter();
+        let items = self.moving.items_from(first).iter();
+        let items = items.map(|&index| self.items[index].coming_growth());
+        let sections = self.moving.sections.iter();
         let margins = sections
+            .map(|&index| &self.sections[index])
             .filter(|section| section.items.end > first)
             .map(|section| {
                 let (above, below) = section.coming_margins();
@@ -421,11 +408,31 @@ impl CollectionLayout {
         items.sum::<f64>() + margins.sum::<f64>()
     }
 
+    /// Returns by how much everything above an item still grows until every item is open or closed.
+    fn coming_height_above(&self, index: usize) -> f64 {
+        let items = self.moving.items.iter().take_while(|&&above| above < index);
+        let items = items.map(|&above| self.items[above].coming_growth());
+        let sections = self.moving.sections.iter();
+        let margins = sections
+            .map(|&section| &self.sections[section])
+            .take_while(|section| section.items.start <= index)
+            .map(|section| {
+                let (above, below) = section.coming_margins();
+                above
+                    + if section.items.end <= index {
+                        below
+                    } else {
+                        0.0
+                    }
+            });
+        items.sum::<f64>() + margins.sum::<f64>()
+    }
+
     /// Returns whether an item opens, closes, moves or changes its height, so that the host has to
     /// advance the animation in the next frame.
     #[must_use]
     pub const fn is_animating(&self) -> bool {
-        self.is_animating
+        !self.moving.is_empty()
     }
 
     /// Moves on the items that open, close, move or change their heights.
@@ -437,7 +444,7 @@ impl CollectionLayout {
     /// `seconds` is the time since the frame of the previous call.
     pub fn advance_animation(&mut self, seconds: f64) -> CollectionLayoutChange {
         self.closed_items.clear();
-        if !self.is_animating {
+        if !self.is_animating() {
             return CollectionLayoutChange::default();
         }
         let earlier = self.state();
@@ -451,12 +458,14 @@ impl CollectionLayout {
         let seconds = length(seconds).min(LONGEST_STEP);
         let mut first = self.items.len();
         let moves_items = self.moves_items();
-        for section in &mut self.sections {
+        for &index in &self.moving.sections {
+            let section = &mut self.sections[index];
             if section.advance(seconds) {
                 first = first.min(section.items.start);
             }
         }
-        for (index, item) in self.items.iter_mut().enumerate() {
+        for &index in &self.moving.items {
+            let item = &mut self.items[index];
             item.translation.advance(seconds);
             if !item.moves() {
                 continue;
@@ -506,7 +515,7 @@ impl CollectionLayout {
         self.keep_in_place(held);
         self.stop_what_nobody_sees();
         self.remove_closed_items();
-        self.note_motion();
+        self.forget_what_rests();
         self.change_since(earlier)
     }
 
@@ -524,7 +533,7 @@ impl CollectionLayout {
                     .opening
                     .is_some_and(|opening| opening.closes && opening.part <= 0.0)
         };
-        let mut items = self.items.iter();
+        let mut items = self.moving.items.iter().map(|&index| &self.items[index]);
         if !items.any(|item| is_closed(&self.sections[item.section], item)) {
             return;
         }
@@ -554,6 +563,7 @@ impl CollectionLayout {
             .enumerate()
             .map(|(index, item)| (item.id, index))
             .collect();
+        self.find_what_moves();
         self.stack(0);
         if self
             .place
@@ -601,7 +611,7 @@ impl CollectionLayout {
     pub(super) fn coming_distance_to_end(&self, offset: f64) -> f64 {
         let fixed = self.held.or(self.place.map(|place| place.id));
         let fixed = fixed.and_then(|id| self.indexes.get(&id).copied());
-        let Some(fixed) = fixed.filter(|_| self.is_animating) else {
+        let Some(fixed) = fixed.filter(|_| self.is_animating()) else {
             return self.largest_offset() - offset;
         };
         if self.items[fixed].closes() && self.held.is_none() {

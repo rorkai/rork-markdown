@@ -230,21 +230,19 @@ impl PlacedSection {
         if self.closes { 0.0 } else { 1.0 }
     }
 
-    /// Returns whether the box is at its place and the space around it is all there.
-    ///
-    /// A section that closes goes away with its last item.
-    pub(super) fn is_at_rest(&self) -> bool {
-        self.edges.is_at_rest() && !self.opens()
+    /// Returns whether the box is on the way to its place or the space around it changes.
+    pub(super) fn moves(&self) -> bool {
+        !self.edges.is_at_rest() || self.changes_space()
     }
 
-    fn opens(&self) -> bool {
-        !self.closes && self.part < 1.0
+    fn changes_space(&self) -> bool {
+        self.part.total_cmp(&self.target()).is_ne()
     }
 
     /// Moves on the box and the space around it, and returns whether the space changed.
     pub(super) fn advance(&mut self, seconds: f64) -> bool {
         self.edges.advance(seconds);
-        if !self.opens() && !self.closes {
+        if !self.changes_space() {
             return false;
         }
         let left;
@@ -448,6 +446,12 @@ impl PlacedItem {
         } else {
             self.rest_height()
         }
+    }
+
+    /// Returns by how much the height with the margins that shows still grows until the item is open or
+    /// closed.
+    pub(super) fn coming_growth(&self) -> f64 {
+        self.coming_outer_height() - self.shown_outer_height()
     }
 
     /// Returns the height without the margins that shows.
