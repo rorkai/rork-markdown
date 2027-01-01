@@ -444,7 +444,8 @@ final class ScrollAnchor {
     /// its content took the latest height.
     private var movesAfterReload = 0
 
-    /// The height of the content of a collection view when UIKit last put a row back.
+    /// The height of the content of a collection view when UIKit last put a row back, or `nil` if its next move
+    /// is the first one.
     private var heightAfterReload: CGFloat?
 
     /// The number of those moves that count as UIKit's.
@@ -2789,6 +2790,9 @@ final class ScrollAnchor {
             else {
                 return false
             }
+            if earlierRows == nil {
+                heightAfterReload = nil
+            }
             rowsBeforeEstimates = rows
             forgetAfterNextFrame(rows, in: list)
         }
@@ -2804,7 +2808,7 @@ final class ScrollAnchor {
     /// Returns whether one more move that puts a row of a collection view back can be UIKit's.
     ///
     /// An app that holds the offset puts the rows back after every scroll of the views, so only the first moves
-    /// at one height of the content count.
+    /// at one height of the content count. They count again once ``rowsBeforeEstimates`` has been cleared.
     private func isMoveOfUIKitAfterReload(in list: UICollectionView) -> Bool {
         if list.contentSize.height != heightAfterReload {
             heightAfterReload = list.contentSize.height
