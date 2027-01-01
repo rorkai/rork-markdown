@@ -11,15 +11,19 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
     /// Remembers the link or the task that a finger lands on, for the tap that can follow.
     ///
     /// A finger that lands on neither can still mean a link close beside it. A ``touchView`` asks each
-    /// of its documents about every touch. It gets those itself that land beside links and boxes, and
-    /// those on a handle of the selection, which can lie over a link.
+    /// of its documents about every touch, also about one on a view beside them or over them. It gets
+    /// those itself that land beside links and boxes, and those on a handle of the selection, which can
+    /// lie over a link.
     package func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldReceive touch: UITouch
     ) -> Bool {
         let point = touch.location(in: self)
         let isOnTouchView = touchView != nil && touch.view === touchView
-        guard touchView == nil || self.point(inside: point, with: nil) else {
+        let isOnDocument =
+            isOnTouchView
+            ? self.point(inside: point, with: nil) : touch.view?.isDescendant(of: self) == true
+        guard touchView == nil || isOnDocument else {
             return false
         }
         let box = isOnTouchView ? nil : reactingTaskBox(at: point)
