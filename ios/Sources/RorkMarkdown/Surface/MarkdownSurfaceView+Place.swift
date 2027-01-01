@@ -390,11 +390,11 @@ extension MarkdownSurfaceView {
     ///
     /// - Parameter oldDocument: The document that the view showed.
     /// - Returns: The distance that the text below the view moves if the place lies below
-    ///   `oldDocument`, and whether the place lay in the text of `oldDocument`.
+    ///   `oldDocument`, and whether the place lay in the text of `oldDocument` and the reader saw it there.
     func anchorChange(
         replacing oldDocument: DocumentLayout
     ) -> (shift: CGFloat, removesAnchor: Bool) {
-        guard keepsVisibleContentInPlace, scrollView != nil else {
+        guard keepsVisibleContentInPlace, let scrollView else {
             return (0, false)
         }
         let place = latestVisibleRect(of: oldDocument).minY + scrollAnchorBelowTop(of: oldDocument)
@@ -402,7 +402,8 @@ extension MarkdownSurfaceView {
             return (0, false)
         }
         guard place >= oldDocument.height else {
-            return (0, true)
+            let offset = convert(CGPoint(x: 0, y: place), to: scrollView).y
+            return (0, isInHeaderOrFooter || isTextInRow(at: offset))
         }
         guard let layout else {
             return (-oldDocument.height, false)
@@ -447,16 +448,12 @@ extension MarkdownSurfaceView {
     /// Text that the document got since its cell took its height does not count, because the reader
     /// has not seen it yet.
     ///
-    /// A cell can also take a lower height before its content does, as it can when it comes on screen at a new
-    /// width. The text then ends below the row for a moment. If the row ends above the offset, that text does
-    /// not count either, because it moves back into the row.
+    /// Text that does not belong to its row there, as ``isTextInRow(at:)`` tells, does not count either.
     func distanceOfText(
         below offset: CGFloat,
         in scrollView: UIScrollView
     ) -> CGFloat? {
-        guard window != nil, ownsAnchor, !isInHiddenView, !isInCellWithoutRow,
-            enclosingCell.map({ $0.frame.maxY > offset }) ?? true
-        else {
+        guard window != nil, ownsAnchor, !isInHiddenView, isTextInRow(at: offset) else {
             return nil
         }
         let top = topBeforeGrowth(in: scrollView)
@@ -465,6 +462,19 @@ extension MarkdownSurfaceView {
             return nil
         }
         return max(0, top - offset)
+    }
+
+    /// Returns whether the text of the view and the row around it belong together at a content offset.
+    ///
+    /// A collection view can give a cell the frame of its next row before the app gives it the document of that
+    /// row. The text is still that of the earlier row then, which the reader did not see there (iOS 26.5 and
+    /// 27.2 simulators, 2027-01-01).
+    ///
+    /// A cell can also take a lower height before its content does, as it can when it comes on screen at a new
+    /// width. The text then ends below the row for a moment and moves back into it. If the row ends above the
+    /// offset, the text there is not its own.
+    private func isTextInRow(at offset: CGFloat) -> Bool {
+        !isInCellWithoutRow && enclosingCell.map { $0.frame.maxY > offset } ?? true
     }
 
     /// Whether the document's anchor is the one that this view set, and not that of another view
