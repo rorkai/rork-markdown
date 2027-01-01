@@ -162,10 +162,13 @@ func answerTakesTheReaderAlongAfterAScroll(kind: ListKind) async throws {
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
+/// No text has grown in the list before.
 @MainActor
 @Test("A reader at the end goes to the end of a new text after the app has emptied the last row")
 func newTextInAnEmptiedRowTakesTheReaderAlong() async throws {
     let list = try await ListOfDocuments(kind: .collectionView)
+    await list.addRows([MarkdownDocument(paragraphs(1))]) { $0.scrollToEnd() }
+    try await list.finishAnimations()
     let answer = MarkdownDocument(isComplete: false)
     try await list.emptyLastRow(with: answer)
     try await list.write(answer, endsText: false)
