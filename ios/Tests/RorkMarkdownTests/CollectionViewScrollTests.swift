@@ -1449,6 +1449,22 @@ func listWithoutADocumentStaysWhereTheAppScrollsItInATurn(
     #expect(abs(list.distanceFromTop(ofRow: 1)) < 1)
 }
 
+@MainActor
+@Test("A list stays where it is once the app scrolls it by itself in a turn")
+func listStaysWhereItIsOnceTheAppScrollsItByItselfInATurn() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd(of: 1, showing: 200)
+    list.startTurn(toWidth: 480)
+    list.keepsPlace = false
+    let offset = list.view.contentOffset.y
+    list.grow([1: 200], andMoveOffsetBy: 0)
+    await showFrames(2)
+    #expect(list.view.contentOffset.y == offset)
+    list.startTurn(toWidth: 320)
+    await list.endTurn()
+    #expect(list.view.contentOffset.y == offset)
+}
+
 /// What happens to a turn after the last document has left the list.
 private enum EndOfTurn: CaseIterable {
     case finished
@@ -2561,6 +2577,12 @@ private final class ListWithRowsAroundADocument {
     /// The reader's place that the view of the document shares.
     var place: ScrollAnchor? {
         surface.scrollAnchor
+    }
+
+    /// Whether the document keeps the reader's place.
+    var keepsPlace: Bool {
+        get { surface.keepsVisibleContentInPlace }
+        set { surface.keepsVisibleContentInPlace = newValue }
     }
 
     /// Leaves a gap between the rows.

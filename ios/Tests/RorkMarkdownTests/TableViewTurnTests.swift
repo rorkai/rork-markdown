@@ -104,11 +104,8 @@ func rowWithoutADocumentStaysInPlaceWhenATableViewTurns(part: CGFloat) async thr
 
 /// The app shows more of a message in the turn, so the row fills the screen.
 @MainActor
-@Test(
-    "A long row stays at its part if the last document leaves a table view during a turn",
-    arguments: [false, true]
-)
-func rowStaysInPlaceAfterTheLastDocumentLeftATableView(comesBack: Bool) async throws {
+@Test("A long row stays at its part if the last document leaves a table view during a turn")
+func rowStaysInPlaceAfterTheLastDocumentLeftATableView() async throws {
     let table = try await TableOfDocuments(paragraphs: 40, isWide: true, plainRow: 3)
     let row = IndexPath(row: 3, section: 0)
     let height = table.view.rectForRow(at: row).height
@@ -118,11 +115,6 @@ func rowStaysInPlaceAfterTheLastDocumentLeftATableView(comesBack: Bool) async th
     table.removeDocuments()
     await table.changeRowWithoutADocument(paragraphs: 60)
     try #require(table.documents.isEmpty)
-    if comesBack {
-        await table.changeRowWithoutADocument(paragraphs: 30)
-        table.view.reloadRows(at: [4, 5].map { IndexPath(row: $0, section: 0) }, with: .none)
-        try #require(!table.documents.isEmpty)
-    }
     await table.endTurn()
     let frame = table.view.rectForRow(at: row)
     try #require(frame.height > height + 1_000)

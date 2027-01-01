@@ -731,6 +731,19 @@ final class ScrollAnchor {
         }
     }
 
+    /// Forgets the place if no view may scroll any more because the host does, also in the rest of a turn.
+    ///
+    /// A view can take part again in the same turn. The next change then takes the place from the scroll view.
+    func hostTookScrolling() {
+        guard views.anyObject == nil else {
+            return
+        }
+        observationsInTurn = []
+        placeInRow = nil
+        followsEnd = false
+        takesNextChange = true
+    }
+
     /// Takes the place from the scroll view when the reader takes hold of it by a touch or by
     /// starting a selection, and moves the anchor of every Markdown view to that place.
     func readerTookHold(in scrollView: UIScrollView) {
@@ -1211,7 +1224,7 @@ final class ScrollAnchor {
     private func endTurnOrWait(in scrollView: UIScrollView?) {
         framesLeftInTurn -= 1
         if let scrollView {
-            if scrollView.isListOrTable, views.anyObject == nil {
+            if !observationsInTurn.isEmpty, views.anyObject == nil {
                 takeNewWidth(of: scrollView)
             }
             returnToPlaceInRowOfTable(scrollView)
