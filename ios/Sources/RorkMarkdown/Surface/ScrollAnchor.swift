@@ -2250,6 +2250,7 @@ final class ScrollAnchor {
             if staysAboveNewRows(in: scrollView) {
                 scrollsAfterContentGrows = false
             }
+            noteStartOfAnimation(of: scrollView, at: scrollView.contentOffset.y)
             if let table = scrollView as? UITableView {
                 noteAnimation(of: table)
                 returnToEndAfterLayout(of: table)

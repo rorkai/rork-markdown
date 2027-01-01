@@ -1903,16 +1903,17 @@ func readerStaysIfUIKitStartsToReturnToTheTop() async throws {
     #expect(!list.view.isScrollAnimating)
 }
 
-/// UIKit makes no step of an animation in the test runner, so the test makes the first one.
+/// UIKit makes no step of an animation in the test runner, so the test makes the first one, unless the content
+/// gets shorter before it.
 @MainActor
 @Test(
     "An animated scroll of the app goes on if the content gets shorter on the way",
-    arguments: [-2, 2]
+    arguments: [-2, 0, 2]
 )
 func appScrollGoesOnIfTheContentGetsShorter(firstStep: CGFloat) async throws {
     let list = try await ListWithRowsAroundADocument(hasDocumentBelow: true)
     try await list.turnBelowALongDocument()
-    list.view.setContentOffset(CGPoint(x: 0, y: firstStep < 0 ? 0 : list.end), animated: true)
+    list.view.setContentOffset(CGPoint(x: 0, y: firstStep > 0 ? list.end : 0), animated: true)
     list.view.contentOffset.y += firstStep
     try #require(list.view.isScrollAnimating)
     list.resizeDocumentRowInPlace()
