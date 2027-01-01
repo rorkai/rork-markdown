@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 56u
+#define RMD_ABI_VERSION 57u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -7040,6 +7040,22 @@ RmdStatus rmd_copied_items_push_document(const RmdCopiedItems *copy,
 RmdStatus rmd_copied_items_push_view(const RmdCopiedItems *copy,
                                      const uint8_t *text,
                                      size_t length);
+
+/**
+ * Tells whether the copy has any text, which one of a thematic break or of empty code does not.
+ *
+ * Without text, `rmd_copied_items_export` writes nothing in any format. The answer costs little,
+ * because the search ends at the first text.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` for a null argument and `RMD_RECURSIVE_CALL` while
+ * another call on the copy runs. Any other status than `RMD_OK` leaves `*out_has_text` false.
+ *
+ * # Safety
+ *
+ * `copy` is null or a copy from `rmd_copied_items_create` that no other thread uses. `out_has_text`
+ * is null or points to storage for a `bool`, which may be uninitialized.
+ */
+RmdStatus rmd_copied_items_has_text(const RmdCopiedItems *copy, bool *out_has_text);
 
 /**
  * Writes the copy in a format.

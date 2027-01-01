@@ -183,9 +183,10 @@ pub use layout::{
     rmd_collection_layout_selection, rmd_collection_layout_selection_in_item,
     rmd_collection_layout_set_needs_layout, rmd_collection_layout_set_sections,
     rmd_collection_layout_set_sizes, rmd_collection_layout_set_viewport, rmd_copied_items_create,
-    rmd_copied_items_export, rmd_copied_items_free, rmd_copied_items_push_document,
-    rmd_copied_items_push_view, rmd_display_list_caret_rect, rmd_display_list_closest_position,
-    rmd_display_list_create, rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
+    rmd_copied_items_export, rmd_copied_items_free, rmd_copied_items_has_text,
+    rmd_copied_items_push_document, rmd_copied_items_push_view, rmd_display_list_caret_rect,
+    rmd_display_list_closest_position, rmd_display_list_create,
+    rmd_display_list_formulas_shown_as_source, rmd_display_list_free,
     rmd_display_list_grapheme_edges, rmd_display_list_line_group_bytes,
     rmd_display_list_line_group_count, rmd_display_list_line_rects,
     rmd_display_list_selection_rects, rmd_document_layout_apply,
@@ -307,7 +308,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 56_u32;
+pub const RMD_ABI_VERSION: u32 = 57_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -548,6 +549,7 @@ enum Function {
     CopiedItemsFree,
     CopiedItemsPushDocument,
     CopiedItemsPushView,
+    CopiedItemsHasText,
     CopiedItemsExport,
     FadesCreate,
     FadesFree,
@@ -1339,6 +1341,7 @@ impl Function {
             Self::CopiedItemsFree => "rmd_copied_items_free",
             Self::CopiedItemsPushDocument => "rmd_copied_items_push_document",
             Self::CopiedItemsPushView => "rmd_copied_items_push_view",
+            Self::CopiedItemsHasText => "rmd_copied_items_has_text",
             Self::CopiedItemsExport => "rmd_copied_items_export",
             Self::FadesCreate => "rmd_fades_create",
             Self::FadesFree => "rmd_fades_free",

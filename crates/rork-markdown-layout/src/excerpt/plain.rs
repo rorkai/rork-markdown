@@ -82,6 +82,13 @@ impl<'a> SelectedText<'a> {
 }
 
 impl SelectedText<'_> {
+    /// Returns whether a copy of the element holds a character, which one of a thematic break or of
+    /// empty code does not.
+    pub(crate) fn has_text(&self) -> bool {
+        let shown = self.shown_text();
+        shown.is_some_and(|text| text.iter().any(Option::is_some))
+    }
+
     fn is_row(&self) -> bool {
         !self.text.cells.is_empty()
     }

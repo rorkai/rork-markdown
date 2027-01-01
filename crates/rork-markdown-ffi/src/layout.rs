@@ -84,8 +84,8 @@ pub use collection::{
     rmd_collection_layout_selection, rmd_collection_layout_selection_in_item,
     rmd_collection_layout_set_needs_layout, rmd_collection_layout_set_sections,
     rmd_collection_layout_set_sizes, rmd_collection_layout_set_viewport, rmd_copied_items_create,
-    rmd_copied_items_export, rmd_copied_items_free, rmd_copied_items_push_document,
-    rmd_copied_items_push_view,
+    rmd_copied_items_export, rmd_copied_items_free, rmd_copied_items_has_text,
+    rmd_copied_items_push_document, rmd_copied_items_push_view,
 };
 pub use document::{
     RMD_CARD_CODE, RMD_CARD_FORMULA, RMD_CARD_NONE, RMD_CARD_TABLE, RMD_CODE_EVENT_CLOSED,

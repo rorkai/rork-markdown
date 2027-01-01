@@ -57,12 +57,37 @@ impl CopiedElement {
             }
         })
     }
+
+    fn selected_text(&self) -> SelectedText<'_> {
+        let selected = self.selected();
+        SelectedText {
+            part: self.part,
+            is_marker: self.is_marker,
+            element: &self.element,
+            text: &selected.text,
+            range: selected.range.clone(),
+        }
+    }
 }
 
 impl CopiedText {
+    /// Returns whether the selection holds any text, which one of a thematic break or of empty code
+    /// does not.
+    ///
+    /// Without text there is nothing to copy, so the selection is empty in every form, unless it goes
+    /// on in another document. The answer costs little, because the search ends at the first text.
+    #[must_use]
+    pub fn has_text(&self) -> bool {
+        let mut elements = self.elements.iter();
+        elements.any(|copied| copied.selected_text().has_text())
+    }
+
     /// Returns the selection as [plain text](excerpt::plain_text).
     #[must_use]
     pub fn plain_text(&self) -> String {
+        if self.holds_nothing() {
+            return String::new();
+        }
         self.plain_text_that_goes_on(self.goes_on)
     }
 
@@ -73,6 +98,9 @@ impl CopiedText {
     /// Returns the selection as [Markdown](excerpt::markdown), which is empty without text.
     #[must_use]
     pub fn markdown(&self) -> String {
+        if self.holds_nothing() {
+            return String::new();
+        }
         self.markdown_that_goes_on(self.goes_on)
     }
 
@@ -85,6 +113,9 @@ impl CopiedText {
     /// Returns the selection as [HTML](excerpt::html), or `None` when it has no formatting.
     #[must_use]
     pub fn html(&self) -> Option<String> {
+        if self.holds_nothing() {
+            return None;
+        }
         self.html_that_goes_on(self.goes_on)
     }
 
@@ -93,8 +124,13 @@ impl CopiedText {
         excerpt::html(&self.selected_elements(), &range, goes_on)
     }
 
-    /// Returns whether the selection holds any text.
-    pub(crate) fn has_text(&self) -> bool {
+    fn holds_nothing(&self) -> bool {
+        !self.goes_on && !self.has_text()
+    }
+
+    /// Returns whether the selection holds a part of any element, which can also be a thematic break
+    /// or empty code.
+    pub(crate) fn holds_part(&self) -> bool {
         self.elements
             .iter()
             .any(|copied| !copied.selected().range.is_empty())
@@ -113,16 +149,7 @@ impl CopiedText {
     fn selection(&self) -> Vec<SelectedText<'_>> {
         self.elements
             .iter()
-            .map(|copied| {
-                let selected = copied.selected();
-                SelectedText {
-                    part: copied.part,
-                    is_marker: copied.is_marker,
-                    element: &copied.element,
-                    text: &selected.text,
-                    range: selected.range.clone(),
-                }
-            })
+            .map(CopiedElement::selected_text)
             .collect()
     }
 

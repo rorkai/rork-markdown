@@ -12,7 +12,7 @@ use crate::{
     rmd_collection_layout_select_all, rmd_collection_layout_selected_items,
     rmd_collection_layout_selection, rmd_collection_layout_selection_in_item,
     rmd_copied_items_create, rmd_copied_items_export, rmd_copied_items_free,
-    rmd_copied_items_push_view,
+    rmd_copied_items_has_text, rmd_copied_items_push_view,
 };
 
 const fn text(item: u64, offset: u32) -> RmdCollectionPosition {
@@ -130,7 +130,7 @@ fn a_selection_goes_over_items_and_loses_those_that_go_away() {
     assert_eq!(status, RMD_OK);
 }
 
-/// Writes a copy of the texts of views in a format.
+/// Writes a copy of the texts of views in a format, and asks it first whether it has any text.
 fn copied(texts: &[&str], format: RmdExportFormat) -> Vec<u8> {
     // SAFETY: Each pointer comes from this library or points to storage during its call, and nothing
     // uses the copy after the last call.
@@ -140,12 +140,14 @@ fn copied(texts: &[&str], format: RmdExportFormat) -> Vec<u8> {
             let status = rmd_copied_items_push_view(copy.as_ref(), text.as_ptr(), text.len());
             assert_eq!(status, RMD_OK);
         }
+        let has_text = output(|has_text| rmd_copied_items_has_text(copy.as_ref(), Some(has_text)));
         let mut buffer =
             output(|buffer| rmd_copied_items_export(copy.as_ref(), format, Some(buffer)));
         let mut bytes = MaybeUninit::uninit();
         let count =
             output(|count| rmd_buffer_bytes(buffer.as_ref(), Some(&mut bytes), Some(count)));
         let text = slice::from_raw_parts(bytes.assume_init(), count).to_vec();
+        assert_eq!(has_text, !text.is_empty());
         assert_eq!(rmd_buffer_free(Some(&mut buffer)), RMD_OK);
         assert_eq!(rmd_copied_items_free(Some(&mut copy)), RMD_OK);
         text

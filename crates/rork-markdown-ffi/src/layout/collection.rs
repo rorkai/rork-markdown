@@ -25,7 +25,8 @@ use crate::{
 
 pub use copy::{
     RMD_EXPORT_PLAIN_TEXT, RmdCopiedItems, rmd_copied_items_create, rmd_copied_items_export,
-    rmd_copied_items_free, rmd_copied_items_push_document, rmd_copied_items_push_view,
+    rmd_copied_items_free, rmd_copied_items_has_text, rmd_copied_items_push_document,
+    rmd_copied_items_push_view,
 };
 pub use selection::{
     RMD_ITEM_POSITION_END, RMD_ITEM_POSITION_START, RMD_ITEM_POSITION_TEXT, RmdCollectionPosition,
