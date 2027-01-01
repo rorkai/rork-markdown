@@ -249,6 +249,16 @@ impl CollectionLayout {
         sections: impl IntoIterator<Item = Section<'a>>,
         update: CollectionUpdate,
     ) -> CollectionLayoutChange {
+        self.take_sections(sections.into_iter().collect(), update)
+    }
+
+    /// Takes the sections as [`update_sections`](Self::update_sections) does, in code that the crates
+    /// with the exports do not compile again for a small size.
+    fn take_sections(
+        &mut self,
+        sections: Vec<Section<'_>>,
+        update: CollectionUpdate,
+    ) -> CollectionLayoutChange {
         let earlier = self.state();
         let offset = self.offset();
         let earlier_held = self.held.filter(|_| !self.is_held_for_sizes);

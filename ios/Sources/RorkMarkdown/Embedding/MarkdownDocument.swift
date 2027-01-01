@@ -42,7 +42,7 @@ public import UIKit
     private weak var shownView: MarkdownSurfaceView?
 
     /// The scroll view with an item for the document, which hears of each change of its layout.
-    weak var scrollView: MarkdownScrollView?
+    weak var scrollView: (any DocumentScrollView)?
 
     /// The copy of the text that ``height(measuredAtWidth:in:)`` lays out, one at a time.
     private var measurement: Measurement?

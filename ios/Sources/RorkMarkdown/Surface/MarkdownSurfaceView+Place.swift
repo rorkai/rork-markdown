@@ -390,11 +390,11 @@ extension MarkdownSurfaceView {
     ///
     /// - Parameter oldDocument: The document that the view showed.
     /// - Returns: The distance that the text below the view moves if the place lies below
-    ///   `oldDocument`, and whether the place lay in the text of `oldDocument`.
+    ///   `oldDocument`, and whether the place lay in the text of `oldDocument` and the reader saw it there.
     func anchorChange(
         replacing oldDocument: DocumentLayout
     ) -> (shift: CGFloat, removesAnchor: Bool) {
-        guard keepsVisibleContentInPlace, scrollView != nil else {
+        guard keepsVisibleContentInPlace, let scrollView else {
             return (0, false)
         }
         let place = latestVisibleRect(of: oldDocument).minY + scrollAnchorBelowTop(of: oldDocument)
@@ -402,7 +402,8 @@ extension MarkdownSurfaceView {
             return (0, false)
         }
         guard place >= oldDocument.height else {
-            return (0, true)
+            let offset = convert(CGPoint(x: 0, y: place), to: scrollView).y
+            return (0, isInHeaderOrFooter || isTextInRow(at: offset))
         }
         guard let layout else {
             return (-oldDocument.height, false)
@@ -441,30 +442,54 @@ extension MarkdownSurfaceView {
         sequence(first: self as UIView, next: \.superview).contains(where: \.isHidden)
     }
 
-    /// The distance from a content offset down to the first text of the document before the rows on
-    /// screen got other heights, or `nil` if the reader saw none of the document there or below.
+    /// Returns the distance from a content offset down to the first text of the document before the rows on
+    /// screen got other heights.
     ///
-    /// Text that the document got since its cell took its height does not count, because the reader
+    /// Text that the document got since its row took its height does not count, because the reader
     /// has not seen it yet.
     ///
-    /// A cell can also take a lower height before its content does, as it can when it comes on screen at a new
-    /// width. The text then ends below the row for a moment. If the row ends above the offset, that text does
-    /// not count either, because it moves back into the row.
+    /// Text that does not belong to its row there, as ``isTextInRow(at:rowGrowth:)`` tells, does not count either.
+    ///
+    /// - Parameters:
+    ///   - offset: The content offset before the change of the row.
+    ///   - scrollView: The scroll view.
+    ///   - change: What has changed in the row of the view before the content of the scroll view has.
+    /// - Returns: The distance, or `nil` if the reader saw none of the document there or below.
     func distanceOfText(
         below offset: CGFloat,
-        in scrollView: UIScrollView
+        in scrollView: UIScrollView,
+        change: ScrollAnchor.RowChange = .init()
     ) -> CGFloat? {
-        guard window != nil, ownsAnchor, !isInHiddenView, !isInCellWithoutRow,
-            enclosingCell.map({ $0.frame.maxY > offset }) ?? true
+        let offset = offset + change.distance
+        guard window != nil, ownsAnchor, !isInHiddenView,
+            isTextInRow(at: offset, rowGrowth: change.growth)
         else {
             return nil
         }
-        let top = topBeforeGrowth(in: scrollView)
-        let bottom = top + bounds.height - growthBeforeCell
+        let top = topBeforeGrowth(in: scrollView, change: change)
+        let bottom = top + heightBeforeGrowth(change: change)
         guard offset < bottom, top < offset + scrollView.bounds.height else {
             return nil
         }
         return max(0, top - offset)
+    }
+
+    /// Returns whether the text of the view and the row around it belong together at a content offset.
+    ///
+    /// A collection view can give a cell the frame of its next row before the app gives it the document of that
+    /// row. The text is still that of the earlier row then, which the reader did not see there (iOS 26.5 and
+    /// 27.2 simulators, 2027-01-01).
+    ///
+    /// A cell can also take a lower height before its content does, as it can when it comes on screen at a new
+    /// width. The text then ends below the row for a moment and moves back into it. If the row ends above the
+    /// offset, the text there is not its own.
+    ///
+    /// - Parameters:
+    ///   - offset: The content offset.
+    ///   - rowGrowth: The points by which the row has grown since the reader saw it there.
+    /// - Returns: `true` if they do, or if no cell holds the view.
+    private func isTextInRow(at offset: CGFloat, rowGrowth: CGFloat = 0) -> Bool {
+        !isInCellWithoutRow && enclosingCell.map { $0.frame.maxY - rowGrowth > offset } ?? true
     }
 
     /// Whether the document's anchor is the one that this view set, and not that of another view
@@ -475,16 +500,41 @@ extension MarkdownSurfaceView {
 
     /// Sets the document's anchor to the text that was at a content offset before the rows on
     /// screen got other heights.
-    func setAnchor(toOffset offset: CGFloat, in scrollView: UIScrollView) {
+    ///
+    /// - Parameters:
+    ///   - offset: The content offset before the change of the row.
+    ///   - scrollView: The scroll view.
+    ///   - change: What has changed in the row of the view before the content of the scroll view has.
+    func setAnchor(
+        toOffset offset: CGFloat,
+        in scrollView: UIScrollView,
+        change: ScrollAnchor.RowChange
+    ) {
         let shift = (pendingShift ?? 0) + distanceScrolledBeforeCell
-        layout?.anchor = offset - topBeforeGrowth(in: scrollView) + shift
+        let place = offset + change.distance
+        layout?.anchor = place - topBeforeGrowth(in: scrollView, change: change) + shift
         layout?.isAnchorBelowBar = false
     }
 
-    /// The top of the view in the content of a scroll view before its cell got content of another
+    /// Returns the top of the view in the content of a scroll view before its cell got content of another
     /// height.
-    private func topBeforeGrowth(in scrollView: UIScrollView) -> CGFloat {
-        convert(CGPoint.zero, to: scrollView).y - moveInCell
+    private func topBeforeGrowth(
+        in scrollView: UIScrollView,
+        change: ScrollAnchor.RowChange
+    ) -> CGFloat {
+        let top = convert(CGPoint.zero, to: scrollView).y
+        guard change.growth != 0, let anchorBeforeGrowth, let cell = enclosingCell else {
+            return top - moveInCell
+        }
+        return top - (convert(CGPoint.zero, to: cell).y - anchorBeforeGrowth.top)
+    }
+
+    /// Returns the height of the view before its cell got content of another height.
+    private func heightBeforeGrowth(change: ScrollAnchor.RowChange) -> CGFloat {
+        guard change.growth != 0, let anchorBeforeGrowth else {
+            return bounds.height - growthBeforeCell
+        }
+        return anchorBeforeGrowth.height
     }
 
     /// The content offset at which the document is where it was when the view last set its anchor.

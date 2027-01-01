@@ -4,7 +4,7 @@ package import UIKit
 ///
 /// The core orders the ends of the selection and knows the part of each item. The places in the text
 /// of one document come from its layout.
-extension MarkdownScrollView: TouchedTextView, UITextInteractionDelegate {
+extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInteractionDelegate {
     package var selectedTextRange: UITextRange? {
         get {
             layout.selection.map(CollectionTextRange.init)

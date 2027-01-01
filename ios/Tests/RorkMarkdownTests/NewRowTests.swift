@@ -91,24 +91,94 @@ func pageLeavesTheReaderInPlaceAfterAJumpPastOtherHeights(kind: ListKind) async 
     #expect(abs(list.distanceFromTop(ofRow: 13) - distance) < 1)
 }
 
-/// The rows take less than their estimated heights after the jump, so the reader is past the end when the page
-/// comes.
+/// The rows can take other heights than their estimates in the layout pass after the jump.
+///
+/// The reader is then past the end until UIKit has scrolled back, or above it until the views scroll. How much the
+/// heights differ depends on the time that the texts take, so the test sets the distance itself. In SwiftUI cells,
+/// the rows can still take up to 36 points less, so the distance is larger there.
 @MainActor
-@Test("A page leaves a reader in place while UIKit still scrolls back to the end after a jump")
-func pageLeavesTheReaderInPlaceInTheFrameAfterAJump() async throws {
-    let list = try await ListOfDocuments(
-        kind: .collectionView,
-        cells: .document,
-        hasCellPerRow: true
-    )
+@Test(
+    "A page leaves a reader in place who is not exactly at the end after a jump",
+    arguments: ListKind.allCases,
+    [(CellKind.markdownView, -4), (.markdownView, 0), (.markdownView, 36), (.document, -60)]
+)
+func pageLeavesTheReaderInPlaceRightAfterAJump(
+    kind: ListKind,
+    start: (cells: CellKind, distancePastEnd: CGFloat)
+) async throws {
+    let list = try await ListOfDocuments(kind: kind, cells: start.cells, hasCellPerRow: true)
     list.view.contentOffset.y = 0
     await list.settle()
     list.view.contentOffset.y = list.end
-    await list.waitForFrame()
-    let distance = list.distanceFromTop(ofRow: 15)
+    list.view.contentOffset.y += max(0, start.distancePastEnd)
+    list.view.contentInset.bottom -= min(0, start.distancePastEnd)
+    CATransaction.flush()
+    let row = list.rowCount - 1
+    let distance = list.distanceFromTop(ofRow: row)
     await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
 
+    #expect(abs(list.distanceFromTop(ofRow: row) - distance) < 1)
+}
+
+/// A table view guesses the heights of the rows above again for the new ones, and moves its cells before its offset.
+///
+/// It lays out the views in the cells in between, and a view whose text has just taken its height scrolls then. The
+/// table view asks for the new cells shortly before, so the test asks the views for a scroll there. The new texts
+/// have their heights already, so that no layout in the background decides which view scrolls when.
+@MainActor
+@Test("A page leaves a reader in place while a table view moves its rows for it")
+func pageLeavesTheReaderInPlaceWhileATableViewMovesItsRows() async throws {
+    let list = try await ListOfDocuments(
+        kind: .tableView,
+        barHeight: 120,
+        cells: .document,
+        steps: 3
+    )
+    let distance = list.distanceFromTop(ofRow: 15)
+    list.willReturnCell = { [view = list.view] in
+        for surface in view.surfaces {
+            surface.returnToScrollAnchor()
+        }
+    }
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) })
+
     #expect(abs(list.distanceFromTop(ofRow: 15) - distance) < 1)
+}
+
+/// A chat that opens at its top has no cells at its end yet, so the reader has not seen the earlier end even if the
+/// rows come after the jump.
+///
+/// A table view has only guessed the heights of its rows by then, and it can stay where the jump ended, so that order
+/// counts only for a collection view. Close to the end, a collection view can stay there too, as a list of labels does,
+/// so only rows that come first count there.
+@MainActor
+@Test(
+    "New rows in the same turn as a jump to the end take the reader to the new end",
+    arguments: [
+        (ListKind.collectionView, true, false), (.collectionView, false, false),
+        (.collectionView, false, true), (.tableView, false, false),
+    ]
+)
+func pageInTheSameTurnAsAJumpTakesTheReaderAlong(
+    kind: ListKind,
+    jumpsFirst: Bool,
+    isCloseToEnd: Bool
+) async throws {
+    let list = try await ListOfDocuments(kind: kind, cells: .document, hasCellPerRow: true)
+    list.view.contentOffset.y = isCloseToEnd ? list.end - 36 : 0
+    await list.settle()
+    if jumpsFirst {
+        list.view.contentOffset.y = list.end
+    }
+    let page = (0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }
+    await list.addRows(page, laysOutLater: true) { view in
+        if !jumpsFirst {
+            let end = view.contentSize.height + view.contentInset.bottom - view.bounds.height
+            view.contentOffset.y = end
+        }
+    }
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
 @MainActor
@@ -530,6 +600,9 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
     private let cells: CellKind
     private let hasCellPerRow: Bool
 
+    /// Runs each time a table view asks for a cell.
+    var willReturnCell: () -> Void = {}
+
     /// The number of rows that can have a kind of cell of their own.
     private static let cellKindCount = 24
 
@@ -600,6 +673,11 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         window.isHidden = false
         await scrollToEnd(steps: steps)
         try #require(end > height && abs(view.contentOffset.y - end) < 1)
+    }
+
+    /// The number of rows.
+    var rowCount: Int {
+        documents.count
     }
 
     /// The largest content offset at which the list rests.
@@ -771,6 +849,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         } else {
             cell.contentConfiguration = content(for: documents[indexPath.row])
         }
+        willReturnCell()
         return cell
     }
 
@@ -855,6 +934,11 @@ extension UIScrollView {
 }
 
 extension UIView {
+    /// The views below this one that show a text.
+    fileprivate var surfaces: [MarkdownSurfaceView] {
+        (self as? MarkdownSurfaceView).map { [$0] } ?? subviews.flatMap(\.surfaces)
+    }
+
     /// Adds a Markdown view that takes the whole area of the view.
     fileprivate func fill(with markdownView: MarkdownView) {
         markdownView.preferredMaxLayoutWidth = 320

@@ -21,7 +21,7 @@ final class CoreCollectionLayout {
     }
 
     /// Neighboring items in one box.
-    struct Section {
+    struct Section: Equatable {
         var id: UInt64
         var margins = NSDirectionalEdgeInsets.zero
 
@@ -40,7 +40,7 @@ final class CoreCollectionLayout {
     }
 
     /// An item, by what the layout needs to know of it.
-    struct Item {
+    struct Item: Equatable {
         var id: UInt64
         var margins = NSDirectionalEdgeInsets.zero
         var estimatedHeight: CGFloat
