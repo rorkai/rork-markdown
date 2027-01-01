@@ -838,7 +838,7 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The tap on links and boxes and the gestures that scroll the content of cards then belong to that
     /// view.
-    weak var touchView: MarkdownScrollView? {
+    weak var touchView: (any DocumentScrollView)? {
         didSet {
             guard touchView !== oldValue else {
                 return
