@@ -614,7 +614,7 @@ final class ScrollAnchor {
         var rowCount: Int
 
         /// Whether the row holds documents.
-        let hasDocuments: Bool
+        var hasDocuments: Bool
 
         /// The number of documents in the row that end above the place.
         let documentsAbove: Int
@@ -1049,13 +1049,20 @@ final class ScrollAnchor {
     /// The place moves with the content of the cell, as a line of a document does. The list can know the
     /// height of the row before the cell has its new content. If the space reaches the end of the row, it then
     /// keeps its earlier height, because the place would otherwise be below the row. It stays as it was while
-    /// no cell shows the documents.
-    private func space(of place: PlaceInRow, inRowOfHeight height: CGFloat) -> Range<CGFloat> {
+    /// no cell shows the row.
+    private func space(
+        of place: PlaceInRow,
+        inRowOfHeight height: CGFloat,
+        of scrollView: UIScrollView
+    ) -> Range<CGFloat> {
         guard place.hasDocuments else {
             return 0..<height
         }
-        let documents = place.cell.map(documents(in:)) ?? []
-        guard let cell = place.cell, documents.count >= max(1, place.documentsAbove) else {
+        guard let cell = cell(of: place, in: scrollView) else {
+            return place.space
+        }
+        let documents = documents(in: cell)
+        guard documents.count >= max(1, place.documentsAbove) else {
             return place.space
         }
         let heights = documents.map { $0.convert($0.bounds, to: cell) }
@@ -1069,11 +1076,19 @@ final class ScrollAnchor {
         return min(start, cell.bounds.height == height ? end : end - length)..<end
     }
 
-    /// Whether a document in the row of ``placeInRow`` has still to take its exact height for the width.
+    /// Returns the cell that shows the row of a place, or `nil` if UIKit has given it to another row.
+    private func cell(of place: PlaceInRow, in scrollView: UIScrollView) -> UIView? {
+        place.cell.flatMap { scrollView.indexPathOfRow(in: $0) == place.indexPath ? $0 : nil }
+    }
+
+    /// Returns whether a document in the row of ``placeInRow`` has still to take its exact height for the
+    /// width.
     ///
-    /// A document in a hidden cell can wait for as long as the cell is hidden.
-    private var awaitsDocumentsOfPlace: Bool {
-        guard let cell = placeInRow?.cell, !cell.isHidden else {
+    /// A document in a hidden cell or outside a window can wait for as long as it is there.
+    private func awaitsDocumentsOfPlace(in scrollView: UIScrollView) -> Bool {
+        guard let cell = placeInRow.flatMap({ cell(of: $0, in: scrollView) }), !cell.isHidden,
+            cell.window != nil
+        else {
             return false
         }
         return documents(in: cell).contains { $0.layout?.awaitsHeightsForWidth == true }
@@ -1139,6 +1154,7 @@ final class ScrollAnchor {
             place.indexPath = indexPath
         } else if growth < 0, let indexPath = Self.firstRow(from: place.indexPath, in: scrollView) {
             place.indexPath = indexPath
+            place.hasDocuments = false
             place.partAbove = 0
             place.distanceFromTop = 0
         } else {
@@ -1196,7 +1212,7 @@ final class ScrollAnchor {
         }
         let barHeight = Self.barHeight(of: scrollView)
         place.cell = scrollView.cellOfRow(at: place.indexPath) ?? place.cell
-        place.space = space(of: place, inRowOfHeight: row.height)
+        place.space = space(of: place, inRowOfHeight: row.height, of: scrollView)
         offset =
             row.minY + place.space.lowerBound
             + place.partAbove * (place.space.upperBound - place.space.lowerBound)
@@ -1343,7 +1359,7 @@ final class ScrollAnchor {
             largestHeight = 0
             noteLargestHeight(of: scrollView)
         }
-        if let scrollView, scrollView.animatesWidth || awaitsDocumentsOfPlace {
+        if let scrollView, scrollView.animatesWidth || awaitsDocumentsOfPlace(in: scrollView) {
             framesLeftInTurn = Self.mostFramesAfterTurn
             endTurn(of: scrollView)
         } else if let scrollView, framesLeftInTurn > 0,
