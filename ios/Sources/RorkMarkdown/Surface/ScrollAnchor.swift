@@ -3730,6 +3730,10 @@ final class ScrollAnchor {
 
     /// Returns whether the app has added rows below the text that the reader saw at the end, while the row of
     /// that text stayed where it was on screen and no document has grown.
+    ///
+    /// A table view that estimates the rows above again moves its cells first and its offset later in the same
+    /// layout pass (iOS 27.2 simulator, 2027-01-01). Nobody has scrolled while the offset is still the one of the
+    /// place.
     private func hasNewRowsBelowText(in scrollView: UIScrollView) -> Bool {
         guard !followsOtherContent, !leavesEndToHost, let rowsAtEnd, let view = rowsAtEnd.view,
             view.layout === rowsAtEnd.document,
@@ -3737,9 +3741,9 @@ final class ScrollAnchor {
         else {
             return false
         }
-        return abs(
-            Self.distanceFromTop(ofRowWith: view, in: scrollView) - rowsAtEnd.distanceFromTop
-        ) < 1
+        let distance = Self.distanceFromTop(ofRowWith: view, in: scrollView)
+        return abs(distance - rowsAtEnd.distanceFromTop) < 1
+            || scrollView is UITableView && scrollView.contentOffset.y == offset
     }
 
     /// Returns whether a table view has moved its offset for rows that the app added below the reader, and
