@@ -20,7 +20,7 @@ import kotlin.test.assertSame
 import org.junit.Assume.assumeTrue
 
 internal class FontStateTest {
-    private val state = FontState(LocaleList.forLanguageTags("en-US"))
+    private val state = FontState(LocaleList.forLanguageTags("en-US"), SharedFonts.of(Face.typefaces))
 
     @Test
     fun eachSampleHasTheGlyphsThatAndroidDraws() {
@@ -72,7 +72,7 @@ internal class FontStateTest {
                 val languages = LocaleList.forLanguageTags("${sample.language},en-US")
                 val changed =
                     sample.clusters.filter { cluster ->
-                        val expected = AndroidFont.pick(face.number, face.weight, face.isItalic, languages, cluster)
+                        val expected = face.pick(languages, cluster)
                         val actual = state.font(layout(cluster, face, sample.language).glyphs.first().font)
                         actual.size != SIZE || properties(actual.font!!) != properties(expected)
                     }
@@ -146,7 +146,7 @@ internal class FontStateTest {
 
     @Test
     fun theLanguageOfATextComesBeforeThatOfTheDevice() {
-        val japanese = FontState(LocaleList.forLanguageTags("ja"))
+        val japanese = FontState(LocaleList.forLanguageTags("ja"), SharedFonts.of(Face.typefaces))
         val font = japanese.addFont(Typefaces.SANS_SERIF, 400, isItalic = false, SIZE)
         val (unknown, sameAsDevice, chinese) =
             listOf(null, "ja", "zh-Hans").map { language ->
@@ -256,7 +256,7 @@ internal class FontStateTest {
         }
 
     private fun glyphs(text: String, family: String, device: String, language: String?): List<Int> {
-        val state = FontState(LocaleList.forLanguageTags(device))
+        val state = FontState(LocaleList.forLanguageTags(device), SharedFonts.of(Face.typefaces))
         val font = state.addFont(Face(family, 400, isItalic = false).number, 400, isItalic = false, SIZE)
         val bytes = state.layout(listOf(TextRun(text, font, 0)), Double.POSITIVE_INFINITY, language)
         return DisplayListReader(bytes).glyphs.map { it.id }
@@ -265,7 +265,7 @@ internal class FontStateTest {
     @Test
     fun severalThreadsGetTheLayoutsOfOne() {
         val expected = describeAll(state)
-        val shared = FontState(LocaleList.forLanguageTags("en-US"))
+        val shared = FontState(LocaleList.forLanguageTags("en-US"), SharedFonts.of(Face.typefaces))
         val results = arrayOfNulls<List<String>>(4)
         val threads = results.indices.map { index -> thread { results[index] = describeAll(shared) } }
         threads.forEach(Thread::join)
@@ -291,8 +291,9 @@ internal class FontStateTest {
         val text = "2026: 1, 2!"
         for (typeface in AppTypefaces.arabic) {
             val face = Face("arabic", typeface, 400, isItalic = false)
+            val state = FontState(LocaleList.forLanguageTags("en-US"), SharedFonts.of(setOf(face.known)))
             val expected = AndroidText.glyphs(text, face.paint("en")).map { AndroidText.name(it.font) }
-            assertEquals(expected, layout(text, face, "en").glyphs.map { name(state, it.font) })
+            assertEquals(expected, layout(text, face, "en", state = state).glyphs.map { name(state, it.font) })
             assertEquals(1, expected.distinct().size)
         }
     }
@@ -302,13 +303,14 @@ internal class FontStateTest {
     fun theSameFontOfAnAppIsKeptOnce() {
         assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        val numbers =
+        val typefaces =
             List(3) {
                 val typeface = Typeface.createFromAsset(assets, "com.rork.markdown/STIXTwoMath-Regular.otf")
-                Typefaces.numberOf(typeface)
+                Typefaces.of(typeface)
             }
-        assertEquals(1, numbers.distinct().size)
-        val fonts = listOf(400, 700).map { state.font(state.addFont(numbers[0], it, isItalic = false, SIZE)) }
+        val (typeface) = typefaces.distinct().also { assertEquals(1, it.size) }
+        val state = FontState(LocaleList.forLanguageTags("en-US"), SharedFonts.of(setOf(typeface)))
+        val fonts = listOf(400, 700).map { state.font(state.addFont(typeface.number, it, isItalic = false, SIZE)) }
         assertEquals(1, fonts.map { it.font!!.source }.distinct().size)
     }
 
@@ -336,6 +338,7 @@ internal class FontStateTest {
         face: Face,
         language: String,
         width: Double = Double.POSITIVE_INFINITY,
+        state: FontState = this.state,
     ): DisplayListReader {
         val font = state.addFont(face.number, face.weight, face.isItalic, SIZE)
         return DisplayListReader(state.layout(listOf(TextRun(text, font, 0)), width, language))

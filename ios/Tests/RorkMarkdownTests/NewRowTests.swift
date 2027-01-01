@@ -26,7 +26,7 @@ func pageOfFinishedDocumentsLeavesTheReaderInPlace(kind: ListKind) async throws 
     [3, 8]
 )
 func pageLeavesTheReaderInPlaceAfterAJump(kind: ListKind, steps: Int) async throws {
-    let list = try await ListOfDocuments(kind: kind, barHeight: 120, isHosted: true, steps: steps)
+    let list = try await ListOfDocuments(kind: kind, barHeight: 120, cells: .document, steps: steps)
     let distance = list.distanceFromTop(ofRow: 15)
     await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
 
@@ -70,7 +70,77 @@ func reloadWithFinishedDocumentsLeavesTheReaderInPlace() async throws {
     [false, true]
 )
 func reloadAfterAGrowingTextTakesTheReaderAlong(rowCount: Int, isAtRest: Bool) async throws {
-    let list = try await ListOfDocuments(kind: .collectionView)
+    try await reloadAfterAGrowingText(kind: .collectionView, rowCount: rowCount, isAtRest: isAtRest)
+}
+
+@MainActor
+@Test(
+    "A reader of a grown text goes to the new end if the app reloads the table view with new rows",
+    arguments: [1, 6],
+    [false, true]
+)
+func reloadOfATableViewTakesTheReaderAlong(rowCount: Int, isAtRest: Bool) async throws {
+    try await reloadAfterAGrowingText(kind: .tableView, rowCount: rowCount, isAtRest: isAtRest)
+}
+
+/// The last Markdown view leaves the table view before a new one comes.
+@MainActor
+@Test("A reader goes to the new end if a reload takes all cells out of the table view")
+func reloadThatTakesAllCellsOutTakesTheReaderAlong() async throws {
+    let list = try await ListOfDocuments(kind: .tableView)
+    let document = MarkdownDocument(isComplete: false)
+    await list.addRows([document]) { $0.scrollToEnd() }
+    try await list.write(document)
+    try await list.finishAnimations()
+    for cell in list.view.cellsOfRows {
+        cell.removeFromSuperview()
+    }
+    list.reload(adding: [MarkdownDocument(paragraphs(2))])
+    await list.settle()
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+/// The next `reloadData` comes before UIKit has put the rows back after the one before.
+@MainActor
+@Test(
+    "A reader stays at the end if the app reloads the table view for each piece of a text",
+    arguments: [1, 6],
+    CellKind.allCases
+)
+func reloadForEachPieceKeepsTheReaderAtTheEnd(rowCount: Int, cells: CellKind) async throws {
+    let list = try await ListOfDocuments(kind: .tableView, cells: cells)
+    var document = MarkdownDocument(isComplete: false)
+    await list.addRows([document])
+    await list.scrollToEnd(steps: 4)
+    for _ in 0..<3 {
+        document.append("Some more words that need a line. ")
+        if cells == .text {
+            list.reload()
+        }
+        await list.settle()
+    }
+    try #require(abs(list.end - list.view.contentOffset.y) < 1)
+    for step in 0..<20 {
+        if step % 5 == 0 {
+            document = MarkdownDocument(isComplete: false)
+            let others = (1..<rowCount).map { _ in MarkdownDocument(paragraphs(2)) }
+            list.reload(adding: others + [document])
+        }
+        document.append("Some more words that need a line. ")
+        list.reload()
+        list.view.layoutIfNeeded()
+        await Task.yield()
+    }
+    await list.settle()
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+/// Lets a text grow in the last row, reloads the list with new rows and expects the reader at the new end.
+@MainActor
+private func reloadAfterAGrowingText(kind: ListKind, rowCount: Int, isAtRest: Bool) async throws {
+    let list = try await ListOfDocuments(kind: kind)
     let document = MarkdownDocument(isComplete: false)
     await list.addRows([document]) { $0.scrollToEnd() }
     try await list.write(document)
@@ -81,6 +151,26 @@ func reloadAfterAGrowingTextTakesTheReaderAlong(rowCount: Int, isAtRest: Bool) a
     await list.addRows(added, reloadsData: true)
 
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+@MainActor
+@Test(
+    "A reader of a grown text stays at the end if the app reloads the list without the last rows",
+    arguments: [1, 2],
+    [false, true]
+)
+func reloadWithoutTheLastRowsLeavesTheReaderAtTheEnd(rowCount: Int, isAtRest: Bool) async throws {
+    let list = try await ListOfDocuments(kind: .collectionView)
+    let document = MarkdownDocument(isComplete: false)
+    await list.addRows([document]) { $0.scrollToEnd() }
+    try await list.write(document)
+    if isAtRest {
+        try await list.finishAnimations()
+    }
+    list.reload(removingLast: rowCount)
+    await list.settle()
+
+    #expect(list.end > 0 && abs(list.end - list.view.contentOffset.y) < 1)
 }
 
 @MainActor
@@ -274,6 +364,13 @@ enum ListKind: CaseIterable {
     case tableView
 }
 
+/// What a cell shows, which is a ``MarkdownView`` or a ``Markdown`` view with a document or with its text.
+enum CellKind: CaseIterable {
+    case markdownView
+    case document
+    case text
+}
+
 /// The steps of an animated scroll that the app has begun.
 ///
 /// The test app has no scene, so UIKit moves no offset there. UIKit moves the target with the first row on
@@ -319,21 +416,22 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
     /// The documents whose rows take the exact heights a moment after they come on screen.
     private var laterDocuments: [MarkdownDocument] = []
     private let window: UIWindow
-    private let isHosted: Bool
+    private let cells: CellKind
 
     /// Shows the documents and scrolls to the end in several steps.
     ///
-    /// The rows take their heights on the way. If `isHosted` is `true`, the list shows 16 documents of several
-    /// lengths in SwiftUI cells instead of 8 in Markdown views. They have no layout before the first step, which
+    /// The rows take their heights on the way. In SwiftUI cells, the list shows 16 documents of several lengths
+    /// instead of 8. They have no layout before the first step, which
     /// passes most of them. In the test runner, the last row can be too short even after 8 steps, and then takes
     /// its height with the next new row (iOS 27.2 simulator, 2026-12-31).
     init(
         kind: ListKind,
         barHeight: CGFloat = 40,
-        isHosted: Bool = false,
+        cells: CellKind = .markdownView,
         steps: Int = 8
     ) async throws {
-        self.isHosted = isHosted
+        let isHosted = cells != .markdownView
+        self.cells = cells
         documents = (0..<(isHosted ? 16 : 8)).map {
             MarkdownDocument("Row \($0)\n\n" + paragraphs(isHosted ? 1 + $0 % 4 : 3))
         }
@@ -368,11 +466,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         }
         window.addSubview(view)
         window.isHidden = false
-        for _ in 0..<steps {
-            await settle()
-            view.contentOffset.y = max(0, end)
-        }
-        await settle()
+        await scrollToEnd(steps: steps)
         try #require(end > 480 && abs(view.contentOffset.y - end) < 1)
     }
 
@@ -401,8 +495,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         let paths = added.indices.map { IndexPath(row: first + $0, section: 0) }
         documents.insert(contentsOf: added, at: first)
         if reloadsData {
-            (view as? UITableView)?.reloadData()
-            (view as? UICollectionView)?.reloadData()
+            reload()
         } else {
             (view as? UITableView)?.insertRows(at: paths, with: .none)
             (view as? UICollectionView)?.insertItems(at: paths)
@@ -411,12 +504,31 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         await settle()
     }
 
+    /// Scrolls to the end in several steps, because the rows take their heights on the way.
+    func scrollToEnd(steps: Int) async {
+        for _ in 0..<steps {
+            await settle()
+            view.contentOffset.y = max(0, end)
+        }
+        await settle()
+    }
+
+    /// Removes the last rows, adds others at the end and calls `reloadData` without a layout pass.
+    func reload(adding added: [MarkdownDocument] = [], removingLast count: Int = 0) {
+        documents.removeLast(count)
+        documents += added
+        (view as? UITableView)?.reloadData()
+        (view as? UICollectionView)?.reloadData()
+    }
+
     /// Waits until the animations of earlier updates no longer move a row.
     ///
     /// `reloadData` keeps the cells that such an animation moves and hides all others (iOS 26.5 and 27.2
     /// simulators, 2026-12-31).
     func finishAnimations() async throws {
-        let cells = { [view] in view.subviews.filter { $0 is UICollectionViewCell } }
+        let cells = { [view] in
+            view.subviews.filter { $0 is UICollectionViewCell || $0 is UITableViewCell }
+        }
         for _ in 0..<600 where cells().contains(where: { $0.layer.animationKeys() != nil }) {
             await settle()
         }
@@ -491,14 +603,13 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(
-            withIdentifier: isHosted ? "hosted" : "row",
+            withIdentifier: cells == .markdownView ? "row" : "hosted",
             for: indexPath
         )
         if let cell = cell as? TableCell {
             show(documents[indexPath.row], in: cell.markdownView)
         } else {
-            let document = documents[indexPath.row]
-            cell.contentConfiguration = UIHostingConfiguration { Markdown(document) }
+            cell.contentConfiguration = content(for: documents[indexPath.row])
         }
         return cell
     }
@@ -513,16 +624,25 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         -> UICollectionViewCell
     {
         let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: isHosted ? "hosted" : "row",
+            withReuseIdentifier: cells == .markdownView ? "row" : "hosted",
             for: indexPath
         )
         if let cell = cell as? ListCell {
             show(documents[indexPath.item], in: cell.markdownView)
         } else if let cell = cell as? UICollectionViewListCell {
-            let document = documents[indexPath.item]
-            cell.contentConfiguration = UIHostingConfiguration { Markdown(document) }
+            cell.contentConfiguration = content(for: documents[indexPath.item])
         }
         return cell
+    }
+
+    private func content(for document: MarkdownDocument) -> any UIContentConfiguration {
+        UIHostingConfiguration {
+            if cells == .text {
+                Markdown(document.text)
+            } else {
+                Markdown(document)
+            }
+        }
     }
 
     private func show(_ document: MarkdownDocument, in markdownView: MarkdownView) {

@@ -185,8 +185,8 @@ public class MarkdownView @JvmOverloads constructor(
     /**
      * The fonts that the text is laid out in, which the renderer needs to find its glyphs.
      *
-     * The view keeps them, because [FontState.shared] forgets them once another view asks for the
-     * fonts of other languages, or once there are too many.
+     * The view keeps them, because the [SharedFonts][com.rork.markdown.text.SharedFonts] forget them
+     * once another view asks for the fonts of other languages, or once there are too many.
      */
     private var fonts: FontState? = null
 
@@ -1077,11 +1077,13 @@ public class MarkdownView @JvmOverloads constructor(
         canvas.translate(paddingLeft.toFloat(), textTop.toFloat())
         val stretch = if (picture == null && cardScroll.hasMoved) cardScroll.stretch else null
         fades = null
+        val hasHighlight =
+            textSelection.hasHighlight || keyboardFocus.hasHighlight || textTaps.hasHighlight
         val drawHighlight = { target: Canvas ->
             textSelection.draw(target)
             keyboardFocus.draw(picture ?: renderer.recorded, target)
             textTaps.draw(picture ?: renderer.recorded, target)
-        }
+        }.takeIf { hasHighlight }
         if (picture != null) {
             renderer.drawGlyphs(core, document.cardOffsets, picture, canvas, drawHighlight)
             cardScroll.endStretch()
@@ -1592,7 +1594,7 @@ public class MarkdownView @JvmOverloads constructor(
             renderer = null
             invalidate()
         } else {
-            if (fonts?.isFull == true) fonts = null
+            if (fonts?.isFull == true || fonts?.shared !== sizes.fonts) fonts = null
             measureAgain()
         }
     }
@@ -2157,15 +2159,18 @@ public class MarkdownView @JvmOverloads constructor(
     /** Returns what draws the text, which only a view in a window keeps for its next frames. */
     private fun renderer(): DocumentRenderer =
         renderer
-            ?: DocumentRenderer(fonts(), DocumentColors(context, style, contrast.level)).also {
+            ?: DocumentRenderer(fonts(), documentColors()).also {
                 if (isAttachedToWindow) renderer = it
             }
+
+    private fun documentColors(): DocumentColors =
+        DocumentColors(context, style, contrast.level, contrast.outlinesText)
 
     private fun contentWidth(viewWidth: Int): Int = viewWidth - paddingLeft - paddingRight
 
     private fun fonts(): FontState =
         fonts
-            ?: FontState.shared(settings.locales).also { fonts = it }
+            ?: sizes.fonts.state(settings.locales).also { fonts = it }
 
     private companion object {
         /** A distance in pixels beyond any text, which leaves room to add others to it. */

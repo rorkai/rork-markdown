@@ -101,7 +101,10 @@ impl CollectionLayout {
     /// The selection holds the text that arrives in the last item later, and not the items that come
     /// below it.
     pub fn select_all(&mut self) -> Option<CollectionSelection> {
-        let edges = self.items.first().zip(self.items.last());
+        let mut items = self.items.iter().filter(|item| !item.closes());
+        let edges = items
+            .next()
+            .map(|first| (first, items.next_back().unwrap_or(first)));
         self.selection = edges.map(|(first, last)| CollectionSelection {
             start: CollectionPosition {
                 item: first.id,
@@ -149,7 +152,8 @@ impl CollectionLayout {
         let indexes = self.selection.and_then(|selection| {
             Some(self.index(selection.start.item)?..self.index(selection.end.item)? + 1)
         });
-        indexes.unwrap_or_default().filter_map(|index| {
+        let indexes = indexes.unwrap_or_default();
+        indexes.filter_map(|index| {
             let part = self.selected_part(&self.selection?, index)?;
             Some((self.place_at(index), part))
         })
@@ -163,7 +167,8 @@ impl CollectionLayout {
         let CollectionSelection { start, end } = selection;
         let start_order = index.cmp(&self.index(start.item)?);
         let end_order = index.cmp(&self.index(end.item)?);
-        let is_left_out = start_order.is_lt()
+        let is_left_out = self.items[index].closes()
+            || start_order.is_lt()
             || end_order.is_gt()
             || (start_order.is_eq() && start.position == ItemPosition::End)
             || (end_order.is_eq() && end.position == ItemPosition::Start);
@@ -216,7 +221,7 @@ impl CollectionLayout {
             let index = earlier_indexes.get(&position.item);
             index.copied().unwrap_or(0)
         };
-        let is_there = |item: &u64| self.indexes.contains_key(item);
+        let is_there = |item: &u64| self.item(*item).is_some_and(|item| !item.closes());
         let selected = earlier.get(index(start)..=index(end)).unwrap_or_default();
         let mut left = selected.iter().map(|item| item.id).filter(is_there);
         let new_start = if is_there(&start.item) {

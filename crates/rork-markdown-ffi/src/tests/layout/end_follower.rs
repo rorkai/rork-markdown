@@ -6,9 +6,10 @@ use std::ptr;
 use crate::{
     RMD_INVALID_ARGUMENT, RMD_OK, RMD_SCROLL_EVENT_SCROLLED, RMD_SCROLL_EVENT_TEXT_GREW,
     RMD_SCROLL_EVENT_TOUCHED, RmdEndDistance, RmdEndFollower, RmdScrollEvent, RmdStatus,
-    rmd_end_follower_create, rmd_end_follower_follows_end, rmd_end_follower_free,
-    rmd_end_follower_handle, rmd_end_follower_needs_frame, rmd_end_follower_return_to_end,
-    rmd_end_follower_set_glides, rmd_end_follower_stays_at_end, rmd_end_follower_step,
+    rmd_end_follower_create, rmd_end_follower_follows_end, rmd_end_follower_follows_other_content,
+    rmd_end_follower_free, rmd_end_follower_handle, rmd_end_follower_needs_frame,
+    rmd_end_follower_return_to_end, rmd_end_follower_set_glides, rmd_end_follower_stays_at_end,
+    rmd_end_follower_step,
 };
 
 const PIXEL: f64 = 1.0 / 3.0;
@@ -93,8 +94,10 @@ fn a_follower_takes_the_reader_to_the_end_in_whole_pixels() {
     assert!(left.abs() < 1e-6, "{left}");
     assert!(follower.is(rmd_end_follower_follows_end));
 
+    assert!(follower.is(rmd_end_follower_follows_other_content));
     assert_eq!(follower.handle(RMD_SCROLL_EVENT_SCROLLED, -40.0), RMD_OK);
     assert!(!follower.is(rmd_end_follower_follows_end));
+    assert!(!follower.is(rmd_end_follower_follows_other_content));
     // SAFETY: The follower is from this library.
     unsafe {
         assert_eq!(rmd_end_follower_return_to_end(follower.follower()), RMD_OK);
@@ -139,7 +142,7 @@ fn a_follower_refuses_what_it_cannot_use() {
             RMD_INVALID_ARGUMENT
         );
     }
-    let unknown = 10;
+    let unknown = u8::MAX;
     assert_eq!(follower.handle(unknown, 0.0), RMD_INVALID_ARGUMENT);
     assert_eq!(
         follower.handle(RMD_SCROLL_EVENT_SCROLLED, f64::NAN),

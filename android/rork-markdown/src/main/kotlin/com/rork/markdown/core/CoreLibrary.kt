@@ -66,6 +66,15 @@ internal object CoreLibrary {
         text: ByteArray,
     ): ByteArray
 
+    /**
+     * Gives the glyphs of a font characters of their own, for [GlyphFonts], and returns whether that
+     * worked.
+     *
+     * @param file A direct buffer with the whole file, which this changes.
+     * @param index The index of the font in a file that holds several, or 0.
+     */
+    external fun nameGlyphs(file: ByteBuffer, index: Int): Boolean
+
     /** Returns the file of a font whose glyphs have characters of their own, for [GlyphFonts]. */
     external fun glyphFont(path: ByteArray, index: Int): ByteBuffer?
 

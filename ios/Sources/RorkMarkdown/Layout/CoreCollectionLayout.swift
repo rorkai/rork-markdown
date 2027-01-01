@@ -95,6 +95,15 @@ final class CoreCollectionLayout {
         /// item can be too narrow for.
         var contentFrame: CGRect
 
+        /// The height from the top that shows, which is less than all of it while the item opens, closes
+        /// or gets higher, and more while it gets lower.
+        var shownHeight: CGFloat
+
+        /// The part of the frame that shows.
+        var shownFrame: CGRect {
+            CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: shownHeight)
+        }
+
         /// Whether the height is an estimate, as before the item gets its first size.
         var isEstimated: Bool
     }
@@ -177,7 +186,18 @@ final class CoreCollectionLayout {
     /// Takes the sections with their items in their order.
     ///
     /// Items that the layout had before keep their sizes.
-    func setSections(_ sections: [Section]) -> Change {
+    ///
+    /// - Parameters:
+    ///   - sections: The sections with their items.
+    ///   - anchor: The id of the item that stays where the reader sees it, or `nil` for the text at the
+    ///     reader's place.
+    ///   - isAnimated: Whether items that come and go below others open and close over some frames.
+    /// - Returns: What changed for the scroll view.
+    func setSections(
+        _ sections: [Section],
+        anchor: UInt64? = nil,
+        isAnimated: Bool = false
+    ) -> Change {
         let items = sections.flatMap(\.items).map {
             RmdItem(
                 id: $0.id,
@@ -201,6 +221,7 @@ final class CoreCollectionLayout {
                 hugs_content: section.hugsContent
             )
         }
+        let update = RmdCollectionUpdate(anchor: anchor, isAnimated: isAnimated)
         return change {
             rmd_collection_layout_set_sections(
                 layout,
@@ -208,13 +229,42 @@ final class CoreCollectionLayout {
                 sections.count,
                 items,
                 items.count,
+                update,
                 &$0
             )
         }
     }
 
+    /// Whether an item opens or closes.
+    var hasMovingHeights: Bool {
+        var hasMovingHeights = false
+        _ = rmd_collection_layout_has_moving_heights(layout, &hasMovingHeights)
+        return hasMovingHeights
+    }
+
+    /// Moves on the items that open or close by the time since the last frame.
+    func advanceHeights(by seconds: CFTimeInterval) -> Change {
+        change { rmd_collection_layout_advance_heights(layout, seconds, &$0) }
+    }
+
+    /// The ids of the items that closed in the latest step.
+    var closedItems: [UInt64] {
+        all { rmd_collection_layout_closed_items(layout, $0, $1, &$2) }
+    }
+
     /// Gives items other sizes.
-    func setSizes(_ sizes: [(id: UInt64, size: Size)]) -> Change {
+    ///
+    /// - Parameters:
+    ///   - sizes: The sizes with the ids of their items.
+    ///   - anchor: The id of the item that stays where the reader sees it, unless the one of an earlier
+    ///     change still does.
+    ///   - isAnimated: Whether the items below move to their new places over some frames.
+    /// - Returns: What that changed.
+    func setSizes(
+        _ sizes: [(id: UInt64, size: Size)],
+        anchor: UInt64? = nil,
+        isAnimated: Bool = false
+    ) -> Change {
         let sizes = sizes.map { id, size in
             var item = RmdItemSize()
             item.id = id
@@ -232,7 +282,8 @@ final class CoreCollectionLayout {
             }
             return item
         }
-        return change { rmd_collection_layout_set_sizes(layout, sizes, sizes.count, &$0) }
+        let update = RmdCollectionUpdate(anchor: anchor, isAnimated: isAnimated)
+        return change { rmd_collection_layout_set_sizes(layout, sizes, sizes.count, update, &$0) }
     }
 
     /// Takes the size of the scroll view and the parts of it that bars or the keyboard cover.
@@ -326,6 +377,12 @@ final class CoreCollectionLayout {
     }
 }
 
+extension RmdCollectionUpdate {
+    fileprivate init(anchor: UInt64?, isAnimated: Bool) {
+        self.init(anchor: anchor ?? 0, has_anchor: anchor != nil, is_animated: isAnimated)
+    }
+}
+
 extension RmdMargins {
     fileprivate init(_ margins: NSDirectionalEdgeInsets) {
         self.init(
@@ -350,6 +407,7 @@ extension CoreCollectionLayout.Place {
                 width: place.content_width,
                 height: place.height
             ),
+            shownHeight: place.shown_height,
             isEstimated: place.is_estimated
         )
     }

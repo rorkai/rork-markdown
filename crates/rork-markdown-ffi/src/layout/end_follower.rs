@@ -73,6 +73,9 @@ pub const RMD_SCROLL_EVENT_DOCUMENT_REPLACED: RmdScrollEvent = 8_u8;
 /// The scroll view got another size, or its rows took new heights for it.
 pub const RMD_SCROLL_EVENT_RESIZED: RmdScrollEvent = 9_u8;
 
+/// The reader opened a row that stays in place, and what it shows takes the end off the screen.
+pub const RMD_SCROLL_EVENT_ROW_OPENED: RmdScrollEvent = 10_u8;
+
 /// Creates a follower for a scroll view that nobody has seen yet.
 ///
 /// All lengths of the follower are in points. `pixel` is the shortest length by which the scroll view
@@ -269,6 +272,28 @@ pub unsafe extern "C" fn rmd_end_follower_follows_end(
     )
 }
 
+/// Gives whether other content than text moves the reader with the end too, because a text still grows
+/// or has grown since the last touch.
+///
+/// The call returns the same statuses as `rmd_end_follower_follows_end`, and leaves
+/// `*out_follows_other_content` false in the same cases.
+///
+/// # Safety
+///
+/// As for `rmd_end_follower_follows_end`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_end_follower_follows_other_content(
+    follower: Option<&RmdEndFollower>,
+    out_follows_other_content: Option<&mut MaybeUninit<bool>>,
+) -> RmdStatus {
+    read(
+        Function::EndFollowerFollowsOtherContent,
+        follower,
+        out_follows_other_content,
+        EndFollower::follows_other_content,
+    )
+}
+
 /// Gives whether the reader stays at the end while rows take other heights in the same frame, as after
 /// a step to an end that was not exact.
 ///
@@ -325,6 +350,7 @@ fn event_of(event: RmdScrollEvent, distance: f64) -> Option<ScrollEvent> {
         RMD_SCROLL_EVENT_SELECTION_ENDED => ScrollEvent::TextSelected(false),
         RMD_SCROLL_EVENT_DOCUMENT_REPLACED => ScrollEvent::DocumentReplaced,
         RMD_SCROLL_EVENT_RESIZED => ScrollEvent::Resized,
+        RMD_SCROLL_EVENT_ROW_OPENED => ScrollEvent::RowOpened,
         _ => return None,
     })
 }

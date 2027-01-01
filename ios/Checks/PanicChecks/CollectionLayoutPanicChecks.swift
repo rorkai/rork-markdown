@@ -78,11 +78,30 @@ extension PanicChecks {
                 var section = RmdSection()
                 var item = RmdItem()
                 section.item_count = 1
-                return rmd_collection_layout_set_sections(layout, &section, 1, &item, 1, change)
+                let update = RmdCollectionUpdate()
+                return rmd_collection_layout_set_sections(
+                    layout,
+                    &section,
+                    1,
+                    &item,
+                    1,
+                    update,
+                    change
+                )
+            },
+            change("advance_heights") { rmd_collection_layout_advance_heights($0, 0, $1) },
+            CollectionCall("has_moving_heights") { layout in
+                var hasMovingHeights = true
+                let status = rmd_collection_layout_has_moving_heights(layout, &hasMovingHeights)
+                return (status, !hasMovingHeights)
+            },
+            list("closed_items", of: UInt64(1)) {
+                rmd_collection_layout_closed_items($0, $1, 1, $2)
             },
             change("set_sizes") { layout, change in
                 var size = RmdItemSize()
-                return rmd_collection_layout_set_sizes(layout, &size, 1, change)
+                let update = RmdCollectionUpdate()
+                return rmd_collection_layout_set_sizes(layout, &size, 1, update, change)
             },
             change("set_viewport") { layout, change in
                 rmd_collection_layout_set_viewport(layout, RmdViewport(), change)

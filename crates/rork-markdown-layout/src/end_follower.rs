@@ -146,6 +146,8 @@ pub enum ScrollEvent {
     /// The reader selected text or let go of it. A line that a screen reader reads counts as
     /// selected.
     TextSelected(bool),
+    /// The reader opened a row that stays in place, and what it shows takes the end off the screen.
+    RowOpened,
     /// Another document took the place of the one that the reader saw.
     DocumentReplaced,
     /// The scrolling view got another size, or its rows took new heights for it.
@@ -441,6 +443,17 @@ impl EndFollower {
         self.place == Place::AtEnd && self.activity != Activity::Nothing
     }
 
+    /// Returns whether other content than text moves the reader with the end too, because a text still
+    /// grows or has grown since the last touch.
+    ///
+    /// Someone who taps "More" in a finished list wants to read what comes, so the end goes down. While
+    /// a text grows, its next words would bring the reader back to the end anyway.
+    #[must_use]
+    pub fn follows_other_content(&self) -> bool {
+        let has_text = self.motion.is_growing || self.activity == Activity::TextSinceTouch;
+        has_text && self.follows()
+    }
+
     /// Returns whether the reader stays at the end while rows take other heights in the same frame.
     ///
     /// They do from a step that took them to an end that is not exact until a step finds an exact one.
@@ -490,6 +503,12 @@ impl EndFollower {
                 if let Some(end) = self.distance {
                     self.note_end(end);
                 }
+            }
+            ScrollEvent::RowOpened => {
+                self.fling = None;
+                self.place = Place::Above;
+                self.distance = None;
+                self.motion.stop();
             }
             ScrollEvent::DocumentReplaced => {
                 *self = Self {

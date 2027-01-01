@@ -17,6 +17,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rork.markdown.MarkdownView
+import com.rork.markdown.focusedWindow
+import com.rork.markdown.pressWait
 import java.util.concurrent.CountDownLatch
 
 /** The activity that shows what a test composes. */
@@ -73,14 +75,35 @@ internal class TestScreen(private val content: @Composable () -> Unit) : AutoClo
     /** Returns once a condition holds after a frame, and fails if it does not after many frames. */
     fun waitUntil(failure: String, condition: () -> Boolean) {
         repeat(MOST_FRAMES) {
-            val frame = CountDownLatch(1)
-            instrumentation.runOnMainSync {
-                Choreographer.getInstance().postFrameCallback { frame.countDown() }
-            }
-            frame.await()
+            nextFrame()
             if (onScreen(condition)) return
         }
         throw AssertionError(failure)
+    }
+
+    private fun nextFrame() {
+        val frame = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            Choreographer.getInstance().postFrameCallback { frame.countDown() }
+        }
+        frame.await()
+    }
+
+    /**
+     * Returns once the window has the focus, without which Android gives a key to another window.
+     *
+     * Another window can keep the focus, so the failure names the one that has it.
+     */
+    fun waitForFocus() {
+        val automation = instrumentation.uiAutomation
+        var frames = 0
+        while (!onScreen(root::hasWindowFocus)) {
+            check(frames++ < MOST_FRAMES) {
+                "The window has no focus. ${automation.focusedWindow()}"
+            }
+            automation.pressWait()
+            nextFrame()
+        }
     }
 
     /** Taps the start of the text in a view, with touches that the window passes on. */

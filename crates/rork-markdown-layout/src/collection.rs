@@ -44,6 +44,7 @@
 //! ```
 
 mod copy;
+mod opening;
 mod section;
 mod selection;
 
@@ -52,6 +53,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 pub use copy::CopiedItems;
+pub use opening::CollectionUpdate;
+use opening::EarlierSections;
+use opening::space_of;
 pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
 use section::{PlacedItem, PlacedSection};
 pub use selection::{CollectionPosition, CollectionSelection, ItemPosition};
@@ -134,6 +138,9 @@ pub struct ItemPlace {
     pub width: f64,
     /// The height.
     pub height: f64,
+    /// The height from the top that shows, which is less than `height` while the item opens, closes or
+    /// gets higher, and more while it gets lower.
+    pub shown_height: f64,
     /// The distance of the content from the left edge of the view.
     ///
     /// It differs from `left` in a box that is narrower than it can be. The part of the content that
@@ -214,6 +221,14 @@ pub struct CollectionLayout {
     /// Whether the last scroll went up.
     scrolls_up: bool,
     selection: Option<CollectionSelection>,
+    /// Whether an item opens or closes.
+    has_moving_heights: bool,
+    /// The item that stays where the reader sees it while heights change.
+    held: Option<u64>,
+    /// Whether other sizes named the item that stays, and not an update of the sections.
+    is_held_for_sizes: bool,
+    /// The items that closed in the latest step.
+    closed_items: Vec<u64>,
 }
 
 impl Default for CollectionLayout {
@@ -234,6 +249,10 @@ impl CollectionLayout {
             place: None,
             scrolls_up: false,
             selection: None,
+            has_moving_heights: false,
+            held: None,
+            is_held_for_sizes: false,
+            closed_items: Vec::new(),
         }
     }
 
@@ -253,10 +272,7 @@ impl CollectionLayout {
     pub fn offset(&self) -> f64 {
         let offset = match self.place {
             None => self.smallest_offset(),
-            Some(Place { id, distance }) => {
-                let top = self.item(id).map_or(0.0, |item| item.top);
-                top + distance - self.viewport.top_inset
-            }
+            Some(place) => self.top_of(place).unwrap_or(0.0) - self.viewport.top_inset,
         };
         self.between_ends(offset)
     }
@@ -265,11 +281,10 @@ impl CollectionLayout {
     #[must_use]
     pub fn place_in_view(&self) -> PlaceInView {
         let offset = self.offset();
-        let text = self.place.and_then(|Place { id, distance }| {
-            let item = self.item(id)?;
+        let text = self.place.and_then(|place| {
             Some(TextInView {
-                item: id,
-                top: item.top + distance - offset,
+                item: place.id,
+                top: self.top_of(place)? - offset,
             })
         });
         PlaceInView {
@@ -278,6 +293,12 @@ impl CollectionLayout {
             text,
             shows_all: self.shows_all(),
         }
+    }
+
+    /// Returns how far a place lies below the top of the content.
+    fn top_of(&self, place: Place) -> Option<f64> {
+        let index = *self.indexes.get(&place.id)?;
+        Some(self.items[index].top + self.distance_in(index, place.distance))
     }
 
     fn shows_all(&self) -> bool {
@@ -306,14 +327,17 @@ impl CollectionLayout {
 
     /// Returns how far the end of the content is below what the view shows at an offset.
     ///
-    /// The distance is not exact while an item in the view or below it has an estimated height. A
-    /// host asks an [`EndFollower`](crate::end_follower::EndFollower) with it how far to scroll.
+    /// The distance is not exact while an item in the view or below it has an estimated height. While
+    /// items open or close, it is the distance after that. A host asks an
+    /// [`EndFollower`](crate::end_follower::EndFollower) with it how far to scroll.
     #[must_use]
     pub fn distance_to_end(&self, offset: f64) -> EndDistance {
         let first = self.first_below(offset + self.viewport.top_inset);
         EndDistance {
-            height: (self.largest_offset() - offset).max(0.0),
-            is_exact: !self.items[first..].iter().any(|item| item.is_estimated),
+            height: (self.offset_at_end(self.coming_height()) - offset).max(0.0),
+            is_exact: !self.items[first..]
+                .iter()
+                .any(|item| item.is_estimated && !item.closes()),
         }
     }
 
@@ -329,7 +353,12 @@ impl CollectionLayout {
     }
 
     fn largest_offset(&self) -> f64 {
-        let end = self.height() + self.viewport.bottom_inset - self.viewport.height;
+        self.offset_at_end(0.0)
+    }
+
+    /// Returns the largest offset for a content that is higher by some points.
+    fn offset_at_end(&self, more: f64) -> f64 {
+        let end = self.height() + more + self.viewport.bottom_inset - self.viewport.height;
         end.max(self.smallest_offset())
     }
 
@@ -364,6 +393,7 @@ impl CollectionLayout {
             top: item.top,
             width,
             height: item.height,
+            shown_height: item.shown_height(),
             content_left,
             content_width: item.content_width,
             is_estimated: item.is_estimated,
@@ -445,16 +475,28 @@ impl CollectionLayout {
         &mut self,
         sections: impl IntoIterator<Item = Section<'a>>,
     ) -> CollectionLayoutChange {
-        let earlier = self.state();
+        self.update_sections(sections, CollectionUpdate::default())
+    }
+
+    /// Takes the sections, and keeps the items of `closing` that are gone from them.
+    fn replace_sections<'a>(
+        &mut self,
+        sections: impl IntoIterator<Item = Section<'a>>,
+        mut closing: EarlierSections,
+    ) {
+        let sections: Vec<Section<'a>> = sections.into_iter().collect();
         let earlier_items = std::mem::take(&mut self.items);
         let earlier_indexes = std::mem::take(&mut self.indexes);
         self.sections.clear();
         let mut section_ids = HashSet::new();
-        for section in sections {
+        closing.note_new_sections(&sections);
+        for section in &sections {
             if !section_ids.insert(section.id) {
                 continue;
             }
+            let mut closing = closing.of(section.id, &earlier_items);
             let first = self.items.len();
+            self.push_closing_items(closing.below(None));
             for item in section.items {
                 let Entry::Vacant(index) = self.indexes.entry(item.id) else {
                     continue;
@@ -462,15 +504,20 @@ impl CollectionLayout {
                 index.insert(self.items.len());
                 let placed = PlacedItem::new(item, self.sections.len());
                 let known = earlier_indexes.get(&item.id);
-                self.items.push(
-                    known.map_or(placed, |&index| placed.with_size_of(&earlier_items[index])),
-                );
+                self.items.push(match known {
+                    Some(&index) => {
+                        placed.with_size_of(&earlier_items[index], closing.opens_new_items)
+                    }
+                    None => placed.opened_if(closing.opens_new_items),
+                });
+                self.push_closing_items(closing.below(Some(item.id)));
             }
             if first < self.items.len() {
                 let items = first..self.items.len();
-                self.sections.push(PlacedSection::new(&section, items));
+                self.sections.push(PlacedSection::new(section, items));
             }
         }
+        self.has_moving_heights = self.items.iter().any(PlacedItem::moves);
         self.fit_sections();
         self.stack(0);
         self.keep_ends(&earlier_items, &earlier_indexes);
@@ -492,7 +539,14 @@ impl CollectionLayout {
         if self.place.is_none() && !self.items.is_empty() {
             self.place = self.place_of(self.smallest_offset());
         }
-        self.change_since(earlier)
+    }
+
+    fn push_closing_items(&mut self, items: Vec<PlacedItem>) {
+        for mut item in items {
+            item.section = self.sections.len();
+            self.indexes.insert(item.id, self.items.len());
+            self.items.push(item);
+        }
     }
 
     /// Gives an item another size.
@@ -511,7 +565,31 @@ impl CollectionLayout {
         &mut self,
         sizes: impl IntoIterator<Item = (u64, ItemSize)>,
     ) -> CollectionLayoutChange {
+        self.update_sizes(sizes, CollectionUpdate::default())
+    }
+
+    /// Gives several items other sizes and moves the items below them as the update says.
+    ///
+    /// The call leaves out each item that [`set_size`](Self::set_size) would not change. If the update
+    /// is animated, the host calls [`advance_heights`](Self::advance_heights) in each frame until
+    /// [`has_moving_heights`](Self::has_moving_heights) returns `false`.
+    ///
+    /// The item of an earlier update stays, except for the last one when the update has no anchor and no
+    /// animation. A text that grows above it moves it down with the end, as at any other time.
+    pub fn update_sizes(
+        &mut self,
+        sizes: impl IntoIterator<Item = (u64, ItemSize)>,
+        update: CollectionUpdate,
+    ) -> CollectionLayoutChange {
         let earlier = self.state();
+        let offset = self.offset();
+        let is_replaced = self.is_held_for_sizes && (update.is_animated || update.anchor.is_some());
+        let earlier_held = self.held.filter(|_| !is_replaced);
+        let held = earlier_held.or(update.anchor);
+        self.is_held_for_sizes |= earlier_held.is_none();
+        let anchor = held.and_then(|id| Some((id, self.item(id)?.top - offset)));
+        let fixed = anchor.and_then(|(id, _)| self.indexes.get(&id).copied());
+        let end = offset + self.viewport.height;
         let mut first = self.items.len();
         let mut changed_sections = BTreeSet::new();
         for (id, size) in sizes {
@@ -520,7 +598,9 @@ impl CollectionLayout {
             };
             let item = &mut self.items[index];
             let earlier_height = item.height;
-            item.set_size(&size);
+            let space = space_of(item, index, fixed, end);
+            item.set_size(&size, update.is_animated.then_some(space));
+            self.has_moving_heights |= item.moves();
             changed_sections.insert(item.section);
             if earlier_height.total_cmp(&size.height).is_ne() {
                 first = first.min(index);
@@ -533,13 +613,20 @@ impl CollectionLayout {
             {
                 *distance = size
                     .content
-                    .distance(*distance, earlier_height, size.height);
+                    .distance(*distance, earlier_height, size.height)
+                    .min(item.lowest_distance());
             }
         }
         for section in changed_sections {
             self.sections[section].fit(&self.items, &self.viewport);
         }
         self.stack(first);
+        let held = anchor.map(|(id, _)| id);
+        let has_update = update.is_animated || update.anchor.is_some();
+        let is_last = held.is_some() && held == self.items.last().map(|item| item.id);
+        self.keep_in_place(anchor.filter(|_| has_update || !is_last));
+        self.held = held.filter(|_| self.has_moving_heights);
+        self.open_items_outside_the_view();
         self.change_since(earlier)
     }
 
@@ -581,9 +668,21 @@ impl CollectionLayout {
             self.scrolls_up = false;
         }
         self.place = self.place_of(offset);
+        self.held = self.held.filter(|&id| self.is_in_view(id));
+    }
+
+    /// Returns whether a part of an item is in the view and below the bar at its top.
+    fn is_in_view(&self, id: u64) -> bool {
+        let offset = self.offset();
+        self.item(id).is_some_and(|item| {
+            item.bottom() > offset + self.viewport.top_inset
+                && item.top < offset + self.viewport.height
+        })
     }
 
     /// Returns what the reader sees at an offset, or `None` without items.
+    ///
+    /// An item that closes is no place that stays, so the item above it holds the place then.
     fn place_of(&self, offset: f64) -> Option<Place> {
         let last = self.items.len().checked_sub(1)?;
         let place = self.between_ends(offset) + self.viewport.top_inset;
@@ -592,7 +691,8 @@ impl CollectionLayout {
         } else {
             0
         };
-        let item = &self.items[index];
+        let above = self.items[..=index].iter().rfind(|item| !item.closes());
+        let item = above.unwrap_or(&self.items[index]);
         Some(Place {
             id: item.id,
             distance: place - item.top,
@@ -682,8 +782,8 @@ impl CollectionLayout {
                 section.top
             };
             for item in &mut self.items[start..section.items.end] {
-                item.top = top + item.margins.top;
-                top = item.outer_heights().end;
+                item.top = top + item.margins.top.min(item.shown_outer_height());
+                top += item.shown_outer_height();
             }
             section.height = top - section.top;
             top += section.margins.bottom;

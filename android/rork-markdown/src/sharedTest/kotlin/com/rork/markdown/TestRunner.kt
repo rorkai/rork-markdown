@@ -10,8 +10,8 @@ import androidx.test.runner.AndroidJUnitRunner
  * Closes a dialog about an app that does not respond before the first test.
  *
  * The system UI of a slow emulator can take so long to start that Android reports it. The dialog
- * has the focus until somebody closes it, and Android lets only an app with the focus read the
- * clipboard.
+ * has the focus until somebody closes it. Android lets only an app with the focus read the
+ * clipboard, and gives keys to no other window.
  */
 internal class TestRunner : AndroidJUnitRunner() {
     override fun onStart() {

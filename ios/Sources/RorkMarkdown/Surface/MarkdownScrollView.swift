@@ -170,6 +170,15 @@ package final class MarkdownScrollView: UIScrollView {
     /// and how many times its text had made way for another one.
     private var knownVersions: [UInt64: DocumentVersion] = [:]
 
+    /// The items that are gone but still close.
+    private(set) var closingItems: Set<UInt64> = []
+
+    /// The numbers of those items by their ids, under which they open again.
+    private var numbersOfClosingItems: [AnyHashable: UInt64] = [:]
+
+    /// The new items whose views fade in, for a reader who turned animations off.
+    private var fadingItems: Set<UInt64> = []
+
     /// The time of the frame with the latest step to the end.
     private var latestStep: CFTimeInterval?
 
@@ -317,11 +326,33 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Shows sections in their order.
     ///
-    /// The items that the view has already keep their heights and their views. A section and an item
-    /// whose id comes again are left out.
-    package func apply(_ sections: [Section]) {
+    /// The items that the view has already keep their heights and their views, which show their new
+    /// configurations. A section and an item whose id comes again are left out.
+    ///
+    /// A row that opens is a section with a title, whose body comes in as a second item. If the call
+    /// animates the differences, the body opens below the title and moves what is below it, and it closes
+    /// again once the section comes without it.
+    ///
+    /// Call this only when the sections change, and not for new text in a document. Each call measures
+    /// the views of the app near the screen again, because nobody can compare two configurations.
+    ///
+    /// - Parameters:
+    ///   - sections: The sections with their items.
+    ///   - animatingDifferences: Whether items open below the others of their section and close again
+    ///     in an animation. All other items come and go at once, and so does what is off the screen.
+    ///   - anchor: The id of the item that stays where it is on the screen, such as the title of a row
+    ///     that the reader opens. If that takes the end off the screen, the reader stays with the row.
+    ///     Without an anchor on the screen, a reader at the end stays there, and any other one keeps
+    ///     their text.
+    package func apply(
+        _ sections: [Section],
+        animatingDifferences: Bool = false,
+        anchor: AnyHashable? = nil
+    ) {
         updateViewport()
         noteScroll()
+        let earlierEnd = layout.distanceToEnd(from: contentOffset.y).height
+        let earlierLast = order.last
         let earlier = items
         if earlier.isEmpty {
             hasOpened = false
@@ -329,12 +360,23 @@ package final class MarkdownScrollView: UIScrollView {
         let earlierHuggedItems = huggedItems
         let hadSelection = layout.selection != nil
         let placed = takeSections(sections)
-        for (number, item) in earlier {
-            if case .view = item.content, case .view = items[number]?.content {
-                items[number] = item
-            }
+        let anchorNumber = anchor.flatMap { numbers[$0] }
+            .flatMap { isVisible(layout.place(of: $0)?.frame) ? $0 : nil }
+        let last = follower.followsEnd && order.last == earlierLast ? earlierLast : nil
+        let isAnimated = animatingDifferences && window != nil && !earlier.isEmpty
+        let opensItems = isAnimated && !reducesMotion()
+        if opensItems, !layout.hasMovingHeights {
+            _ = secondsSinceLastFrame()
         }
-        for (number, item) in earlier {
+        let change = layout.setSections(
+            placed,
+            anchor: anchorNumber ?? last,
+            isAnimated: opensItems
+        )
+        keepClosingItems(of: earlier)
+        fadingItems =
+            isAnimated && !opensItems ? Set(items.keys).subtracting(earlier.keys) : []
+        for (number, item) in earlier where !closingItems.contains(number) || items[number] == nil {
             if let document = item.content.document {
                 if document !== items[number]?.content.document {
                     if items[number] != nil {
@@ -350,25 +392,115 @@ package final class MarkdownScrollView: UIScrollView {
         if !earlier.keys.contains(where: { items[$0] != nil }) {
             follower.handle(.documentReplaced)
         }
-        follow(layout.setSections(placed))
-        for (number, item) in earlier where item.content.document != nil {
-            if case .view(_, let estimatedHeight, _) = items[number]?.content {
-                let height = inPixels(estimatedHeight)
-                let size = CoreCollectionLayout.Size(
-                    height: height,
-                    change: .scaled,
-                    isEstimated: true
-                )
-                setSize(size, of: number)
-                layout.setNeedsLayout(true, of: number)
-            }
-        }
+        follow(change)
+        showNewConfigurations(of: earlier)
+        estimateHeights(ofViewsInPlaceOf: earlier)
         updateDocuments(measuring: huggedItems.subtracting(earlierHuggedItems))
         noteVersions()
+        if let anchorNumber {
+            showNewViews(below: anchorNumber, in: placed, except: earlier)
+            let end = layout.distanceToEnd(from: contentOffset.y).height
+            if end > max(1, earlierEnd + 1) {
+                follower.handle(.rowOpened)
+            }
+        }
         if hadSelection {
             inputDelegate?.selectionWillChange(self)
             selectionDidChange()
             inputDelegate?.selectionDidChange(self)
+        }
+    }
+
+    /// Keeps the items that are gone from the sections but still close.
+    ///
+    /// One whose document another item shows now closes without it.
+    private func keepClosingItems(of earlier: [UInt64: Item]) {
+        closingItems = closingItems.union(earlier.keys)
+            .filter { items[$0] == nil && layout.place(of: $0) != nil }
+        let shown = Set(items.values.compactMap { $0.content.document.map(ObjectIdentifier.init) })
+        for number in closingItems {
+            guard let item = earlier[number] else {
+                continue
+            }
+            numbersOfClosingItems[item.id] = number
+            let document = item.content.document.map(ObjectIdentifier.init)
+            if document.map(shown.contains) != true {
+                items[number] = item
+            }
+        }
+        numbersOfClosingItems = numbersOfClosingItems.filter { closingItems.contains($0.value) }
+    }
+
+    /// Opens and closes at once what still moves in a view that nobody sees.
+    private func finishMotion() {
+        while layout.hasMovingHeights {
+            advanceHeights(by: 1, asksForPass: true)
+        }
+    }
+
+    /// Returns the place of an item in ``order``, which leaves out the items that close.
+    func index(of number: UInt64) -> Int? {
+        guard !closingItems.contains(number), let index = layout.place(of: number)?.index else {
+            return nil
+        }
+        let above = closingItems.filter { layout.place(of: $0).map { $0.index < index } ?? false }
+        return index - above.count
+    }
+
+    /// Forgets items that have closed.
+    private func removeClosedItems(_ numbers: [UInt64]) {
+        guard !numbers.isEmpty else {
+            return
+        }
+        closingItems.subtract(numbers)
+        numbersOfClosingItems = numbersOfClosingItems.filter { closingItems.contains($0.value) }
+        for number in numbers {
+            if let document = items[number]?.content.document {
+                letGo(of: document, number)
+            } else {
+                putAwayContentView(of: number)
+            }
+            items[number] = nil
+        }
+    }
+
+    /// Gives the views of the app near the screen the configurations that their items have now.
+    private func showNewConfigurations(of earlier: [UInt64: Item]) {
+        for (number, view) in contentViews where earlier[number] != nil {
+            guard !closingItems.contains(number),
+                case .view(let configuration, _, _) = items[number]?.content
+            else {
+                continue
+            }
+            if !view.show(configuration) {
+                putAwayContentView(of: number)
+            }
+        }
+    }
+
+    /// Makes the new views of the app below an item, as far as a screen reaches.
+    ///
+    /// Only their real heights tell whether the end stays on the screen.
+    private func showNewViews(
+        below anchor: UInt64,
+        in sections: [CoreCollectionLayout.Section],
+        except earlier: [UInt64: Item]
+    ) {
+        guard viewport.width > 0,
+            let section = sections.first(where: { $0.items.contains { $0.id == anchor } })
+        else {
+            return
+        }
+        var height: CGFloat = 0
+        for item in section.items.drop(while: { $0.id != anchor }).dropFirst() {
+            guard height < bounds.height else {
+                return
+            }
+            let isView = items[item.id]?.content.document == nil
+            if isView, earlier[item.id] == nil, needsView(item.id) {
+                showView(of: item.id)
+            }
+            height += layout.place(of: item.id)?.frame.height ?? 0
         }
     }
 
@@ -431,7 +563,8 @@ package final class MarkdownScrollView: UIScrollView {
             highlightColors[sectionNumber] = section.selectionHighlightColor
             var placedItems: [CoreCollectionLayout.Item] = []
             for item in section.items where numbers[item.id] == nil {
-                let number = earlierNumbers[item.id] ?? nextNumber()
+                let number =
+                    earlierNumbers[item.id] ?? numbersOfClosingItems[item.id] ?? nextNumber()
                 numbers[item.id] = number
                 items[number] = item
                 var height: CGFloat = 0
@@ -600,7 +733,9 @@ package final class MarkdownScrollView: UIScrollView {
         movedBy shift: CGFloat
     ) {
         keepSelection(afterChangeOf: number)
-        noteVersion(of: document, number)
+        if !closingItems.contains(number) {
+            noteVersion(of: document, number)
+        }
         if collectedShifts != nil {
             collectedShifts?[number, default: 0] += shift
             return
@@ -630,11 +765,35 @@ package final class MarkdownScrollView: UIScrollView {
         )
     }
 
+    /// Gives the items that were documents and are views of the app now their estimated heights.
+    private func estimateHeights(ofViewsInPlaceOf earlier: [UInt64: Item]) {
+        let sizes = earlier.compactMap { number, item -> (UInt64, CoreCollectionLayout.Size)? in
+            guard item.content.document != nil,
+                case .view(_, let height, _) = items[number]?.content
+            else {
+                return nil
+            }
+            return (number, .init(height: inPixels(height), change: .scaled, isEstimated: true))
+        }
+        guard !sizes.isEmpty else {
+            return
+        }
+        follow(layout.setSizes(sizes))
+        for (number, _) in sizes {
+            layout.setNeedsLayout(true, of: number)
+        }
+    }
+
     /// Takes the new size of an item.
     ///
     /// The views need no layout pass when only text below the screen grew. That text can still make the
     /// background around the text on the screen wider.
-    private func setSize(_ size: CoreCollectionLayout.Size, of number: UInt64) {
+    private func setSize(
+        _ size: CoreCollectionLayout.Size,
+        of number: UInt64,
+        anchor: UInt64? = nil,
+        isAnimated: Bool = false
+    ) {
         var movesText = false
         if case .moved(let distance) = size.change {
             movesText = distance != 0
@@ -646,7 +805,7 @@ package final class MarkdownScrollView: UIScrollView {
             return
         }
         noteScroll()
-        let change = layout.setSizes([(number, size)])
+        let change = layout.setSizes([(number, size)], anchor: anchor, isAnimated: isAnimated)
         let growsBelow = place.frame.minY >= bounds.maxY && size.height > place.frame.height
         let isMoving = change.offsetShift != 0 || isTracking || isDecelerating
         if growsBelow, !huggedItems.contains(number), !isMoving {
@@ -695,7 +854,11 @@ package final class MarkdownScrollView: UIScrollView {
     ///
     /// The views on the screen move first, because each finds the reader's place in its text from its
     /// own place at the new offset.
-    private func follow(_ change: CoreCollectionLayout.Change) {
+    ///
+    /// - Parameters:
+    ///   - change: What the layout changed.
+    ///   - asksForPass: Whether the view lays out again, which it does already in a layout pass.
+    private func follow(_ change: CoreCollectionLayout.Change, asksForPass: Bool = true) {
         let earlierOffset = change.offset - change.offsetShift
         let isInBounce =
             (isTracking || isDecelerating) && abs(contentOffset.y - earlierOffset) > 1
@@ -711,7 +874,9 @@ package final class MarkdownScrollView: UIScrollView {
         if isInBounce {
             layout.scroll(to: knownOffset)
         }
-        setNeedsLayout()
+        if asksForPass {
+            setNeedsLayout()
+        }
     }
 
     private func moveOffset(to offset: CGFloat) {
@@ -770,7 +935,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// Tells the follower which documents are new or have changed.
     private func noteVersions() {
         knownVersions = knownVersions.filter { items[$0.key]?.content.document != nil }
-        for (number, item) in items {
+        for (number, item) in items where !closingItems.contains(number) {
             if let document = item.content.document {
                 noteVersion(of: document, number)
             }
@@ -814,27 +979,52 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Moves a reader who follows the end there, or a part of the way in this frame.
+    /// Returns the time between the frame of the latest call and this one.
     ///
     /// The content moves by the times of the frames. A layout pass between two of them, as for new text,
     /// shows in the same frame as the one before it, so it takes no time.
-    private func followEnd() {
+    private func secondsSinceLastFrame() -> CFTimeInterval {
         let timeBetweenFrames = waitsForFrame ? latestStep : nil
         let now = max(frameTime ?? timeBetweenFrames ?? currentTime(), latestStep ?? 0)
         frameTime = nil
+        defer { latestStep = now }
+        return now - (latestStep ?? now)
+    }
+
+    /// Moves on the items that open or close.
+    private func advanceHeights(by seconds: CFTimeInterval, asksForPass: Bool) {
+        guard layout.hasMovingHeights else {
+            return
+        }
+        follow(layout.advanceHeights(by: seconds), asksForPass: asksForPass)
+        removeClosedItems(layout.closedItems)
+        if layout.selection != nil {
+            needsSelectionLayout = true
+        }
+    }
+
+    /// Moves on everything that moves by itself, up to the time of this frame.
+    private func moveOn(asksForPass: Bool) {
+        let seconds = secondsSinceLastFrame()
+        advanceHeights(by: seconds, asksForPass: asksForPass)
+        followEnd(by: seconds)
+    }
+
+    /// Moves a reader who follows the end there, or a part of the way in this frame.
+    private func followEnd(by seconds: CFTimeInterval) {
         follower.glides = !reducesMotion()
         let end = layout.distanceToEnd(from: contentOffset.y)
         let distance = follower.step(
             to: end,
             height: max(0, viewport.height - viewport.topInset - viewport.bottomInset),
-            seconds: now - (latestStep ?? now)
+            seconds: seconds
         )
-        latestStep = now
-        let moved = min(distance, end.height)
+        let moved = min(distance, end.height, distanceToShownEnd)
         if moved > 0 || end.height == 0 && follower.followsEnd {
             moveDown(by: moved)
         }
-        if moved < end.height, follower.needsFrame, !waitsForFrame, window != nil {
+        let isMoving = moved < end.height && follower.needsFrame || layout.hasMovingHeights
+        if isMoving, !waitsForFrame, window != nil {
             waitsForFrame = true
             nextFrame { [weak self] time in
                 self?.waitsForFrame = false
@@ -844,6 +1034,15 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
+    /// How far the content can scroll down now, while the layout knows its end after all rows are open.
+    private var distanceToShownEnd: CGFloat {
+        guard layout.hasMovingHeights else {
+            return .infinity
+        }
+        let height = laterContentHeight ?? contentSize.height
+        return max(0, height + viewport.bottomInset - viewport.height - contentOffset.y)
+    }
+
     /// Goes on to the end if the rows on the screen took other heights and the reader stays there.
     ///
     /// - Returns: Whether the content moved.
@@ -851,7 +1050,10 @@ package final class MarkdownScrollView: UIScrollView {
         guard follower.staysAtEnd else {
             return false
         }
-        let distance = layout.distanceToEnd(from: contentOffset.y).height
+        let distance = min(
+            layout.distanceToEnd(from: contentOffset.y).height,
+            distanceToShownEnd
+        )
         moveDown(by: distance)
         return distance > 0
     }
@@ -932,7 +1134,7 @@ package final class MarkdownScrollView: UIScrollView {
         super.adjustedContentInsetDidChange()
         moveContentAsOnePiece(withEnd: movesWithEnd) { [self] in
             updateViewport()
-            followEnd()
+            moveOn(asksForPass: true)
         }
     }
 
@@ -942,7 +1144,7 @@ package final class MarkdownScrollView: UIScrollView {
         moveContentAsOnePiece(withEnd: movesWithEnd) { [self] in
             updateViewport()
             noteScroll()
-            followEnd()
+            moveOn(asksForPass: false)
         }
         showItemsAsOnePiece(withEnd: movesWithEnd)
         if keepsFocusVisible {
@@ -966,6 +1168,7 @@ package final class MarkdownScrollView: UIScrollView {
                 showItems(laysOut: isAnimated)
             }
         }
+        fadingItems = []
     }
 
     /// The view of the app with the text field that has the focus, and the frame of the part of that
@@ -987,7 +1190,7 @@ package final class MarkdownScrollView: UIScrollView {
         return start..<max(start, knownOffset + viewport.height - viewport.bottomInset)
     }
 
-    /// Returns whether a part of a text field shows.
+    /// Returns whether a part of a frame shows.
     private func isVisible(_ frame: CGRect?) -> Bool {
         guard let frame else {
             return false
@@ -1288,6 +1491,7 @@ package final class MarkdownScrollView: UIScrollView {
         if window == nil {
             isInTextInteraction = false
             textTouch?.viewDidLeaveWindow()
+            finishMotion()
         }
     }
 
@@ -1348,17 +1552,33 @@ package final class MarkdownScrollView: UIScrollView {
     }
 
     private func needsView(_ number: UInt64) -> Bool {
-        if let document = items[number]?.content.document {
-            return documentViews[number] == nil && document.scrollView === self
+        switch items[number]?.content {
+        case .document(let document, _):
+            documentViews[number] == nil && document.scrollView === self
+        case .view: contentViews[number] == nil
+        case nil: false
         }
-        return contentViews[number] == nil
     }
 
     private func showView(of number: UInt64) {
+        defer { fadeIn(number) }
         switch items[number]?.content {
         case .document(let document, _): showDocument(document, of: number)
         case .view(let configuration, _, _): showView(configuration, of: number)
         case nil: break
+        }
+    }
+
+    /// Fades in the view of a new item if it does not open in an animation.
+    private func fadeIn(_ number: UInt64) {
+        guard fadingItems.remove(number) != nil,
+            let view: UIView = documentViews[number] ?? contentViews[number]
+        else {
+            return
+        }
+        view.alpha = 0
+        UIView.animate(withDuration: 0.2) {
+            view.alpha = 1
         }
     }
 
@@ -1383,6 +1603,7 @@ package final class MarkdownScrollView: UIScrollView {
         if view.frame != frame {
             view.frame = frame
         }
+        view.showTop(place.shownHeight == place.frame.height ? nil : place.shownHeight)
     }
 
     /// Adds a view above the backgrounds.
@@ -1460,8 +1681,8 @@ package final class MarkdownScrollView: UIScrollView {
     private func showView(_ configuration: any UIContentConfiguration, of number: UInt64) {
         let index = spareContentViews.lastIndex { $0.reuse(for: configuration) }
         let view = index.map { spareContentViews.remove(at: $0) } ?? ContentItemView(configuration)
-        view.onHeightChange = { [weak self] height in
-            self?.setHeight(ofViewIn: number, to: height)
+        view.onHeightChange = { [weak self] height, isSeen in
+            self?.setHeight(ofViewIn: number, to: height, isSeen: isSeen)
         }
         contentViews[number] = view
         add(view)
@@ -1474,11 +1695,54 @@ package final class MarkdownScrollView: UIScrollView {
         setHeight(ofViewIn: number, to: height)
     }
 
-    private func setHeight(ofViewIn number: UInt64, to height: CGFloat) {
+    /// Whether the items below a view of the app follow it over some frames when it changes its height.
+    ///
+    /// SwiftUI does not tell whether it animates that change, so they follow it in any case, as the
+    /// cells of a collection view do (iOS 27.2, 2026-12-31). A person who types into the view sees
+    /// their text at once.
+    private func movesHeight(ofViewIn number: UInt64) -> Bool {
+        window != nil && UIView.areAnimationsEnabled && !reducesMotion()
+            && contentViews[number]?.hasFocus != true
+            && isVisible(layout.place(of: number)?.shownFrame)
+    }
+
+    /// Gives the item of a view another height.
+    ///
+    /// If people have seen the view at its earlier height, what they see of it stays where it is, also
+    /// below a finger that tapped a button in it.
+    private func setHeight(ofViewIn number: UInt64, to height: CGFloat, isSeen: Bool = false) {
         if isVisible(contentViews[number]?.frameOfFocusedField(in: self, fitting: .infinity)) {
             keepsFocusVisible = true
         }
-        setSize(.init(height: inPixels(height), change: .scaled), of: number)
+        let takesTime = isSeen && !isAnimated && movesHeight(ofViewIn: number)
+        if takesTime, !layout.hasMovingHeights {
+            _ = secondsSinceLastFrame()
+        }
+        let height = inPixels(height)
+        let size = CoreCollectionLayout.Size(height: height, change: isSeen ? .moved(0) : .scaled)
+        let anchor = isSeen ? itemThatStays(below: number, ofHeight: height) : nil
+        setSize(size, of: number, anchor: anchor, isAnimated: takesTime)
+    }
+
+    /// Returns the item that stays where it is when a view gets another height, or `nil` if the text at
+    /// the top of the screen does, below the view or once the view is above it.
+    ///
+    /// A reader at the end stays there while a text grows. A person who taps a button at the lower end of
+    /// a view, which then gets lower, sees the button and what follows stay, and the rest comes down.
+    /// Otherwise the view itself stays with its upper edge.
+    private func itemThatStays(below number: UInt64, ofHeight height: CGFloat) -> UInt64? {
+        if follower.followsOtherContent, order.last != number {
+            return order.last
+        }
+        guard let place = layout.place(of: number), isVisible(place.shownFrame) else {
+            return nil
+        }
+        guard height < place.frame.height, place.frame.minY < bounds.minY + viewport.topInset,
+            let next = index(of: number).map({ $0 + 1 }), next < order.count
+        else {
+            return number
+        }
+        return isVisible(layout.place(of: order[next])?.frame) ? order[next] : nil
     }
 
     private func putAwayContentView(of number: UInt64) {

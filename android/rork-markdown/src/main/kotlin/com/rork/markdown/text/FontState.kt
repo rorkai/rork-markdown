@@ -18,11 +18,16 @@ import java.util.concurrent.ConcurrentHashMap
  * its next [CoreObject]. The part of the last font state can therefore stay as long as the process,
  * so an app needs only one.
  *
- * @param languages The languages of the device, in the order of preference. They decide which font
+ * @property languages The languages of the device, in the order of preference. They decide which font
  *   shows a character that several languages write in their own ways, and which form of a letter a
  *   font draws when some languages have a form of their own.
+ * @property shared What the texts with the same typefaces have in common. The core asks for the fonts
+ *   of the typefaces by number, so every document and every job that has the state keeps this object.
  */
-internal class FontState(languages: LocaleList) {
+internal class FontState(
+    val languages: LocaleList,
+    val shared: SharedFonts,
+) {
     private val state =
         CoreObject(
             this,
@@ -56,7 +61,7 @@ internal class FontState(languages: LocaleList) {
             val size = font.getFloat()
             val androidFont =
                 if (font.hasRemaining()) {
-                    androidFonts.getOrPut(font.slice()) { AndroidFont.read(font) }
+                    androidFonts.getOrPut(font.slice()) { AndroidFont.read(font, shared.typefaces) }
                 } else {
                     null
                 }
@@ -123,21 +128,6 @@ internal class FontState(languages: LocaleList) {
          * every frame.
          */
         private const val MOST_FONTS = 1_000
-
-        private var latest: Pair<LocaleList, FontState>? = null
-
-        /**
-         * Returns the state that all views share.
-         *
-         * A new list of languages replaces it, and so does the first text after it is full.
-         */
-        @Synchronized
-        fun shared(languages: LocaleList): FontState {
-            latest?.let { (known, state) ->
-                if (known == languages && !state.isFull) return state
-            }
-            return FontState(languages).also { latest = languages to it }
-        }
     }
 }
 

@@ -72,6 +72,12 @@ internal object ColorRole {
 
     /** The number of colors. */
     const val COUNT = 83
+
+    /** The colors of text and formulas, and of the markers of lists. */
+    val ofText: List<Int> =
+        listOf(QUOTED_TEXT, CODE, CODE_HEADER, CODE_SPAN, LINK) +
+            listOf(TABLE, TABLE_HEADER, QUOTED_TABLE, QUOTED_TABLE_HEADER, FORMULA, INLINE_FORMULA) +
+            (TEXT until QUOTED_TEXT) + (MARKER until TASK_BOX)
 }
 
 /** Returns the color behind selected text and a pressed link, which is that of a `TextView`. */
@@ -96,14 +102,21 @@ internal fun Context.themeColor(attribute: Int): Int {
  * secondary color of the theme come closer to the color of the text. The colors of the style stay as
  * the app set them.
  *
+ * With outlines, every color of text gets darker or lighter, also one that the app set.
+ *
  * @param contrast How much contrast the reader asks for, as [ContrastSetting.level] tells it.
+ * @param outlinesText Whether letters get outlines, as [ContrastSetting.outlinesText] tells it.
  */
 internal class DocumentColors(
     context: Context,
     style: MarkdownStyle,
     private val contrast: Float,
+    val outlinesText: Boolean = false,
 ) {
     private val colors = IntArray(ColorRole.COUNT)
+
+    /** The colors of outlined text by those that they take the place of. */
+    private val outlined = HashMap<Int, Int>()
 
     init {
         val parts = style.parts
@@ -156,6 +169,9 @@ internal class DocumentColors(
         colors[ColorRole.FORMULA_BACKGROUND] = formula.backgroundColor ?: Color.TRANSPARENT
         colors[ColorRole.FORMULA_BORDER] = formula.borderColor ?: border
         colors[ColorRole.INLINE_FORMULA] = parts.inlineMath.color ?: text
+        if (outlinesText) {
+            for (role in ColorRole.ofText) colors[role] = OutlinedColors.of(colors[role])
+        }
     }
 
     /**
@@ -163,7 +179,13 @@ internal class DocumentColors(
      *
      * A number past all of [ColorRole] is a color of the highlighter itself.
      */
-    operator fun get(number: Int): Int = colors.getOrElse(number) { number }
+    operator fun get(number: Int): Int =
+        colors.getOrElse(number) {
+            if (outlinesText) outlined.getOrPut(number) { OutlinedColors.of(number) } else number
+        }
+
+    /** Returns whether text in a color is light, so that it stands out from a dark background. */
+    fun isLight(number: Int): Boolean = OutlinedColors.isLight(get(number))
 
     private fun color(context: Context, attribute: Int, otherwise: Int): Int {
         val values = context.obtainStyledAttributes(intArrayOf(attribute))

@@ -4,8 +4,8 @@
 use rork_markdown_layout::end_follower::{EndDistance, EndFollower, ScrollEvent, Units};
 
 use ScrollEvent::{
-    DocumentReplaced, Flung, LetGo, Resized, Scrolled, TextFinished, TextGrew, TextSelected,
-    Touched,
+    DocumentReplaced, Flung, LetGo, Resized, RowOpened, Scrolled, TextFinished, TextGrew,
+    TextSelected, Touched,
 };
 
 const HEIGHT: f64 = 800.0;
@@ -662,6 +662,54 @@ fn a_fling_can_take_the_glide_back() {
 }
 
 #[test]
+fn a_reader_stays_with_a_row_that_they_opened() {
+    check(&[
+        (
+            "a text below the row",
+            0.0,
+            &[
+                Text(24.0),
+                Rest,
+                Event(RowOpened),
+                Content(200.0),
+                Rest,
+                Text(24.0),
+                Rest,
+            ],
+            224.0,
+        ),
+        (
+            "a text after the row closed",
+            0.0,
+            &[
+                Event(RowOpened),
+                Content(200.0),
+                Rest,
+                Content(-200.0),
+                Rest,
+                Text(24.0),
+                Rest,
+            ],
+            0.0,
+        ),
+        (
+            "a text after a scroll to the end of the row",
+            0.0,
+            &[
+                Event(RowOpened),
+                Content(200.0),
+                Rest,
+                Scroll(200.0),
+                Rest,
+                Text(24.0),
+                Rest,
+            ],
+            0.0,
+        ),
+    ]);
+}
+
+#[test]
 fn a_document_or_a_size_can_change() {
     check(&[
         (
@@ -1127,6 +1175,31 @@ fn a_reader_at_the_end_is_there_again_in_another_view() {
     screen.play(Frame);
     assert_eq!(screen.distance, 0.0);
     assert!(screen.follower.follows_end());
+}
+
+#[test]
+fn other_content_moves_the_reader_while_a_text_grows_and_until_a_touch_after_it() {
+    let mut screen = Screen::new(0.0);
+    screen.play(Frame);
+    assert!(!screen.follower.follows_other_content());
+    screen.play(Text(24.0));
+    screen.play(Frame);
+    assert!(screen.follower.follows_other_content());
+    screen.play(Event(Touched));
+    assert!(!screen.follower.follows_other_content());
+    screen.play(Event(LetGo));
+    assert!(screen.follower.follows_other_content());
+    screen.play(Event(TextFinished));
+    assert!(screen.follower.follows_other_content());
+    screen.play(Event(Touched));
+    screen.play(Event(LetGo));
+    screen.play(Frame);
+    assert!(!screen.follower.follows_other_content());
+    assert!(screen.follower.follows_end());
+    screen.play(Text(24.0));
+    assert!(screen.follower.follows_other_content());
+    screen.play(Event(Scrolled(-200.0)));
+    assert!(!screen.follower.follows_other_content());
 }
 
 #[test]

@@ -382,6 +382,10 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         toolbar.follow()
     }
 
+    /** Whether [draw] can color something. */
+    val hasHighlight: Boolean
+        get() = areas != null
+
     /** Colors the selected text, on a canvas that starts at the top left corner of the text. */
     fun draw(canvas: Canvas) {
         for (frame in areas?.frames.orEmpty()) canvas.drawRect(frame, paint)

@@ -25,6 +25,9 @@ final class CoreEndFollower {
         /// The reader selected text, or no text is selected anymore.
         case textSelected, selectionEnded
 
+        /// The reader opened a row that stays in place, and what it shows takes the end off the screen.
+        case rowOpened
+
         /// Other documents took the place of the ones that the reader saw.
         case documentReplaced
 
@@ -69,6 +72,14 @@ final class CoreEndFollower {
         return followsEnd
     }
 
+    /// Whether other content than text moves the reader with the end too, because a text still grows
+    /// or has grown since the last touch.
+    var followsOtherContent: Bool {
+        var followsOtherContent = false
+        _ = rmd_end_follower_follows_other_content(follower, &followsOtherContent)
+        return followsOtherContent
+    }
+
     /// Whether the reader stays at the end while rows take other heights in the same frame, as after a
     /// step to an end that was not exact.
     var staysAtEnd: Bool {
@@ -95,6 +106,7 @@ final class CoreEndFollower {
             case .textFinished: (RMD_SCROLL_EVENT_TEXT_FINISHED, 0)
             case .textSelected: (RMD_SCROLL_EVENT_TEXT_SELECTED, 0)
             case .selectionEnded: (RMD_SCROLL_EVENT_SELECTION_ENDED, 0)
+            case .rowOpened: (RMD_SCROLL_EVENT_ROW_OPENED, 0)
             case .documentReplaced: (RMD_SCROLL_EVENT_DOCUMENT_REPLACED, 0)
             case .resized: (RMD_SCROLL_EVENT_RESIZED, 0)
             }

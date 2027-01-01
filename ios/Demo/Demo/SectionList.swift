@@ -17,13 +17,15 @@ struct SectionList: UIViewControllerRepresentable {
 /// Shows notes across the width with short formatted texts at the trailing side between them.
 ///
 /// One of the short texts shares its background with a picture and two buttons. The last note
-/// streams in.
+/// streams in below rows that open under a tap.
 final class SectionListController: UIViewController {
     private let list = MarkdownScrollView(frame: .zero)
     private let last = MarkdownDocument(isComplete: false)
     private let texts =
         UIApplication.shared.userInterfaceLayoutDirection == .rightToLeft
         ? SectionTexts.arabic : .english
+    private var sections: [MarkdownScrollView.Section] = []
+    private lazy var steps = SectionSteps(texts: texts)
     private var stream: Task<Void, Never>?
 
     /// The look of the text on a background.
@@ -45,15 +47,26 @@ final class SectionListController: UIViewController {
         list.isSelectable = true
         list.configuration.codeHighlighter = DemoCodeHighlighter()
         view.addSubview(list)
-        var sections: [MarkdownScrollView.Section] = []
         for number in 0..<30 {
             let index = number % texts.notes.count
             sections.append(short(texts.questions[index], number: number, showsMore: index == 1))
             sections.append(note(MarkdownDocument(texts.notes[index]), number: number))
         }
         sections.append(short(texts.lastQuestion, number: 30, showsMore: false))
-        sections.append(note(last, number: 30))
-        list.apply(sections)
+        steps.onChange = { [weak self] in self?.show(anchor: $0) }
+        show()
+    }
+
+    /// Shows the steps as they are now, between the texts that stay the same and the last note.
+    ///
+    /// - Parameter anchor: The id of the title that a person tapped, or `nil` if the demo itself
+    ///   opens or closes a step.
+    private func show(anchor: AnyHashable? = nil) {
+        list.apply(
+            sections + steps.sections + [note(last, number: 30)],
+            animatingDifferences: true,
+            anchor: anchor
+        )
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -61,14 +74,18 @@ final class SectionListController: UIViewController {
         guard stream == nil else {
             return
         }
-        stream = Task { [last, texts] in
+        stream = Task { [last, texts, steps] in
+            try? await Task.sleep(for: .seconds(1))
+            async let run: Void = steps.run()
+            try? await Task.sleep(for: .seconds(2))
             var rest = texts.notes[1][...]
             while !rest.isEmpty, !Task.isCancelled {
-                last.append(String(rest.prefix(32)))
-                rest = rest.dropFirst(32)
+                last.append(String(rest.prefix(16)))
+                rest = rest.dropFirst(16)
                 try? await Task.sleep(for: .milliseconds(80))
             }
             last.finish()
+            await run
         }
     }
 
@@ -134,11 +151,20 @@ final class SectionListController: UIViewController {
 }
 
 /// The texts of the list in one language.
-private struct SectionTexts {
+struct SectionTexts {
     let questions: [String]
     let notes: [String]
     let lastQuestion: String
     let actions: [String]
+
+    /// The titles of the steps before the last note.
+    let steps: [String]
+
+    /// The body of the first step.
+    let guide: String
+
+    /// The title of the button that shows the rain in the body of the second step.
+    let rain: String
 
     static let english = SectionTexts(
         questions: [
@@ -162,7 +188,21 @@ private struct SectionTexts {
             SampleDocuments.weekAnswer,
         ],
         lastQuestion: "One more, *slowly*.",
-        actions: ["Show map", "Share"]
+        actions: ["Show map", "Share"],
+        steps: [
+            "Read the trail guide", "Compare the forecast", "Look up the last bus",
+            "Load the map",
+        ],
+        guide: """
+            The guide has **three routes** to the lake:
+
+            1. Through the forest, 9 km and flat.
+            2. Along the river, 11 km with two bridges.
+            3. Over the ridge, 14 km with 600 m of climbing.
+
+            The third one has the best view and *no shade*.
+            """,
+        rain: "Chance of rain"
     )
 
     static let arabic = SectionTexts(
@@ -187,7 +227,18 @@ private struct SectionTexts {
             SampleDocuments.arabicAnswer,
         ],
         lastQuestion: "مرة أخرى، **ببطء**.",
-        actions: ["عرض الخريطة", "مشاركة"]
+        actions: ["عرض الخريطة", "مشاركة"],
+        steps: [
+            "قراءة دليل المسار", "مقارنة توقعات الطقس", "البحث عن آخر حافلة", "تحميل الخريطة",
+        ],
+        guide: """
+            في الدليل **ثلاثة مسارات** إلى البحيرة:
+
+            1. عبر الغابة، 9 كم من دون صعود.
+            2. بمحاذاة النهر، 11 كم مع جسرين.
+            3. فوق الجبل، 14 كم مع صعود 600 م.
+            """,
+        rain: "احتمال المطر"
     )
 }
 

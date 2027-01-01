@@ -1,11 +1,13 @@
 package com.rork.markdown.core
 
+import android.graphics.fonts.Font
 import android.os.LocaleList
 import com.rork.markdown.images.ImageSizes
 import com.rork.markdown.text.AndroidFont
-import com.rork.markdown.text.FontsInMemory
 import com.rork.markdown.text.MathFont
 import com.rork.markdown.text.TextBreaks
+import com.rork.markdown.text.TextTypeface
+import com.rork.markdown.text.Typefaces
 import com.rork.markdown.views.DrawnCode
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -23,6 +25,7 @@ internal object CoreCallbacks {
      * it.
      *
      * @param typeface The number of the typeface in [Typefaces][com.rork.markdown.text.Typefaces].
+     * @param isFallback Whether the first font that this returned for the style lacks the text.
      * @param languages BCP 47 tags in the order of preference, with commas between them.
      */
     @JvmStatic
@@ -30,6 +33,7 @@ internal object CoreCallbacks {
         typeface: Int,
         weight: Int,
         isItalic: Boolean,
+        isFallback: Boolean,
         languages: ByteArray,
         text: ByteArray,
     ): ByteArray {
@@ -38,14 +42,29 @@ internal object CoreCallbacks {
             typeface,
             weight,
             isItalic,
+            isFallback,
             LocaleList(*locales.toTypedArray()),
             text.decodeToString(),
         ).toBytes()
     }
 
-    /** Returns the bytes of a font without a file of the system, as [FontsInMemory] keeps them. */
+    /**
+     * Returns a font without a file of the system, which the core keeps while it reads the bytes.
+     *
+     * @param typeface The number of the typeface for which [pickFont] returned it.
+     * @param number The number of the font in that [TextTypeface].
+     */
     @JvmStatic
-    fun fontInMemory(number: Int): ByteBuffer = FontsInMemory[number]
+    fun fontInMemory(typeface: Int, number: Int): Font =
+        checkNotNull(Typefaces[typeface].font(number)) { "Nothing keeps the font." }
+
+    /**
+     * Returns the bytes of a font.
+     *
+     * From Android 12 on, they are in memory only for as long as the font is, whatever has the buffer.
+     */
+    @JvmStatic
+    fun fontBytes(font: Font): ByteBuffer = font.buffer
 
     /** Returns the file of the math font, or `null` when the app does not have it. */
     @JvmStatic
