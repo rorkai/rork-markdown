@@ -145,18 +145,27 @@ func pageLeavesTheReaderInPlaceWhileATableViewMovesItsRows() async throws {
     #expect(abs(list.distanceFromTop(ofRow: 15) - distance) < 1)
 }
 
-/// No frame has shown the earlier end if the rows come after the jump.
+/// A chat that opens at its top has no cells at its end yet, so the reader has not seen the earlier end even if the
+/// rows come after the jump.
 ///
 /// A table view has only guessed the heights of its rows by then, and it can stay where the jump ended, so that order
-/// counts only for a collection view.
+/// counts only for a collection view. Close to the end, a collection view can stay there too, as a list of labels does,
+/// so only rows that come first count there.
 @MainActor
 @Test(
     "New rows in the same turn as a jump to the end take the reader to the new end",
-    arguments: [(ListKind.collectionView, true), (.collectionView, false), (.tableView, false)]
+    arguments: [
+        (ListKind.collectionView, true, false), (.collectionView, false, false),
+        (.collectionView, false, true), (.tableView, false, false),
+    ]
 )
-func pageInTheSameTurnAsAJumpTakesTheReaderAlong(kind: ListKind, jumpsFirst: Bool) async throws {
+func pageInTheSameTurnAsAJumpTakesTheReaderAlong(
+    kind: ListKind,
+    jumpsFirst: Bool,
+    isCloseToEnd: Bool
+) async throws {
     let list = try await ListOfDocuments(kind: kind, cells: .document, hasCellPerRow: true)
-    list.view.contentOffset.y = 0
+    list.view.contentOffset.y = isCloseToEnd ? list.end - 36 : 0
     await list.settle()
     if jumpsFirst {
         list.view.contentOffset.y = list.end
