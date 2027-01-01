@@ -393,7 +393,7 @@ impl EndFollower {
         for length in [units.point, units.pixel] {
             assert!(
                 length.is_finite() && length > 0.0,
-                "A length is {length}, which is not a finite one larger than 0."
+                "The length of a point or a pixel must be finite and larger than 0."
             );
         }
         Self {

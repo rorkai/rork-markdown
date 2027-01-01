@@ -47,7 +47,7 @@ package struct FragmentText: Sendable {
 /// Every scroll and every tap starts with a finger that lands, so this holds only the fragment and the
 /// place of the finger. ``DocumentLayout/point(on:scrolledBy:)`` finds the character.
 struct TouchedText {
-    /// The number of the item with the document in a ``MarkdownScrollView``, and 0 in another view.
+    /// The number of the item with the document in a ``DocumentScrollView``, and 0 in another view.
     let item: UInt64
 
     fileprivate private(set) weak var document: DocumentLayout?
