@@ -938,7 +938,7 @@ A row fades only if all of its section comes or goes. A body that opens below it
 
 A selection stays as long as its start lies above its end. If a row with one of its ends goes, that end moves to the closest row that is left in the selection. The selection ends if nothing is left in it, if its ends change their order, or if another text takes the place of the one that holds one of them. After Select All, the other text is selected too.
 
-The core keeps a list of what moves, and a frame of the animation looks at nothing else. The median frame takes 0.2 to 0.4 ms of the main thread with 100 rows and with 10,000. The update before it works only on the rows that changed, but it still compares the id of each row once. It takes up to 1 ms with 100 rows, 2 to 5 ms with 1,000 and 14 to 21 ms with 10,000, if no more than one text is new (release build on the iOS 27.2 simulator, 2027-01-01).
+The core keeps a list of what moves, and a frame of the animation looks at nothing else. The median frame takes 0.2 to 0.4 ms of the main thread with 100 rows and with 10,000. The update before it works only on the rows that changed, but it still compares the id of each row once. It takes up to 1 ms with 100 rows, 2 to 5 ms with 1,000 and 14 to 24 ms with 10,000, if no more than one text is new (release build on the iOS 27.2 simulator, 2027-01-01).
 
 ### Reading with VoiceOver
 
