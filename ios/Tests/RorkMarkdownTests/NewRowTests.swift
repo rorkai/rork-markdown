@@ -167,7 +167,7 @@ func answerTakesTheReaderAlongAfterAScroll(kind: ListKind) async throws {
 func newTextInAnEmptiedRowTakesTheReaderAlong() async throws {
     let list = try await ListOfDocuments(kind: .collectionView)
     let answer = MarkdownDocument(isComplete: false)
-    await list.replaceLastDocument(with: answer)
+    try await list.emptyLastRow(with: answer)
     try await list.write(answer, endsText: false)
 
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
@@ -449,17 +449,18 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         await settle()
     }
 
-    /// Shows another document in the cell of the last row, without an update of the list.
-    func replaceLastDocument(with document: MarkdownDocument) async {
+    /// Shows a document without a text in the last row of a collection view, without an update of the list,
+    /// and waits until the row has lost its height.
+    func emptyLastRow(with document: MarkdownDocument) async throws {
         await prepare(document)
         let row = documents.count - 1
         documents[row] = document
         let cell = view.cellOfRow(at: IndexPath(row: row, section: 0))
-        let markdownView = (cell as? TableCell)?.markdownView ?? (cell as? ListCell)?.markdownView
-        markdownView?.document = document
+        try #require(cell as? ListCell).markdownView.document = document
         for _ in 0..<60 where frame(ofRow: row).height >= 1 {
             await settle()
         }
+        try #require(frame(ofRow: row).height < 1)
     }
 
     /// Waits until the animations of earlier updates no longer move a row.
