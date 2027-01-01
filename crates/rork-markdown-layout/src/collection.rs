@@ -54,7 +54,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 pub use copy::CopiedItems;
-use moving::{EarlierPlaces, overlap};
+use moving::{EarlierPlaces, EdgeDistances, overlap};
 pub use opening::CollectionUpdate;
 use opening::{ClosingSection, EarlierSections, space_of};
 pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
@@ -542,10 +542,10 @@ impl CollectionLayout {
             indexes: std::mem::take(&mut self.indexes),
             sections: std::mem::take(&mut self.sections),
         };
-        let moving_sections = earlier.sections.iter();
-        let moving_sections: HashMap<u64, &PlacedSection> = moving_sections
-            .filter(|section| section.part < 1.0 || !section.edges.is_at_rest())
-            .map(|section| (section.id(), section))
+        let moving_boxes = earlier.sections.iter();
+        let moving_boxes: HashMap<u64, EdgeDistances> = moving_boxes
+            .filter(|section| !section.edges.is_at_rest())
+            .map(|section| (section.id(), section.edges))
             .collect();
         let mut section_ids = HashSet::new();
         closing.note_new_sections(&sections, &earlier.items);
@@ -578,14 +578,13 @@ impl CollectionLayout {
             if first < self.items.len() {
                 let mut placed = PlacedSection::new(section, first..self.items.len());
                 let items = &self.items[first..];
-                let moving = moving_sections.get(&section.id).copied();
-                if let Some(moving) = moving {
-                    placed.edges = moving.edges;
-                }
-                if !earlier.showed_in_full(items) {
-                    placed.go_on_from(moving, opens_new_items);
-                }
+                placed.edges = moving_boxes.get(&section.id).copied().unwrap_or_default();
                 placed.closes = items.iter().all(PlacedItem::closes);
+                if let Some(shown) = earlier.section_that_showed_most_of(items) {
+                    placed.go_on_from(shown);
+                } else if opens_new_items {
+                    placed.part = 0.0;
+                }
                 self.sections.push(placed);
             }
             self.push_closing_sections(closing_sections.remove(&Some(section.id)));
@@ -704,7 +703,7 @@ impl CollectionLayout {
             }
         }
         for section in changed_sections {
-            self.sections[section].fit(&self.items, &self.viewport);
+            self.fit_section(section);
         }
         self.stack(first);
         let held = anchor.map(|(id, _)| id);

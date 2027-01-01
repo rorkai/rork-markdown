@@ -170,6 +170,13 @@ impl Lag {
         self.end_if_close();
     }
 
+    /// Takes the height of content that grew, and shows the growth at once.
+    pub(super) fn note_growth(&mut self, shown: f64, height: f64) {
+        if !self.is_at_rest() {
+            self.note_change(shown, height, self.space);
+        }
+    }
+
     pub(super) fn is_at_rest(&self) -> bool {
         self.height == 0.0
     }
@@ -368,7 +375,7 @@ impl CollectionLayout {
         } else {
             offset + start - item.outer_heights().start
         };
-        let more = self.coming_height_from(0);
+        let more = self.coming_height();
         let start = start
             .min(self.offset_at_end(more))
             .max(self.smallest_offset());
@@ -393,25 +400,23 @@ impl CollectionLayout {
         heights
     }
 
-    /// Returns by how much the items from one on and the space between them still grow until every item
-    /// is open or closed.
+    /// Returns by how much the content still grows until every item is open or closed.
+    fn coming_height(&self) -> f64 {
+        let first = self.sections.first();
+        self.coming_height_from(0) + first.map_or(0.0, |section| section.coming_margins().0)
+    }
+
+    /// Returns by how much one item and everything below it still grow until every item is open or closed.
     fn coming_height_from(&self, first: usize) -> f64 {
-        let items = self.items[first..]
-            .iter()
-            .filter(|item| item.moves())
-            .map(|item| item.coming_outer_height() - item.shown_outer_height());
-        let margins = self
-            .sections
-            .iter()
+        let items = self.items[first..].iter().filter(|item| item.moves());
+        let items = items.map(|item| item.coming_outer_height() - item.shown_outer_height());
+        let sections = self.sections.iter();
+        let margins = sections
             .filter(|section| section.items.end > first)
             .map(|section| {
                 let (above, below) = section.coming_margins();
-                below
-                    + if section.items.start >= first {
-                        above
-                    } else {
-                        0.0
-                    }
+                let is_below = section.items.start > first;
+                below + if is_below { above } else { 0.0 }
             });
         items.sum::<f64>() + margins.sum::<f64>()
     }
@@ -601,7 +606,7 @@ impl CollectionLayout {
         };
         if self.items[fixed].closes() && self.held.is_none() {
             let moved = self.coming_view(fixed, offset).start - self.offset();
-            return self.offset_at_end(self.coming_height_from(0)) - offset - moved;
+            return self.offset_at_end(self.coming_height()) - offset - moved;
         }
         self.offset_at_end(self.coming_height_from(fixed)) - offset
     }

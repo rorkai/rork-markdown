@@ -102,10 +102,14 @@ pub(super) struct EarlierPlaces {
 }
 
 impl EarlierPlaces {
-    /// Returns whether one of the items was in a section that showed in full.
-    pub(super) fn showed_in_full(&self, items: &[PlacedItem]) -> bool {
-        let mut indexes = items.iter().filter_map(|item| self.indexes.get(&item.id));
-        indexes.any(|&index| self.sections[self.items[index].section].part >= 1.0)
+    /// Returns the section that showed the largest part of itself among those that had one of the items.
+    pub(super) fn section_that_showed_most_of(
+        &self,
+        items: &[PlacedItem],
+    ) -> Option<&PlacedSection> {
+        let indexes = items.iter().filter_map(|item| self.indexes.get(&item.id));
+        let sections = indexes.map(|&index| &self.sections[self.items[index].section]);
+        sections.max_by(|first, second| first.part.total_cmp(&second.part))
     }
 
     /// Returns the items that showed a part, from top to bottom.
@@ -250,6 +254,34 @@ impl CollectionLayout {
             edges.right.start(columns.end - right);
             edges.top.start(top);
             edges.bottom.start(bottom);
+        }
+    }
+
+    /// Gives a box the width of its items, and has it go on from where it shows if it moves to a side.
+    pub(super) fn fit_section(&mut self, index: usize) {
+        let section = &self.sections[index];
+        let items = section.items.clone();
+        let columns = section.shown_columns();
+        let left = |layout: &Self, item: usize| {
+            layout.content_left(&layout.items[item], &layout.sections[index])
+        };
+        let lefts: Vec<(usize, f64)> = items
+            .filter(|&item| !self.items[item].translation.x.is_at_rest())
+            .map(|item| {
+                let distance = self.items[item].translation.x.points();
+                (item, left(self, item) + distance)
+            })
+            .collect();
+        let section = &mut self.sections[index];
+        section.fit(&self.items, &self.viewport);
+        let right = section.left + section.width;
+        if !section.edges.left.is_at_rest() || !section.edges.right.is_at_rest() {
+            section.edges.left.start(columns.start - section.left);
+            section.edges.right.start(columns.end - right);
+        }
+        for (item, shown) in lefts {
+            let distance = shown - left(self, item);
+            self.items[item].translation.x.start(distance);
         }
     }
 

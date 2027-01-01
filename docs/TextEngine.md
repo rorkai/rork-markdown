@@ -936,7 +936,7 @@ The text at the top of the screen stays where it is. If its row goes to another 
 
 A row fades only if all of its section comes or goes. A body that opens below its title shows with its full color and is cut off at its lower edge. If the reader has turned animations off, a new row fades in at its place and all others are at theirs at once.
 
-A selection stays as long as its start lies above its end. If a row with one of its ends goes, that end moves to the closest text that is left in the selection. The selection ends if nothing is left in it, if its ends change their order, or if another text takes the place of the one that holds one of them. After Select All, the other text is selected too.
+A selection stays as long as its start lies above its end. If a row with one of its ends goes, that end moves to the closest row that is left in the selection. The selection ends if nothing is left in it, if its ends change their order, or if another text takes the place of the one that holds one of them. After Select All, the other text is selected too.
 
 ### Reading with VoiceOver
 

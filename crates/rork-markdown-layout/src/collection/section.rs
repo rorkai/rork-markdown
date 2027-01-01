@@ -215,13 +215,9 @@ impl PlacedSection {
         self.top + self.height
     }
 
-    /// Shows as much of the section as before an update, or nothing of a new one that opens.
-    pub(super) fn go_on_from(&mut self, earlier: Option<&Self>, opens: bool) {
-        if let Some(earlier) = earlier {
-            (self.part, self.speed) = (earlier.part, earlier.speed);
-        } else if opens {
-            self.part = 0.0;
-        }
+    /// Shows as much of the section as another one did before an update.
+    pub(super) fn go_on_from(&mut self, earlier: &Self) {
+        (self.part, self.speed) = (earlier.part, earlier.speed);
     }
 
     /// Shows all of the section at once.
@@ -525,6 +521,7 @@ impl PlacedItem {
     /// goes on if the item gets higher, as a text that grows, and ends if the item gets lower.
     pub(super) fn set_size(&mut self, size: &ItemSize, space: Option<f64>) {
         let earlier = self.shown_outer_height();
+        let earlier_settled = self.settled_height();
         let gets_lower = size.height < self.height;
         if gets_lower || size.content == ContentChange::Scaled {
             self.kept_width = 0.0;
@@ -541,7 +538,11 @@ impl PlacedItem {
         match space {
             Some(space) => self.lag.note_change(earlier, self.settled_height(), space),
             None if gets_lower => self.lag = Lag::default(),
-            None => {}
+            None => {
+                let height = self.settled_height();
+                self.lag
+                    .note_growth(earlier + height - earlier_settled, height);
+            }
         }
     }
 

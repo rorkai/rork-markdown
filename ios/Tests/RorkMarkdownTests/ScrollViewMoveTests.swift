@@ -226,6 +226,33 @@ struct ScrollViewMoveTests {
         #expect(try rest() == start)
     }
 
+    @Test("A view that comes in from below higher than expected does not move the rows at once")
+    func viewComesInWithOtherHeight() throws {
+        let screen = try ListScreen([])
+        let view = UIHostingConfiguration { Color.orange.frame(height: 260) }.margins(.all, 0)
+        let rows = (1...30).map { id in
+            let item =
+                id == 28
+                ? MarkdownScrollView.Item(id: id, view: view, estimatedHeight: 60)
+                : screen.item(id, text: "Row \(id)", isComplete: true)
+            return MarkdownScrollView.Section(id: id, items: [item])
+        }
+        func top(_ id: Int) -> CGFloat {
+            screen.list.documentViews.values.first { $0.document === screen.documents[id] }?
+                .frame.minY ?? .nan
+        }
+        screen.list.apply(rows)
+        screen.window.layoutIfNeeded()
+        let start = top(2)
+        screen.list.apply([rows[0], rows[27]] + rows[1..<27], animatingDifferences: true)
+        screen.window.layoutIfNeeded()
+        #expect(top(2) == start)
+        screen.frames.show()
+        #expect(top(2) < start + 40)
+        screen.frames.showAll()
+        #expect(top(2) == start + 260)
+    }
+
     @Test("VoiceOver hears of rows that move again at their places")
     func voiceOverHearsOfMoves() throws {
         let screen = try MovingScreen(Array(1...400))

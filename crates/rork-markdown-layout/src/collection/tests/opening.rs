@@ -784,6 +784,18 @@ fn a_text_that_grows_leaves_the_motion_of_an_earlier_change_as_it_is() {
 }
 
 #[test]
+fn a_text_that_grows_past_the_screen_takes_the_next_row_there_at_once() {
+    let mut rows = Rows::new(4, 200.0);
+    rows.update(&[2], None, false);
+    rows.set_height(body(2), 190.0);
+    let change = rows
+        .layout
+        .set_size(body(2), size(900.0, ContentChange::Moved(0.0)));
+    rows.follow(change);
+    assert_near(rows.top(202), rows.top(2) + TITLE + 900.0);
+}
+
+#[test]
 fn a_reader_in_an_item_that_gets_higher_keeps_their_place_in_it() {
     let mut rows = Rows::new(4, 100.0);
     let top = rows.top(201);

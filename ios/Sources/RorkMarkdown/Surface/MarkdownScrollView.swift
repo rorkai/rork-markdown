@@ -2076,9 +2076,9 @@ package final class MarkdownScrollView: UIScrollView {
         if isVisible(contentViews[number]?.frameOfFocusedField(in: self, fitting: .infinity)) {
             keepsFocusVisible = true
         }
-        let hasOtherContent = itemsWithOtherContent.contains(number)
-        let takesTime =
-            (isSeen || hasOtherContent) && !isAnimated && movesHeight(ofViewIn: number)
+        let isMoving = layout.place(of: number).map { $0.translation != .zero } ?? false
+        let changes = isSeen || isMoving || itemsWithOtherContent.contains(number)
+        let takesTime = changes && !isAnimated && movesHeight(ofViewIn: number)
         if takesTime, !layout.isAnimating {
             _ = secondsSinceLastFrame()
         }

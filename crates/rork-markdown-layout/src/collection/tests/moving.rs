@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use super::super::{
-    CollectionLayout, CollectionLayoutChange, CollectionUpdate, ContentChange, HorizontalAlignment,
-    Item, Margins, Section,
+    CollectionLayout, CollectionLayoutChange, CollectionUpdate, ContentChange, Extent,
+    HorizontalAlignment, Item, ItemSize, Margins, Section,
 };
 use super::opening::assert_moves_evenly;
 use super::{SCREEN, assert_near, size};
@@ -553,8 +553,16 @@ fn an_item_that_goes_to_a_section_that_opens_still_shows() {
     let tops = list.tops();
     list.show(&[(1, vec![1]), (4, vec![2, 4]), (3, vec![3])]);
     assert_goes_on(&list, &tops, &HashMap::new());
-    let place = list.layout.place(2);
-    assert_eq!(place.map(|place| place.opacity), Some(1.0));
+    let opacity = |list: &List, id| list.layout.place(id).map(|place| place.opacity);
+    assert_eq!(opacity(&list, 2), Some(1.0));
+    list.show(&[(1, vec![1]), (4, vec![2, 4]), (5, vec![5]), (3, vec![3])]);
+    for _ in 0..12 {
+        list.show_frame();
+    }
+    let earlier = opacity(&list, 5);
+    assert!(earlier.is_some_and(|opacity| (0.2..0.8).contains(&opacity)));
+    list.show(&[(1, vec![1]), (4, vec![2, 4]), (6, vec![5]), (3, vec![3])]);
+    assert_eq!(opacity(&list, 5), earlier);
 }
 
 #[test]
@@ -562,6 +570,19 @@ fn the_end_is_known_while_the_section_of_the_reader_closes() {
     let mut list = List::new(&rows(1..=8), 0.0);
     list.scroll(list.top(3) + 10.0);
     list.show(&rows((1..=8).filter(|id| *id != 3)));
+    let coming = list.layout.distance_to_end(list.offset).height;
+    while list.layout.is_animating() {
+        list.show_frame();
+        assert_near(list.layout.distance_to_end(list.offset).height, coming);
+    }
+}
+
+#[test]
+fn the_end_is_known_while_the_section_of_the_reader_opens() {
+    let mut list = List::new(&rows(1..=8), 0.0);
+    list.show(&rows([1, 9, 2, 3, 4, 5, 6, 7, 8]));
+    list.show_frame();
+    list.scroll(list.top(9) + 1.0);
     let coming = list.layout.distance_to_end(list.offset).height;
     while list.layout.is_animating() {
         list.show_frame();
@@ -766,5 +787,62 @@ fn a_row_goes_to_the_other_side_with_its_box() {
                 let _ = layout.advance_animation(FRAME);
             }
         }
+    }
+}
+
+#[test]
+fn a_box_that_goes_to_the_other_side_learns_its_width_on_the_way() {
+    let mut layout = CollectionLayout::new();
+    let _ = layout.set_viewport(SCREEN);
+    let item = Item {
+        id: 1,
+        estimated_height: 50.0,
+        ..Item::default()
+    };
+    let sized = |width: f64| ItemSize {
+        height: 50.0,
+        content: ContentChange::Scaled,
+        extent: Some(Extent {
+            left: 0.0,
+            right: width,
+        }),
+        is_estimated: false,
+    };
+    let show = |layout: &mut CollectionLayout, alignment, maximum_width| {
+        let section = Section {
+            id: 1,
+            maximum_width: Some(maximum_width),
+            alignment,
+            hugs_content: true,
+            items: &[item],
+            ..Section::default()
+        };
+        let update = CollectionUpdate {
+            is_animated: true,
+            ..CollectionUpdate::default()
+        };
+        let _ = layout.update_sections([section], update);
+    };
+    let lefts = |layout: &CollectionLayout| {
+        let item = layout.place(1);
+        let item = item.map(|place| place.content_left + place.translation_x);
+        let section = layout.sections_in(0.0..1.0).next();
+        [item, section.map(|place| place.left)].map(|left| left.unwrap_or(f64::NAN))
+    };
+    show(&mut layout, HorizontalAlignment::Leading, 200.0);
+    let _ = layout.set_size(1, sized(150.0));
+    show(&mut layout, HorizontalAlignment::Trailing, 300.0);
+    let _ = layout.set_size(1, sized(100.0));
+    let mut earlier = [0.0; 2];
+    while layout.is_animating() {
+        let now = lefts(&layout);
+        for (now, earlier) in now.into_iter().zip(earlier) {
+            assert!(now >= earlier && now < earlier + 30.0, "{earlier}, {now}");
+        }
+        earlier = now;
+        let _ = layout.advance_animation(FRAME);
+    }
+    for left in lefts(&layout) {
+        assert_near(left, 300.0);
     }
 }
