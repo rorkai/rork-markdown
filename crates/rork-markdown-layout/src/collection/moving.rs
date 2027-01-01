@@ -544,7 +544,7 @@ impl CollectionLayout {
                     let rest = height - height_of(&self.items, now..now + 1);
                     removed += rest;
                     gone += if is_below {
-                        rest.clamp(0.0, hidden)
+                        rest.max(0.0).min(hidden)
                     } else {
                         0.0
                     };
@@ -559,7 +559,7 @@ impl CollectionLayout {
         }
         let height = height_of(&earlier.items, first..end);
         let missing = height - height_of(&self.items, first_now..end_now) - removed;
-        gone + missing.clamp(0.0, left)
+        gone + missing.max(0.0).min(left)
     }
 }
 
