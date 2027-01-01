@@ -269,11 +269,14 @@ package final class MarkdownSurfaceView: UIView {
     /// Gives the pointer of an iPad its shape on the boxes of tasks, or `nil` while no box reacts.
     var taskPointerView: TaskPointerView?
 
-    /// The address of the link under the finger that touched the view last, or `nil` when it touched
-    /// none.
+    /// The address of the link under the finger that touched the view last or close beside it, or
+    /// `nil` when there was none.
     ///
     /// The text can move until the finger lifts, and another link can then lie under it.
     var touchedLink: String?
+
+    /// Whether the finger that touched the view last landed beside the ``touchedLink``, not on it.
+    var isBesideLink = false
 
     /// The task under the finger that touched the view last, or `nil` when it touched none.
     ///

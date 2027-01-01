@@ -52,7 +52,7 @@ impl Document {
     fn link_at(&self, touch: &Touch) -> Vec<u8> {
         let found = self.shown.as_ref().and_then(|shown| {
             let cards = shown.cards_under(touch);
-            shown.layout.link_at(touch.x, touch.y, &cards)
+            shown.layout.link_at(touch.x, touch.y, 0.0, &cards)
         });
         let Some(link) = found else {
             return Vec::new();

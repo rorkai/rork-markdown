@@ -1628,22 +1628,26 @@ package final class DocumentLayout {
         return order > otherOrder ? .orderedDescending : .orderedSame
     }
 
-    /// Finds the link at a point.
+    /// Finds the link at a point, or else the closest one beside it.
     ///
     /// The core decides which link this is, as `rmd_document_layout_link_at` describes. A link that
-    /// a card hides outside its border does not count.
+    /// a card hides outside its border does not count. At a point on a card or on the view of a
+    /// renderer, no link beside it does either.
     ///
     /// - Parameters:
     ///   - point: The point in points from the top-left corner of the document.
+    ///   - reach: How close in points the text of a link beside the point has to be, or 0 for only
+    ///     the link at the point.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id. A missing card has an offset of 0.
-    /// - Returns: The link whose text covers the point and the link's fragment, or `nil` when no
-    ///   link does.
+    /// - Returns: The link and its fragment, or `nil` when there is none.
     package func link(
         at point: CGPoint,
+        within reach: CGFloat = 0,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedLink? {
-        core.link(at: point, cards: touchCards(at: point.y, scrolledBy: offsets))
+        let cards = touchCards(at: point.y, within: reach, scrolledBy: offsets)
+        return core.link(at: point, within: reach, cards: cards)
     }
 
     /// Finds the task box that a touch at a point means.
@@ -1661,7 +1665,7 @@ package final class DocumentLayout {
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedTaskBox? {
-        core.taskBox(at: point, cards: touchCards(at: point.y, scrolledBy: offsets))
+        core.taskBox(at: point, cards: touchCards(at: point.y, within: 0, scrolledBy: offsets))
     }
 
     /// Returns whether a block has a link to an address.
@@ -1674,17 +1678,19 @@ package final class DocumentLayout {
         core.hasLink(to: destination)
     }
 
-    /// Returns the cards and the views of renderers at a height, as the core takes them for a touch
-    /// there.
+    /// Returns the cards and the views of renderers up to a distance above and below a height, as
+    /// the core takes them for a touch there.
     ///
     /// The core tells from the line whether a part of a formula lies at the height, so a paragraph
     /// there gives the cards of all its lines. The area is a little higher than a point, because an
     /// area without a height misses what starts exactly there.
     private func touchCards(
         at y: CGFloat,
+        within reach: CGFloat,
         scrolledBy offsets: [CardID: CGFloat]
     ) -> [RmdTouchCard] {
-        let place = CGRect(x: 0, y: y, width: 0, height: y.nextUp - y)
+        let top = y - reach
+        let place = CGRect(x: 0, y: top, width: 0, height: (y + reach).nextUp - top)
         let blocks = cards(in: place).filter { $0.kind != .formulaPiece }.map { card in
             RmdTouchCard(
                 block: card.id.block,

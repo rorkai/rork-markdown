@@ -9,16 +9,61 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
     }
 
     /// Remembers the link or the task that a finger lands on, for the tap that can follow.
+    ///
+    /// A finger that lands on neither can still mean a link close beside it.
     package func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldReceive touch: UITouch
     ) -> Bool {
         let point = touch.location(in: self)
-        touchedLink = link(at: point)?.destination
-        touchedTask = reactingTaskBox(at: point).flatMap {
+        let box = reactingTaskBox(at: point)
+        touchedTask = box.flatMap {
             taskResponder?.task(markedAt: $0.markerStart, isChecked: $0.isChecked)
         }
+        touchedLink = link(at: point)?.destination
+        isBesideLink = false
+        if touchedLink == nil, box == nil {
+            touchedLink = link(beside: touch)?.destination
+            isBesideLink = touchedLink != nil
+        }
         return true
+    }
+
+    /// Returns the closest link that a finger opens from less than 5 points beside it, or `nil` if
+    /// there is none.
+    ///
+    /// A text view opens its links from about as far away, and only for a finger and not for a
+    /// pointer (iOS 27.2, 2027-01-01). A finger on a view of the app, such as an image, means that
+    /// view. While text is selected, a tap beside a link ends the selection, as it does elsewhere. A
+    /// view that opens no links leaves the tap to the views around it.
+    private func link(beside touch: UITouch) -> PlacedLink? {
+        guard onOpenLink != nil, touch.type == .direct, touch.view === self,
+            selectedTextRange?.isEmpty != false
+        else {
+            return nil
+        }
+        return layout?.link(at: touch.location(in: self), within: 5, scrolledBy: cardOffsets)
+    }
+
+    /// Returns whether the tap that opens a link waits until another gesture fails.
+    ///
+    /// Beside a link, a double tap selects the word there, as it does elsewhere in the text. The
+    /// first of its taps therefore does not open the link yet. The single tap of the text interaction
+    /// does not fail on such a tap, so the view does not wait for it.
+    package func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        isBesideLink && isTextGesture(otherGestureRecognizer)
+            && !isSingleTap(otherGestureRecognizer)
+    }
+
+    private func isTextGesture(_ recognizer: UIGestureRecognizer) -> Bool {
+        textInteraction?.gesturesForFailureRequirements.contains(recognizer) == true
+    }
+
+    private func isSingleTap(_ recognizer: UIGestureRecognizer) -> Bool {
+        (recognizer as? UITapGestureRecognizer)?.numberOfTapsRequired == 1
     }
 
     /// Adds the view for the pointer while the boxes react, and removes it when they stop.

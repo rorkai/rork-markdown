@@ -987,7 +987,7 @@ private func touch(_ layout: OpaquePointer?) -> [RmdStatus] {
     let address: [UInt8] = Array("https://example.com".utf8)
     var hasLink: Bool = true
     let statuses: [RmdStatus] = [
-        rmd_document_layout_link_at(layout, 5, 5, cards, cards.count, &link),
+        rmd_document_layout_link_at(layout, 5, 5, 5, cards, cards.count, &link),
         rmd_document_layout_task_box_at(layout, 5, 5, &reach, cards, cards.count, &taskBox),
         rmd_document_layout_has_link(layout, address, address.count, &hasLink),
     ]
