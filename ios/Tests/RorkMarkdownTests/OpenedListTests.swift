@@ -43,7 +43,9 @@ func openedListStaysAtItsEnd(_ opened: OpenedList) async throws {
 )
 func readerInARowWithAGrowingTextKeepsTheirPlace(cells: CellKind) async throws {
     let window = try makeWindow()
-    let page = PageWithList(OpenedList(cells: cells, rowCount: 1, lineCount: 100))
+    let page = PageWithList(
+        OpenedList(cells: cells, rowCount: 1, lineCount: 100, hasTextBehindBar: true)
+    )
     await page.layoutRows(1, compatibleWith: window.traitCollection)
     window.rootViewController = page
     window.isHidden = false
