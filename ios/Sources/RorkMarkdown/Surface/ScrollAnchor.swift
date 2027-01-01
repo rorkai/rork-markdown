@@ -1728,30 +1728,9 @@ final class ScrollAnchor {
         rowCount = Self.rowCount(of: scrollView)
         followedRow = nil
         view.setAnchor(
-            toOffset: offsetBeforeGrowth
-                + distanceMovedBeforeOffset(ofRowWith: view, in: scrollView),
+            toOffset: offsetBeforeGrowth(ofRowWith: view, in: scrollView),
             in: scrollView
         )
-    }
-
-    /// Returns the points by which the row of a view has moved down since ``rowsBeforeNewHeights``, or 0 if no
-    /// rows are noted.
-    ///
-    /// Without an animation, UIKit gives a cell its new height around its center before it moves the offset. The
-    /// cell takes its new place only after that (iOS 26.5 and 27.2 simulators, 2027-01-01).
-    private func distanceMovedBeforeOffset(
-        ofRowWith view: MarkdownSurfaceView,
-        in scrollView: UIScrollView
-    ) -> CGFloat {
-        guard let list = scrollView as? UICollectionView, let rowsBeforeNewHeights,
-            rowsBeforeNewHeights.count == Self.rowCount(of: list),
-            let cell = view.enclosingCell as? UICollectionViewCell,
-            let indexPath = list.indexPath(for: cell),
-            let earlier = rowsBeforeNewHeights.frames[indexPath]
-        else {
-            return 0
-        }
-        return cell.frame.minY - earlier.minY
     }
 
     /// Makes the place an offset again if it moved with the text of a view.
@@ -2573,16 +2552,20 @@ final class ScrollAnchor {
             return nil
         }
         let isInFirstRow = (view.enclosingCell?.frame.minY).map { $0 <= offset + top + 1 } ?? false
-        let place = offsetBeforeGrowth + top
+        let place = offsetBeforeGrowth(ofRowWith: view, in: scrollView) + top
         return isInFirstRow || view.distanceOfText(below: place, in: scrollView) == 0 ? view : nil
     }
 
     /// Returns the Markdown view whose text a reader at the place saw first below the top of the
     /// visible area, or `nil` if the reader saw no document.
     private func firstViewWithVisibleText(in scrollView: UIScrollView) -> MarkdownSurfaceView? {
-        let top = offsetBeforeGrowth + scrollView.adjustedContentInset.top
+        let top = scrollView.adjustedContentInset.top
         let distances = views.allObjects.compactMap { view in
-            view.distanceOfText(below: top, in: scrollView).map { (view: view, distance: $0) }
+            view.distanceOfText(
+                below: offsetBeforeGrowth(ofRowWith: view, in: scrollView) + top,
+                in: scrollView
+            )
+            .map { (view: view, distance: $0) }
         }
         return distances.min { $0.distance < $1.distance }?.view
     }
@@ -2591,6 +2574,34 @@ final class ScrollAnchor {
     /// to grow.
     private var offsetBeforeGrowth: CGFloat {
         views.allObjects.reduce(offset) { $0 - $1.distanceScrolledBeforeCell }
+    }
+
+    /// Returns the offset at which a row lies now as it lay at the place before its rows had to grow.
+    private func offsetBeforeGrowth(
+        ofRowWith view: MarkdownSurfaceView,
+        in scrollView: UIScrollView
+    ) -> CGFloat {
+        offsetBeforeGrowth + distanceMovedBeforeOffset(ofRowWith: view, in: scrollView)
+    }
+
+    /// Returns the points by which the row of a view has moved down since ``rowsBeforeNewHeights``, or 0 if no
+    /// rows are noted.
+    ///
+    /// Without an animation, UIKit gives a cell its new height around its center before it moves the offset. The
+    /// cell takes its new place only after that (iOS 26.5 and 27.2 simulators, 2027-01-01).
+    private func distanceMovedBeforeOffset(
+        ofRowWith view: MarkdownSurfaceView,
+        in scrollView: UIScrollView
+    ) -> CGFloat {
+        guard let list = scrollView as? UICollectionView, let rowsBeforeNewHeights,
+            rowsBeforeNewHeights.count == Self.rowCount(of: list),
+            let cell = view.enclosingCell as? UICollectionViewCell,
+            let indexPath = list.indexPath(for: cell),
+            let earlier = rowsBeforeNewHeights.frames[indexPath]
+        else {
+            return 0
+        }
+        return cell.frame.minY - earlier.minY
     }
 
     /// A row that has another height in the layout than before.
