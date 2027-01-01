@@ -572,6 +572,9 @@ extension MarkdownSurfaceView {
         guard keepsVisibleContentInPlace, let scrollView,
             !leavesEndToHost || !(scrollView is UITableView)
         else {
+            if scrollView != nil {
+                scrollAnchor?.hostTookScrolling()
+            }
             scrollAnchor = nil
             return
         }

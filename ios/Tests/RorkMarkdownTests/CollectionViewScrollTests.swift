@@ -1376,6 +1376,130 @@ func appThatUndoesTheMoveForButtonsGlidesToTheEnd() async throws {
     #expect(abs(list.view.contentOffset.y - offset) < 1)
 }
 
+/// The row can fill the screen while it takes its new height.
+///
+/// The list then has no document until the row gets shorter or the reader scrolls.
+@MainActor
+@Test(
+    "A long row stays at its part if the last document leaves the list during a turn",
+    arguments: [false, true]
+)
+func longRowStaysAtItsPartAfterTheLastDocumentLeft(comesBack: Bool) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd(of: 1, showing: 200)
+    list.startTurn(toWidth: 480)
+    list.removeDocument()
+    list.grow([1: 200], andMoveOffsetBy: 0)
+    if comesBack {
+        list.addDocument()
+    }
+    list.grow([0: 40, 1: 100], andMoveOffsetBy: 40)
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 350) < 1)
+    await list.endTurn()
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 350) < 1)
+}
+
+/// The app adds a message, a keyboard goes away or the phone turns back before a document is on screen
+/// again.
+@MainActor
+@Test("A long row stays at its part if more changes in a turn of a list without a document")
+func longRowStaysAtItsPartIfMoreChangesWithoutADocument() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.movesOffsetWithHeight()
+    list.scrollToEnd(of: 1, showing: 200)
+    list.startTurn(toWidth: 480)
+    list.removeDocument()
+    list.addRow(height: 64)
+    list.grow([1: 200], andMoveOffsetBy: 0)
+    await showFrames(2)
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 300) < 1)
+    list.setSize(CGSize(width: 480, height: 580))
+    await showFrames(2)
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 300) < 1)
+    list.startTurn(toWidth: 320)
+    list.grow([1: -200], andMoveOffsetBy: 0)
+    await list.endTurn()
+    #expect(abs(list.distanceFromTop(ofRow: 1) + 200) < 1)
+}
+
+/// The app can also scroll before the next frame.
+@MainActor
+@Test(
+    "A list without a document stays where the app scrolls it during a turn",
+    arguments: [0, 2],
+    [false, true]
+)
+func listWithoutADocumentStaysWhereTheAppScrollsItInATurn(
+    frames: Int,
+    turnsBack: Bool
+) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd(of: 1, showing: 200)
+    list.startTurn(toWidth: 480)
+    list.removeDocument()
+    if turnsBack {
+        list.startTurn(toWidth: 320)
+    }
+    list.grow([1: 200], andMoveOffsetBy: 0)
+    await showFrames(frames)
+    list.scrollToTop(of: 1)
+    await showFrames(2)
+    list.addDocument()
+    await list.endTurn()
+    #expect(abs(list.distanceFromTop(ofRow: 1)) < 1)
+}
+
+@MainActor
+@Test("A list stays where it is once the app scrolls it by itself in a turn")
+func listStaysWhereItIsOnceTheAppScrollsItByItselfInATurn() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd(of: 1, showing: 200)
+    list.startTurn(toWidth: 480)
+    list.keepsPlace = false
+    let offset = list.view.contentOffset.y
+    list.grow([1: 200], andMoveOffsetBy: 0)
+    await showFrames(2)
+    #expect(list.view.contentOffset.y == offset)
+    list.startTurn(toWidth: 320)
+    await list.endTurn()
+    #expect(list.view.contentOffset.y == offset)
+}
+
+/// What happens to a turn after the last document has left the list.
+private enum EndOfTurn: CaseIterable {
+    case finished
+    case turnedBack
+    case leftWindow
+}
+
+@MainActor
+@Test("A turn lets go of the reader's place when it ends", arguments: EndOfTurn.allCases)
+private func turnLetsGoOfThePlace(end: EndOfTurn) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd(of: 1, showing: 200)
+    list.startTurn(toWidth: 480)
+    weak let place = list.place
+    list.removeDocument()
+    await showFrames(3)
+    #expect(place != nil)
+    switch end {
+    case .finished:
+        await list.endTurn()
+    case .turnedBack:
+        list.addDocument()
+        list.startTurn(toWidth: 320)
+        #expect(list.place === place)
+        list.removeDocument()
+        await showFrames(3)
+        #expect(place != nil)
+        await list.endTurn()
+    case .leftWindow:
+        list.view.removeFromSuperview()
+        await showFrames(3)
+    }
+    #expect(place == nil)
+}
+
 /// The document gets new text in every frame after the turn, which is not a height for the new width.
 @MainActor
 @Test("A list stays at its end in a turn in which a document grows, and then leaves it to the app")
@@ -2422,6 +2546,43 @@ private final class ListWithRowsAroundADocument {
         view.contentOffset.y += growth
         surface.frame.size.width = width
         window.layoutIfNeeded()
+    }
+
+    /// Starts a turn to another width, whose animation ends only in ``endTurn()``.
+    func startTurn(toWidth width: CGFloat) {
+        UIView.animate(withDuration: 3_600) {
+            self.setWidth(width)
+        }
+        CATransaction.flush()
+    }
+
+    /// Ends the animation of a turn, and returns once every view has taken note of that.
+    func endTurn() async {
+        view.layer.removeAllAnimations()
+        await showFrames(3)
+        window.layoutIfNeeded()
+    }
+
+    /// Takes the view of the document out of the list, as a cell does that gets another content.
+    func removeDocument() {
+        surface.removeFromSuperview()
+    }
+
+    /// Puts the view of the document back into its row if the row is on screen.
+    func addDocument() {
+        view.cellForItem(at: IndexPath(item: 2, section: 0))?.contentView.addSubview(surface)
+        window.layoutIfNeeded()
+    }
+
+    /// The reader's place that the view of the document shares.
+    var place: ScrollAnchor? {
+        surface.scrollAnchor
+    }
+
+    /// Whether the document keeps the reader's place.
+    var keepsPlace: Bool {
+        get { surface.keepsVisibleContentInPlace }
+        set { surface.keepsVisibleContentInPlace = newValue }
     }
 
     /// Leaves a gap between the rows.
