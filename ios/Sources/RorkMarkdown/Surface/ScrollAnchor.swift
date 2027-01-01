@@ -3987,13 +3987,13 @@ final class ScrollAnchor {
     /// adds are below the reader. The views therefore ask for a new note once Core Animation has laid all of
     /// them out.
     ///
-    /// The rows can take less than their estimated heights in that pass. UIKit scrolls back to the new end over
-    /// several frames then, and a reader who is still past it counts as one at the end.
+    /// The rows can take other heights than their estimates in that pass. If they take less, UIKit scrolls back
+    /// to the new end over several frames. If they take more, the reader is above it until the views scroll. The
+    /// reader follows the end in both cases, so the note does not depend on the offset.
     func noteRowsAtEndAgain(of scrollView: UIScrollView) {
         guard followsEnd, let rowsAtEnd,
             rowsAtEnd.view.map({ $0.layout !== rowsAtEnd.document }) ?? true,
-            scrollView.numberOfRows == rowsAtEnd.count,
-            scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) - 1
+            scrollView.numberOfRows == rowsAtEnd.count
         else {
             return
         }

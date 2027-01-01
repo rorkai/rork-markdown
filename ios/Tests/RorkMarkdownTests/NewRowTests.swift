@@ -91,24 +91,58 @@ func pageLeavesTheReaderInPlaceAfterAJumpPastOtherHeights(kind: ListKind) async 
     #expect(abs(list.distanceFromTop(ofRow: 13) - distance) < 1)
 }
 
-/// The rows take less than their estimated heights after the jump, so the reader is past the end when the page
-/// comes.
+/// The rows can take other heights than their estimates in the layout pass after the jump.
+///
+/// The reader is then past the end until UIKit has scrolled back, or above it until the views scroll. How much the
+/// heights differ depends on the time that the texts take, so the test sets the distance itself. In SwiftUI cells,
+/// the rows can still take up to 36 points less, so the distance is larger there.
 @MainActor
-@Test("A page leaves a reader in place while UIKit still scrolls back to the end after a jump")
-func pageLeavesTheReaderInPlaceInTheFrameAfterAJump() async throws {
-    let list = try await ListOfDocuments(
-        kind: .collectionView,
-        cells: .document,
-        hasCellPerRow: true
-    )
+@Test(
+    "A page leaves a reader in place who is not exactly at the end after a jump",
+    arguments: ListKind.allCases,
+    [(CellKind.markdownView, -4), (.markdownView, 0), (.markdownView, 36), (.document, -60)]
+)
+func pageLeavesTheReaderInPlaceRightAfterAJump(
+    kind: ListKind,
+    start: (cells: CellKind, distancePastEnd: CGFloat)
+) async throws {
+    let list = try await ListOfDocuments(kind: kind, cells: start.cells, hasCellPerRow: true)
     list.view.contentOffset.y = 0
     await list.settle()
     list.view.contentOffset.y = list.end
-    await list.waitForFrame()
-    let distance = list.distanceFromTop(ofRow: 15)
+    list.view.contentOffset.y += max(0, start.distancePastEnd)
+    list.view.contentInset.bottom -= min(0, start.distancePastEnd)
+    CATransaction.flush()
+    let row = list.rowCount - 1
+    let distance = list.distanceFromTop(ofRow: row)
     await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
 
-    #expect(abs(list.distanceFromTop(ofRow: 15) - distance) < 1)
+    #expect(abs(list.distanceFromTop(ofRow: row) - distance) < 1)
+}
+
+/// No frame has shown the earlier end if the rows come after the jump.
+@MainActor
+@Test(
+    "New rows in the same turn as a jump to the end take the reader to the new end",
+    arguments: ListKind.allCases,
+    [true, false]
+)
+func pageInTheSameTurnAsAJumpTakesTheReaderAlong(kind: ListKind, jumpsFirst: Bool) async throws {
+    let list = try await ListOfDocuments(kind: kind, cells: .document, hasCellPerRow: true)
+    list.view.contentOffset.y = 0
+    await list.settle()
+    if jumpsFirst {
+        list.view.contentOffset.y = list.end
+    }
+    let page = (0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }
+    await list.addRows(page, laysOutLater: true) { view in
+        if !jumpsFirst {
+            let end = view.contentSize.height + view.contentInset.bottom - view.bounds.height
+            view.contentOffset.y = end
+        }
+    }
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
 @MainActor
@@ -583,6 +617,11 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         window.isHidden = false
         await scrollToEnd(steps: steps)
         try #require(end > height && abs(view.contentOffset.y - end) < 1)
+    }
+
+    /// The number of rows.
+    var rowCount: Int {
+        documents.count
     }
 
     /// The largest content offset at which the list rests.
