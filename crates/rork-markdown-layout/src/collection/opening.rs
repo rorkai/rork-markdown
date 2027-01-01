@@ -1,10 +1,12 @@
 //! Items that open, close or change their heights over some frames.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::f64::consts::TAU;
+use std::hash::Hash;
 use std::ops::Range;
 
-use super::moving::{EarlierPlaces, longest_run, overlap};
+use super::moving::{EarlierPlaces, overlap};
+use super::order::Order;
 use super::section::{PlacedItem, PlacedSection};
 use super::{CollectionLayout, CollectionLayoutChange, Place, Section, length};
 
@@ -572,6 +574,10 @@ impl CollectionLayout {
             .enumerate()
             .map(|(index, item)| (item.id, index))
             .collect();
+        let sections = self.sections.iter().enumerate();
+        self.section_indexes = sections
+            .map(|(index, section)| (section.id(), index))
+            .collect();
         self.find_what_moves();
         self.stack(0);
         if self
@@ -641,17 +647,11 @@ impl CollectionLayout {
     }
 }
 
-/// The items of each section before an update with an animation, or nothing without one.
+/// How the items and the sections that an update takes away close.
 #[derive(Default)]
 pub(super) struct EarlierSections {
-    items: HashMap<u64, Range<usize>>,
-    /// Where the items are after the update, by their ids.
-    new_places: HashMap<u64, NewPlace>,
-    /// The ids of the sections after the update, also of those without items.
-    kept_sections: HashSet<u64>,
-    /// The ids of the most items that can stay while the others go to other places in the order, or
-    /// `None` if all of them keep it.
-    staying: Option<HashSet<u64>>,
+    /// Whether something closes, as in an update with an animation or during an earlier one.
+    closes_items: bool,
     /// Whether the update opens and closes items, which it does if an earlier item is left.
     is_animated: bool,
     /// The offset and the height of the view.
@@ -659,73 +659,19 @@ pub(super) struct EarlierSections {
     height: f64,
 }
 
-/// Where an item is after an update.
-struct NewPlace {
-    /// The id of its section.
-    section: u64,
-    /// The number of the items above it.
-    index: usize,
-}
-
-/// Returns how many items some sections have.
-pub(super) fn count_of_items(sections: &[Section<'_>]) -> usize {
-    sections.iter().map(|section| section.items.len()).sum()
-}
-
 impl EarlierSections {
     fn new(layout: &CollectionLayout, is_animated: bool) -> Self {
-        let sections = layout.sections.iter();
         Self {
-            items: sections
-                .map(|section| (section.id(), section.items.clone()))
-                .collect(),
-            new_places: HashMap::new(),
-            kept_sections: HashSet::new(),
-            staying: None,
+            closes_items: true,
             is_animated,
             offset: layout.offset(),
             height: layout.viewport.height,
         }
     }
 
-    /// Takes the sections of the update with their ids.
-    pub(super) fn note_new_sections(
-        &mut self,
-        sections: &[Section<'_>],
-        ids: HashSet<u64>,
-        earlier: &[PlacedItem],
-    ) {
-        if self.items.is_empty() {
-            self.is_animated = false;
-            return;
-        }
-        self.kept_sections = ids;
-        self.new_places.reserve(count_of_items(sections));
-        for section in sections {
-            for item in section.items {
-                let place = NewPlace {
-                    section: section.id,
-                    index: self.new_places.len(),
-                };
-                self.new_places.entry(item.id).or_insert(place);
-            }
-        }
-        let (ids, places): (Vec<u64>, Vec<usize>) = earlier
-            .iter()
-            .filter_map(|item| Some((item.id, self.new_places.get(&item.id)?.index)))
-            .unzip();
-        self.is_animated &= !ids.is_empty();
-        if !places.is_sorted() {
-            let run = longest_run(&places);
-            self.staying = Some(run.into_iter().map(|index| ids[index]).collect());
-        }
-    }
-
-    /// Returns whether an item that closes can lie below another one, which is still there and keeps its
-    /// place in the order.
-    fn stays(&self, item: &PlacedItem) -> bool {
-        let staying = self.staying.as_ref();
-        staying.is_none_or(|staying| staying.contains(&item.id))
+    /// Takes the order of the items after the update.
+    pub(super) fn note_order(&mut self, order: &Order) {
+        self.is_animated &= order.keeps_items();
     }
 
     /// Whether items open, close and move over some frames.
@@ -733,31 +679,35 @@ impl EarlierSections {
         self.is_animated
     }
 
-    /// Returns the items that close in a section, as far as they are in the view.
-    pub(super) fn of(&self, section: u64, earlier: &[PlacedItem]) -> ClosingItems {
-        let mut closing = ClosingItems {
-            opens_new_items: self.is_animated,
-            items: HashMap::new(),
-        };
-        let items = self.items.get(&section);
-        let items = items.and_then(|items| earlier.get(items.clone()));
+    /// Returns the items that close in a section of the update, as far as they are in the view, by the
+    /// ids of the items that stay above them.
+    pub(super) fn items_of(
+        &self,
+        section: usize,
+        earlier: &EarlierPlaces,
+        order: &Order,
+    ) -> Closing<u64, PlacedItem> {
+        let mut closing = Closing::default();
+        let earlier_section = order.sections[section].filter(|_| self.closes_items);
+        let items = earlier_section.map(|index| earlier.sections[index].items.clone());
         let mut above = None;
-        for item in items.unwrap_or_default() {
-            let place = self.new_places.get(&item.id);
-            if place.is_some_and(|place| place.section == section) {
-                if self.stays(item) {
+        for index in items.unwrap_or_default() {
+            let item = &earlier.items[index];
+            if order.new_section(index) == Some(section) {
+                if order.stays(index) {
                     above = Some(item.id);
                 }
-            } else if let Some(item) = self.closing(item) {
-                closing.items.entry(above).or_default().push(item);
+            } else if let Some(item) = self.closing(index, earlier, order) {
+                closing.add(item, above);
             }
         }
         closing
     }
 
     /// Returns an item that is gone while it closes, or `None` if it is still there or goes at once.
-    fn closing(&self, item: &PlacedItem) -> Option<PlacedItem> {
-        if self.new_places.contains_key(&item.id) || !(self.is_animated || item.closes()) {
+    fn closing(&self, index: usize, earlier: &EarlierPlaces, order: &Order) -> Option<PlacedItem> {
+        let item = &earlier.items[index];
+        if order.new_section(index).is_some() || !(self.is_animated || item.closes()) {
             return None;
         }
         let shift = item.translation.y.points() - self.offset;
@@ -776,32 +726,39 @@ impl EarlierSections {
         })
     }
 
-    /// Returns the sections that are gone while their items close, by the closest section above them
-    /// that is left and does not move.
+    /// Returns the sections that are gone while their items close, by the closest section of the update
+    /// above them that does not move.
     pub(super) fn closing_sections(
         &self,
         earlier: &EarlierPlaces,
-    ) -> HashMap<Option<u64>, Vec<ClosingSection>> {
-        let mut closing: HashMap<Option<u64>, Vec<ClosingSection>> = HashMap::new();
-        if self.items.is_empty() {
+        order: &Order,
+    ) -> Closing<usize, ClosingSection> {
+        let mut closing = Closing::default();
+        if !self.closes_items {
             return closing;
         }
+        let mut new_indexes = vec![None; earlier.sections.len()];
+        for (index, earlier) in order.sections.iter().enumerate() {
+            if let Some(earlier) = earlier {
+                new_indexes[*earlier] = Some(index);
+            }
+        }
         let mut above = None;
-        for section in &earlier.sections {
-            let items = &earlier.items[section.items.clone()];
-            if self.kept_sections.contains(&section.id()) {
-                if self.staying.is_none() || items.iter().any(|item| self.stays(item)) {
-                    above = Some(section.id());
+        for (index, section) in earlier.sections.iter().enumerate() {
+            let mut items = section.items.clone();
+            if new_indexes[index].is_some() {
+                if order.is_kept() || items.any(|index| order.stays(index)) {
+                    above = new_indexes[index];
                 }
                 continue;
             }
-            let items: Vec<PlacedItem> =
-                items.iter().filter_map(|item| self.closing(item)).collect();
+            let items: Vec<PlacedItem> = items
+                .filter_map(|index| self.closing(index, earlier, order))
+                .collect();
             if !items.is_empty() {
                 let mut section = section.clone();
                 section.closes = true;
-                let section = ClosingSection { section, items };
-                closing.entry(above).or_default().push(section);
+                closing.add(ClosingSection { section, items }, above);
             }
         }
         closing
@@ -814,17 +771,29 @@ pub(super) struct ClosingSection {
     pub(super) items: Vec<PlacedItem>,
 }
 
-/// The items of one section that close.
-pub(super) struct ClosingItems {
-    /// Whether new items open.
-    pub(super) opens_new_items: bool,
-    /// The items from top to bottom, by the item that stays above them.
-    items: HashMap<Option<u64>, Vec<PlacedItem>>,
+/// What closes, from top to bottom, by what stays above it.
+pub(super) struct Closing<Above, Item>(HashMap<Option<Above>, Vec<Item>>);
+
+impl<Above, Item> Default for Closing<Above, Item> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
 }
 
-impl ClosingItems {
-    /// Returns the items that close directly below another one, or at the top of the section.
-    pub(super) fn below(&mut self, id: Option<u64>) -> Vec<PlacedItem> {
-        self.items.remove(&id).unwrap_or_default()
+impl<Above: Copy + Eq + Hash, Item> Closing<Above, Item> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn add(&mut self, item: Item, above: Option<Above>) {
+        self.0.entry(above).or_default().push(item);
+    }
+
+    /// Takes what closes directly below something, or at the top.
+    pub(super) fn below(&mut self, above: Option<Above>) -> Vec<Item> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        self.0.remove(&above).unwrap_or_default()
     }
 }

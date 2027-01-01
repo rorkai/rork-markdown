@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use super::CollectionLayout;
 use super::opening::{TOLERANCE, spring};
+use super::order::find;
 use super::section::{PlacedItem, PlacedSection};
 
 /// A distance that goes to 0.
@@ -96,20 +97,32 @@ pub(super) struct EarlierPlaces {
     pub(super) items: Vec<PlacedItem>,
     pub(super) indexes: HashMap<u64, usize>,
     pub(super) sections: Vec<PlacedSection>,
+    pub(super) section_indexes: HashMap<u64, usize>,
     pub(super) offset: f64,
     /// Whether the update is animated and one of the items is left.
     pub(super) keeps_items: bool,
+    /// Whether the items that are left have the same order as before.
+    pub(super) keeps_order: bool,
 }
 
 impl EarlierPlaces {
-    /// Returns the section that showed the largest part of itself among those that had one of the items.
-    pub(super) fn section_that_showed_most_of(
+    /// Returns a section, which is the one at `next` if the order is the same as before.
+    fn section(&self, id: u64, next: &mut usize) -> Option<&PlacedSection> {
+        let id_at = |index: usize| Some(self.sections.get(index)?.id());
+        let index = find(id, next, id_at, &self.section_indexes)?;
+        Some(&self.sections[index])
+    }
+
+    /// Returns which of two sections showed the larger part of itself, by their indexes.
+    pub(super) fn section_that_shows_more(
         &self,
-        items: &[PlacedItem],
-    ) -> Option<&PlacedSection> {
-        let indexes = items.iter().filter_map(|item| self.indexes.get(&item.id));
-        let sections = indexes.map(|&index| &self.sections[self.items[index].section]);
-        sections.max_by(|first, second| first.part.total_cmp(&second.part))
+        first: Option<usize>,
+        second: usize,
+    ) -> Option<usize> {
+        let part = |index: usize| self.sections[index].part;
+        first
+            .filter(|&first| part(first) > part(second))
+            .or(Some(second))
     }
 
     /// Returns the items that showed a part, from top to bottom.
@@ -258,13 +271,9 @@ impl CollectionLayout {
 
     fn move_boxes_from(&mut self, earlier: &EarlierPlaces, offset: f64) {
         let height = self.viewport.height;
-        let earlier_sections: HashMap<u64, &PlacedSection> = earlier
-            .sections
-            .iter()
-            .map(|section| (section.id(), section))
-            .collect();
+        let mut next = 0;
         for section in &mut self.sections {
-            let earlier_section = earlier_sections.get(&section.id());
+            let earlier_section = earlier.section(section.id(), &mut next);
             let earlier_section = earlier_section
                 .filter(|section| earlier.keeps_items || !section.edges.is_at_rest());
             let Some(earlier_section) = earlier_section else {
@@ -444,6 +453,9 @@ impl CollectionLayout {
     /// as well as they can. A reader in an item that closes stays in it, unless that is more than a
     /// screen away from there.
     pub(super) fn offset_after_moves(&self, earlier: &EarlierPlaces) -> Option<f64> {
+        if earlier.keeps_order {
+            return None;
+        }
         let reader = self.place?.id;
         let items = earlier.items.iter().enumerate();
         let (before, now): (Vec<usize>, Vec<usize>) = items
@@ -452,9 +464,6 @@ impl CollectionLayout {
                 (!self.items[now].closes()).then_some((index, now))
             })
             .unzip();
-        if now.is_sorted() {
-            return None;
-        }
         let reader = *earlier.indexes.get(&reader)?;
         let place = before.partition_point(|index| *index < reader);
         let closes = before.get(place) != Some(&reader);

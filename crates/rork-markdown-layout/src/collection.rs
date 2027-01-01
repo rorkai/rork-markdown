@@ -46,17 +46,19 @@
 mod copy;
 mod moving;
 mod opening;
+mod order;
 mod section;
 mod selection;
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 pub use copy::CopiedItems;
 use moving::{EarlierPlaces, EdgeDistances, MovingIndexes, overlap, with_moving};
 pub use opening::CollectionUpdate;
-use opening::{ClosingSection, EarlierSections, count_of_items, space_of};
+use opening::{ClosingSection, EarlierSections, space_of};
+use order::Order;
 pub use section::{HorizontalAlignment, Item, Margins, Section, SectionPlace};
 use section::{PlacedItem, PlacedSection};
 pub use selection::{CollectionPosition, CollectionSelection, ItemPosition};
@@ -234,7 +236,10 @@ impl Place {
 pub struct CollectionLayout {
     sections: Vec<PlacedSection>,
     items: Vec<PlacedItem>,
+    /// The indexes of the items by their ids.
     indexes: HashMap<u64, usize>,
+    /// The indexes of the sections by their ids.
+    section_indexes: HashMap<u64, usize>,
     viewport: Viewport,
     place: Option<Place>,
     /// Whether the last scroll went up.
@@ -264,6 +269,7 @@ impl CollectionLayout {
             sections: Vec::new(),
             items: Vec::new(),
             indexes: HashMap::new(),
+            section_indexes: HashMap::new(),
             viewport: Viewport::default(),
             place: None,
             scrolls_up: false,
@@ -520,48 +526,56 @@ impl CollectionLayout {
         sections: impl IntoIterator<Item = Section<'a>>,
         mut closing: EarlierSections,
     ) -> EarlierPlaces {
-        let mut section_ids = HashSet::new();
-        let sections = sections.into_iter();
-        let sections: Vec<Section<'a>> = sections
-            .filter(|section| section_ids.insert(section.id))
-            .collect();
         let mut earlier = EarlierPlaces {
             keeps_items: false,
+            keeps_order: true,
             offset: self.offset(),
             items: std::mem::take(&mut self.items),
             indexes: std::mem::take(&mut self.indexes),
             sections: std::mem::take(&mut self.sections),
+            section_indexes: std::mem::take(&mut self.section_indexes),
         };
+        let sections = sections.into_iter();
+        let sections: Vec<Section<'a>> = sections
+            .filter(|section| {
+                self.section_indexes
+                    .insert(section.id, usize::MAX)
+                    .is_none()
+            })
+            .collect();
         let moving_boxes = earlier.sections.iter();
         let moving_boxes: HashMap<u64, EdgeDistances> = moving_boxes
             .filter(|section| !section.edges.is_at_rest())
             .map(|section| (section.id(), section.edges))
             .collect();
-        closing.note_new_sections(&sections, section_ids, &earlier.items);
-        let moves_items = closing.is_animated();
-        let mut closing_sections = closing.closing_sections(&earlier);
-        let count = count_of_items(&sections);
-        self.items.reserve(count);
-        self.indexes.reserve(count);
+        let order = Order::new(&sections, &earlier);
+        closing.note_order(&order);
+        let opens_new_items = closing.is_animated();
+        let mut closing_sections = closing.closing_sections(&earlier, &order);
+        self.items.reserve(order.items.len());
+        self.indexes.reserve(order.items.len());
         self.sections.reserve(sections.len());
-        self.push_closing_sections(closing_sections.remove(&None));
-        for section in &sections {
-            let mut closing = closing.of(section.id, &earlier.items);
-            let opens_new_items = closing.opens_new_items;
+        self.push_closing_sections(closing_sections.below(None));
+        let mut earlier_indexes = order.items.iter();
+        for (section_index, section) in sections.iter().enumerate() {
+            let mut closing = closing.items_of(section_index, &earlier, &order);
             let first = self.items.len();
+            let mut shown = order.sections[section_index].filter(|_| !closing.is_empty());
             self.push_closing_items(closing.below(None));
             for item in section.items {
+                let known = earlier_indexes.next().copied().flatten();
                 let Entry::Vacant(index) = self.indexes.entry(item.id) else {
                     continue;
                 };
                 index.insert(self.items.len());
                 let placed = PlacedItem::new(item, self.sections.len());
-                let known = earlier.indexes.get(&item.id);
+                if let Some(index) = known {
+                    let section = earlier.items[index].section;
+                    shown = earlier.section_that_shows_more(shown, section);
+                }
                 self.items.push(match known {
-                    Some(&index) => {
-                        placed.with_size_of(&earlier.items[index], closing.opens_new_items)
-                    }
-                    None => placed.opened_if(closing.opens_new_items),
+                    Some(index) => placed.with_size_of(&earlier.items[index], opens_new_items),
+                    None => placed.opened_if(opens_new_items),
                 });
                 self.push_closing_items(closing.below(Some(item.id)));
             }
@@ -570,14 +584,17 @@ impl CollectionLayout {
                 let items = &self.items[first..];
                 placed.edges = moving_boxes.get(&section.id).copied().unwrap_or_default();
                 placed.closes = items.iter().all(PlacedItem::closes);
-                if let Some(shown) = earlier.section_that_showed_most_of(items) {
-                    placed.go_on_from(shown);
+                if let Some(shown) = shown {
+                    placed.go_on_from(&earlier.sections[shown]);
                 } else if opens_new_items {
                     placed.part = 0.0;
                 }
+                self.section_indexes.insert(section.id, self.sections.len());
                 self.sections.push(placed);
+            } else {
+                self.section_indexes.remove(&section.id);
             }
-            self.push_closing_sections(closing_sections.remove(&Some(section.id)));
+            self.push_closing_sections(closing_sections.below(Some(section_index)));
         }
         self.find_what_moves();
         self.fit_sections();
@@ -601,15 +618,18 @@ impl CollectionLayout {
         if self.place.is_none() && !self.items.is_empty() {
             self.place = self.place_of(self.smallest_offset());
         }
-        earlier.keeps_items = moves_items;
+        earlier.keeps_items = opens_new_items;
+        earlier.keeps_order = order.is_kept();
         earlier
     }
 
-    fn push_closing_sections(&mut self, sections: Option<Vec<ClosingSection>>) {
-        for ClosingSection { mut section, items } in sections.into_iter().flatten() {
+    fn push_closing_sections(&mut self, sections: Vec<ClosingSection>) {
+        for ClosingSection { mut section, items } in sections {
             let first = self.items.len();
             self.push_closing_items(items);
             section.items = first..self.items.len();
+            self.section_indexes
+                .insert(section.id(), self.sections.len());
             self.sections.push(section);
         }
     }
