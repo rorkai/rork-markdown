@@ -5,12 +5,11 @@
 
 use std::{mem, ptr, slice};
 
-use rork_markdown_layout::document::{BlockLayoutResult, LayoutJob};
+use rork_markdown_layout::document::{BlockLayoutResult, HeldSelection, LayoutJob};
 use rork_markdown_layout::element_layout::ElementLayouts;
 
 use super::document_style::RmdDocumentStyle;
-use super::host::{Fragment, LayoutFunctions, Platform, RmdLayoutCallbacks};
-use super::selection_lines::HeldSelection;
+use super::host::{Drawn, Fragment, LayoutFunctions, Platform, RmdLayoutCallbacks};
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus, guarded, panic_if_selected,
 };
@@ -27,7 +26,7 @@ pub struct RmdLayoutJob {
     style: RmdDocumentStyle,
     is_first_screen: bool,
     /// The selection with an end in the document.
-    selection: Option<HeldSelection>,
+    selection: Option<HeldSelection<Drawn>>,
     results: Vec<BlockLayoutResult<Fragment>>,
 }
 
@@ -36,7 +35,7 @@ impl RmdLayoutJob {
         job: LayoutJob,
         style: RmdDocumentStyle,
         is_first_screen: bool,
-        selection: Option<HeldSelection>,
+        selection: Option<HeldSelection<Drawn>>,
     ) -> Self {
         Self {
             job,

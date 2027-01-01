@@ -9,14 +9,13 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::document::{
-    Caret, DocumentText, KeptTexts, LaidOutText, PlacedCard, TextPosition, TextSelection, TextUnit,
-    TouchedText,
+    Caret, DocumentText, HeldSelection, KeptTexts, LaidOutText, PlacedCard, SelectionLines,
+    TextPosition, TextSelection, TextUnit, TouchedText,
 };
 use rork_markdown_layout::geometry::Affinity;
 
 use super::super::collection::{RmdDocumentPosition, RmdDocumentSelection};
 use super::super::host::{Drawn, Fragment};
-use super::super::selection_lines::{HeldSelection, SelectionLines};
 use super::texts::SelectedTexts;
 use super::touch::{RmdFrame, RmdTouchCard};
 use super::{RmdDocumentLayout, write};
@@ -57,7 +56,7 @@ pub struct RmdSelectedTexts {
     /// The texts that held the start and the end of the selection when it was held last.
     ends: RefCell<[Option<Arc<BlockText>>; 2]>,
     /// The lines of the elements that hold the ends, once the selection was held.
-    lines: OnceCell<Arc<SelectionLines>>,
+    lines: OnceCell<Arc<SelectionLines<Drawn>>>,
 }
 
 /// Creates the texts of a selection, which hold nothing yet.

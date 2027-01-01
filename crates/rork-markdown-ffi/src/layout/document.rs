@@ -26,15 +26,16 @@ use std::sync::Arc;
 
 use rork_markdown_core::TextCounts;
 use rork_markdown_layout::document::{
-    CodeEvent, DocumentLayout, DocumentLayoutChange, Dropped, FragmentId, KeptFragments,
-    RecentLayouts, TextPosition, VisibleAreaOptions,
+    CodeEvent, DocumentLayout, DocumentLayoutChange, Dropped, FragmentId, HeldSelection,
+    KeptFragments, RecentLayouts, TextPosition, VisibleAreaOptions,
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
 
 use super::document_style::RmdDocumentStyle;
-use super::host::{DocumentFunctions, Fragment, OwnedContext, Platform, RmdDocumentCallbacks};
+use super::host::{
+    DocumentFunctions, Drawn, Fragment, OwnedContext, Platform, RmdDocumentCallbacks,
+};
 use super::job::RmdLayoutJob;
-use super::selection_lines::HeldSelection;
 use crate::content::RmdDocumentUpdate;
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RMD_POISONED, RMD_RECURSIVE_CALL, RmdStatus,
@@ -105,7 +106,7 @@ struct State {
     events: Vec<CodeEvent>,
     /// The latest selection with an end in the document, or `None` once the document noticed that it
     /// ended.
-    selection: Option<HeldSelection>,
+    selection: Option<HeldSelection<Drawn>>,
     context: OwnedContext,
 }
 
