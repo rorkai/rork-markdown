@@ -39,6 +39,7 @@ impl Follower {
     fn step(&self, height: f64) -> f64 {
         let end = RmdEndDistance {
             height,
+            reachable_height: height,
             is_exact: true,
         };
         let mut distance = MaybeUninit::uninit();
@@ -148,6 +149,7 @@ fn a_follower_refuses_what_it_cannot_use() {
     let mut distance = MaybeUninit::uninit();
     let end = RmdEndDistance {
         height: f64::NAN,
+        reachable_height: 0.0,
         is_exact: true,
     };
     // SAFETY: Null pointers are allowed, and the outputs point to storage.

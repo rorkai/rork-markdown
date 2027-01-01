@@ -793,6 +793,7 @@ pub unsafe extern "C" fn rmd_collection_layout_distance_to_end(
 ) -> RmdStatus {
     let empty = RmdEndDistance {
         height: 0.0,
+        reachable_height: 0.0,
         is_exact: false,
     };
     read(
@@ -804,6 +805,7 @@ pub unsafe extern "C" fn rmd_collection_layout_distance_to_end(
             let end = layout.distance_to_end(offset);
             RmdEndDistance {
                 height: end.height,
+                reachable_height: end.reachable_height,
                 is_exact: end.is_exact,
             }
         },

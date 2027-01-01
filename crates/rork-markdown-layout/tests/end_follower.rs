@@ -40,6 +40,8 @@ use Step::{Content, Event, Fling, Frame, Rest, Scroll, Text};
 struct Screen {
     follower: EndFollower,
     distance: f64,
+    /// How much of the distance a row that opens at the end does not take yet.
+    closed_height: f64,
     is_exact: bool,
     /// How far the view scrolled in each frame.
     moves: Vec<f64>,
@@ -50,6 +52,7 @@ impl Screen {
         let mut screen = Self {
             follower: EndFollower::new(UNITS),
             distance,
+            closed_height: 0.0,
             is_exact: true,
             moves: Vec::new(),
         };
@@ -59,8 +62,9 @@ impl Screen {
 
     fn show_frame(&mut self, seconds: f64) {
         let end = EndDistance {
-            height: self.distance,
+            reachable_height: (self.distance - self.closed_height).max(0.0),
             is_exact: self.is_exact,
+            ..EndDistance::exact(self.distance)
         };
         let distance = self.follower.step(end, HEIGHT, seconds);
         self.distance -= distance;
@@ -1124,8 +1128,8 @@ fn a_reader_stays_at_an_end_that_is_not_exact_unless_the_app_scrolls() {
     screen.play(Event(Resized));
     screen.follower.return_to_end();
     let end = EndDistance {
-        height: 0.0,
         is_exact: false,
+        ..EndDistance::exact(0.0)
     };
     assert!(screen.follower.step(end, HEIGHT, FRAME) > 0.0);
     assert!(screen.follower.stays_at_end());
@@ -1137,10 +1141,7 @@ fn a_reader_stays_at_an_end_that_is_not_exact_unless_the_app_scrolls() {
     screen.play(Event(Scrolled(4.0)));
     screen.follower.return_to_end();
     assert!(screen.follower.step(end, HEIGHT, FRAME) > 0.0);
-    let end = EndDistance {
-        height: 0.0,
-        is_exact: true,
-    };
+    let end = EndDistance::exact(0.0);
     let _distance = screen.follower.step(end, HEIGHT, FRAME);
     assert!(!screen.follower.stays_at_end());
 }
@@ -1166,6 +1167,35 @@ fn a_reader_whom_the_app_sends_to_the_end_follows_it_from_then_on() {
     screen.play(Text(40.0));
     screen.play(Rest);
     assert_eq!(screen.distance, 0.0);
+}
+
+#[test]
+fn a_reader_goes_to_the_end_with_a_row_that_opens_there() {
+    for goes_at_once in [true, false] {
+        let mut screen = Screen::new(0.0);
+        screen.play(Event(Scrolled(-10.0)));
+        screen.play(Event(Scrolled(10.0)));
+        screen.play(Content(80.0));
+        screen.closed_height = 80.0;
+        screen.play(Event(SentToEnd));
+        if goes_at_once {
+            screen.follower.return_to_end();
+        }
+        for _ in 0..40 {
+            screen.play(Frame);
+            if goes_at_once {
+                assert_eq!(screen.distance, screen.closed_height);
+            }
+            screen.closed_height = (screen.closed_height - 2.0).max(0.0);
+        }
+        screen.play(Rest);
+        assert_eq!(screen.distance, 0.0, "{goes_at_once}");
+        assert!(screen.follower.follows_end());
+
+        screen.play(Content(300.0));
+        screen.play(Rest);
+        assert_eq!(screen.distance, 300.0);
+    }
 }
 
 #[test]
@@ -1234,10 +1264,7 @@ fn a_way_of_two_screens_ends_although_their_height_is_no_sum_of_pixels() {
         let mut offset = 0.0;
         let mut frames = 0;
         while target - offset > pixel / 2.0 {
-            let end = EndDistance {
-                height: target - offset,
-                is_exact: true,
-            };
+            let end = EndDistance::exact(target - offset);
             offset += if is_to_the_end {
                 follower.step(end, height, FRAME)
             } else {
@@ -1265,10 +1292,7 @@ fn a_touch_and_a_change_of_direction_start_the_way_to_an_item_from_rest() {
 }
 
 fn end_below(distance: f64) -> EndDistance {
-    EndDistance {
-        height: 5_000.0 + distance,
-        is_exact: true,
-    }
+    EndDistance::exact(5_000.0 + distance)
 }
 
 #[test]
@@ -1332,8 +1356,8 @@ fn other_content_moves_the_reader_while_a_text_grows_and_until_a_touch_after_it(
 fn a_view_without_a_height_asks_for_no_frames() {
     let mut screen = Screen::new(0.0);
     let end = EndDistance {
-        height: 0.0,
         is_exact: false,
+        ..EndDistance::exact(0.0)
     };
     screen.play(Event(Resized));
     screen.play(Event(TextGrew));
@@ -1351,8 +1375,8 @@ fn a_part_of_a_pixel_does_not_count() {
     assert!(!screen.follower.needs_frame());
 
     let end = EndDistance {
-        height: 0.0,
         is_exact: false,
+        ..EndDistance::exact(0.0)
     };
     screen.follower.set_glides(false);
     assert_eq!(screen.follower.step(end, HEIGHT + 0.2, FRAME), HEIGHT);

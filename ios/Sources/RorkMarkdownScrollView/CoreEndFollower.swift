@@ -42,6 +42,9 @@ final class CoreEndFollower {
     struct Distance: Equatable {
         var height: CGFloat = 0
 
+        /// How much of the height the scroll view can scroll now, which is less while a row below opens.
+        var reachableHeight: CGFloat = 0
+
         /// Whether the height holds no estimates.
         var isExact = false
     }
@@ -151,7 +154,11 @@ final class CoreEndFollower {
     ///   - seconds: The time since the frame of the call before.
     /// - Returns: A whole number of pixels, which can be more than is left to an end that is not exact.
     func step(to end: Distance, height: CGFloat, seconds: CFTimeInterval) -> CGFloat {
-        let end = RmdEndDistance(height: end.height, is_exact: end.isExact)
+        let end = RmdEndDistance(
+            height: end.height,
+            reachable_height: end.reachableHeight,
+            is_exact: end.isExact
+        )
         var distance = 0.0
         _ = rmd_end_follower_step(follower, end, height, seconds, &distance)
         return distance

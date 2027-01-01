@@ -1638,7 +1638,7 @@ public final class MarkdownScrollView: UIScrollView {
             height: max(0, viewport.height - viewport.topInset - viewport.bottomInset),
             seconds: seconds
         )
-        let moved = min(distance, end.height, distanceToShownEnd)
+        let moved = min(distance, end.height)
         if moved > 0 || end.height == 0 && follower.followsEnd {
             moveContent(by: moved)
         }
@@ -1655,15 +1655,6 @@ public final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// How far the content can scroll down now, while the layout knows its end after all rows are open.
-    private var distanceToShownEnd: CGFloat {
-        guard layout.isAnimating else {
-            return .infinity
-        }
-        let height = laterContentHeight ?? contentSize.height
-        return max(0, height + viewport.bottomInset - viewport.height - contentOffset.y)
-    }
-
     /// Goes on to the end if the rows on the screen took other heights and the reader stays there.
     ///
     /// - Returns: Whether the content moved.
@@ -1671,10 +1662,7 @@ public final class MarkdownScrollView: UIScrollView {
         guard follower.staysAtEnd else {
             return false
         }
-        let distance = min(
-            layout.distanceToEnd(from: contentOffset.y).height,
-            distanceToShownEnd
-        )
+        let distance = layout.distanceToEnd(from: contentOffset.y).reachableHeight
         moveContent(by: distance)
         return distance > 0
     }

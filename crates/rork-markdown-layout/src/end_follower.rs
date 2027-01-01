@@ -16,7 +16,7 @@
 //! let mut follower = EndFollower::new(Units { point: 1.0, pixel: 1.0 });
 //! let mut distance = 0.0;
 //! let mut show_frame = |follower: &mut EndFollower, distance: &mut f64| {
-//!     let end = EndDistance { height: *distance, is_exact: true };
+//!     let end = EndDistance::exact(*distance);
 //!     *distance -= follower.step(end, 800.0, 1.0 / 60.0);
 //! };
 //! show_frame(&mut follower, &mut distance);
@@ -133,8 +133,40 @@ impl Units {
 pub struct EndDistance {
     /// The height down to the end, or 0 when the content ends on the screen.
     pub height: f64,
+    /// How much of the height the host can scroll in this frame.
+    ///
+    /// That is less than the height while a row below opens, because the height already counts all of
+    /// the row. The follower goes on once the host can scroll farther.
+    pub reachable_height: f64,
     /// Whether no content is below that height.
     pub is_exact: bool,
+}
+
+impl EndDistance {
+    /// Returns the distance to an end that the host can scroll to in this frame, below which no content
+    /// lies.
+    #[must_use]
+    pub const fn exact(height: f64) -> Self {
+        Self {
+            height,
+            reachable_height: height,
+            is_exact: true,
+        }
+    }
+
+    /// Returns whether the host cannot scroll all of the height in this frame.
+    fn is_limited(self) -> bool {
+        self.reachable_height < self.height
+    }
+
+    /// Returns the part of a distance that the host can scroll in this frame.
+    fn limit(self, distance: f64) -> f64 {
+        if self.is_limited() {
+            distance.min(self.reachable_height)
+        } else {
+            distance
+        }
+    }
 }
 
 /// Something that can start, pause or end the following.
@@ -585,10 +617,12 @@ impl EndFollower {
     /// view shows, and `seconds` is the time since the frame of the previous call.
     ///
     /// The result can be more than is left to an end that is not exact. The host then scrolls as far
-    /// as its content goes.
+    /// as its content goes. It is never more than the [reachable height](EndDistance::reachable_height)
+    /// if that is less than the height to the end.
     pub fn step(&mut self, end: EndDistance, height: f64, seconds: f64) -> f64 {
         let end = EndDistance {
             height: self.units.whole(end.height),
+            reachable_height: self.units.whole(end.reachable_height),
             ..end
         };
         let height = self.units.whole(height);
@@ -660,7 +694,7 @@ impl EndFollower {
         let distance = if goes_at_once || !self.glides {
             self.motion.stop();
             self.motion.end_speed = 0.0;
-            self.way = if end.is_exact {
+            self.way = if end.is_exact && !end.is_limited() {
                 Way::Glide
             } else {
                 Way::AtOnce
@@ -673,6 +707,7 @@ impl EndFollower {
             let seconds = seconds.min(LONGEST_STEP);
             self.motion.step(end, seconds, self.units)
         };
+        let distance = end.limit(distance);
         let left = EndDistance {
             height: (end.height - distance).max(0.0),
             ..end
@@ -713,10 +748,7 @@ impl EndFollower {
             motion = Motion::REST;
             self.units.whole(left - FARTHEST_GLIDE * height)
         } else {
-            let end = EndDistance {
-                height: left,
-                is_exact: true,
-            };
+            let end = EndDistance::exact(left);
             let seconds = seconds.clamp(0.0, LONGEST_STEP);
             motion.step(end, seconds, self.units)
         };

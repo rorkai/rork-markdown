@@ -34,6 +34,9 @@ pub struct RmdEndDistance {
     /// The height in points from the lower edge of the part that no bar covers down to the end, or 0
     /// when the content ends in that part.
     pub height: f64,
+    /// How much of that height the scroll view can scroll in this frame, which is less while a row below
+    /// opens.
+    pub reachable_height: f64,
     /// Whether that height is final, which it is not while it holds estimates or while more content
     /// without a layout lies below it.
     pub is_exact: bool,
@@ -234,7 +237,7 @@ pub unsafe extern "C" fn rmd_end_follower_step(
         let (Some(follower), Some(out_distance)) = (follower, out_distance) else {
             return RMD_INVALID_ARGUMENT;
         };
-        if ![end.height, height, seconds]
+        if ![end.height, end.reachable_height, height, seconds]
             .iter()
             .all(|number| number.is_finite())
         {
@@ -242,6 +245,7 @@ pub unsafe extern "C" fn rmd_end_follower_step(
         }
         let end = EndDistance {
             height: end.height,
+            reachable_height: end.reachable_height,
             is_exact: end.is_exact,
         };
         write(

@@ -104,8 +104,8 @@ unsafe extern "system" fn step(
     unsafe {
         call(environment, |_| {
             let end = EndDistance {
-                height: f64::from(distance),
                 is_exact: is_exact != 0,
+                ..EndDistance::exact(f64::from(distance))
             };
             let step =
                 borrow::<EndFollower>(follower).step(end, f64::from(height), f64::from(seconds));

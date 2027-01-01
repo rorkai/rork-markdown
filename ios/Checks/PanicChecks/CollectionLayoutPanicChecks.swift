@@ -108,7 +108,7 @@ extension PanicChecks {
             },
             CollectionCall("scroll") { (rmd_collection_layout_scroll($0, 1), true) },
             CollectionCall("distance_to_end") { layout in
-                var end = RmdEndDistance(height: 1, is_exact: true)
+                var end = RmdEndDistance(height: 1, reachable_height: 1, is_exact: true)
                 let status = rmd_collection_layout_distance_to_end(layout, 0, &end)
                 return (status, end.height == 0 && !end.is_exact)
             },

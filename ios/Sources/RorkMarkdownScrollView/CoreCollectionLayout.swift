@@ -197,7 +197,11 @@ final class CoreCollectionLayout {
     func distanceToEnd(from offset: CGFloat) -> CoreEndFollower.Distance {
         var end = RmdEndDistance()
         _ = rmd_collection_layout_distance_to_end(layout, offset, &end)
-        return .init(height: end.height, isExact: end.is_exact)
+        return .init(
+            height: end.height,
+            reachableHeight: end.reachable_height,
+            isExact: end.is_exact
+        )
     }
 
     /// Takes the sections with their items in their order.

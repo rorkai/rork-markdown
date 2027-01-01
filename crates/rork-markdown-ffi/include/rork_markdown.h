@@ -2820,6 +2820,11 @@ typedef struct {
    */
   double height;
   /**
+   * How much of that height the scroll view can scroll in this frame, which is less while a row below
+   * opens.
+   */
+  double reachable_height;
+  /**
    * Whether that height is final, which it is not while it holds estimates or while more content
    * without a layout lies below it.
    */

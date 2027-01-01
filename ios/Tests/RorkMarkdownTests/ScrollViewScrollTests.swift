@@ -39,6 +39,24 @@ struct ScrollViewScrollTests {
         #expect(scrolls.count == 1)
     }
 
+    @Test("A new item at the end opens under the reader whom the app took there at once")
+    func newItemStaysAtTheEnd() throws {
+        let screen = try makeScreen()
+        screen.list.contentInset.bottom = 100
+        screen.list.scrollToEnd(animated: false)
+        for id in 100..<102 {
+            screen.list.apply([.init(id: 0, items: screen.rows + (100...id).map(Self.row))])
+            screen.list.scrollToEnd(animated: false)
+            #expect(screen.list.layout.isAnimating)
+            while screen.frames.isWaiting {
+                #expect(abs(screen.restBelow + 100) < 1)
+                screen.frames.show()
+            }
+            #expect(!screen.list.layout.isAnimating)
+            #expect(abs(screen.restBelow + 100) < 1)
+        }
+    }
+
     @Test("From far away, the content glides over the last two screens only")
     func farEndIsNear() throws {
         let screen = try makeScreen()
@@ -204,6 +222,7 @@ struct ScrollViewScrollTests {
         let list = screen.list
         list.scrollToItem(30, at: .top, animated: false)
         var hasOlderItems = false
+        defer { scrolls.onScroll = {} }
         scrolls.onScroll = {
             if !hasOlderItems {
                 hasOlderItems = true
@@ -228,6 +247,7 @@ struct ScrollViewScrollTests {
         }
         let offset = list.contentOffset.y - 100
         var isMoved = false
+        defer { scrolls.onScroll = {} }
         scrolls.onScroll = {
             if !isMoved {
                 isMoved = true
@@ -396,6 +416,11 @@ extension ListScreen {
 /// Counts the animated scrolls that are over.
 private final class FinishedScrolls: NSObject, UIScrollViewDelegate {
     private(set) var count = 0
+
+    /// What the app does in `scrollViewDidScroll(_:)`.
+    ///
+    /// A test that sets it also resets it, because the suite can go away on another thread, and a window
+    /// that the closure holds must not.
     var onScroll: () -> Void = {}
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
