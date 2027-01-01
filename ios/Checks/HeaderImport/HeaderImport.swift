@@ -161,7 +161,7 @@ func callEveryLayoutExport(text: [UInt8], context: UnsafeMutableRawPointer?) -> 
             var count: Int = 0
             var bytes: UnsafePointer<UInt8>?
             var length: Int = 0
-            var position = RmdTextPosition(offset: 0, affinity: RMD_AFFINITY_DOWNSTREAM)
+            let position = RmdTextPosition(offset: 0, affinity: RMD_AFFINITY_DOWNSTREAM)
             var caret = RmdRect()
             let visible = RmdRect(x: 0, y: 0, width: 100, height: 100)
             var selectionRects = [RmdSelectionRect](repeating: RmdSelectionRect(), count: 4)
