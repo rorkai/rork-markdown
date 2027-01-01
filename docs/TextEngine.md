@@ -524,7 +524,7 @@ An image in a table cell cannot take its width from the column, because the colu
 
 When a picture of a table arrives, the core measures the rows again from the first to the last one that holds its address. If no column changes, it also lays out only these rows, and otherwise the whole table in one job. While a table streams in, a column gets wider for a picture but never narrower, so badges that arrive one after another do not move the columns back and forth. A new width of the document gives each image another room, so the rows with images are measured again then. The widths of text hold at every width.
 
-The Swift package and the Android library still show the alternative texts of the images in tables.
+On Android, the pictures of a table draw together with the rows on its card. They scroll and stretch with the text and end at the edges of the card. They load by the heights of their rows, also in a column that the card hides, so that the columns have their widths before the reader scrolls there. On iOS, the images in tables still show their alternative texts.
 
 A new box waits for a job like any other change, and the picture shows together with it. The text at the top of the screen stays where it is. If a box lies across the upper edge, the text below it stays, and the box grows or shrinks above the screen.
 

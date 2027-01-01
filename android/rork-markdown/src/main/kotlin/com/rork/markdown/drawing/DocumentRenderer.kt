@@ -102,6 +102,8 @@ internal class DocumentRenderer(fonts: FontState, private val colors: DocumentCo
      * @param drawHighlight Draws what lies between the backgrounds and the glyphs, on a canvas that
      *   starts at the top left corner of the text, or `null` when there is nothing. A stretched card
      *   stretches its part of that.
+     * @param drawImages Draws the pictures on a card, on a canvas that starts at the top left corner
+     *   of the text and moves with the card.
      * @param fades How much of the new content shows, or `null` when all of it does.
      * @return Whether the next frame has to draw what this one left out.
      */
@@ -113,6 +115,7 @@ internal class DocumentRenderer(fonts: FontState, private val colors: DocumentCo
         width: Int,
         canvas: Canvas,
         drawHighlight: ((Canvas) -> Unit)?,
+        drawImages: (DocumentPlaces.Card, Canvas) -> Unit,
     ): Boolean {
         val places = document.places(recorded.top, recorded.bottom)
         val fragments = places.fragments
@@ -128,7 +131,16 @@ internal class DocumentRenderer(fonts: FontState, private val colors: DocumentCo
             }
         stretchedWindow = null
         val isMoving =
-            draw(places, drawn, offsets, stretch, fades, canvas, drawHighlight) { fragment ->
+            draw(
+                places,
+                drawn,
+                offsets,
+                stretch,
+                fades,
+                canvas,
+                drawHighlight,
+                drawImages,
+            ) { fragment ->
                 nodes.getOrPut(fragment.id) { record(fragment, document, width) }
             }
         return isMoving || drawn.size < fragments.size
@@ -147,10 +159,20 @@ internal class DocumentRenderer(fonts: FontState, private val colors: DocumentCo
         heights: Heights,
         canvas: Canvas,
         drawHighlight: ((Canvas) -> Unit)?,
+        drawImages: (DocumentPlaces.Card, Canvas) -> Unit,
     ) {
         val places = document.places(heights.top, heights.bottom)
         val fragments = places.fragments
-        draw(places, fragments, offsets, null, null, canvas, drawHighlight) { fragment ->
+        draw(
+            places,
+            fragments,
+            offsets,
+            null,
+            null,
+            canvas,
+            drawHighlight,
+            drawImages,
+        ) { fragment ->
             object : Layers {
                 override val hasBackground = true
 
@@ -176,6 +198,7 @@ internal class DocumentRenderer(fonts: FontState, private val colors: DocumentCo
         fades: FadingFrame?,
         canvas: Canvas,
         drawHighlight: ((Canvas) -> Unit)?,
+        drawImages: (DocumentPlaces.Card, Canvas) -> Unit,
         layersOf: (DocumentPlaces.Fragment) -> Layers,
     ): Boolean {
         val groups = fragments.groupBy({ it.card }) { it to layersOf(it) }
@@ -193,6 +216,11 @@ internal class DocumentRenderer(fonts: FontState, private val colors: DocumentCo
                     fades.draw(fragment, layer, layers, target) { layers.draw(layer, it) }
                 }
                 target.translate(-left, -top)
+            }
+            if (layer == Layer.CONTENT && card != null) {
+                target.translate(left, 0f)
+                drawImages(card, target)
+                target.translate(-left, 0f)
             }
         }
 

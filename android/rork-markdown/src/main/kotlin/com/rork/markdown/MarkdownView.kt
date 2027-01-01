@@ -1084,23 +1084,39 @@ public class MarkdownView @JvmOverloads constructor(
             keyboardFocus.draw(picture ?: renderer.recorded, target)
             textTaps.draw(picture ?: renderer.recorded, target)
         }.takeIf { hasHighlight }
+        val images = documentImages.byCard(core)
+        val drawImages = { card: DocumentPlaces.Card?, target: Canvas ->
+            for (image in images[card?.id].orEmpty()) {
+                val place = image.place
+                val mark = textTaps.markOf(place, card) ?: keyboardFocus.markOf(place, card)
+                image.draw(target, mark, fades?.opacityOf(place.id) ?: 1f)
+            }
+        }
         if (picture != null) {
-            renderer.drawGlyphs(core, document.cardOffsets, picture, canvas, drawHighlight)
+            val offsets = document.cardOffsets
+            renderer.drawGlyphs(core, offsets, picture, canvas, drawHighlight, drawImages)
             cardScroll.endStretch()
         } else {
             renderer.follow(windowHeights(), core.height)
             val offsets = document.cardOffsets
             fades = contentFades.frame(core, renderer.recorded)
             val isUnfinished =
-                renderer.draw(core, offsets, stretch, fades, width, canvas, drawHighlight)
+                renderer.draw(
+                    core,
+                    offsets,
+                    stretch,
+                    fades,
+                    width,
+                    canvas,
+                    drawHighlight,
+                    drawImages,
+                )
             if (isUnfinished) postInvalidateOnAnimation()
             if (renderer.lacksFormulas) MathFont.openGlyphs(::invalidate)
             cardScroll.drawBar(offsets, core.height, canvas)
         }
         textTaps.codeButtons.draw(picture ?: renderer.recorded, renderer.player, fades, canvas)
-        documentImages.draw(core, fades, canvas) {
-            textTaps.markOf(it) ?: keyboardFocus.markOf(it)
-        }
+        drawImages(null, canvas)
         canvas.restoreToCount(save)
     }
 
@@ -1442,6 +1458,19 @@ public class MarkdownView @JvmOverloads constructor(
     /** The images on the screen and near it that have a box, as the latest frame placed them. */
     internal val images: List<PlacedImage>
         get() = documentImages.places
+
+    /**
+     * Returns where the reader sees an image, in pixels from the top left corner of the text, or
+     * `null` while its card hides it.
+     *
+     * @param card The card of the image, or `null` for one that lies on none.
+     */
+    internal fun shownFrame(image: PlacedImage, card: DocumentPlaces.Card?): Rect? {
+        if (image.card == null) return image.frame
+        if (card == null) return null
+        val frame = Rect(image.frame).apply { offset(-offset(card), 0) }
+        return frame.takeIf { it.intersect(Rect().also(card.frame::roundOut)) }
+    }
 
     /** Returns the card at a place in the view, or `null` when there is none. */
     internal fun cardAt(x: Float, y: Float): DocumentPlaces.Card? =
