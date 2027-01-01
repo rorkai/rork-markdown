@@ -717,7 +717,7 @@ package final class MarkdownScrollView: UIScrollView {
                 update.newItems.contains(number) || document !== earlier?.content.document
             guard document.scrollView !== self else {
                 if isOther {
-                    stopForItems(with: document)
+                    checkItems(with: document)
                 }
                 continue
             }
@@ -731,11 +731,14 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Stops the app because several items have the same document, which shows in one place only.
-    private func stopForItems(with document: MarkdownDocument) -> Never {
+    /// Stops the app if several items have the same document, which shows in one place only.
+    private func checkItems(with document: MarkdownDocument) {
         let ids = order.compactMap { items[$0] }
             .filter { $0.content.document === document }
             .map { String(reflecting: $0.id.base) }
+        guard ids.count > 1 else {
+            return
+        }
         fatalError(
             """
             Items have the same document: \(ids.joined(separator: ", ")). Give each item a document \
@@ -2170,11 +2173,16 @@ package final class MarkdownScrollView: UIScrollView {
     /// Makes the view of the app for an item and gives the item its height.
     ///
     /// The code of the app can apply other sections meanwhile. The item can then be gone, have a view or
-    /// show something else, so the next search for items without a view decides again.
+    /// show something else. A view for its latest configuration comes only once more, because an app that
+    /// applies sections for each configuration would never let this end.
     private func showView(_ configuration: any UIContentConfiguration, of number: UInt64) {
         let earlierUpdates = updateCount
-        let view = newContentView(for: configuration)
-        guard updateCount == earlierUpdates else {
+        var view = newContentView(for: configuration)
+        if updateCount != earlierUpdates, case .view(let latest, _, _) = items[number]?.content {
+            keepForOtherItems(view)
+            view = newContentView(for: latest)
+        }
+        guard contentViews[number] == nil, case .view = items[number]?.content else {
             keepForOtherItems(view)
             return
         }

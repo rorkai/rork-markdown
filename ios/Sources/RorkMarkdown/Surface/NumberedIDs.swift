@@ -20,12 +20,12 @@ struct NumberedIDs {
         var gone: [AnyHashable: UInt64] = [:]
     }
 
-    /// Ids that came more than once in an update.
+    /// The descriptions of ids that came more than once in an update.
     struct Repeated: Error, CustomStringConvertible {
-        let ids: [AnyHashable]
+        let ids: [String]
 
         var description: String {
-            ids.map { String(reflecting: $0.base) }.joined(separator: ", ")
+            ids.joined(separator: ", ")
         }
     }
 
@@ -57,7 +57,7 @@ struct NumberedIDs {
             !seen.insert(id).inserted || places[id] == nil && numbersByID[id] != nil
         }
         guard repeated.isEmpty else {
-            throw Repeated(ids: repeated)
+            throw Repeated(ids: repeated.map { String(reflecting: $0.base) })
         }
         var change = Change()
         change.earlierPlaces.reserveCapacity(newIDs.count)

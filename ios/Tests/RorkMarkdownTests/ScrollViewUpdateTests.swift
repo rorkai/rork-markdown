@@ -92,28 +92,27 @@ struct ScrollViewUpdateTests {
 
     @Test(
         "An update while the list makes the view of an item shows the latest items",
-        arguments: [false, true]
+        arguments: [nil, 80]
     )
-    func updateWhileViewIsMade(keepsItem: Bool) throws {
+    func updateWhileViewIsMade(latestHeight: CGFloat?) throws {
         let screen = try ListScreen([])
-        let box = MarkdownScrollView.Item(
-            id: 1,
-            view: BoxConfiguration(height: 80),
-            estimatedHeight: 30
-        )
-        let item = MarkdownScrollView.Item(
-            id: 1,
-            view: BoxConfiguration(height: 40) {
-                screen.list.apply([screen.item(2)] + (keepsItem ? [box] : []))
-            },
-            estimatedHeight: 30
-        )
-        screen.list.apply([item, screen.item(2)])
+        func applyLatestItems() {
+            let latest = latestHeight.map { height in
+                MarkdownScrollView.Item(
+                    id: 1,
+                    view: BoxConfiguration(height: height, onUse: applyLatestItems),
+                    estimatedHeight: 30
+                )
+            }
+            screen.list.apply([screen.item(2)] + (latest.map { [$0] } ?? []))
+        }
+        let box = BoxConfiguration(height: 50, onUse: applyLatestItems)
+        screen.list.apply([.init(id: 1, view: box, estimatedHeight: 30), screen.item(2)])
         screen.window.layoutIfNeeded()
         let views = screen.list.subviews.compactMap { $0 as? ContentItemView }
             .filter { !$0.isHidden }
-        #expect(views.map(\.frame) == (keepsItem ? [screen.list.frame(ofItem: 1)] : []))
-        #expect(screen.list.frame(ofItem: 1)?.height == (keepsItem ? 80 : nil))
+        #expect(views.map(\.frame) == [screen.list.frame(ofItem: 1)].compactMap(\.self))
+        #expect(screen.list.frame(ofItem: 1)?.height == latestHeight)
     }
 
     private func settle(_ screen: ListScreen) async {
@@ -242,10 +241,10 @@ private struct Row {
 
 private struct BoxConfiguration: UIContentConfiguration {
     let height: CGFloat
-    var onMake: () -> Void = {}
+    var onUse: () -> Void = {}
 
     func makeContentView() -> any UIView & UIContentView {
-        onMake()
+        onUse()
         return BoxView(self)
     }
 
@@ -256,7 +255,10 @@ private struct BoxConfiguration: UIContentConfiguration {
 
 private final class BoxView: UIView, UIContentView {
     var configuration: any UIContentConfiguration {
-        didSet { invalidateIntrinsicContentSize() }
+        didSet {
+            invalidateIntrinsicContentSize()
+            (configuration as? BoxConfiguration)?.onUse()
+        }
     }
 
     init(_ configuration: BoxConfiguration) {
