@@ -461,6 +461,30 @@ extension MarkdownScrollView {
         copiedItems(layout.selectedItems)
     }
 
+    /// Returns the app's menu for the selected text, or `nil` for the menu of the system.
+    ///
+    /// The view first shows the latest text, so that the app gets the text that the reader then sees.
+    func menuOfSelection(_ suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let markdownEditMenu else {
+            return nil
+        }
+        layoutIfNeeded()
+        return selectedText.flatMap { markdownEditMenu.provider($0, suggestedActions) }
+    }
+
+    /// The selected text of all items, or `nil` if the selection holds none.
+    private var selectedText: MarkdownSelection? {
+        let parts = layout.selectedItems
+        if parts.count == 1, let part = parts.first, let document = layoutOfDocument(part.id),
+            let start = part.start ?? document.textStart, let end = part.end ?? document.textEnd
+        {
+            return document.markdownSelection(from: start, to: end)
+        }
+        let copy = copiedItems(parts)
+        let text = copy.plainText
+        return text.isEmpty ? nil : MarkdownSelection(text: text, markdown: copy.markdown)
+    }
+
     /// Returns the text of all items in any range.
     func copiedItems(in selection: CoreCollectionLayout.Selection) -> CopiedItems {
         guard let first = index(of: selection.start.item),

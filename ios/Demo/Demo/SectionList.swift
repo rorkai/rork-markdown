@@ -7,11 +7,16 @@ import UIKit
 /// The library does not offer the view to apps yet. The launch arguments `-AppleTextDirection YES`
 /// and `-NSForceRightToLeftWritingDirection YES` show it from right to left with texts in Arabic.
 struct SectionList: UIViewControllerRepresentable {
+    /// Returns the menu for selected text.
+    let menu: (_ selection: MarkdownSelection, _ suggestedActions: [UIMenuElement]) -> UIMenu?
+
     func makeUIViewController(context: Context) -> SectionListController {
         SectionListController()
     }
 
-    func updateUIViewController(_ controller: SectionListController, context: Context) {}
+    func updateUIViewController(_ controller: SectionListController, context: Context) {
+        controller.list.editMenuProvider = { menu($1, $2) }
+    }
 }
 
 /// Shows notes across the width with short formatted texts at the trailing side between them.
@@ -19,12 +24,15 @@ struct SectionList: UIViewControllerRepresentable {
 /// One of the short texts shares its background with a picture and two buttons. The last note
 /// streams in below rows that open under a tap.
 final class SectionListController: UIViewController {
-    private let list = MarkdownScrollView(frame: .zero)
+    let list = MarkdownScrollView(frame: .zero)
     private let last = MarkdownDocument(isComplete: false)
     private let texts =
         UIApplication.shared.userInterfaceLayoutDirection == .rightToLeft
         ? SectionTexts.arabic : .english
     private var sections: [MarkdownScrollView.Section] = []
+
+    /// The notes by the ids of their items.
+    private var notes: [AnyHashable: MarkdownDocument] = [:]
     private lazy var steps = SectionSteps(texts: texts)
     private var stream: Task<Void, Never>?
 
@@ -46,6 +54,11 @@ final class SectionListController: UIViewController {
         list.opensAtEnd = true
         list.isSelectable = true
         list.configuration.codeHighlighter = DemoCodeHighlighter()
+        list.taskHandler = { [weak self] _, task, item in
+            if let note = self?.notes[item] {
+                task.toggle(in: &note.text)
+            }
+        }
         view.addSubview(list)
         for number in 0..<30 {
             let index = number % texts.notes.count
@@ -100,6 +113,7 @@ final class SectionListController: UIViewController {
             id: "note \(number)",
             items: [.init(id: "note \(number)", document: document)]
         )
+        notes[section.items[0].id] = document
         section.margins = .init(top: 10, leading: 16, bottom: 10, trailing: 16)
         return section
     }

@@ -75,6 +75,65 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
+    /// Opens a link that the reader tapped, chose in the menu of the link or activated with VoiceOver.
+    ///
+    /// The closure gets the view, the address and the id of the item with the link. If it is `nil`, the
+    /// window scene of the view opens the address in the app that the system chooses.
+    package var linkHandler:
+        ((_ view: MarkdownScrollView, _ url: URL, _ itemID: AnyHashable) -> Void)?
+
+    /// Runs when the reader taps the box of a task, such as `- [ ] Milk`.
+    ///
+    /// The closure gets the view, the task and the id of the item with the task. If it is `nil`, a box
+    /// only shows whether the task is done. The view does not change the box itself, so change the text
+    /// of the document in the closure.
+    package var taskHandler:
+        ((_ view: MarkdownScrollView, _ task: MarkdownTask, _ itemID: AnyHashable) -> Void)?
+    {
+        didSet {
+            for (number, view) in documentViews {
+                updateTaskResponder(of: view, number)
+            }
+        }
+    }
+
+    /// Returns the menu for selected text, or `nil` for the menu of the system.
+    ///
+    /// The closure gets the view, the selection and the entries that the system suggests. A selection
+    /// over several items holds the text of all of them. The view also calls it for the actions that
+    /// VoiceOver offers for a text.
+    package var editMenuProvider:
+        (
+            (
+                _ view: MarkdownScrollView, _ selection: MarkdownSelection,
+                _ suggestedActions: [UIMenuElement]
+            ) -> UIMenu?
+        )?
+    {
+        didSet {
+            markdownEditMenu = editMenuProvider.map { provider in
+                MarkdownEditMenu { [weak self] selection, suggestedActions in
+                    self.flatMap { provider($0, selection, suggestedActions) }
+                }
+            }
+            for view in documentViews.values {
+                view.editMenu = markdownEditMenu
+            }
+        }
+    }
+
+    /// The menu that ``editMenuProvider`` makes, as the views of the documents need it.
+    private(set) var markdownEditMenu: MarkdownEditMenu?
+
+    /// Whether the menu of a link to a web page shows a preview, which loads the page.
+    package var showsLinkPreviews = false {
+        didSet {
+            for view in documentViews.values {
+                view.showsLinkPreviews = showsLinkPreviews
+            }
+        }
+    }
+
     let layout = CoreCollectionLayout()
 
     /// The numbers that the core knows the items by.
@@ -1787,6 +1846,10 @@ package final class MarkdownScrollView: UIScrollView {
         view.idleQueue = idleQueue
         view.appearance = document.appearance
         view.touchView = isSelectable ? self : nil
+        view.onOpenLink = { [weak self] in self?.openLink($0, of: number) }
+        view.editMenu = markdownEditMenu
+        view.showsLinkPreviews = showsLinkPreviews
+        updateTaskResponder(of: view, number)
         view.onCardScroll = { [weak self] in
             if let self, layout.selection != nil {
                 setNeedsSelectionLayout()
@@ -1803,12 +1866,40 @@ package final class MarkdownScrollView: UIScrollView {
         restoreLines(of: document, number)
     }
 
+    /// Opens a link in the document of an item.
+    private func openLink(_ destination: String, of number: UInt64) {
+        guard let url = URL(string: destination), let item = items[number] else {
+            return
+        }
+        if let linkHandler {
+            linkHandler(self, url, item.id)
+        } else {
+            window?.windowScene?.open(url, options: nil)
+        }
+    }
+
+    /// Makes the boxes of the tasks in the view of an item react if the app handles them.
+    private func updateTaskResponder(of view: MarkdownSurfaceView, _ number: UInt64) {
+        guard taskHandler != nil, let storage = items[number]?.content.document?.storage else {
+            view.taskResponder = nil
+            return
+        }
+        let action = MarkdownTaskAction { [weak self] task in
+            if let self, let item = items[number] {
+                taskHandler?(self, task, item.id)
+            }
+        }
+        view.taskResponder = TaskResponder(document: storage, taskAction: action)
+    }
+
     private func putAwayDocumentView(of number: UInt64) {
         guard let view = documentViews.removeValue(forKey: number) else {
             return
         }
         view.isHidden = true
         view.showHighlight([])
+        view.onOpenLink = nil
+        view.taskResponder = nil
         view.document = nil
         spareDocumentViews.append(view)
     }
