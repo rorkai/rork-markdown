@@ -3306,9 +3306,9 @@ final class ScrollAnchor {
     /// it. So the rows also count without such rows.
     ///
     /// UIKit can measure a row after one below it as the phone turns, and the list then moves in that order too
-    /// (iOS 27.2 simulator, 2027-01-01). So right after a new width, the move also counts if all moves of the
-    /// pass add up to the growth of all rows that begin above the reader. If the list does not move for one of
-    /// them and the app scrolls by just its growth in the same pass, the two look the same.
+    /// (iOS 27.2 simulator, 2027-01-01). So right after a new width, the rows of a move can start anywhere if all
+    /// moves of the pass add up to the growth of all rows. If the list does not move for a row and the app
+    /// scrolls by just its growth in the same pass, the two look the same.
     private func isGrowth(
         _ distance: CGFloat,
         from offset: CGFloat,
@@ -3320,10 +3320,17 @@ final class ScrollAnchor {
         let rows = resizedRows.prefix { $0.earlierTop <= top }
         let rowsOnScreen = rows.drop { $0.earlierBottom <= earlierOffset }
         let distanceMoved = movesInPass?.distance ?? 0
-        let growth = rows.reduce(0) { $0 + $1.growth }
-        return Self.isGrowth(distance, of: rows, after: distanceMoved)
-            || Self.isGrowth(distance, of: rowsOnScreen, after: distanceMoved)
-            || isSettlingAtNewWidth && abs(growth - distanceMoved - distance) < 1
+        return [rows, rowsOnScreen].contains { rows in
+            let growth = rows.reduce(0) { $0 + $1.growth }
+            let isInAnyOrder =
+                isSettlingAtNewWidth && abs(growth - distanceMoved - distance) < 1
+            return Self.isGrowth(
+                distance,
+                of: rows,
+                after: distanceMoved,
+                isInAnyOrder: isInAnyOrder
+            )
+        }
     }
 
     /// Returns whether a distance is the growth of neighboring rows that start at the first one, or at the
@@ -3332,15 +3339,19 @@ final class ScrollAnchor {
     /// A layout of the app can move the offset once for each row, and a view can scroll back between two of
     /// these moves. A scroll by the app that is only as long as a later row grows still counts, unless
     /// neighboring documents grew by as much.
+    ///
+    /// The neighboring rows can also start at any other row if `isInAnyOrder` is `true`.
     private static func isGrowth(
         _ distance: CGFloat,
         of rows: ArraySlice<ChangedRow>,
-        after distanceMoved: CGFloat
+        after distanceMoved: CGFloat,
+        isInAnyOrder: Bool
     ) -> Bool {
         var growthBefore: CGFloat = 0
         return rows.indices.contains { first in
             defer { growthBefore += rows[first].growth }
-            guard first == rows.startIndex || abs(growthBefore - distanceMoved) < 1 else {
+            let isNext = first == rows.startIndex || abs(growthBefore - distanceMoved) < 1
+            guard isNext || isInAnyOrder else {
                 return false
             }
             var growth: CGFloat = 0
