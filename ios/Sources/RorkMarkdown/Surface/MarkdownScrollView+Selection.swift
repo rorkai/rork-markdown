@@ -227,16 +227,18 @@ extension MarkdownScrollView {
     ///
     /// The text interaction selects nothing here. It takes the place of the word from offsets in the
     /// text of the whole view (iPadOS 27.2, 2027-01-01), which the view would have to build from every
-    /// document. A click in the selection or beside all text leaves the selection as it is.
+    /// document. A click in the selection or beside all words leaves the selection as it is, and so does
+    /// one while a text field refuses to give up the keyboard.
     func selectWord(atClick point: CGPoint) {
         guard let textInteraction, interactionShouldBegin(textInteraction, at: point),
             let place = closestPosition(to: point),
             !isSelected(place),
-            let word = word(at: place, .forward) ?? word(at: place, .backward)
+            let word = word(at: place, .forward) ?? word(at: place, .backward),
+            rects(for: word).contains(where: { $0.rect.insetBy(dx: -8, dy: -8).contains(point) }),
+            becomeFirstResponder()
         else {
             return
         }
-        _ = becomeFirstResponder()
         moveSelection(from: word.start, to: word.end)
     }
 

@@ -47,6 +47,23 @@ struct ScrollViewMenuTests {
         #expect(view.onOpenLink == nil)
     }
 
+    @Test("The menu of a link opens nothing for the item that took the place of its own")
+    func linkMenuKeepsItsItem() throws {
+        let screen = try ListScreen(items: ["[Map](/first)"])
+        let list = screen.list
+        var opened: [AnyHashable] = []
+        list.linkHandler = { _, _, item in opened.append(item) }
+        let view = try #require(list.documentViews.values.first)
+        let link = try #require(view.shownLink(at: CGPoint(x: 5, y: 10)))
+        list.apply([screen.item(1, text: "[Map](/second)")])
+        screen.window.layoutIfNeeded()
+        #expect(list.documentViews.values.first === view)
+        link.open()
+        #expect(opened.isEmpty)
+        view.shownLink(at: CGPoint(x: 5, y: 10))?.open()
+        #expect(opened == [1])
+    }
+
     @Test("The app's menu gets the selected text of all items, after a gesture and after a drag")
     func menuGetsTheSelection() throws {
         let screen = try ListScreen(items: [
@@ -174,6 +191,12 @@ struct ScrollViewMenuTests {
         #expect(try click(at: 9) == "more")
         #expect(try click(at: 1) == "more")
         #expect(try click(at: 5) == "and")
+        let line = list.caretRect(for: try screen.position(17, in: 0))
+        _ = list.hitTest(
+            CGPoint(x: line.maxX + 60, y: line.midY),
+            with: Click(.secondary, keys: [])
+        )
+        #expect(list.selectedTextRange.flatMap(list.text) == "and")
         list.selectAll(nil)
         let all = try #require(list.selectedTextRange)
         #expect(try click(at: 9) == list.text(in: all))
