@@ -1,5 +1,8 @@
 //! Checks what the reader sees of the address of a link.
 
+use std::fs;
+use std::path::Path;
+
 use rork_markdown_layout::link_address::shown_address;
 
 const LONG_HOST: &str = "login.example.com.accounts.example.net";
@@ -17,6 +20,23 @@ fn shown(address: &str) -> String {
 fn check(cases: &[(&str, &str)]) {
     for &(address, text) in cases {
         assert_eq!(shown(address), text, "{address:?}");
+    }
+}
+
+/// The tests of Android and iOS read the same addresses. Those of iOS go through the `URL` of the
+/// system first, which has a column of its own.
+#[test]
+fn shows_the_addresses_that_every_platform_checks() {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/link-addresses/shown.tsv");
+    let rows = fs::read_to_string(file).expect("fixtures/link-addresses/shown.tsv is readable");
+    for row in rows.lines().skip(1) {
+        let columns: Vec<&str> = row.split('\t').collect();
+        let [address, text, _] = columns[..] else {
+            panic!("{row:?} does not have three columns.");
+        };
+        let shown = shown(address).replace(['\u{2066}', '\u{2069}'], "");
+        assert_eq!(shown, text, "{address:?}");
     }
 }
 
