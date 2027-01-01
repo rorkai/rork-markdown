@@ -9,14 +9,14 @@ use rork_markdown_layout::accessibility::{
 };
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
-    self, CopiedText, DocumentText, FragmentId, FragmentPlace, LaidOutText, TextPosition,
-    TextSelection, TextUnit,
+    self, CopiedText, DocumentText, FragmentId, FragmentPlace, KeptTexts, LaidOutText,
+    TextPosition, TextSelection, TextUnit,
 };
 use rork_markdown_layout::fragment::FragmentLines;
 use rork_markdown_math::Spoken;
 
 use super::keyboard::{Listening, Target};
-use super::selection::{KeptTexts, ScrolledCards, SelectedTexts, in_format, unit};
+use super::selection::{ScrolledCards, SelectedTexts, in_format, unit};
 use super::{Document, Shown, with_document};
 use crate::call;
 use crate::drawing::{Frame, whole};

@@ -114,6 +114,7 @@ mod estimate;
 mod fades;
 mod first;
 mod install;
+mod kept_texts;
 mod lines;
 mod off_screen;
 mod place;
@@ -149,6 +150,7 @@ pub use fades::{
 };
 pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
+pub use kept_texts::{KeptTexts, LineHost, TextLook};
 pub use queue::LayoutJob;
 pub use received::NewCode;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};

@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::document::{
-    CardContent, CopiedText, DocumentText, LaidOutText, PlacedCard, TextPosition, TextSelection,
-    TextUnit,
+    CardContent, CopiedText, DocumentText, KeptTexts, LaidOutText, PlacedCard, TextPosition,
+    TextSelection, TextUnit,
 };
 use rork_markdown_layout::element_geometry::SelectionArea;
 
@@ -21,7 +21,7 @@ use crate::jni::{NativeMethod, RawEnvironment, Reference};
 use crate::{Failure, call};
 
 use gestures::{Handle, caret, joined};
-pub(super) use texts::{KeptTexts, SelectedTexts};
+pub(super) use texts::SelectedTexts;
 
 /// Returns the functions that `CoreLibrary` declares for the selection in a document.
 pub fn functions() -> [NativeMethod; 8] {
