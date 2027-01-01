@@ -61,6 +61,14 @@ struct PlaceBetweenDocumentsTests {
         }
     }
 
+    @Test("The row below a message with steps is at the top if the message goes away in a turn")
+    func rowBelowARemovedMessageIsAtTheTop() async throws {
+        let list = try await ListOfSteps([.text(1), .steps(900)])
+        try await list.scroll(toSteps: 0, below: 100)
+        await list.turn { $0.removeMessage() }
+        #expect(abs(try list.distanceOfRowBelowMessage()) < 1)
+    }
+
     /// The text above the steps still waits for its height as the phone turns back.
     @Test("Steps stay at the top if the phone turns back before the turn has ended")
     func stepsStayIfThePhoneTurnsBackInATurn() async throws {
@@ -89,15 +97,20 @@ struct PlaceBetweenDocumentsTests {
         #expect(abs(row.distanceBelowSteps - 100) < 1)
     }
 
-    @Test("The row below a message with steps is at the top if the message goes away in a turn")
-    func rowBelowARemovedMessageIsAtTheTop() async throws {
+    /// A list leaves its window when a navigation controller shows another page, for example.
+    ///
+    /// The turn then asks for 30 more frames at most.
+    @Test("A turn ends if the list leaves its window while a text waits for its height")
+    func turnEndsIfTheListLeavesItsWindow() async throws {
         let row = try await RowWithWaitingText(paragraphs: 60)
         row.scroll(toSteps: 100)
         row.turn()
-        await row.showFrames(2)
-        row.remove()
-        await row.showFrames(4)
-        #expect(abs(row.view.contentOffset.y) < 1)
+        await row.showFrames(40)
+        try #require(row.isInTurn)
+        row.view.removeFromSuperview()
+        await row.showFrames(31)
+        #expect(row.waitsForHeight)
+        #expect(!row.isInTurn)
     }
 
     @Test(
@@ -184,16 +197,17 @@ private struct MessageWithSteps: View {
     }
 }
 
-/// A list on a screen of 320 by 640 points whose third row has steps of the app beside its documents.
+/// A list on a screen of 320 by 640 points whose third row is a message with steps, between short texts.
 @MainActor
 private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionViewDataSource {
     private static var count = 0
     private static let row = 2
-    private static let rowCount = 5
+    private var rowCount = 12
 
     private let view: UIScrollView
     private let parts: [MessageWithSteps.Part]
     private let window: UIWindow
+    private var hasMessage = true
 
     /// Line breaks that do not show and make the texts of each list different, because only one view takes
     /// the layout that is prepared for a text.
@@ -237,7 +251,7 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
         var environment = EnvironmentValues()
         environment.dynamicTypeSize = .large
         environment.legibilityWeight = .regular
-        for row in 0..<Self.rowCount {
+        for row in 0..<rowCount {
             for text in message(ofRow: row).texts {
                 await Markdown.prepareForDisplay(
                     text,
@@ -250,14 +264,14 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
 
     private func message(ofRow row: Int) -> MessageWithSteps {
         MessageWithSteps(
-            parts: row == Self.row ? parts : [.text(1)],
+            parts: row == Self.row && hasMessage ? parts : [.text(1)],
             name: "Row \(row)",
             ending: ending
         )
     }
 
     func collectionView(_ view: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        Self.rowCount
+        rowCount
     }
 
     func collectionView(
@@ -270,7 +284,7 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
     }
 
     func tableView(_ view: UITableView, numberOfRowsInSection section: Int) -> Int {
-        Self.rowCount
+        rowCount
     }
 
     func tableView(_ view: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -318,13 +332,33 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
         try #require(abs(self.distance(belowSteps: number) - distance) < 1)
     }
 
+    /// Removes the message, so that the row below it takes its place.
+    func removeMessage() {
+        hasMessage = false
+        rowCount -= 1
+        let row = IndexPath(item: Self.row, section: 0)
+        UIView.performWithoutAnimation {
+            (view as? UITableView)?.deleteRows(at: [row], with: .none)
+            (view as? UICollectionView)?.deleteItems(at: [row])
+        }
+    }
+
+    /// Returns how far below the top of the visible area the row begins that was below the message.
+    func distanceOfRowBelowMessage() throws -> CGFloat {
+        let row = IndexPath(item: Self.row, section: 0)
+        return try #require(view.frameOfRow(at: row)).minY - view.contentOffset.y
+    }
+
     /// Turns the list with an animation, and returns once it has ended and the texts have their heights.
-    func turn() async {
+    ///
+    /// - Parameter change: Changes the list in the turn, before its rows have the new width.
+    func turn(change: @escaping (ListOfSteps) -> Void = { _ in }) async {
         UIView.animate(withDuration: 3_600) {
             self.view.frame.size = CGSize(
                 width: self.view.frame.height,
                 height: self.view.frame.width
             )
+            change(self)
             self.window.layoutIfNeeded()
         }
         CATransaction.flush()
@@ -383,9 +417,6 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     private let jobs = HeldJobs(isHolding: false)
     private let window: UIWindow
 
-    /// Whether the row with the text is there, above a row without any.
-    private var hasText = true
-
     init(paragraphs: Int) async throws {
         document = DocumentStorage(
             width: 320,
@@ -416,7 +447,7 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     }
 
     func collectionView(_ view: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        hasText ? 2 : 1
+        2
     }
 
     func collectionView(
@@ -424,7 +455,7 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
         cellForItemAt indexPath: IndexPath
     ) -> UICollectionViewCell {
         let cell = view.dequeueReusableCell(withReuseIdentifier: "row", for: indexPath)
-        if indexPath.item == 0, hasText {
+        if indexPath.item == 0 {
             cell.contentView.addSubview(surface)
         }
         return cell
@@ -437,7 +468,7 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     ) -> CGSize {
         CGSize(
             width: view.bounds.width,
-            height: indexPath.item == 0 && hasText ? heightOfText + Self.heightOfSteps : 2_000
+            height: indexPath.item == 0 ? heightOfText + Self.heightOfSteps : 400
         )
     }
 
@@ -448,6 +479,11 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     /// Whether a part of the text has no exact height for the width yet.
     var waitsForHeight: Bool {
         document.layout.awaitsHeightsForWidth
+    }
+
+    /// Whether the reader's place still belongs to a turn, which asks for every frame.
+    var isInTurn: Bool {
+        surface.scrollAnchor?.isInTurn == true
     }
 
     /// How far below the start of the steps the visible area begins.
@@ -464,15 +500,6 @@ private final class RowWithWaitingText: NSObject, UICollectionViewDataSource,
     func turn() {
         jobs.isHolding = true
         view.frame.size = CGSize(width: view.frame.height, height: view.frame.width)
-        layOut()
-    }
-
-    /// Removes the row with the text and the steps.
-    func remove() {
-        hasText = false
-        UIView.performWithoutAnimation {
-            view.deleteItems(at: [IndexPath(item: 0, section: 0)])
-        }
         layOut()
     }
 

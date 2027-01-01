@@ -616,6 +616,9 @@ final class ScrollAnchor {
         /// Whether the row holds documents.
         var hasDocuments: Bool
 
+        /// The first document in the row, which tells the row from another one that got its cell.
+        weak var firstDocument: DocumentLayout?
+
         /// The number of documents in the row that end above the place.
         let documentsAbove: Int
 
@@ -984,6 +987,7 @@ final class ScrollAnchor {
             indexPath: indexPath,
             rowCount: scrollView.numberOfRows,
             hasDocuments: !documents(in: row).isEmpty,
+            firstDocument: documents(in: row).first?.layout,
             documentsAbove: documentsAbove,
             space: space,
             partAbove: length > 0
@@ -1084,10 +1088,11 @@ final class ScrollAnchor {
     /// Returns whether a document in the row of ``placeInRow`` has still to take its exact height for the
     /// width.
     ///
-    /// A document in a hidden cell or outside a window can wait for as long as it is there.
+    /// Without a window or in a hidden cell, a document could wait for as long as the list exists, and the turn
+    /// would ask for every frame until then.
     private func awaitsDocumentsOfPlace(in scrollView: UIScrollView) -> Bool {
-        guard let cell = placeInRow.flatMap({ cell(of: $0, in: scrollView) }), !cell.isHidden,
-            cell.window != nil
+        guard scrollView.window != nil,
+            let cell = placeInRow.flatMap({ cell(of: $0, in: scrollView) }), !cell.isHidden
         else {
             return false
         }
@@ -1168,8 +1173,9 @@ final class ScrollAnchor {
     /// Returns the index path that the cell of a place has after the app added or removed rows, or `nil` if
     /// the cell does not show the row any more.
     ///
-    /// The scroll view can use the cell again for another row in the same layout pass. That row is
-    /// farther from the earlier index path than the rows that came or went can have moved it.
+    /// The scroll view can use the cell again for another row in the same layout pass. That row shows another
+    /// document, or it is farther from the earlier index path than the rows that came or went can have moved
+    /// it.
     private func indexPathOfCell(
         of place: PlaceInRow,
         in scrollView: UIScrollView,
@@ -1178,7 +1184,8 @@ final class ScrollAnchor {
         guard let cell = place.cell, !cell.isHidden,
             let indexPath = scrollView.indexPathOfRow(in: cell),
             indexPath.section == place.indexPath.section,
-            documents(in: cell).isEmpty != place.hasDocuments
+            documents(in: cell).isEmpty != place.hasDocuments,
+            documents(in: cell).first?.layout === place.firstDocument
         else {
             return nil
         }
@@ -1211,7 +1218,10 @@ final class ScrollAnchor {
             return false
         }
         let barHeight = Self.barHeight(of: scrollView)
-        place.cell = scrollView.cellOfRow(at: place.indexPath) ?? place.cell
+        if let cell = scrollView.cellOfRow(at: place.indexPath) {
+            place.cell = cell
+            place.firstDocument = documents(in: cell).first?.layout
+        }
         place.space = space(of: place, inRowOfHeight: row.height, of: scrollView)
         offset =
             row.minY + place.space.lowerBound
