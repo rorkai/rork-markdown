@@ -124,7 +124,7 @@ fn destination(
     y: f64,
     cards: &[PlacedCard],
 ) -> Option<String> {
-    let link = layout.link_at(x, y, cards)?;
+    let link = layout.link_at(x, y, 0.0, cards)?;
     Some(link.destination.to_owned())
 }
 
@@ -210,6 +210,7 @@ fn ink_that_rises_into_a_link_above_does_not_open_it() {
 
     let layout = document(markdown, &[above, (inked(-8.0, 18.0), plain())]);
     assert_eq!(destination(&layout, 50.0, 13.0, &[]), None);
+    assert!(layout.link_at(50.0, 13.0, 5.0, &[]).is_none());
 }
 
 #[test]
@@ -255,7 +256,7 @@ fn a_link_moves_with_its_card_and_is_gone_where_the_card_hides_it() {
     assert!(at(12.0, 10.0, &of_block));
     assert!(!at(10.5, 10.0, &of_block));
     assert!(!at(41.0, 10.0, &of_block));
-    let link = layout.link_at(12.0, 10.0, &of_block).unwrap();
+    let link = layout.link_at(12.0, 10.0, 0.0, &of_block).unwrap();
     assert_eq!(
         link.frames,
         [0.0, 20.0].map(|top| Frame {
@@ -274,6 +275,59 @@ fn a_link_moves_with_its_card_and_is_gone_where_the_card_hides_it() {
     assert!(at(30.0, 30.0, &of_line));
     let of_another = [card(CardContent::Block(place.block + 1))];
     assert!(at(80.0, 10.0, &of_another));
+}
+
+#[test]
+fn a_link_beside_a_touch_opens_up_to_its_reach() {
+    let part = |left, right, top| Frame {
+        left,
+        right,
+        ..line(top)
+    };
+    let layout = document(
+        "[a](/a)\n\n[b](/b)\n",
+        &[
+            (height(20.0), linked(&[part(20.0, 40.0, 0.0)])),
+            (height(20.0), linked(&[part(60.0, 80.0, 0.0)])),
+        ],
+    );
+    let below = layout.fragments(0.0..100.0).last().unwrap();
+    let (top, block) = (below.top, below.id.block);
+    let near = |x, y, reach, cards: &[PlacedCard]| {
+        let link = layout.link_at(x, y, reach, cards);
+        link.map(|link| link.destination.to_owned())
+    };
+    let at = |x, y| near(x, y, 5.0, &[]);
+    assert_eq!(at(15.1, 10.0).as_deref(), Some("/a"));
+    assert_eq!((at(15.0, 10.0), at(45.0, 10.0)), (None, None));
+    assert_eq!(at(16.0, -2.9).as_deref(), Some("/a"));
+    assert_eq!(at(16.0, -3.0), None);
+    assert_eq!(at(70.0, top + 24.9).as_deref(), Some("/b"));
+    assert_eq!(at(70.0, top + 25.0), None);
+    assert_eq!(near(40.0, 10.0, 0.0, &[]), None);
+
+    let between = (20.0 + top) / 2.0;
+    let wide = |y| near(50.0, y, 20.0, &[]);
+    assert_eq!(wide(between - 1.0).as_deref(), Some("/a"));
+    assert_eq!(wide(between + 1.0).as_deref(), Some("/b"));
+
+    let card = |content| PlacedCard {
+        content,
+        frame: Frame {
+            left: 0.0,
+            top: top - 4.0,
+            right: 300.0,
+            bottom: top + 24.0,
+        },
+        columns: 1.0..299.0,
+        offset: -30.0,
+    };
+    let of_block = [card(CardContent::Block(block))];
+    assert_eq!(near(87.0, top + 5.0, 5.0, &of_block).as_deref(), Some("/b"));
+    assert_eq!(near(57.0, top + 5.0, 5.0, &of_block), None);
+    assert_eq!(near(41.0, top - 3.0, 9.0, &of_block), None);
+    let of_view = [card(CardContent::Block(block + 1))];
+    assert_eq!(near(57.0, top + 5.0, 5.0, &of_view), None);
 }
 
 #[test]

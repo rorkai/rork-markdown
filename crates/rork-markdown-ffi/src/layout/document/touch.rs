@@ -131,7 +131,7 @@ pub unsafe extern "C" fn rmd_document_layout_link_at(
         cards,
         out_link,
         |state, cards| {
-            let link = state.layout.link_at(x, y, cards);
+            let link = state.layout.link_at(x, y, 0.0, cards);
             link.map(RmdTouchedLink::from)
         },
     )
