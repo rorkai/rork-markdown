@@ -317,13 +317,21 @@ final class ScrollAnchor {
     /// or the views cannot tell yet.
     private var isAnimationOfUIKit: Bool?
 
-    /// UIKit's scroll back to the end of a collection view with shorter content.
+    /// Whether the animation that scrolls the scroll view began outside its content and has not made a step
+    /// since, or `nil` if none runs.
+    ///
+    /// Only UIKit starts one there. The next step can be one of an app's scroll that has taken its place.
+    private var isNewReturnOfUIKit: Bool?
+
+    /// UIKit's scroll back to the end or to the top of a collection view with shorter content.
     ///
     /// It takes 0.3 seconds and follows a cosine (iOS 26.5 simulator, 2026-12-30).
-    struct ReturnToEnd {
+    struct ReturnToEdge {
         let startTime: TimeInterval
         var start: CGFloat
-        var end: CGFloat
+
+        /// The offset at the end or at the top of the content.
+        var edge: CGFloat
 
         /// The offset after the latest step.
         var offset: CGFloat
@@ -337,13 +345,14 @@ final class ScrollAnchor {
         /// UIKit does not report that it began.
         func isOvertaken(at time: TimeInterval) -> Bool {
             let progress = min(1, (time - startTime + 1.0 / 30) / 0.3)
-            return offset < start - (start - end) * (1 - cos(.pi * progress)) / 2 - 1
+            let farthest = start + (edge - start) * (1 - cos(.pi * progress)) / 2
+            return start > edge ? offset < farthest - 1 : offset > farthest + 1
         }
 
         /// Moves the scroll by the height that rows above the reader gained.
         mutating func move(by distance: CGFloat) {
             start += distance
-            end += distance
+            edge += distance
             offset += distance
         }
     }
@@ -405,8 +414,8 @@ final class ScrollAnchor {
     /// The offset to which UIKit has put a row back, until the views scroll again.
     private var offsetAfterReload: CGFloat?
 
-    /// UIKit's scroll back to the end that runs, or `nil` if none does.
-    private var returnToEndOfUIKit: ReturnToEnd?
+    /// UIKit's scroll back to the end or to the top that runs, or `nil` if none does.
+    private var returnOfUIKit: ReturnToEdge?
 
     /// An animated scroll of the app, and the end that the content had when it began.
     private struct AnimatedScroll {
@@ -1489,12 +1498,13 @@ final class ScrollAnchor {
             if isAtOtherWidth(than: scrollView), !isScrolling, let observedOffset {
                 noteMoveInPass(of: scrollView, from: observedOffset)
             }
+            noteStartOfAnimation(of: scrollView, at: observedOffset ?? scrollView.contentOffset.y)
             observedOffset = scrollView.contentOffset.y
             noteWhetherAtEnd(of: scrollView)
             watchAnimatedScroll(of: scrollView)
         }
-        let hasContentChangedInReturn = returnToEndOfUIKit?.hasContentChanged == true
-        returnToEndOfUIKit?.hasContentChanged = false
+        let hasContentChangedInReturn = returnOfUIKit?.hasContentChanged == true
+        returnOfUIKit?.hasContentChanged = false
         noteLargestHeight(of: scrollView)
         lookForPlaceInRow(of: scrollView)
         noteMoveToEarlyEnd(in: scrollView)
@@ -1511,7 +1521,11 @@ final class ScrollAnchor {
         if scrollView.contentOffset.y == offsetBeforeMove {
             pendingLayout = nil
         }
+        let isStepOfReturn = isNewReturnOfUIKit == true
         noteAnimation(of: scrollView)
+        if isStepOfReturn, scrollView.isScrollAnimating {
+            isNewReturnOfUIKit = false
+        }
         if hasContentChangedInReturn,
             abs(scrollView.contentOffset.y - Self.end(of: scrollView, growth: 0)) < 1
         {
@@ -1874,21 +1888,41 @@ final class ScrollAnchor {
     /// In a table view, UIKit starts its own animations only while the content changes its size, so
     /// any other one is the app's (iOS 26.5 and 27.2 simulators, 2026-12-25).
     ///
-    /// In any other scroll view, UIKit's return to the end is the animation that has been past the
-    /// end. An app's scroll from the end to an earlier message gets past the end only if a row gets
-    /// shorter meanwhile. Otherwise the views leave it alone. A move that UIKit makes before the
-    /// content grows can look as if the offset were past the end, so it must not count here.
+    /// In any other scroll view, UIKit's return to the end or to the top is the animation that begins outside
+    /// the content, or one that has been past the end. An app's scroll from the end to an earlier message
+    /// gets past the end only if a row gets shorter meanwhile. Otherwise the views leave it alone. A move
+    /// that UIKit makes before the content grows can look as if the offset were past the end, so it must not
+    /// count here.
     private func noteAnimation(of scrollView: UIScrollView) {
+        noteStartOfAnimation(of: scrollView, at: scrollView.contentOffset.y)
         guard scrollView.isScrollAnimating else {
             isAnimationOfUIKit = nil
-            returnToEndOfUIKit = nil
+            returnOfUIKit = nil
             return
         }
         if scrollView is UITableView {
             isAnimationOfUIKit = isAnimationOfUIKit ?? isResizing
-        } else if scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) + 1 {
+        } else if isNewReturnOfUIKit == true
+            || scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) + 1
+        {
             isAnimationOfUIKit = isAnimationOfUIKit ?? true
         }
+    }
+
+    /// Notes whether an animation that the views have not seen yet began at an offset outside the content.
+    private func noteStartOfAnimation(of scrollView: UIScrollView, at offset: CGFloat) {
+        guard scrollView.isScrollAnimating else {
+            isNewReturnOfUIKit = nil
+            return
+        }
+        isNewReturnOfUIKit =
+            isNewReturnOfUIKit ?? Self.isOutsideContent(of: scrollView, at: offset)
+    }
+
+    /// Returns whether an offset is more than a point past the end of the content or above its top.
+    private static func isOutsideContent(of scrollView: UIScrollView, at offset: CGFloat) -> Bool {
+        offset > end(of: scrollView, growth: 0) + 1
+            || offset < -scrollView.adjustedContentInset.top - 1
     }
 
     /// Watches an animated scroll of the app, and follows the end once the scroll has stopped at the end
@@ -1969,35 +2003,35 @@ final class ScrollAnchor {
             .flatMap { (scrollView as? UICollectionView)?.indexPath(for: $0) }
     }
 
-    /// Notes a step of UIKit's scroll back to the end, which begins as the content of a collection view gets
-    /// shorter.
+    /// Notes a step of UIKit's scroll back to the end or to the top, which begins as the content of a
+    /// collection view gets shorter.
     ///
     /// UIKit reports the size of the content after each step. It has moved the offset by the growth of rows
     /// above the reader before it reports their new height.
-    private func noteReturnToEnd(of scrollView: UIScrollView, hasContentChanged: Bool) {
+    private func noteReturn(of scrollView: UIScrollView, hasContentChanged: Bool) {
         guard scrollView is UICollectionView, isAnimationOfUIKit == true else {
             return
         }
         let offset = scrollView.contentOffset.y
-        guard let earlierOffset = returnToEndOfUIKit?.offset else {
-            let end = Self.end(of: scrollView, growth: 0)
-            returnToEndOfUIKit = ReturnToEnd(
+        guard let earlierOffset = returnOfUIKit?.offset else {
+            let top = -scrollView.adjustedContentInset.top
+            returnOfUIKit = ReturnToEdge(
                 startTime: CACurrentMediaTime(),
                 start: offset,
-                end: end,
+                edge: offset < top ? top : Self.end(of: scrollView, growth: 0),
                 offset: offset
             )
             return
         }
         if hasContentChanged {
-            returnToEndOfUIKit?.move(by: offset - earlierOffset)
-            returnToEndOfUIKit?.hasContentChanged = true
+            returnOfUIKit?.move(by: offset - earlierOffset)
+            returnOfUIKit?.hasContentChanged = true
         } else {
-            returnToEndOfUIKit?.offset = offset
+            returnOfUIKit?.offset = offset
         }
-        if returnToEndOfUIKit?.isOvertaken(at: CACurrentMediaTime()) == true {
+        if returnOfUIKit?.isOvertaken(at: CACurrentMediaTime()) == true {
             isAnimationOfUIKit = false
-            returnToEndOfUIKit = nil
+            returnOfUIKit = nil
         }
     }
 
@@ -2066,7 +2100,9 @@ final class ScrollAnchor {
         }
         isScrolling = true
         defer { isScrolling = false }
-        list.contentOffset.y = target(in: list, shift: 0, growth: 0, hasSelection: false)
+        let target = target(in: list, shift: 0, growth: 0, hasSelection: false)
+        endReturnOfUIKit(in: list, before: target)
+        list.contentOffset.y = target
         observedOffset = list.contentOffset.y
     }
 
@@ -2286,6 +2322,7 @@ final class ScrollAnchor {
             if staysAboveNewRows(in: scrollView) {
                 scrollsAfterContentGrows = false
             }
+            noteStartOfAnimation(of: scrollView, at: scrollView.contentOffset.y)
             if let table = scrollView as? UITableView {
                 if heightBeforeResize == nil {
                     noteFirstRowAtEnd(of: table)
@@ -2303,7 +2340,7 @@ final class ScrollAnchor {
             return
         }
         noteAnimation(of: scrollView)
-        noteReturnToEnd(
+        noteReturn(
             of: scrollView,
             hasContentChanged: scrollView.contentSize.height != heightBeforeResize
         )
@@ -3379,10 +3416,8 @@ final class ScrollAnchor {
 
     /// Scrolls the scroll view after the changes of a Markdown view and moves the place with it.
     ///
-    /// If ``movesOffset(of:hasSelection:)`` returns `false`, the place only takes the current offset. A
-    /// scroll to the end of a collection view or a table view stops the animation with which UIKit
-    /// returns to the end, because UIKit adds the rest of that animation to every other move. The
-    /// bounce ends too if the scroll view has already moved to its new end by itself.
+    /// If ``movesOffset(of:hasSelection:)`` returns `false`, the place only takes the current offset.
+    /// Otherwise the bounce ends if the scroll view has already moved to its new end by itself.
     ///
     /// UIKit rounds every offset to a pixel, so the method leaves an offset that is within half a pixel
     /// of its target. It allows a thousandth of a pixel more for the rounding error of the comparison.
@@ -3425,9 +3460,7 @@ final class ScrollAnchor {
                 rowsAtEnd = noteRowsAtEnd(of: scrollView, count: scrollView.numberOfRows)
             }
         }
-        if target >= Self.end(of: scrollView, growth: 0) {
-            endReturnOfUIKit(in: scrollView)
-        }
+        endReturnOfUIKit(in: scrollView, before: target)
         let scale = max(1, scrollView.traitCollection.displayScale)
         guard abs(scrollView.contentOffset.y - target) * scale > 0.501,
             !followsEnd || !scrollView.isScrollAnimating || isAnimationOfUIKit == true
@@ -3441,14 +3474,28 @@ final class ScrollAnchor {
         }
     }
 
-    /// Stops the animation with which UIKit returns a list or a table view to its end, because UIKit adds
-    /// the rest of it to every other move.
+    /// Stops UIKit's scroll back to the end or to the top before the views scroll to a target.
+    ///
+    /// If the target is above the end, only a scroll that a turn has just started ends. An animated scroll of
+    /// the app can have taken the place of any other. Under a finger, no scroll ends.
+    private func endReturnOfUIKit(in scrollView: UIScrollView, before target: CGFloat) {
+        noteAnimation(of: scrollView)
+        let hasJustStarted = isInTurn && isNewReturnOfUIKit == true
+        let isAtEnd = target >= Self.end(of: scrollView, growth: 0)
+        if !isTouched(scrollView), hasJustStarted || isAtEnd {
+            endReturnOfUIKit(in: scrollView)
+        }
+    }
+
+    /// Stops the animation with which UIKit returns a list or a table view to its end or to its top, because
+    /// UIKit adds the rest of it to every other move.
     private func endReturnOfUIKit(in scrollView: UIScrollView) {
         noteAnimation(of: scrollView)
         if scrollView.isListOrTable, isAnimationOfUIKit == true {
             scrollView.stopScrollingAndZooming()
             isAnimationOfUIKit = nil
-            returnToEndOfUIKit = nil
+            isNewReturnOfUIKit = nil
+            returnOfUIKit = nil
         }
     }
 
