@@ -149,7 +149,12 @@ extension MarkdownSurfaceView {
         let height = intrinsicContentSize.height
         guard height != rowHeightCheck.latestHeight, window != nil, !hasDocumentHeight,
             let cell = enclosingCell, cell !== Self.measuredCell, !listKeepsRowHeights,
-            !rowHeightCheck.isIgnored,
+            !isReaderAboveEndInTurn
+        else {
+            return
+        }
+        noteRowsBeforeNewHeight()
+        guard !rowHeightCheck.isIgnored,
             rowHeightCheck.earlyRequests < RowHeightCheck.mostEarlyRequests,
             isInHeaderOrFooter || !isInCellWithoutRow
         else {
@@ -170,18 +175,42 @@ extension MarkdownSurfaceView {
     /// of the phone.
     ///
     /// If the list ignores the view, the request stays as SwiftUI makes it. UIKit then takes both for one,
-    /// and a layout that sets the heights itself has to answer only once.
+    /// and a layout that sets the heights itself has to answer only once. The request also stays as it is
+    /// while ``isReaderAboveEndInTurn`` is `true`.
     private func measureAgain(_ cell: UIView) {
         let cellAround = Self.measuredCell
         Self.measuredCell = cell
         defer { Self.measuredCell = cellAround }
         let isAnimated = UIView.areAnimationsEnabled && UIView.inheritedAnimationDuration > 0
-        guard !isAnimated, !rowHeightCheck.isIgnored else {
+        guard !isAnimated, !rowHeightCheck.isIgnored, !isReaderAboveEndInTurn else {
             cell.invalidateIntrinsicContentSize()
             return
         }
+        noteRowsBeforeNewHeight()
         UIView.performWithoutAnimation {
             cell.invalidateIntrinsicContentSize()
+        }
+    }
+
+    /// Whether the scroll view turns while the reader is above its end.
+    ///
+    /// The list then moves the offset for each row that takes a height, and the place tells these moves by the
+    /// frames of the cells. Without an animation, the cells would already have their new frames by then.
+    private var isReaderAboveEndInTurn: Bool {
+        guard let scrollView, let scrollAnchor else {
+            return false
+        }
+        return scrollAnchor.takesWidth(of: scrollView) && !scrollAnchor.followsEnd
+    }
+
+    /// Notes the rows on screen before the row of the view takes a new height, unless the scroll view turns.
+    ///
+    /// SwiftUI can ask for the height without an animation too, so the view notes the rows even if it does not
+    /// ask itself. In a turn, a list can move for one row after another while its cells still have their
+    /// earlier frames, and the place compares the layout with those.
+    private func noteRowsBeforeNewHeight() {
+        if let scrollView, let scrollAnchor, !scrollAnchor.takesWidth(of: scrollView) {
+            scrollAnchor.noteRowsBeforeNewHeights(in: scrollView)
         }
     }
 

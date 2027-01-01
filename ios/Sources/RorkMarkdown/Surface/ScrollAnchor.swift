@@ -1003,6 +1003,12 @@ final class ScrollAnchor {
         scrollView.isListOrTable && width.map { $0 != scrollView.bounds.width } ?? false
     }
 
+    /// Returns whether a list or a table view takes a new width, from the moment it has that width until the turn
+    /// is over.
+    func takesWidth(of scrollView: UIScrollView) -> Bool {
+        isInTurn || isAtOtherWidth(than: scrollView)
+    }
+
     /// Moves the place with the document that it was in or above, after a list or a table view took
     /// a new width and moved its rows.
     ///
@@ -1468,6 +1474,7 @@ final class ScrollAnchor {
             return
         }
         isInTurn = true
+        rowsBeforeNewHeights = nil
         largestHeight = 0
         noteLargestHeight(of: scrollView)
         if scrollView.isListOrTable {
@@ -1720,7 +1727,31 @@ final class ScrollAnchor {
         viewWithText = view
         rowCount = Self.rowCount(of: scrollView)
         followedRow = nil
-        view.setAnchor(toOffset: offsetBeforeGrowth, in: scrollView)
+        view.setAnchor(
+            toOffset: offsetBeforeGrowth
+                + distanceMovedBeforeOffset(ofRowWith: view, in: scrollView),
+            in: scrollView
+        )
+    }
+
+    /// Returns the points by which the row of a view has moved down since ``rowsBeforeNewHeights``, or 0 if no
+    /// rows are noted.
+    ///
+    /// Without an animation, UIKit gives a cell its new height around its center before it moves the offset. The
+    /// cell takes its new place only after that (iOS 26.5 and 27.2 simulators, 2027-01-01).
+    private func distanceMovedBeforeOffset(
+        ofRowWith view: MarkdownSurfaceView,
+        in scrollView: UIScrollView
+    ) -> CGFloat {
+        guard let list = scrollView as? UICollectionView, let rowsBeforeNewHeights,
+            rowsBeforeNewHeights.count == Self.rowCount(of: list),
+            let cell = view.enclosingCell as? UICollectionViewCell,
+            let indexPath = list.indexPath(for: cell),
+            let earlier = rowsBeforeNewHeights.frames[indexPath]
+        else {
+            return 0
+        }
+        return cell.frame.minY - earlier.minY
     }
 
     /// Makes the place an offset again if it moved with the text of a view.
@@ -2613,25 +2644,33 @@ final class ScrollAnchor {
         let frames: [IndexPath: CGRect]
     }
 
-    /// The rows on screen before documents take the heights that they waited with, or `nil` at any other
-    /// time.
+    /// The rows on screen before a cell is told without an animation to measure its content again, or `nil` at
+    /// any other time.
     private var rowsBeforeNewHeights: RowFrames?
 
-    /// Notes the frames of the rows on screen before a view gives its document the heights that it waited
-    /// with.
+    /// How often a cell was told without an animation to measure its content again.
+    private var newHeightCount = 0
+
+    /// Notes the frames of the rows on screen before a view tells its cell without an animation to measure its
+    /// content again.
     ///
-    /// UIKit gives a cell that is told to measure its content again the new height before it moves the
-    /// offset, so the cell does not tell any more by how much its row grows (iOS 26.5 and 27.2 simulators,
-    /// 2026-12-31). The list takes the heights in the next layout pass, which can run in the next frame
-    /// after its display links. The note therefore ends a frame later.
+    /// UIKit then gives the cell the new height before it moves the offset, so the cell does not tell any more
+    /// by how much its row grows (iOS 26.5 and 27.2 simulators, 2026-12-31). The list takes the heights in the
+    /// next layout pass, which can run in the next frame after its display links. The note therefore ends a
+    /// frame after that of the last such request.
     func noteRowsBeforeNewHeights(in scrollView: UIScrollView) {
-        guard let list = scrollView as? UICollectionView, rowsBeforeNewHeights == nil else {
+        guard let list = scrollView as? UICollectionView else {
             return
         }
-        rowsBeforeNewHeights = Self.framesOfRows(in: list)
+        rowsBeforeNewHeights = rowsBeforeNewHeights ?? Self.framesOfRows(in: list)
+        newHeightCount += 1
+        let count = newHeightCount
         NextFrame.main.schedule { [weak self] in
             NextFrame.main.schedule { [weak self] in
-                self?.rowsBeforeNewHeights = nil
+                guard let self, newHeightCount == count else {
+                    return
+                }
+                rowsBeforeNewHeights = nil
             }
         }
     }
@@ -3368,7 +3407,8 @@ final class ScrollAnchor {
     /// the growth lies above the reader. A ``placeInRow`` tells it by itself.
     ///
     /// The views return to the end only while they follow other content too. If the reader has opened
-    /// a section with a tap, the list stays where UIKit leaves it.
+    /// a section with a tap, or the rows take their first heights, the list stays where UIKit leaves it. The
+    /// reader goes on to follow the end in both cases, because neither of them has scrolled.
     private func movedWithRows(
         _ resizedRows: [ChangedRow],
         by distance: CGFloat,
@@ -3382,7 +3422,7 @@ final class ScrollAnchor {
             return false
         }
         startMovingWithVisibleText(in: list)
-        guard viewWithText != nil || followsEnd && followsOtherContent else {
+        guard viewWithText != nil || followsEnd else {
             return false
         }
         awaitsContentSize = true
@@ -3392,8 +3432,10 @@ final class ScrollAnchor {
         if let viewWithText {
             viewWithText.returnToScrollAnchor()
             followRowOffScreen(in: list)
-        } else {
+        } else if followsOtherContent {
             returnToEnd()
+        } else {
+            offset += distance
         }
         return true
     }
