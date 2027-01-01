@@ -100,8 +100,8 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         guard let link = configuration.identifier as? VisibleLink else {
             return
         }
-        animator.addCompletion { [weak surface] in
-            surface?.onOpenLink?(link.destination)
+        animator.addCompletion {
+            link.open()
         }
     }
 
@@ -153,8 +153,8 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
                 ? String(localized: "Open Link", bundle: #bundle)
                 : String(localized: "Open", bundle: #bundle),
             image: UIImage(systemName: "safari")
-        ) { [weak surface] _ in
-            surface?.onOpenLink?(link.destination)
+        ) { _ in
+            link.open()
         }
         let read = UIAction(
             title: String(localized: "Add to Reading List", bundle: #bundle),
@@ -245,17 +245,27 @@ final class VisibleLink: NSObject, NSCopying {
         frames.reduce(.null) { $0.union($1) }
     }
 
+    /// What opened links in the view when the menu was made.
+    ///
+    /// While the menu is open, the view can get another document, whose links open in another way.
+    private let onOpen: ((String) -> Void)?
+
     /// Creates a link from the rectangles that the reader sees.
     ///
     /// The result is `nil` if the destination is not an address, which a tap does not open either,
     /// or if the reader sees none of the link.
-    init?(destination: String, frames: [CGRect]) {
+    init?(destination: String, frames: [CGRect], onOpen: ((String) -> Void)?) {
         guard let url = URL(string: destination), !frames.isEmpty else {
             return nil
         }
         self.destination = destination
         self.url = url
         self.frames = frames
+        self.onOpen = onOpen
+    }
+
+    func open() {
+        onOpen?(destination)
     }
 
     func copy(with zone: NSZone? = nil) -> Any {

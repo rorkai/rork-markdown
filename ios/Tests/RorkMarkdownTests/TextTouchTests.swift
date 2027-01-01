@@ -4,7 +4,7 @@ import UIKit
 @_spi(TextEngine) @testable import RorkMarkdown
 
 /// A finger at a place in a window.
-private final class Finger: UITouch {
+final class Finger: UITouch {
     var place = CGPoint.zero
     var taps = 1
     var kind = TouchType.direct

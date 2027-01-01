@@ -7,17 +7,26 @@ public import UIKit
 /// the text that was on the screen when the view asked for the menu, also while the text of
 /// the view goes on growing.
 public struct MarkdownSelection: Equatable, Sendable {
-    /// Where the Markdown comes from.
+    /// Where the text and the Markdown come from.
     private enum Source: Sendable {
-        case text(String)
-        case excerpt(DocumentExcerpt)
+        case text(String, markdown: String)
+        case excerpt(DocumentExcerpt, text: String)
+
+        /// The items of a scroll view, which can hold so much text that a menu opens late if it waits
+        /// for it.
+        case items(CopiedItems)
     }
 
     /// The text as the reader sees it, which Copy gives as plain text.
     ///
     /// Blocks have an empty line between them, and the cells of a table row a tab. List items keep
     /// their markers and numbers. A formula is its TeX, and an image its alternative text.
-    public let text: String
+    public var text: String {
+        switch source {
+        case .text(let text, _), .excerpt(_, let text): text
+        case .items(let items): items.plainText
+        }
+    }
 
     private let source: Source
 
@@ -37,8 +46,9 @@ public struct MarkdownSelection: Equatable, Sendable {
     /// selection and of the paragraphs that it cuts.
     public var markdown: String {
         switch source {
-        case .text(let text): text
-        case .excerpt(let excerpt): excerpt.markdown() ?? text
+        case .text(_, let markdown): markdown
+        case .excerpt(let excerpt, let text): excerpt.markdown() ?? text
+        case .items(let items): items.markdown
         }
     }
 
@@ -48,14 +58,17 @@ public struct MarkdownSelection: Equatable, Sendable {
     ///   - text: The text as the reader sees it.
     ///   - markdown: The same text as Markdown.
     public init(text: String, markdown: String) {
-        self.text = text
-        source = .text(markdown)
+        source = .text(text, markdown: markdown)
     }
 
     /// Creates a selection from the text that Copy gives and the part of the document that it is.
     init(text: String, excerpt: DocumentExcerpt) {
-        self.text = text
-        source = .excerpt(excerpt)
+        source = .excerpt(excerpt, text: text)
+    }
+
+    /// Creates a selection over items of a scroll view, whose text is written when the app reads it.
+    init(_ items: CopiedItems) {
+        source = .items(items)
     }
 
     /// Returns whether two selections have the same text and the same Markdown.
