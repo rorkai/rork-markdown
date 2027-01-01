@@ -1569,7 +1569,9 @@ private func turnLetsGoOfThePlace(end: EndOfTurn) async throws {
     #expect(place == nil)
 }
 
-/// The document gets new text in every frame after the turn, which is not a height for the new width.
+/// The document waits for more text when the turn ends.
+///
+/// Its height counts as estimated until that text comes, but the turn does not wait for it.
 @MainActor
 @Test("A list stays at its end in a turn in which a document grows, and then leaves it to the app")
 func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
@@ -1585,13 +1587,11 @@ func listStaysAtItsEndDuringATurnAndThenLeavesItToTheApp() async throws {
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 
     list.view.layer.removeAllAnimations()
-    for count in 10...12 {
-        await list.stream(titled(count))
-        list.waitForEditOfTheDocument()
-        await showFrames(1)
-    }
+    await list.stream(titled(10))
+    list.waitForEditOfTheDocument()
+    await showFrames(10)
     let offset = list.view.contentOffset.y
-    await list.stream(titled(13))
+    await list.stream(titled(11))
     try #require(list.distanceFromTop(ofRow: 2) > 0)
     #expect(list.view.contentOffset.y == offset)
 }
