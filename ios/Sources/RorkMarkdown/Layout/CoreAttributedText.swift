@@ -500,8 +500,7 @@ extension CoreFontState {
                 image_size: requests.imageRenderer == nil ? nil : TextRequests.imageSize,
                 bullet_bounds: TextRequests.bulletBounds,
                 cell: records.cell.map(UInt32.init) ?? RMD_NO_INDEX,
-                is_plain_text: simplification == .plainText,
-                locates_records: false
+                is_plain_text: simplification == .plainText
             )
             return records.element.withPointer { element in
                 rmd_attributed_text_create(state, style.pointer, element, &options, &text)

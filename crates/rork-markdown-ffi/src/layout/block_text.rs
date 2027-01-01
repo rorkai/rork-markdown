@@ -242,7 +242,6 @@ pub struct RmdAttributedText {
     quotes: Box<[RmdQuote]>,
     quoted_text: Box<[RmdQuotedText]>,
     list_item_starts: Box<[RmdListItemStart]>,
-    record_ranges: Box<[RmdTextRange]>,
     leading_spacing: f64,
     styled_paragraphs: Box<[RmdStyledParagraphs]>,
     /// The tab stops that `styled_paragraphs` point to.
@@ -374,8 +373,6 @@ pub struct RmdAttributedTextOptions {
     /// Whether the paragraphs take the default style in place of that of the block, for text that
     /// the core refuses in the style. Images then show their alternative texts.
     pub is_plain_text: bool,
-    /// Whether the text tells what each record of the element shows, in `record_ranges`.
-    pub locates_records: bool,
 }
 
 /// What the marker of a list item shows, one of the `RMD_LIST_MARKER` values.
@@ -592,15 +589,6 @@ pub struct RmdAttributedTextContents {
     pub list_item_starts: *const RmdListItemStart,
     /// The number of `list_item_starts`.
     pub list_item_start_count: usize,
-    /// What each record of the element shows, or nothing unless the options ask for it. The text of
-    /// a cell tells only what the record of the cell and those below it show.
-    ///
-    /// The range of a list starts with its first marker, and that of a block inside an item starts
-    /// after the item's marker. It is empty for a record that shows nothing, and it can start or end
-    /// inside a grapheme cluster.
-    pub record_ranges: *const RmdTextRange,
-    /// The number of `record_ranges`.
-    pub record_range_count: usize,
 }
 
 /// Copies the values of a style.
@@ -731,7 +719,7 @@ pub unsafe extern "C" fn rmd_attributed_text_create(
                 shows_images: options.image_size.is_some(),
                 cell_room: None,
                 is_plain_text: options.is_plain_text,
-                locates_records: options.locates_records,
+                locates_records: false,
                 marker_widths: &state.state.marker_widths(),
             },
             &mut callbacks,
@@ -1295,7 +1283,6 @@ impl RmdAttributedText {
                 .iter()
                 .map(RmdListItemStart::from)
                 .collect(),
-            record_ranges: text.record_ranges.iter().map(RmdTextRange::from).collect(),
             leading_spacing: text.leading_spacing,
             shapes,
             thematic_breaks: text
@@ -1343,8 +1330,6 @@ impl RmdAttributedText {
             quoted_text_count: self.quoted_text.len(),
             list_item_starts: pointer(&self.list_item_starts),
             list_item_start_count: self.list_item_starts.len(),
-            record_ranges: pointer(&self.record_ranges),
-            record_range_count: self.record_ranges.len(),
             leading_spacing: self.leading_spacing,
         }
     }
@@ -1385,8 +1370,6 @@ impl RmdAttributedTextContents {
             quoted_text_count: 0,
             list_item_starts: ptr::null(),
             list_item_start_count: 0,
-            record_ranges: ptr::null(),
-            record_range_count: 0,
             leading_spacing: 0.0,
         }
     }
