@@ -7,6 +7,16 @@ import UIKit
 private final class Finger: UITouch {
     var place = CGPoint.zero
     var taps = 1
+    var kind = TouchType.direct
+    weak var target: UIView?
+
+    override var type: TouchType {
+        kind
+    }
+
+    override var view: UIView? {
+        target
+    }
 
     override var tapCount: Int {
         taps
@@ -401,4 +411,65 @@ private func tapOpensTheLinkUnderTheLanding(newText: String, expected: [String])
     finger.place = hosted.surface.convert(CGPoint(x: 300, y: 10), to: nil)
     #expect(hosted.surface.gestureRecognizer(tap, shouldReceive: finger))
     #expect(!hosted.surface.gestureRecognizerShouldBegin(tap))
+}
+
+@MainActor
+@Test("A tap opens a link close beside it, but not from a view of the app or with selected text")
+private func tapBesideALinkOpensIt() async throws {
+    let hosted = try await HostedSurface(text: "[Address](/first) and more", isComplete: true)
+    let surface = hosted.surface
+    let tap = try #require(surface.gestureRecognizers?.first { $0 is UITapGestureRecognizer })
+    let link = try #require(surface.layout?.allFragments().first?.layout.links.first?.frames.first)
+    let finger = Finger()
+    finger.target = surface
+    let opensLink = { (distance: CGFloat) in
+        let point = CGPoint(x: link.maxX + distance, y: link.midY)
+        finger.place = surface.convert(point, to: nil)
+        _ = surface.gestureRecognizer(tap, shouldReceive: finger)
+        return surface.gestureRecognizerShouldBegin(tap)
+    }
+    #expect(!opensLink(4))
+    surface.onOpenLink = { _ in }
+    #expect(opensLink(4))
+    #expect(!opensLink(6))
+
+    finger.kind = .indirectPointer
+    #expect(!opensLink(4))
+    finger.kind = .direct
+
+    surface.selectedTextRange = surface.textRange(
+        from: surface.beginningOfDocument,
+        to: surface.endOfDocument
+    )
+    #expect(!opensLink(4))
+    surface.selectedTextRange = nil
+    #expect(opensLink(4))
+
+    let image = UIView()
+    surface.addSubview(image)
+    finger.target = image
+    #expect(!opensLink(4))
+}
+
+@MainActor
+@Test("A tap beside a link waits for a double tap, and a tap on the link does not")
+private func tapBesideALinkWaitsForADoubleTap() async throws {
+    let hosted = try await HostedSurface(text: "[Address](/first) and more", isComplete: true)
+    let surface = hosted.surface
+    surface.onOpenLink = { _ in }
+    surface.allowsTextSelection = true
+    let tap = try #require(surface.gestureRecognizers?.first { $0 is UITapGestureRecognizer })
+    let gestures = try #require(surface.textInteraction?.gesturesForFailureRequirements)
+    let taps = gestures.compactMap { $0 as? UITapGestureRecognizer }
+    let singleTap = try #require(taps.first { $0.numberOfTapsRequired == 1 })
+    let doubleTap = try #require(taps.first { $0.numberOfTapsRequired == 2 })
+    let link = try #require(surface.layout?.allFragments().first?.layout.links.first?.frames.first)
+    let finger = Finger()
+    finger.target = surface
+    for (x, waits) in [(link.maxX + 4, true), (link.midX, false)] {
+        finger.place = surface.convert(CGPoint(x: x, y: link.midY), to: nil)
+        _ = surface.gestureRecognizer(tap, shouldReceive: finger)
+        #expect(surface.gestureRecognizer(tap, shouldRequireFailureOf: doubleTap) == waits)
+        #expect(!surface.gestureRecognizer(tap, shouldRequireFailureOf: singleTap))
+    }
 }
