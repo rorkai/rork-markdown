@@ -218,7 +218,7 @@ struct ScrollViewVoiceOverTests {
     func textHasCopy() throws {
         let screen = try ListScreen([1])
         let view = try #require(screen.list.documentViews.values.first)
-        let element = try #require(element(in: view, kind: "text"))
+        let element = try #require(self.element(in: view, kind: "text"))
         #expect(element.accessibilityCustomActions == nil)
         screen.list.isSelectable = true
         #expect(element.accessibilityCustomActions?.map(\.name) == ["Copy"])
