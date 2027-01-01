@@ -1,3 +1,4 @@
+import CRorkMarkdown
 import LinkPresentation
 import UIKit
 
@@ -15,9 +16,6 @@ import UIKit
 /// menu's configuration instead.
 @MainActor
 final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
-    /// The number of characters that the title shows of an address, unless its host needs more.
-    private static let titleLength = 60
-
     /// The gesture recognizers that UIKit adds to the view for the menu.
     private(set) var gestureRecognizers: Set<UIGestureRecognizer> = []
 
@@ -98,26 +96,25 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         ["http", "https"].contains(url.scheme?.lowercased())
     }
 
-    /// Returns the address as the title of a menu shows it.
+    /// Returns the text that shows where a link goes, as `rmd_shown_address` describes it.
     ///
-    /// The end of a long address is cut off, but no part of its host, so that the reader always
-    /// sees where the link goes. A user name and a password stand before the host and could push
-    /// it out of the title, so a long address shows neither.
+    /// The core gets the address that the menu opens and not the destination in the document, because
+    /// a destination does not name the same server for `URL` as for a browser in every case.
+    ///
+    /// - Returns: The text, which is empty if the core fails.
     static func title(for url: URL) -> String {
-        let address = url.absoluteString
-        guard address.count > titleLength else {
-            return address
+        var address = url.absoluteString
+        var buffer: OpaquePointer?
+        defer {
+            _ = rmd_buffer_free(&buffer)
         }
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: true)
-        components?.percentEncodedUser = nil
-        components?.percentEncodedPassword = nil
-        let shown = components?.string ?? address
-        let hostEnd = components?.rangeOfHost?.upperBound ?? shown.startIndex
-        let end = shown.index(shown.startIndex, offsetBy: titleLength, limitedBy: shown.endIndex)
-        guard let end, max(end, hostEnd) < shown.endIndex else {
-            return shown
+        let status = address.withUTF8 { rmd_shown_address($0.baseAddress, $0.count, &buffer) }
+        var bytes: UnsafePointer<UInt8>?
+        var count = 0
+        guard status == RMD_OK, rmd_buffer_bytes(buffer, &bytes, &count) == RMD_OK else {
+            return ""
         }
-        return shown[..<max(end, hostEnd)] + "…"
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
     }
 
     /// Returns the menu of a link, whose title is the address unless the menu shows the page.

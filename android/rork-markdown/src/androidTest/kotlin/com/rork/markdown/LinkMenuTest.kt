@@ -16,6 +16,7 @@ import android.view.MotionEvent.ACTION_MOVE
 import android.view.MotionEvent.ACTION_UP
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
+import com.rork.markdown.core.CoreLibrary
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -134,6 +135,19 @@ internal class LinkMenuTest {
         @Suppress("DEPRECATION")
         val sent = shared.single().getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
         assertEquals("notes/today.md", sent?.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    /** The tests of the core and of iOS read the same addresses. */
+    @Test
+    fun theMenuShowsWhereALinkGoes() {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val rows = assets.open("link-addresses/shown.tsv").bufferedReader().readLines().drop(1)
+        assertTrue(rows.isNotEmpty())
+        for (row in rows) {
+            val (address, text) = row.split("\t")
+            val shown = CoreLibrary.shownAddress(address.encodeToByteArray()).decodeToString()
+            assertEquals(text, shown.filterNot { it in "\u2066\u2069" })
+        }
     }
 
     private fun entries(): List<Int> {

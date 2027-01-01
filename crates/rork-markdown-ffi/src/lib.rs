@@ -91,6 +91,7 @@ mod excerpt;
 #[cfg(feature = "panic-injection")]
 mod injection;
 mod layout;
+mod link_address;
 mod table;
 
 pub use accessibility::{
@@ -250,6 +251,7 @@ pub use content::{
     rmd_text_element_is_equal,
 };
 
+pub use link_address::rmd_shown_address;
 pub use table::{RmdColumn, RmdTableContents, RmdTableMeasures, rmd_table_measures_contents};
 
 #[cfg(feature = "panic-injection")]
@@ -302,7 +304,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 52_u32;
+pub const RMD_ABI_VERSION: u32 = 53_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -424,6 +426,7 @@ enum Function {
     TextElementContents,
     TextElementIsEqual,
     TextElementsExport,
+    ShownAddress,
     TextElementFree,
     FormulaAccessibilityCreate,
     FormulaAccessibilityExpression,
@@ -1199,6 +1202,7 @@ impl Function {
             Self::TextElementContents => "rmd_text_element_contents",
             Self::TextElementIsEqual => "rmd_text_element_is_equal",
             Self::TextElementsExport => "rmd_text_elements_export",
+            Self::ShownAddress => "rmd_shown_address",
             Self::TextElementFree => "rmd_text_element_free",
             Self::FormulaAccessibilityCreate => "rmd_formula_accessibility_create",
             Self::FormulaAccessibilityExpression => "rmd_formula_accessibility_expression",

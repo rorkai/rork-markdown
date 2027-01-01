@@ -86,20 +86,17 @@ func linkMenuFindsSafariServices() throws {
 }
 
 @MainActor
-@Test("The title of a link's menu cuts a long address after its host")
-func linkMenuTitleShowsWholeHost() throws {
-    let path = String(repeating: "a", count: 200)
-    let host = String(repeating: "sub.", count: 40) + "example.com"
-    let titles = [
-        "https://example.com/a?b=c": "https://example.com/a?b=c",
-        "https://example.com/\(path)": "https://example.com/\(path.prefix(40))…",
-        "https://\(host)/\(path)": "https://\(host)…",
-        "https://\(host)": "https://\(host)",
-        "https://\(path):\(path)@example.com/a": "https://example.com/a",
-        "mailto:\(path)": "mailto:\(path.prefix(53))…",
-    ]
-    for (address, title) in titles {
-        let url = try #require(URL(string: address))
-        #expect(LinkMenu.title(for: url) == title)
+@Test("The title of a link's menu shows the server that opens, as on every platform")
+func linkMenuTitleShowsServer() throws {
+    let repository = (0..<4).reduce(URL(filePath: #filePath)) { path, _ in
+        path.deletingLastPathComponent()
+    }
+    let fixture = repository.appending(path: "fixtures/link-addresses/shown.tsv")
+    let rows = try String(contentsOf: fixture, encoding: .utf8).split(separator: "\n").dropFirst()
+    try #require(!rows.isEmpty)
+    for row in rows {
+        let columns = row.split(separator: "\t").map(String.init)
+        let url = try #require(URL(string: columns[0]))
+        #expect(LinkMenu.title(for: url) == "\u{2066}\(columns[2])\u{2069}")
     }
 }

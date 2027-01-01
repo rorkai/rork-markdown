@@ -695,6 +695,10 @@ func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatu
             rmd_buffer_free(&excerpt),
         ]
     }
+    statuses += [
+        rmd_shown_address(text, text.count, &excerpt),
+        rmd_buffer_free(&excerpt),
+    ]
     let record: RmdRecord? = contents.records?.pointee
     let container: RmdContainer? = contents.containers?.pointee
     let cut: RmdCutContainer? = contents.cuts?.pointee
