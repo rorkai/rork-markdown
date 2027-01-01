@@ -19,12 +19,22 @@ fn document() -> TestDocument {
 
 fn link_at(
     document: &TestDocument,
-    (x, y): (f64, f64),
+    point: (f64, f64),
     cards: &[RmdTouchCard],
 ) -> (RmdStatus, RmdTouchedLink) {
+    link_within(document, point, 0.0, cards)
+}
+
+fn link_within(
+    document: &TestDocument,
+    (x, y): (f64, f64),
+    reach: f64,
+    cards: &[RmdTouchCard],
+) -> (RmdStatus, RmdTouchedLink) {
+    let (cards, count) = (cards.as_ptr(), cards.len());
     // SAFETY: The document and the cards are valid.
     output(|link| unsafe {
-        rmd_document_layout_link_at(document.get(), x, y, cards.as_ptr(), cards.len(), link)
+        rmd_document_layout_link_at(document.get(), x, y, reach, cards, count, link)
     })
 }
 
@@ -49,6 +59,9 @@ fn a_touch_finds_a_link_and_the_box_of_a_task() {
     assert_ne!(link.fragment.version, 0);
     let none = (RMD_OK, RmdTouchedLink::default());
     assert_eq!(link_at(&document, (5.0, 5.0), &[]), none);
+    let found = (RMD_OK, link);
+    assert_eq!(link_within(&document, (5.0, 5.0), 5.1, &[]), found);
+    assert_eq!(link_within(&document, (5.0, 5.0), 5.0, &[]), none);
 
     let (status, task_box) = task_box_at(&document, (-7.0, 23.0), &[]);
     assert_eq!(status, RMD_OK);
@@ -122,17 +135,20 @@ fn a_touch_needs_a_place() {
         assert_eq!(link_at(&document, point, &[]), no_link);
         assert_eq!(task_box_at(&document, point, &[]), no_box);
     }
+    for reach in [f64::NAN, f64::INFINITY, -1.0] {
+        assert_eq!(link_within(&document, (13.0, 5.0), reach, &[]), no_link);
+    }
     let layout = document.get();
     let (x, y, cards) = (13.0, 5.0, ptr::null());
     // SAFETY: Null arguments need nothing else, and the other ones are valid.
     unsafe {
-        let link = output(|link| rmd_document_layout_link_at(layout, x, y, cards, 1, link));
+        let link = output(|link| rmd_document_layout_link_at(layout, x, y, 0.0, cards, 1, link));
         assert_eq!(link, no_link);
         let task_box = output(|task_box| {
             rmd_document_layout_task_box_at(layout, x, y, None, cards, 0, task_box)
         });
         assert_eq!(task_box, no_box);
-        let status = rmd_document_layout_link_at(layout, x, y, cards, 0, None);
+        let status = rmd_document_layout_link_at(layout, x, y, 0.0, cards, 0, None);
         assert_eq!(status, RMD_INVALID_ARGUMENT);
         let has_link =
             output(|has_link| rmd_document_layout_has_link(layout, ptr::null(), 1, has_link));

@@ -3,15 +3,17 @@ import UIKit
 
 /// What the core finds under a touch.
 extension CoreDocumentLayout {
-    /// Finds the link at a point of the document.
+    /// Finds the link at a point of the document, or else the closest one beside it.
     ///
     /// - Parameters:
     ///   - point: The point in points from the top-left corner of the document.
-    ///   - cards: The cards at its height.
-    /// - Returns: The link with its fragment, or `nil` when none lies there.
-    func link(at point: CGPoint, cards: [RmdTouchCard]) -> PlacedLink? {
+    ///   - reach: How close in points the text of a link beside the point has to be, or 0 for only
+    ///     the link at the point.
+    ///   - cards: The cards and the views of renderers up to that far above and below the point.
+    /// - Returns: The link with its fragment, or `nil` when there is none.
+    func link(at point: CGPoint, within reach: CGFloat, cards: [RmdTouchCard]) -> PlacedLink? {
         let touched = read(RmdTouchedLink()) {
-            rmd_document_layout_link_at($0, point.x, point.y, cards, cards.count, $1)
+            rmd_document_layout_link_at($0, point.x, point.y, reach, cards, cards.count, $1)
         }
         guard touched.fragment.version != 0,
             let fragment = fragment({ rmd_document_layout_fragment($0, touched.fragment, $1) }),

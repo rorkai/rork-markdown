@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rork_markdown_core::RecordKind;
 
-use super::anchor::{inks_overlap, upper_holds};
+use super::anchor::{inks_overlap, upper_holds, vertical_extent};
 use super::{DocumentLayout, FragmentId, FragmentPlace};
 use crate::block_text::{BlockText, DrawnShape, IS_TASK, Link, TextMarkerKind};
 use crate::font_state::ElementLayout;
@@ -294,27 +294,79 @@ pub struct TouchedTaskBox {
 }
 
 impl<T: Touchable> DocumentLayout<T> {
-    /// Returns the link whose text lies at a point, or `None` when there is none.
+    /// Returns the link that a touch means, or `None` when it means none.
     ///
-    /// The point belongs to the fragment whose box or ink holds it. Where the box of one fragment
-    /// and the ink of another both do, it belongs to the ink, so marks that rise into a link above
-    /// them do not open that link. Where the ink of two fragments overlaps, the links of both
-    /// count, those of the upper one first.
+    /// This is the link whose text lies at the point. Without one there, it is the closest link whose
+    /// text lies less than `reach` points away, because a finger often lands a little beside a short
+    /// link. With a `reach` of 0, only the text at the point counts. A host whose links have a reach
+    /// asks without it first and then for the [box](Self::task_box_at) at the point, so that a box
+    /// comes before a link beside it. Of links that are equally close, the upper one counts, or the
+    /// one that comes first in the text.
     ///
-    /// `cards` holds the cards at the height of the point, and can hold others. A link that a card
-    /// scrolls out of sight does not count. A link can go on above or below the point on a line with
-    /// a card of its own, so its frames are right only with the cards of all its lines.
+    /// A height belongs to the fragment whose box or ink holds it. Where the box of one fragment and
+    /// the ink of another both do, it belongs to the ink, so marks that rise into a link above them
+    /// do not open that link. Where the ink of two fragments overlaps, the links of both count.
+    ///
+    /// `cards` holds the cards up to `reach` points above and below the point, and can hold others. A
+    /// link that a card scrolls out of sight does not count. At a point on a card, or on a view of
+    /// the app in the place of a block, no link beside the card does either. A link can go on above or
+    /// below on a line with a card of its own, so its frames are right only with the cards of all its
+    /// lines.
     #[must_use]
-    pub fn link_at(&self, x: f64, y: f64, cards: &[PlacedCard]) -> Option<TouchedLink<'_>> {
+    pub fn link_at(
+        &self,
+        x: f64,
+        y: f64,
+        reach: f64,
+        cards: &[PlacedCard],
+    ) -> Option<TouchedLink<'_>> {
         let owners = self.owners(y);
-        owners.iter().find_map(|owner| link_in(owner, x, y, cards))
+        let covering = cards.iter().find(|card| card.frame.contains(x, y));
+        let nearby = self.drawn_in(y - reach..(y + reach).next_up());
+        let mut shortest = reach;
+        let mut closest = None;
+        for place in &nearby {
+            let (top, bottom) = vertical_extent(place.top, &place.fragment.metrics);
+            let is_at_height = top <= y && y < bottom;
+            if is_at_height && owners.iter().all(|owner| owner.id != place.id) {
+                continue;
+            }
+            let targets = place.fragment.value.as_ref().map(T::touch_targets);
+            for part in targets.map_or(&[][..], |targets| &targets.link_parts) {
+                let (top, bottom) = (place.top + part.frame.top, place.top + part.frame.bottom);
+                if y + reach < top || bottom < y - reach {
+                    continue;
+                }
+                let frame = shown_part(place, part, cards);
+                let distance = if frame.contains(x, y) {
+                    -1.0
+                } else if frame.left < frame.right
+                    && (covering.is_none() || card_of(place, part, cards) == covering)
+                {
+                    frame.distance(x, y)
+                } else {
+                    continue;
+                };
+                if distance < shortest {
+                    shortest = distance;
+                    closest = Some((place, part.link));
+                }
+            }
+        }
+        let (place, link) = closest?;
+        touched_link(place, link, cards)
+    }
+
+    /// Returns the fragments whose boxes or ink overlap some heights, from top to bottom.
+    fn drawn_in(&self, heights: Range<f64>) -> Vec<FragmentPlace<'_, T>> {
+        self.fragments_drawing_in(heights).collect()
     }
 
     /// Returns the fragments that a height belongs to, as [`link_at`](Self::link_at) describes, from
     /// top to bottom.
     fn owners(&self, y: f64) -> Vec<FragmentPlace<'_, T>> {
         let mut owners: Vec<FragmentPlace<'_, T>> = Vec::new();
-        for place in self.fragments_drawing_in(y..y.next_up()) {
+        for place in self.drawn_in(y..y.next_up()) {
             if let Some(upper) = owners.last() {
                 let upper = (upper.top, &upper.fragment.metrics);
                 let lower = (place.top, &place.fragment.metrics);
@@ -350,7 +402,7 @@ impl<T: Touchable> DocumentLayout<T> {
     ) -> Option<TouchedTaskBox> {
         let half = reach.shortest_side / 2.0;
         let heights = y - half..(y + half).next_up();
-        let nearby: Vec<_> = self.fragments_drawing_in(heights).collect();
+        let nearby = self.drawn_in(heights);
         let boxes = nearby.iter().flat_map(|place| {
             let targets = place.fragment.value.iter().map(T::touch_targets);
             let boxes = targets.flat_map(|targets| &targets.task_boxes);
@@ -370,7 +422,7 @@ impl<T: Touchable> DocumentLayout<T> {
                 !is_on_card(place)
                     && targets.is_some_and(|targets| targets.has_text(x, y - place.top))
             })
-            || self.link_at(x, y, cards).is_some();
+            || self.link_at(x, y, 0.0, cards).is_some();
         (!is_covered).then_some(closest)
     }
 
@@ -463,17 +515,13 @@ impl<T> DocumentLayout<T> {
     }
 }
 
-/// Returns the link of a fragment at a point of the document.
-fn link_in<'a, T: Touchable>(
+/// Returns a link of a fragment by its index.
+fn touched_link<'a, T: Touchable>(
     place: &FragmentPlace<'a, T>,
-    x: f64,
-    y: f64,
+    index: usize,
     cards: &[PlacedCard],
 ) -> Option<TouchedLink<'a>> {
     let targets = place.fragment.value.as_ref()?.touch_targets();
-    let mut parts = targets.link_parts.iter();
-    let is_at = |part: &&LinkPart| shown_part(place, part, cards).contains(x, y);
-    let index = parts.find(is_at)?.link;
     let link = targets.links.get(index)?;
     Some(TouchedLink {
         fragment: place.id,
@@ -500,13 +548,21 @@ fn frames_of<T>(
 /// Returns where the reader sees a part of a link, which has no width when its card hides it.
 fn shown_part<T>(place: &FragmentPlace<'_, T>, part: &LinkPart, cards: &[PlacedCard]) -> Frame {
     let frame = part.frame.moved(0.0, place.top);
-    let card_of = |content| cards.iter().find(|card| card.content == content);
-    let of_line = card_of(CardContent::Line {
+    card_of(place, part, cards).map_or(frame, |card| {
+        frame.moved(-card.offset, 0.0).within(&card.columns)
+    })
+}
+
+/// Returns the card that a part of a link lies on.
+fn card_of<'a, T>(
+    place: &FragmentPlace<'_, T>,
+    part: &LinkPart,
+    cards: &'a [PlacedCard],
+) -> Option<&'a PlacedCard> {
+    let of = |content| cards.iter().find(|card| card.content == content);
+    let of_line = of(CardContent::Line {
         fragment: place.id,
         line: part.line,
     });
-    let card = of_line.or_else(|| card_of(CardContent::Block(place.id.block)));
-    card.map_or(frame, |card| {
-        frame.moved(-card.offset, 0.0).within(&card.columns)
-    })
+    of_line.or_else(|| of(CardContent::Block(place.id.block)))
 }
