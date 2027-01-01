@@ -122,18 +122,23 @@ package final class MarkdownScrollView: UIScrollView {
 
     let layout = CoreCollectionLayout()
 
-    /// The numbers that the core knows the items by.
-    private var numbers: [AnyHashable: UInt64] = [:]
+    /// The ids of the items from top to bottom, without those that close.
+    private var itemIDs = NumberedIDs()
 
-    /// The numbers that the core knows the sections by.
-    private var sectionNumbers: [AnyHashable: UInt64] = [:]
+    /// The ids of the sections from top to bottom, without those that close.
+    private var sectionIDs = NumberedIDs()
     private var latestNumber: UInt64 = 0
+
+    /// The sections as the core has them, without those that close.
+    private var placedSections: [CoreCollectionLayout.Section] = []
 
     /// The items by their numbers.
     private(set) var items: [UInt64: Item] = [:]
 
     /// The numbers of the items from top to bottom.
-    private(set) var order: [UInt64] = []
+    var order: [UInt64] {
+        itemIDs.numbers
+    }
 
     /// The configurations that gave the documents their looks, by the numbers of the items.
     private var configurations: [UInt64: MarkdownView.Configuration] = [:]
@@ -152,6 +157,9 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// The items whose documents came since the view last gave its documents their widths.
     private var newDocuments: Set<UInt64> = []
+
+    /// The items whose documents another list shows now.
+    private var lostDocuments: Set<UInt64> = []
 
     /// The documents that gave up their lines while they were far from the screen.
     private var documentsWithoutLines: Set<UInt64> = []
@@ -437,60 +445,46 @@ package final class MarkdownScrollView: UIScrollView {
         let earlierLast = order.last
         let earlierElements = itemsWithElements
         let read = itemThatVoiceOverReads
-        let earlier = items
-        let earlierSections = (numbers: sectionNumbers, backgrounds: backgrounds)
-        if earlier.isEmpty {
+        let wasEmpty = items.isEmpty
+        if wasEmpty {
             hasOpened = false
         }
-        let earlierHuggedItems = huggedItems
         let hadSelection = layout.selection != nil
-        let placed = takeSections(sections)
-        let anchorNumber = anchor.flatMap { numbers[$0] }
+        let update = takeSections(sections)
+        let anchorNumber = anchor.flatMap { itemIDs[$0] }
             .flatMap { isVisible(layout.place(of: $0)?.shownFrame) ? $0 : nil }
         let last = follower.followsEnd && order.last == earlierLast ? earlierLast : nil
-        let isAnimated = animatingDifferences && window != nil && !earlier.isEmpty
+        let isAnimated = animatingDifferences && window != nil && !wasEmpty
         let opensItems = isAnimated && !reducesMotion()
         if opensItems, !layout.isAnimating {
             _ = secondsSinceLastFrame()
         }
         let change = layout.setSections(
-            placed,
+            placedSections,
             anchor: anchorNumber ?? last,
             followsEnd: follower.followsEnd,
             isAnimated: opensItems
         )
-        keepClosingItems(of: earlier)
-        keepClosingSections(earlierSections.numbers, earlierSections.backgrounds)
-        fadingItems =
-            isAnimated && !opensItems ? Set(items.keys).subtracting(earlier.keys) : []
-        for (number, item) in earlier where !closingItems.contains(number) || items[number] == nil {
-            if let document = item.content.document {
-                if document !== items[number]?.content.document {
-                    if items[number] != nil {
-                        endSelection(in: number)
-                    }
-                    letGo(of: document, number)
-                }
-            } else if items[number] == nil || items[number]?.content.document != nil {
-                putAwayContentView(of: number)
-            }
-        }
-        takeDocuments(replacing: earlier)
-        if !earlier.keys.contains(where: { items[$0] != nil }) {
+        letGoOfItems(after: update)
+        keepClosingSections(update.goneSections)
+        fadingItems = isAnimated && !opensItems ? update.newItems : []
+        takeDocuments(of: update)
+        if !update.keepsItems, !closingItems.contains(where: { items[$0] != nil }) {
             follower.handle(.documentReplaced)
         }
         follow(change)
-        showNewConfigurations(of: earlier, isAnimated: opensItems)
-        estimateHeights(ofViewsInPlaceOf: earlier, isAnimated: opensItems)
+        showNewConfigurations(isAnimated: opensItems)
+        estimateHeights(ofViewsInPlaceOf: update.changedItems, isAnimated: opensItems)
         updateDocuments(
-            measuring: huggedItems.subtracting(earlierHuggedItems),
-            animating: opensItems ? earlier : [:]
+            among: update.itemsToUpdate,
+            measuring: update.newHuggedItems,
+            animating: opensItems ? { !update.newItems.contains($0) } : { _ in false }
         )
         forgetItemsWithKnownHeights()
         noteVersions()
         noteElements(after: earlierElements, read: read)
         if let anchorNumber {
-            showNewViews(below: anchorNumber, in: placed, except: earlier)
+            showNewViews(below: anchorNumber, among: update.newItems)
             let end = layout.distanceToEnd(from: contentOffset.y).height
             if end > max(1, earlierEnd + 1) {
                 follower.handle(.rowOpened)
@@ -558,46 +552,68 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Keeps the items that are gone from the sections but still close.
+    /// Lets go of the documents and the views that an update took from their items, and keeps the
+    /// items that are gone but still close.
     ///
     /// One whose document another item shows now closes without it.
-    private func keepClosingItems(of earlier: [UInt64: Item]) {
-        closingItems.formUnion(earlier.keys.filter { items[$0] == nil })
-        closingItems = closingItems.filter { items[$0] == nil && layout.place(of: $0) != nil }
-        guard !closingItems.isEmpty else {
-            numbersOfClosingItems = [:]
+    private func letGoOfItems(after update: Update) {
+        for (number, earlier) in update.changedItems {
+            if let document = earlier.content.document {
+                if document !== items[number]?.content.document {
+                    knownVersions[number] = nil
+                    endSelection(in: number)
+                    letGo(of: document, number)
+                }
+            } else if items[number]?.content.document != nil {
+                putAwayContentView(of: number)
+            }
+        }
+        huggedItems.subtract(update.goneItems.values)
+        numbersOfClosingItems.merge(update.goneItems) { $1 }
+        closingItems.formUnion(update.goneItems.values)
+        closingItems.subtract(update.reopenedItems)
+        guard !numbersOfClosingItems.isEmpty else {
             return
         }
-        let shown = Set(items.values.compactMap { $0.content.document.map(ObjectIdentifier.init) })
+        let shown = update.newItems.union(update.changedItems.keys)
+            .compactMap { items[$0]?.content.document }
+        let shownDocuments = Set(shown.map(ObjectIdentifier.init))
         for number in closingItems {
-            guard let item = earlier[number] else {
+            let content = items[number]?.content
+            let document = content?.document
+            let closes = layout.place(of: number) != nil
+            if closes, document.map({ shownDocuments.contains(ObjectIdentifier($0)) }) != true {
                 continue
             }
-            numbersOfClosingItems[item.id] = number
-            let document = item.content.document.map(ObjectIdentifier.init)
-            if document.map(shown.contains) != true {
-                items[number] = item
+            items[number] = nil
+            knownVersions[number] = nil
+            if let document {
+                letGo(of: document, number)
+            } else {
+                putAwayContentView(of: number)
+            }
+            if !closes {
+                closingItems.remove(number)
             }
         }
         numbersOfClosingItems = numbersOfClosingItems.filter { closingItems.contains($0.value) }
     }
 
     /// Keeps the backgrounds of the sections that are gone but still close.
-    private func keepClosingSections(
-        _ earlierNumbers: [AnyHashable: UInt64],
-        _ earlierBackgrounds: [UInt64: UIBackgroundConfiguration]
-    ) {
-        let kept = Set(sectionNumbers.values)
-        let gone = earlierNumbers.filter { !kept.contains($0.value) }
-            .merging(closingSections.filter { !kept.contains($0.value) }) { number, _ in number }
-        guard !gone.isEmpty, layout.isAnimating else {
-            closingSections = [:]
+    private func keepClosingSections(_ gone: [AnyHashable: UInt64]) {
+        for number in gone.values {
+            highlightColors[number] = nil
+        }
+        closingSections = closingSections.filter { sectionIDs[$0.key] == nil }
+            .merging(gone) { $1 }
+        guard !closingSections.isEmpty else {
             return
         }
-        let left = Set(layout.sections(in: -.infinity ..< .infinity).map(\.id))
-        closingSections = gone.filter { left.contains($0.value) }
-        for number in closingSections.values {
-            backgrounds[number] = earlierBackgrounds[number]
+        let places = layout.isAnimating ? layout.sections(in: -.infinity ..< .infinity) : []
+        let left = Set(places.map(\.id))
+        for (id, number) in closingSections where !left.contains(number) {
+            closingSections[id] = nil
+            backgrounds[number] = nil
         }
     }
 
@@ -637,12 +653,13 @@ package final class MarkdownScrollView: UIScrollView {
                 putAwayContentView(of: number)
             }
             items[number] = nil
+            knownVersions[number] = nil
         }
     }
 
     /// Gives the views of the app near the screen the configurations that their items have now.
-    private func showNewConfigurations(of earlier: [UInt64: Item], isAnimated: Bool) {
-        for (number, view) in contentViews where earlier[number] != nil {
+    private func showNewConfigurations(isAnimated: Bool) {
+        for (number, view) in contentViews {
             guard !closingItems.contains(number),
                 case .view(let configuration, _, _) = items[number]?.content
             else {
@@ -660,13 +677,9 @@ package final class MarkdownScrollView: UIScrollView {
     /// Makes the new views of the app below an item, as far as a screen reaches.
     ///
     /// Only their real heights tell whether the end stays on the screen.
-    private func showNewViews(
-        below anchor: UInt64,
-        in sections: [CoreCollectionLayout.Section],
-        except earlier: [UInt64: Item]
-    ) {
+    private func showNewViews(below anchor: UInt64, among newItems: Set<UInt64>) {
         guard viewport.width > 0,
-            let section = sections.first(where: { $0.items.contains { $0.id == anchor } })
+            let section = placedSections.first(where: { $0.items.contains { $0.id == anchor } })
         else {
             return
         }
@@ -676,7 +689,7 @@ package final class MarkdownScrollView: UIScrollView {
                 return
             }
             let isView = items[item.id]?.content.document == nil
-            if isView, earlier[item.id] == nil, needsView(item.id) {
+            if isView, newItems.contains(item.id), needsView(item.id) {
                 showView(of: item.id)
             }
             height += layout.place(of: item.id)?.frame.height ?? 0
@@ -687,16 +700,20 @@ package final class MarkdownScrollView: UIScrollView {
     ///
     /// A document that another list took in the meantime stays there. An item that still has it keeps
     /// its height and shows nothing.
-    private func takeDocuments(replacing earlier: [UInt64: Item]) {
-        for (number, item) in items {
-            guard let document = item.content.document, document.scrollView !== self,
-                document.scrollView == nil || document !== earlier[number]?.content.document
+    private func takeDocuments(of update: Update) {
+        let numbers = update.newItems.union(update.changedItems.keys).union(lostDocuments)
+        for number in numbers {
+            let earlier = update.changedItems[number] ?? items[number]
+            let isNew = update.newItems.contains(number)
+            guard let document = items[number]?.content.document, document.scrollView !== self,
+                document.scrollView == nil || isNew || document !== earlier?.content.document
             else {
                 continue
             }
             document.scrollView?.giveUp(document)
             document.scrollView = self
             newDocuments.insert(number)
+            lostDocuments.remove(number)
         }
     }
 
@@ -707,6 +724,7 @@ package final class MarkdownScrollView: UIScrollView {
         for (number, item) in items where item.content.document === document {
             endSelection(in: number)
             letGo(of: document, number)
+            lostDocuments.insert(number)
             selectionDidChange()
         }
         noteElements(after: earlierElements, read: read)
@@ -716,6 +734,7 @@ package final class MarkdownScrollView: UIScrollView {
     private func letGo(of document: MarkdownDocument, _ number: UInt64) {
         putAwayDocumentView(of: number)
         documentsWithoutLines.remove(number)
+        lostDocuments.remove(number)
         knownSelectionRects[number] = nil
         layout.setNeedsLayout(false, of: number)
         newDocuments.remove(number)
@@ -728,58 +747,135 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Takes what the sections hold, and returns them as the core needs them.
-    private func takeSections(_ sections: [Section]) -> [CoreCollectionLayout.Section] {
-        let (earlierNumbers, earlierSectionNumbers) = (numbers, sectionNumbers)
-        numbers = [:]
-        sectionNumbers = [:]
-        items = [:]
-        backgrounds = [:]
-        highlightColors = [:]
-        huggedItems = []
-        var placed: [CoreCollectionLayout.Section] = []
-        for section in sections where sectionNumbers[section.id] == nil {
-            let sectionNumber =
-                earlierSectionNumbers[section.id] ?? closingSections[section.id] ?? nextNumber()
-            sectionNumbers[section.id] = sectionNumber
+    /// What an update of the sections changed.
+    private struct Update {
+        /// Whether one of the items was there before.
+        var keepsItems = false
+
+        /// The items that were not there before.
+        var newItems: Set<UInt64> = []
+
+        /// The items that show something else now, as they were before.
+        var changedItems: [UInt64: Item] = [:]
+
+        /// The items that closed and are there again.
+        var reopenedItems: Set<UInt64> = []
+
+        /// The items that came to a section as wide as the widest line in it.
+        var newHuggedItems: Set<UInt64> = []
+
+        /// The items whose widths or contents can be others now.
+        var itemsToUpdate: Set<UInt64> = []
+
+        /// The numbers of the items that are gone.
+        var goneItems: [AnyHashable: UInt64] = [:]
+
+        /// The numbers of the sections that are gone.
+        var goneSections: [AnyHashable: UInt64] = [:]
+    }
+
+    /// Takes the sections with their items and tells what changed.
+    private func takeSections(_ sections: [Section]) -> Update {
+        var update = Update()
+        let sectionChange = sectionIDs.update(to: sections.map(\.id)) { id in
+            closingSections[id] ?? nextNumber()
+        }
+        var sections = sections
+        if sectionChange.hasRepeatedIDs {
+            var seen = Set<AnyHashable>()
+            sections.removeAll { !seen.insert($0.id).inserted }
+        }
+        let itemChange = itemIDs.update(to: sections.flatMap { $0.items.map(\.id) }) { id in
+            guard let number = numbersOfClosingItems[id] else {
+                return nextNumber()
+            }
+            update.reopenedItems.insert(number)
+            return number
+        }
+        let isKept = itemChange.earlierPlaces.contains { $0 != nil }
+        update.keepsItems = isKept || !update.reopenedItems.isEmpty
+        update.goneItems = itemChange.gone
+        update.goneSections = sectionChange.gone
+        let scale = pixelScale
+        var placedSections: [CoreCollectionLayout.Section] = []
+        placedSections.reserveCapacity(sections.count)
+        var place = 0
+        for (index, section) in sections.enumerated() {
+            let sectionNumber = sectionIDs.numbers[index]
             backgrounds[sectionNumber] = section.background
             highlightColors[sectionNumber] = section.selectionHighlightColor
-            var placedItems: [CoreCollectionLayout.Item] = []
-            for item in section.items where numbers[item.id] == nil {
-                let number =
-                    earlierNumbers[item.id] ?? numbersOfClosingItems[item.id] ?? nextNumber()
-                numbers[item.id] = number
-                items[number] = item
+            var placed = CoreCollectionLayout.Section(
+                id: sectionNumber,
+                margins: section.margins.inPixels(scale),
+                maximumWidth: section.maximumWidth,
+                alignment: section.coreAlignment,
+                hugsContent: section.hugsContent,
+                items: []
+            )
+            placed.items.reserveCapacity(section.items.count)
+            for item in section.items {
+                if itemChange.hasRepeatedIDs,
+                    place == itemIDs.ids.count || itemIDs.ids[place] != item.id
+                {
+                    continue
+                }
+                let number = itemIDs.numbers[place]
+                place += 1
+                take(item, number, &update)
                 var height: CGFloat = 0
                 if case .view(_, let estimatedHeight, _) = item.content {
-                    height = inPixels(estimatedHeight)
+                    height = estimatedHeight.inPixels(scale)
                 }
-                placedItems.append(
-                    .init(id: number, margins: inPixels(item.margins), estimatedHeight: height)
-                )
+                let margins = item.margins.inPixels(scale)
+                placed.items.append(.init(id: number, margins: margins, estimatedHeight: height))
             }
-            if section.hugsContent {
-                huggedItems.formUnion(placedItems.map(\.id))
-            }
-            let alignment: CoreCollectionLayout.HorizontalAlignment =
-                switch section.alignment {
-                case .leading: .leading
-                case .center: .center
-                case .trailing: .trailing
+            let earlier = sectionChange.earlierPlaces[index].map { self.placedSections[$0] }
+            if earlier != placed {
+                let numbers = placed.items.map(\.id)
+                update.itemsToUpdate.formUnion(numbers)
+                if section.hugsContent {
+                    update.newHuggedItems.formUnion(numbers.filter { !huggedItems.contains($0) })
+                    huggedItems.formUnion(numbers)
+                } else if !huggedItems.isEmpty {
+                    huggedItems.subtract(numbers)
                 }
-            placed.append(
-                .init(
-                    id: sectionNumber,
-                    margins: inPixels(section.margins),
-                    maximumWidth: section.maximumWidth,
-                    alignment: alignment,
-                    hugsContent: section.hugsContent,
-                    items: placedItems
-                )
-            )
+            }
+            placedSections.append(placed)
         }
-        order = placed.flatMap { $0.items.map(\.id) }
-        return placed
+        self.placedSections = placedSections
+        update.itemsToUpdate.formUnion(update.changedItems.keys)
+        return update
+    }
+
+    /// Takes an item, and notes what it showed before if that was something else.
+    private func take(_ item: Item, _ number: UInt64, _ update: inout Update) {
+        guard let earlier = items[number] else {
+            items[number] = item
+            update.newItems.insert(number)
+            return
+        }
+        switch (earlier.content, item.content) {
+        case (
+            .document(let earlierDocument, let earlierConfiguration),
+            .document(let document, let configuration)
+        ):
+            let hasSameLook =
+                if let configuration, let earlierConfiguration {
+                    configuration.isSame(as: earlierConfiguration)
+                } else {
+                    configuration == nil && earlierConfiguration == nil
+                }
+            guard document !== earlierDocument || !hasSameLook else {
+                return
+            }
+        case (.view, .view):
+            items[number] = item
+            return
+        default:
+            break
+        }
+        items[number] = item
+        update.changedItems[number] = earlier
     }
 
     private func nextNumber() -> UInt64 {
@@ -794,12 +890,15 @@ package final class MarkdownScrollView: UIScrollView {
     /// itself, and the call measures the views of the app that the scroll view has already.
     ///
     /// - Parameters:
+    ///   - candidates: The items whose widths or looks can be others now, or `nil` for all. Those that
+    ///     close and those with a document that the view has just taken always count.
     ///   - numbers: The items whose sizes the layout needs also if nothing changed them.
-    ///   - seenItems: The items that the reader knows already. The items below them move to their new
-    ///     places over some frames.
+    ///   - isSeen: Whether the reader knows an item already. The items below it move to their new places
+    ///     over some frames.
     private func updateDocuments(
+        among candidates: Set<UInt64>? = nil,
         measuring numbers: Set<UInt64> = [],
-        animating seenItems: [UInt64: Item] = [:]
+        animating isSeen: (UInt64) -> Bool = { _ in false }
     ) {
         guard viewport.width > 0, !items.isEmpty else {
             return
@@ -813,7 +912,10 @@ package final class MarkdownScrollView: UIScrollView {
             changes[number] = .moved(0)
         }
         collectedShifts = [:]
-        for place in layout.items(in: -.infinity ..< .infinity) {
+        let places =
+            candidates?.union(newDocuments).union(closingItems).compactMap { layout.place(of: $0) }
+            ?? layout.items(in: -.infinity ..< .infinity)
+        for place in places {
             let number = place.id
             guard case .document(let document, let configuration) = items[number]?.content else {
                 if let view = contentViews[number] {
@@ -859,7 +961,7 @@ package final class MarkdownScrollView: UIScrollView {
             }
         }
         noteScroll()
-        setSizes(sizes, animating: Set(sizes.map(\.id).filter { seenItems[$0] != nil }))
+        setSizes(sizes, animating: Set(sizes.map(\.id).filter(isSeen)))
         if layout.selection != nil {
             setNeedsSelectionLayout()
         }
@@ -912,7 +1014,7 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Returns the frame of an item without its margins, or `nil` if the view has no such item.
     package func frame(ofItem id: AnyHashable) -> CGRect? {
-        numbers[id].flatMap { layout.place(of: $0)?.frame }
+        itemIDs[id].flatMap { layout.place(of: $0)?.frame }
     }
 
     /// Takes the size of a document that changed.
@@ -1052,16 +1154,7 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Returns a length in whole pixels that holds another one.
     private func inPixels(_ length: CGFloat) -> CGFloat {
-        (length * pixelScale).rounded(.up) / pixelScale
-    }
-
-    private func inPixels(_ margins: NSDirectionalEdgeInsets) -> NSDirectionalEdgeInsets {
-        NSDirectionalEdgeInsets(
-            top: inPixels(margins.top),
-            leading: inPixels(margins.leading),
-            bottom: inPixels(margins.bottom),
-            trailing: inPixels(margins.trailing)
-        )
+        length.inPixels(pixelScale)
     }
 
     /// Returns a frame whose left edge lies at a pixel, which the middle of the view need not do.
@@ -1159,7 +1252,6 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Tells the follower which documents are new or have changed.
     private func noteVersions() {
-        knownVersions = knownVersions.filter { items[$0.key]?.content.document != nil }
         for (number, item) in items where !closingItems.contains(number) {
             if let document = item.content.document {
                 noteVersion(of: document, number)
@@ -1183,7 +1275,12 @@ package final class MarkdownScrollView: UIScrollView {
             isComplete: document.isComplete,
             isEmpty: document.height == 0
         )
-        guard let known = knownVersions.updateValue(version, forKey: number),
+        let latest = knownVersions[number]
+        guard latest != version else {
+            return
+        }
+        knownVersions[number] = version
+        guard let known = latest,
             known.document == version.document
         else {
             if !document.isComplete {
@@ -2131,7 +2228,7 @@ package final class MarkdownScrollView: UIScrollView {
 }
 
 /// How far the text of a document has come.
-private struct DocumentVersion {
+private struct DocumentVersion: Equatable {
     let document: ObjectIdentifier
 
     /// How many times it got more text or ended, without the first text, the end of an empty document
@@ -2143,6 +2240,34 @@ private struct DocumentVersion {
 
     let isComplete: Bool
     let isEmpty: Bool
+}
+
+extension CGFloat {
+    /// Returns a length in whole pixels that holds another one.
+    fileprivate func inPixels(_ scale: CGFloat) -> CGFloat {
+        (self * scale).rounded(.up) / scale
+    }
+}
+
+extension NSDirectionalEdgeInsets {
+    fileprivate func inPixels(_ scale: CGFloat) -> NSDirectionalEdgeInsets {
+        NSDirectionalEdgeInsets(
+            top: top.inPixels(scale),
+            leading: leading.inPixels(scale),
+            bottom: bottom.inPixels(scale),
+            trailing: trailing.inPixels(scale)
+        )
+    }
+}
+
+extension MarkdownScrollView.Section {
+    fileprivate var coreAlignment: CoreCollectionLayout.HorizontalAlignment {
+        switch alignment {
+        case .leading: .leading
+        case .center: .center
+        case .trailing: .trailing
+        }
+    }
 }
 
 extension MarkdownScrollView: IdleWork {
