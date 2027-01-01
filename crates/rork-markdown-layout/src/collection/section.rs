@@ -288,15 +288,20 @@ impl PlacedSection {
     }
 
     pub(super) fn place(&self, index: usize) -> SectionPlace {
-        let (columns, heights) = (self.shown_columns(), self.shown_heights());
+        let EdgeDistances {
+            left,
+            right,
+            top,
+            bottom,
+        } = self.edges;
         SectionPlace {
             id: self.id,
             index,
             items: self.items.clone(),
-            left: columns.start,
-            top: heights.start,
-            width: (columns.end - columns.start).max(0.0),
-            height: (heights.end - heights.start).max(0.0),
+            left: self.left + left.points(),
+            top: self.top + top.points(),
+            width: (self.width + right.points() - left.points()).max(0.0),
+            height: (self.height + bottom.points() - top.points()).max(0.0),
             opacity: self.part,
         }
     }
