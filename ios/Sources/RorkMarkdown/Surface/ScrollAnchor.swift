@@ -1818,10 +1818,11 @@ final class ScrollAnchor {
     /// In a table view, UIKit starts its own animations only while the content changes its size, so
     /// any other one is the app's (iOS 26.5 and 27.2 simulators, 2026-12-25).
     ///
-    /// In any other scroll view, UIKit's return to the end or to the top is the animation that has been
-    /// outside the content. An app's scroll from the end to an earlier message gets past the end only if a
-    /// row gets shorter meanwhile. Otherwise the views leave it alone. A move that UIKit makes before the
-    /// content grows can look as if the offset were past the end, so it must not count here.
+    /// In any other scroll view, UIKit's return to the end or to the top is the animation that begins outside
+    /// the content, or one that has been past the end. An app's scroll from the end to an earlier message
+    /// gets past the end only if a row gets shorter meanwhile. Otherwise the views leave it alone. A move
+    /// that UIKit makes before the content grows can look as if the offset were past the end, so it must not
+    /// count here.
     private func noteAnimation(of scrollView: UIScrollView) {
         noteStartOfAnimation(of: scrollView, at: scrollView.contentOffset.y)
         guard scrollView.isScrollAnimating else {
@@ -1832,7 +1833,7 @@ final class ScrollAnchor {
         if scrollView is UITableView {
             isAnimationOfUIKit = isAnimationOfUIKit ?? isResizing
         } else if isNewReturnOfUIKit == true
-            || Self.isOutsideContent(of: scrollView, at: scrollView.contentOffset.y)
+            || scrollView.contentOffset.y > Self.end(of: scrollView, growth: 0) + 1
         {
             isAnimationOfUIKit = isAnimationOfUIKit ?? true
         }

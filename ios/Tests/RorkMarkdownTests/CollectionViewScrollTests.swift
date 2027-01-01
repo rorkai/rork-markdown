@@ -1920,6 +1920,19 @@ func appScrollGoesOnIfTheContentGetsShorter(firstStep: CGFloat) async throws {
     #expect(list.view.isScrollAnimating)
 }
 
+/// UIKit moves the offset by the heights that the rows above the line lose, so to above the content.
+@MainActor
+@Test("An animated scroll of the app goes on if a row without a document gets shorter in a turn")
+func appScrollGoesOnIfARowWithoutADocumentGetsShorter() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd(of: 1, showing: 100)
+    list.setWidth(480)
+    list.view.setContentOffset(CGPoint(x: 0, y: 100), animated: true)
+    try #require(list.view.isScrollAnimating)
+    list.grow([0: -190, 1: -350], andMoveOffsetBy: -540)
+    #expect(list.view.isScrollAnimating)
+}
+
 @MainActor
 @Test("A list stays under the finger if the content gets shorter during a drag")
 func dragGoesOnIfTheContentGetsShorter() async throws {
