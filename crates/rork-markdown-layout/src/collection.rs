@@ -521,9 +521,9 @@ impl CollectionLayout {
     /// Takes the sections, and keeps the items of `closing` that are gone from them.
     ///
     /// Returns what the collection had before.
-    fn replace_sections<'a>(
+    fn replace_sections(
         &mut self,
-        sections: impl IntoIterator<Item = Section<'a>>,
+        mut sections: Vec<Section<'_>>,
         mut closing: EarlierSections,
     ) -> EarlierPlaces {
         let mut earlier = EarlierPlaces {
@@ -535,14 +535,10 @@ impl CollectionLayout {
             sections: std::mem::take(&mut self.sections),
             section_indexes: std::mem::take(&mut self.section_indexes),
         };
-        let sections = sections.into_iter();
-        let sections: Vec<Section<'a>> = sections
-            .filter(|section| {
-                self.section_indexes
-                    .insert(section.id, usize::MAX)
-                    .is_none()
-            })
-            .collect();
+        sections.retain(|section| {
+            let index = self.section_indexes.insert(section.id, usize::MAX);
+            index.is_none()
+        });
         let moving_boxes = earlier.sections.iter();
         let moving_boxes: HashMap<u64, EdgeDistances> = moving_boxes
             .filter(|section| !section.edges.is_at_rest())
