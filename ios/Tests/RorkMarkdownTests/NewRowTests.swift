@@ -181,6 +181,32 @@ func pageInTheSameTurnAsAJumpTakesTheReaderAlong(
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
+/// UIKit takes the reader up by the height of the removed row, so the text at the end is lower on the screen when the
+/// document comes.
+@MainActor
+@Test(
+    "A finished document leaves a reader in place at the end of a list that has lost its last row",
+    arguments: [CellKind.markdownView, .document],
+    [false, true]
+)
+func documentLeavesTheReaderInPlaceAfterARemovedRow(
+    cells: CellKind,
+    comesLater: Bool
+) async throws {
+    let list = try await ListOfDocuments(kind: .collectionView, cells: cells)
+    await list.addRows([MarkdownDocument("Somebody is typing")])
+    await list.scrollToEnd(steps: 2)
+    let row = list.rowCount - 2
+    let distance = list.distanceFromTop(ofRow: row) + list.frame(ofRow: row + 1).height
+    list.removeLastRow()
+    if comesLater {
+        await list.settle()
+    }
+    await list.addRows([MarkdownDocument(paragraphs(6))], laysOutLater: true)
+
+    #expect(abs(list.distanceFromTop(ofRow: row) - distance) < 1)
+}
+
 @MainActor
 @Test("Finished documents leave a reader in place if the app reloads the list with them")
 func reloadWithFinishedDocumentsLeavesTheReaderInPlace() async throws {
@@ -712,6 +738,13 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         }
         scroll(view)
         await settle()
+    }
+
+    /// Removes the last row of a collection view in an update of its own.
+    func removeLastRow() {
+        documents.removeLast()
+        let path = IndexPath(row: documents.count, section: 0)
+        (view as? UICollectionView)?.deleteItems(at: [path])
     }
 
     /// Scrolls to the end in several steps, because the rows take their heights on the way.

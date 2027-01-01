@@ -109,6 +109,11 @@ A new row with a finished text does not move the reader, as in any list of UIKit
 the list has grown since they last touched it. A finished text that your app replaces while they
 read it at the end counts too. To show a new row, scroll to it, and the views then follow its text.
 
+If a message takes the place of another row, such as one that says "Anna is typing", remove that row
+and add the message in one snapshot or in one call of `performBatchUpdates(_:completion:)`. With two
+updates, UIKit takes a reader at the end up as soon as the row is gone, and the message then begins
+below the screen. A list of labels does the same (iOS 26.5 and 27.2 simulators, 2027-01-01).
+
 To load older messages above the reader, apply their snapshot with an animation. If your data source
 takes no snapshots, call `insertItems(at:)`. Both keep the text where it is. After a snapshot without
 an animation, or after `reloadData()`, the reader sees another message. A list of labels does the
@@ -118,11 +123,9 @@ In a `UITableView`, the views only follow the end, once the reader or your app h
 chat that is too short to scroll stays at its top as a reply grows past the bottom edge. The table
 view sets the content offset in all other cases, and a new width can move the text on the screen.
 
-If your app removes a row of a table view and adds another one in the same moment, apply both in one
-update. After two updates, the reader can end up above the end. If your app scrolls away from the
-end with an animation, add new rows before it or once it has ended. A row that arrives as the scroll
-begins can make UIKit end the scroll, and the table view then rests at its end (iOS 26.5 and 27.2
-simulators, 2026-12-25).
+If your app scrolls a table view away from the end with an animation, add new rows before it or once
+it has ended. A row that arrives as the scroll begins can make UIKit end the scroll, and the table
+view then rests at its end (iOS 26.5 and 27.2 simulators, 2026-12-25).
 
 ### Set styles inside the configuration
 
