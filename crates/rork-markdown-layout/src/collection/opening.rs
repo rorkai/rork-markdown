@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use super::moving::{EarlierPlaces, overlap};
+use super::moving::{EarlierPlaces, items_that_stay, overlap};
 use super::section::{PlacedItem, PlacedSection};
 use super::{CollectionLayout, CollectionLayoutChange, Place, Section, length};
 
@@ -620,6 +620,9 @@ pub(super) struct EarlierSections {
     new_sections: HashMap<u64, u64>,
     /// The ids of the sections after the update, also of those without items.
     kept_sections: HashSet<u64>,
+    /// The ids of the items that stay while others change their order, or `None` if no item tells for
+    /// sure that it does.
+    staying: Option<HashSet<u64>>,
     /// Whether the update opens and closes items, which it does if an earlier item is left.
     is_animated: bool,
     /// The offset and the height of the view.
@@ -636,6 +639,7 @@ impl EarlierSections {
                 .collect(),
             new_sections: HashMap::new(),
             kept_sections: HashSet::new(),
+            staying: None,
             is_animated,
             offset: layout.offset(),
             height: layout.viewport.height,
@@ -653,6 +657,32 @@ impl EarlierSections {
         self.is_animated &= earlier
             .iter()
             .any(|item| self.new_sections.contains_key(&item.id));
+        if self.items.is_empty() {
+            return;
+        }
+        let mut places = HashMap::new();
+        for item in sections.iter().flat_map(|section| section.items) {
+            let place = places.len();
+            places.entry(item.id).or_insert(place);
+        }
+        let (ids, places): (Vec<u64>, Vec<usize>) = earlier
+            .iter()
+            .filter_map(|item| Some((item.id, *places.get(&item.id)?)))
+            .unzip();
+        if !places.is_sorted() {
+            let stays = ids.into_iter().zip(items_that_stay(&places));
+            let staying: HashSet<u64> = stays
+                .filter_map(|(id, stays)| stays.then_some(id))
+                .collect();
+            self.staying = Some(staying).filter(|staying| !staying.is_empty());
+        }
+    }
+
+    /// Returns whether an item that closes can stay below another one, which does not move to another
+    /// place in the order.
+    fn stays(&self, item: &PlacedItem) -> bool {
+        let staying = self.staying.as_ref();
+        staying.is_none_or(|staying| staying.contains(&item.id))
     }
 
     /// Whether items open, close and move over some frames.
@@ -671,7 +701,9 @@ impl EarlierSections {
         let mut above = None;
         for item in items.unwrap_or_default() {
             if self.new_sections.get(&item.id) == Some(&section) {
-                above = Some(item.id);
+                if self.stays(item) {
+                    above = Some(item.id);
+                }
             } else if let Some(item) = self.closing(item) {
                 closing.items.entry(above).or_default().push(item);
             }
@@ -700,8 +732,8 @@ impl EarlierSections {
         })
     }
 
-    /// Returns the sections that are gone while their items close, by the section that stays above
-    /// them.
+    /// Returns the sections that are gone while their items close, by the closest section above them
+    /// that is left and does not move.
     pub(super) fn closing_sections(
         &self,
         earlier: &EarlierPlaces,
@@ -712,11 +744,13 @@ impl EarlierSections {
         }
         let mut above = None;
         for section in &earlier.sections {
+            let items = &earlier.items[section.items.clone()];
             if self.kept_sections.contains(&section.id()) {
-                above = Some(section.id());
+                if self.staying.is_none() || items.iter().any(|item| self.stays(item)) {
+                    above = Some(section.id());
+                }
                 continue;
             }
-            let items = &earlier.items[section.items.clone()];
             let items: Vec<PlacedItem> =
                 items.iter().filter_map(|item| self.closing(item)).collect();
             if !items.is_empty() {

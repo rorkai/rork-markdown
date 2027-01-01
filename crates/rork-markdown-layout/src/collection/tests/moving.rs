@@ -591,6 +591,31 @@ fn the_end_is_known_while_the_section_of_the_reader_opens() {
 }
 
 #[test]
+fn a_reader_of_a_removed_row_stays_when_the_row_above_it_moves_away() {
+    let rest = |moved: u64| {
+        let mut ids: Vec<u64> = (1..=60).filter(|id| ![moved, 21].contains(id)).collect();
+        ids.insert(50, moved);
+        ids
+    };
+    for moved in [20, 22] {
+        let mut list = List::new(&rows(1..=60), 0.0);
+        list.scroll(list.top(21) + 20.0);
+        let below = if moved == 20 { 22 } else { 23 };
+        let tops = list.tops();
+        list.show(&rows(rest(moved)));
+        assert_goes_on(&list, &tops, &HashMap::new());
+        let _ = list.rest([]);
+        assert!(list.top(below).abs() < SPACE + 1.0, "{}", list.top(below));
+    }
+    let item_rows = |ids: Vec<u64>| [(1, ids)];
+    let mut list = List::new(&item_rows((1..=60).collect()), 0.0);
+    list.scroll(list.top(21) + 20.0);
+    list.show(&item_rows(rest(20)));
+    let _ = list.rest([]);
+    assert!(list.top(22).abs() < SPACE + 1.0, "{}", list.top(22));
+}
+
+#[test]
 fn an_anchor_stays_while_rows_above_it_change_their_order() {
     let mut list = List::new(&rows(1..=5), 0.0);
     let top = list.top(4);

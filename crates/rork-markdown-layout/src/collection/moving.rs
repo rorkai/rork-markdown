@@ -362,7 +362,8 @@ impl CollectionLayout {
     /// when it did not.
     ///
     /// Most items keep their order, and the others moved. The closest item to the reader that did not
-    /// move then stays where it was. If no item tells for sure that it stayed, as after the reverse
+    /// move then stays where it was. An item that closes around the reader lies below one that did not
+    /// move, so the reader stays in it. If no item tells for sure that it stayed, as after the reverse
     /// order, the items in the view stay there as well as they can.
     pub(super) fn offset_after_moves(&self, earlier: &EarlierPlaces) -> Option<f64> {
         let reader = self.place?.id;
@@ -377,7 +378,13 @@ impl CollectionLayout {
         if indexes.is_sorted() {
             return None;
         }
-        let place = left.iter().position(|item| item.id == reader)?;
+        let reader = *earlier.indexes.get(&reader)?;
+        let above = earlier.items[..reader].iter().filter(|item| {
+            let index = self.indexes.get(&item.id);
+            index.is_some_and(|&index| !self.items[index].closes())
+        });
+        let place = above.count();
+        let closes = left.get(place).map(|item| item.id) != Some(earlier.items[reader].id);
         let stays = items_that_stay(&indexes);
         let distance = |index: &usize| index.abs_diff(place);
         let below = (place..left.len()).find(|index| stays[*index]);
@@ -395,7 +402,7 @@ impl CollectionLayout {
             now.start - before.start
         };
         if let Some(index) = closest {
-            return (index != place).then(|| earlier.offset + shift(index));
+            return (index != place && !closes).then(|| earlier.offset + shift(index));
         }
         let view = earlier.offset..earlier.offset + self.viewport.height;
         let (mut height, mut moment) = (0.0, 0.0);
@@ -411,7 +418,7 @@ impl CollectionLayout {
 }
 
 /// Returns for each number whether every longest run of increasing numbers has it.
-fn items_that_stay(numbers: &[usize]) -> Vec<bool> {
+pub(super) fn items_that_stay(numbers: &[usize]) -> Vec<bool> {
     let up_to = lengths_of_runs(numbers.iter().copied());
     let from = lengths_of_runs(numbers.iter().rev().map(|number| usize::MAX - number));
     let longest = up_to.iter().copied().max().unwrap_or(0);
