@@ -438,67 +438,131 @@ impl CollectionLayout {
     /// Returns the offset for a reader whose text moved to another place among the items, or `None`
     /// when it did not.
     ///
-    /// Most items keep their order, and the others moved. The closest item to the reader that did not
-    /// move then stays where it was. If no item tells for sure that it stayed, as after the reverse
-    /// order, the items in the view stay there as well as they can. A reader in an item that closes stays
-    /// in it, unless that is more than a screen away from there.
+    /// Most items keep their order, and the others moved. The closest item to the view that did not move
+    /// then stays where it was, or comes closer by the space that is gone between the view and it. If no
+    /// item tells for sure that it stayed, as after the reverse order, the items in the view stay there
+    /// as well as they can. A reader in an item that closes stays in it, unless that is more than a
+    /// screen away from there.
     pub(super) fn offset_after_moves(&self, earlier: &EarlierPlaces) -> Option<f64> {
         let reader = self.place?.id;
-        let (left, indexes): (Vec<&PlacedItem>, Vec<usize>) = earlier
-            .items
-            .iter()
-            .filter_map(|item| {
-                let index = *self.indexes.get(&item.id)?;
-                (!self.items[index].closes()).then_some((item, index))
+        let items = earlier.items.iter().enumerate();
+        let (before, now): (Vec<usize>, Vec<usize>) = items
+            .filter_map(|(index, item)| {
+                let now = *self.indexes.get(&item.id)?;
+                (!self.items[now].closes()).then_some((index, now))
             })
             .unzip();
-        if indexes.is_sorted() {
+        if now.is_sorted() {
             return None;
         }
         let reader = *earlier.indexes.get(&reader)?;
-        let above = earlier.items[..reader].iter().filter(|item| {
-            let index = self.indexes.get(&item.id);
-            index.is_some_and(|&index| !self.items[index].closes())
+        let place = before.partition_point(|index| *index < reader);
+        let closes = before.get(place) != Some(&reader);
+        let stays = items_that_stay(&now);
+        if !closes && stays[place] {
+            return None;
+        }
+        let view = earlier.offset..earlier.offset + self.viewport.height;
+        let heights = |index: usize| earlier.items[before[index]].shown_heights();
+        let order = |index: usize| (index.abs_diff(place), index < place);
+        let staying = (0..before.len()).filter(|index| stays[*index]);
+        let closest = staying.min_by(|&first, &second| {
+            let distance = |index: usize| distance_between(&heights(index), &view);
+            let distances = distance(first).total_cmp(&distance(second));
+            distances.then_with(|| order(first).cmp(&order(second)))
         });
-        let place = above.count();
-        let closes = left.get(place).map(|item| item.id) != Some(earlier.items[reader].id);
-        let stays = items_that_stay(&indexes);
-        let distance = |index: &usize| index.abs_diff(place);
-        let below = (place..left.len()).find(|index| stays[*index]);
-        let above = (0..place).rev().find(|index| stays[*index]);
-        let closest = match (below, above) {
-            (Some(below), Some(above)) if distance(&above) < distance(&below) => Some(above),
-            (below, above) => below.or(above),
-        };
         let shift = |index: usize| {
-            let now = self.items[indexes[index]].outer_heights();
-            let before = shifted(
-                left[index].outer_heights(),
-                left[index].translation.y.points(),
-            );
-            now.start - before.start
+            let (before, now) = (&earlier.items[before[index]], &self.items[now[index]]);
+            now.outer_heights().start - before.outer_heights().start - before.translation.y.points()
         };
         let offset = if let Some(index) = closest {
-            earlier.offset + shift(index)
+            let places = |index: usize| (before[index], now[index]);
+            let above = (0..index).rev().find(|index| stays[*index]);
+            let below = (index + 1..before.len()).find(|index| stays[*index]);
+            let heights = heights(index);
+            let gone = if heights.start >= view.end {
+                self.space_gone(earlier, above.map(places), Some(places(index)), true)
+            } else if heights.end <= view.start {
+                -self.space_gone(earlier, Some(places(index)), below.map(places), false)
+            } else {
+                0.0
+            };
+            earlier.offset + shift(index) + gone
         } else {
-            let view = earlier.offset..earlier.offset + self.viewport.height;
-            let (mut height, mut moment) = (0.0, 0.0);
-            for (index, item) in left.iter().enumerate() {
-                if overlap(&item.shown_heights(), &view) {
-                    let item_height = item.shown_outer_height();
-                    height += item_height;
-                    moment += item_height * shift(index);
-                }
+            let shown = (0..before.len()).filter(|index| overlap(&heights(*index), &view));
+            let (height, moment) = shown.fold((0.0, 0.0), |(height, moment), index| {
+                let item_height = earlier.items[before[index]].shown_outer_height();
+                (height + item_height, moment + item_height * shift(index))
+            });
+            if height <= 0.0 {
+                return (!closes).then_some(earlier.offset);
             }
-            earlier.offset + if height > 0.0 { moment / height } else { 0.0 }
+            earlier.offset + moment / height
         };
-        let stays = if closes {
-            (self.offset() - offset).abs() <= self.viewport.height
-        } else {
-            closest == Some(place)
-        };
-        (!stays).then_some(offset)
+        let is_close = (self.offset() - offset).abs() <= self.viewport.height;
+        (!closes || !is_close).then_some(offset)
     }
+
+    /// Returns how much space is gone below or above the view, between two items that did not move.
+    ///
+    /// Both items come with their indexes before and after, or as `None` for an end of the content. An
+    /// item that closes keeps only the height that the view has room for. The space of one that left the
+    /// two counts as far as no other item fills it.
+    fn space_gone(
+        &self,
+        earlier: &EarlierPlaces,
+        above: Option<(usize, usize)>,
+        below: Option<(usize, usize)>,
+        is_below: bool,
+    ) -> f64 {
+        let (first, first_now) = above.map_or((0, 0), |(index, now)| (index + 1, now + 1));
+        let (end, end_now) = below.unwrap_or((earlier.items.len(), self.items.len()));
+        let outside = if is_below {
+            earlier.offset + self.viewport.height..f64::INFINITY
+        } else {
+            f64::NEG_INFINITY..earlier.offset
+        };
+        let (mut gone, mut left) = (0.0, 0.0);
+        for (index, item) in earlier.items.iter().enumerate().take(end).skip(first) {
+            let height = height_of(&earlier.items, index..index + 1);
+            let start = item.outer_heights().start + item.translation.y.points();
+            let hidden = (start + height).min(outside.end) - start.max(outside.start);
+            let hidden = hidden.max(0.0);
+            match self.indexes.get(&item.id) {
+                Some(&now) if self.items[now].closes() => {
+                    let rest = height - height_of(&self.items, now..now + 1);
+                    gone += if is_below {
+                        rest.clamp(0.0, hidden)
+                    } else {
+                        0.0
+                    };
+                }
+                Some(now) if (first_now..end_now).contains(now) => {}
+                Some(_) => left += hidden,
+                None => gone += hidden,
+            }
+        }
+        let height = height_of(&earlier.items, first..end);
+        let missing = height - height_of(&self.items, first_now..end_now) - gone;
+        gone + missing.clamp(0.0, left)
+    }
+}
+
+/// Returns the height from the top of some items to the top of the one after them.
+fn height_of(items: &[PlacedItem], range: Range<usize>) -> f64 {
+    let top = |index: usize| {
+        let item = items.get(index).map(|item| item.outer_heights().start);
+        let end = || items.last().map_or(0.0, |item| item.outer_heights().end);
+        item.unwrap_or_else(end)
+    };
+    top(range.end) - top(range.start)
+}
+
+/// Returns how far some heights lie from others, or 0 if they touch.
+fn distance_between(heights: &Range<f64>, others: &Range<f64>) -> f64 {
+    (others.start - heights.end)
+        .max(heights.start - others.end)
+        .max(0.0)
 }
 
 /// Returns for each number whether every longest run of increasing numbers has it.

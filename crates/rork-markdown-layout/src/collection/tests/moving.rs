@@ -14,7 +14,8 @@ const FRAME: f64 = 1.0 / 120.0;
 /// The space above and below each section.
 const SPACE: f64 = 8.0;
 
-/// A view with sections of items, whose heights follow from their ids.
+/// A view with sections of items, whose heights follow from their ids. An id from 5,000 on is its own
+/// height.
 struct List {
     layout: CollectionLayout,
     offset: f64,
@@ -24,7 +25,8 @@ struct List {
 type Row = (u64, Vec<u64>);
 
 fn height_of(id: u64) -> f64 {
-    f64::from(u32::try_from(40 + id * 37 % 80).unwrap_or(0))
+    let height = if id < 5_000 { 40 + id * 37 % 80 } else { id };
+    f64::from(u32::try_from(height).unwrap_or(0))
 }
 
 /// Returns sections of one item each, with the same ids as the items.
@@ -630,6 +632,100 @@ fn a_reader_of_a_removed_row_stays_when_all_rows_above_it_change_places() {
         let top = list.top(102);
         assert!((-SPACE..SCREEN.height).contains(&top), "{top}");
     }
+}
+
+#[test]
+fn a_reader_of_a_tall_removed_row_stays_when_rows_far_away_change_places() {
+    for down in [100.0, 2_000.0, 4_200.0] {
+        let order = |ids: [u64; 2]| rows((1..=20).chain(ids).chain(21..=40).collect::<Vec<u64>>());
+        let mut list = List::new(&order([5_000, 41]), 0.0);
+        list.scroll(list.top(5_000) + down);
+        let tops = list.tops();
+        let mut ids: Vec<u64> = (1..=20).chain([41]).chain(21..=40).collect();
+        ids.swap(2, 3);
+        list.show(&rows(ids));
+        assert_goes_on(&list, &tops, &HashMap::new());
+        let _ = list.rest([]);
+        let top = list.top(41);
+        assert!((-SPACE..=SCREEN.height).contains(&top), "{down}: {top}");
+    }
+}
+
+#[test]
+fn a_reader_stays_when_a_tall_row_below_them_goes() {
+    let order = |ids: Vec<u64>| rows(ids.into_iter().chain(5..=40));
+    let mut list = List::new(&order(vec![1, 2, 3, 4, 5_000]), 0.0);
+    list.scroll(list.top(4) + 20.0);
+    let tops = list.tops();
+    let mut ids: Vec<Row> = order(vec![1, 2, 3]);
+    ids.insert(30, (4, vec![4]));
+    list.show(&ids);
+    assert_goes_on(&list, &tops, &HashMap::new());
+    let _ = list.rest([]);
+    assert_near(list.top(5), 0.0);
+}
+
+#[test]
+fn a_reader_of_a_tall_row_that_moves_sees_the_rows_that_were_around_it() {
+    for (down, place) in [100.0, 2_000.0, 4_200.0]
+        .into_iter()
+        .flat_map(|down| [(down, 1), (down, 30)])
+    {
+        let mut ids: Vec<u64> = (1..=20).chain([5_000]).chain(21..=40).collect();
+        let mut list = List::new(&rows(ids.clone()), 0.0);
+        list.scroll(list.top(5_000) + down);
+        ids.remove(20);
+        ids.insert(place, 5_000);
+        list.show(&rows(ids));
+        let _ = list.rest([]);
+        let top = list.top(21);
+        assert!(
+            (-SPACE..=SCREEN.height + SPACE).contains(&top),
+            "{down} {place}: {top}"
+        );
+    }
+}
+
+#[test]
+fn a_reader_of_a_tall_row_sees_the_one_that_takes_its_place() {
+    let order = |first: u64, second: u64| {
+        let ids = (1..=20).chain([first]).chain(21..=40).chain([second]);
+        rows(ids.chain(41..=60))
+    };
+    for down in [100.0, 2_000.0] {
+        let mut list = List::new(&order(5_000, 6_000), 0.0);
+        list.scroll(list.top(5_000) + down);
+        list.show(&order(6_000, 5_000));
+        let _ = list.rest([]);
+        assert_near(list.top(6_000), -down);
+    }
+}
+
+#[test]
+fn a_reader_goes_to_the_rows_around_a_tall_one_that_is_gone_at_once() {
+    let all: Vec<u64> = (1..=20).chain([5_000]).chain(21..=40).collect();
+    let show_without = |swapped: usize| {
+        let mut ids = all.clone();
+        let mut list = List::new(&rows(ids.clone()), 0.0);
+        list.scroll(list.top(5_000) + 2_000.0);
+        ids.remove(20);
+        ids.swap(swapped, swapped + 1);
+        list.update_with(&rows(ids), CollectionUpdate::default());
+        list
+    };
+    assert_near(show_without(2).top(21), 0.0);
+    let top = show_without(20).top(22);
+    assert!((-SPACE..=SCREEN.height).contains(&top), "{top}");
+}
+
+#[test]
+fn a_tall_row_that_goes_still_shows_in_the_reverse_order() {
+    let all: Vec<u64> = (1..=5).chain([5_000]).chain(6..=40).collect();
+    let mut list = List::new(&rows(all), 0.0);
+    list.scroll(list.top(5_000) + 2_000.0);
+    list.show(&rows((1..=40).rev()));
+    let place = list.layout.place(5_000);
+    assert_near(place.map_or(f64::NAN, |place| place.translation_y), 0.0);
 }
 
 #[test]
