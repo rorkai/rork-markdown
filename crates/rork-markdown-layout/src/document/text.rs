@@ -166,14 +166,18 @@ impl<'a, T> DocumentText<'a, T> {
 
     /// Returns the caret that lies closest to a point.
     ///
+    /// At the edge of a card, a table can show only the space around a cell and hide its text. The
+    /// closest text on the line that shows then has the caret, as it does for a point beside the card.
+    ///
     /// The result is `None` in a document that shows no text and for a point that is not finite.
     pub fn caret_at(&mut self, x: f64, y: f64) -> Option<Caret> {
         let place = self.closest_fragment(x, y)?;
         let element = self.texts.laid_out(place.id)?;
         let geometry = self.geometry(place.id, &element);
         let y = y - place.top;
+        let is_row = !element.text.cells.is_empty();
         let x = match self.point_on_card(place.id, &geometry, x, y) {
-            Some(point) if point.is_beside => {
+            Some(point) if point.is_beside || is_row && point.is_by_hidden_text(&geometry) => {
                 let shown = point.closest_shown(&geometry, |_| true);
                 shown.map_or(point.x, |edges| point.x.max(edges.start).min(edges.end))
             }
@@ -928,6 +932,13 @@ impl CardPoint {
             .filter(|(text, _)| is_meant(text))
             .filter_map(|(_, edges)| self.shown_part(&edges))
             .min_by(|first, second| distance(first).total_cmp(&distance(second)))
+    }
+
+    /// Returns whether the closest character on the line, which is in the column of a table row that is
+    /// closest to the point, is one that the card hides. An empty cell has none.
+    fn is_by_hidden_text(&self, geometry: &ElementGeometry<'_>) -> bool {
+        let character = geometry.character_at(self.x, self.y);
+        character.is_some_and(|character| !self.can_mean(geometry, &character))
     }
 
     /// Returns whether a point on the card can mean a range of the text, which it cannot where the card

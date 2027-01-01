@@ -296,7 +296,7 @@ fn a_selection_on_a_card_moves_with_it_and_ends_at_its_edges() -> Result {
     let found = text.caret_at(26.0, 5.0).ok_or("no caret")?;
     assert_eq!(found.position.offset, 7);
     assert_eq!(text.caret_frame(found).ok_or("no frame")?.left, 25.0);
-    for (x, offset) in [(-5.0, 5), (2.0, 4), (70.0, 9)] {
+    for (x, offset) in [(-5.0, 5), (2.0, 5), (70.0, 9)] {
         let found = text.caret_at(x, 5.0).ok_or("no caret")?;
         assert_eq!(found.position.offset, offset, "{x}");
     }
@@ -349,6 +349,37 @@ fn a_press_at_the_edge_of_a_card_finds_a_word_that_shows() -> Result {
     for x in [9.0, 10.0, 12.0] {
         assert_eq!(word_at(formulas, Some(&places), 12.0, x)?, 4..7, "{x}");
     }
+    Ok(())
+}
+
+/// Each letter is 5 points wide, and the card shows 30 points of a table. A point in the space around
+/// the hidden letters of a cell finds the letters that show, and one in an empty cell stays there. So
+/// does one beside hidden letters when the card shows none at all.
+#[test]
+fn a_caret_beside_the_hidden_text_of_a_cell_goes_to_the_text_that_shows() -> Result {
+    let place = |left| CellPlacement {
+        left,
+        width: 30.0,
+        text_width: f64::INFINITY,
+    };
+    let places = [place(0.0), place(40.0), place(80.0)];
+    let caret_at = |markdown, offset, x| -> Result<_> {
+        let layout = lay_out(markdown, true, Some(&places))?;
+        let first = caret(&layout, 0, 0)?.position;
+        let mut card = card(CardContent::Block(first.fragment.block), offset);
+        card.columns = 10.0..40.0;
+        let cards = [card];
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &cards, &mut kept);
+        let found = text.caret_at(x, 5.0).ok_or("no caret")?;
+        Ok(found.position.offset)
+    };
+    let full = "| aaa | bbb | ccc |\n| - | - | - |";
+    assert_eq!(caret_at(full, 8.0, 11.0)?, 4);
+    assert_eq!(caret_at(full, 4.0, 11.0)?, 3);
+    let empty = "| aaa | | ccc |\n| - | - | - |";
+    assert_eq!(caret_at(empty, 45.0, 12.0)?, 4);
+    assert_eq!(caret_at(empty, 22.0, 11.0)?, 3);
     Ok(())
 }
 
