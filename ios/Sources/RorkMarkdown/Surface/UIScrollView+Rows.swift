@@ -32,11 +32,18 @@ extension UIScrollView {
             && indexPath.item < rowCount(ofSection: indexPath.section)
     }
 
+    /// Returns whether a row comes after an index path, in its section or in a later one.
+    func hasRow(after indexPath: IndexPath) -> Bool {
+        hasRow(at: IndexPath(item: indexPath.item + 1, section: indexPath.section))
+            || (0..<numberOfRowSections).dropFirst(indexPath.section + 1)
+                .contains { rowCount(ofSection: $0) > 0 }
+    }
+
     /// The cells of rows that the scroll view holds, without a layout pass.
     ///
     /// They come from the subviews, because `visibleCells` can lay out the rows.
     var cellsOfRows: [UIView] {
-        subviews.filter { $0 is UICollectionViewCell || $0 is UITableViewCell }
+        subviews.filter(\.isCellOfRow)
     }
 
     /// Returns the cell that the scroll view holds for a row, or `nil` if it holds none.
@@ -71,5 +78,12 @@ extension UIScrollView {
     var heightOfNextContent: CGFloat {
         (self as? UICollectionView)?.collectionViewLayout.collectionViewContentSize.height
             ?? contentSize.height
+    }
+}
+
+extension UIView {
+    /// Whether the view is a cell of a collection view or a table view.
+    var isCellOfRow: Bool {
+        self is UICollectionViewCell || self is UITableViewCell
     }
 }
