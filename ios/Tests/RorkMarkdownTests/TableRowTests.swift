@@ -110,7 +110,7 @@ func rowPlacesOffsetsInColumns() throws {
                 offset == row.textLength
                 || row.characterRange(containing: offset).lowerBound == offset
             if isBoundary {
-                let point = CGPoint(x: caret.midX, y: caret.midY)
+                let point = CGPoint(x: caret.minX, y: caret.midY)
                 let closest = try #require(text.caret(closestTo: point))
                 let found = text.caretRect(at: closest.offset, isUpstream: closest.isUpstream)
                 #expect(abs(found.midX - caret.midX) < 1, "\(offset) in \(row.text)")
