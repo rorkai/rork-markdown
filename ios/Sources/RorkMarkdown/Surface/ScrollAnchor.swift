@@ -3171,6 +3171,10 @@ final class ScrollAnchor {
     /// `reloadData`, the list can also come back down in several steps, each to the end of the rows that have
     /// their heights by then, and the content can have its new size before the list moves (iOS 27.2 simulator,
     /// 2027-01-01).
+    ///
+    /// The content also has its new size if a row is replaced or gets another place while others take new
+    /// heights. The list first goes down by the growth of all of them, and then up until the last one is back in
+    /// place (iOS 27.2 simulator, 2027-01-01).
     private func rowsKeptInEstimates(
         from offset: CGFloat,
         in list: UICollectionView
@@ -3181,7 +3185,7 @@ final class ScrollAnchor {
             return nil
         }
         let growth = Self.growthOfLayout(of: list)
-        guard hasReloaded || abs(growth) >= 1 else {
+        guard hasReloaded || abs(growth) >= 1 || rowsBeforeNewHeights != nil else {
             return nil
         }
         let isAtEnd = abs(list.contentOffset.y - Self.end(of: list, growth: growth)) < 1

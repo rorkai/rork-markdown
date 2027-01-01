@@ -1995,6 +1995,22 @@ func readerStaysAtTheEndWhenAListEstimatesARow(turns: Bool) async throws {
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
+/// The content already has its new height when the list puts the row back, so that height does not tell the move
+/// from a scroll.
+@MainActor
+@Test("A reader at the end stays there when a list takes two heights and puts its last row back")
+func readerStaysAtTheEndWhenAListPutsItsLastRowBack() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(16))
+    list.scrollToEnd()
+    await list.stream(titled(17))
+    await list.layoutDocument { $0.update(text: titled(18), isComplete: false) }
+    list.putsLastRowBack = true
+    list.takeLateHeights(growthBelow: 40)
+    try #require(list.undoneMoves == 1)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 /// The second update comes one frame after the first, and the list puts its rows back one frame later.
 @MainActor
 @Test("A reader at the end stays there when a list estimates a row again in the next frame")
@@ -2477,7 +2493,11 @@ private final class ListWithRowsAroundADocument {
     /// that of a SwiftUI `List` can.
     var putsOffsetBack = false
 
-    /// How often the collection view has undone its own move.
+    /// Whether the collection view moves its offset by the growth of the last row too, and then puts that row back
+    /// where it was on screen, as it can while another row is replaced.
+    var putsLastRowBack = false
+
+    /// How often the collection view has undone its own move, or a part of it.
     private(set) var undoneMoves = 0
     private var offsetToRestore: CGFloat?
     private var contentSizeObservation: NSKeyValueObservation?
@@ -2547,7 +2567,7 @@ private final class ListWithRowsAroundADocument {
     private func undoMove() {
         let cell = view.cellForItem(at: IndexPath(item: 2, section: 0))
         guard let offset = offsetToRestore, view.contentOffset.y > offset,
-            cell?.frame.height != layout.heights[2]
+            cell?.frame != view.layoutAttributesForItem(at: IndexPath(item: 2, section: 0))?.frame
         else {
             return
         }
@@ -2724,6 +2744,9 @@ private final class ListWithRowsAroundADocument {
             layout.heights[row] += points
         }
         offsetToRestore = putsOffsetBack ? view.contentOffset.y : nil
+        if putsLastRowBack {
+            offsetToRestore = view.contentOffset.y + distance - (growth[3] ?? 0)
+        }
         layout.invalidateLayout(with: context)
         window.layoutIfNeeded()
     }
@@ -3010,7 +3033,8 @@ private final class ListWithRowsAroundADocument {
         for (row, points) in growth {
             view.cellForItem(at: IndexPath(item: row, section: 0))?.bounds.size.height += points
         }
-        grow(growth, andMoveOffsetBy: growth[2] ?? 0)
+        let distance = (growth[2] ?? 0) + (putsLastRowBack ? growthBelow : 0)
+        grow(growth, andMoveOffsetBy: distance)
         resizeDocumentView()
         window.layoutIfNeeded()
     }
