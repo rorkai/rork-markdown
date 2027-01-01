@@ -463,6 +463,33 @@ pub fn grapheme_cluster_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
+/// Returns whether a grapheme cluster ends between two characters whatever stands around them.
+///
+/// The answer takes no search. It is `true` for two characters that never share a cluster with a
+/// character like them, such as the letters of most alphabets, Chinese and Japanese characters and
+/// syllables of Hangul. For all others it is `false`, and only
+/// [`grapheme_cluster_ends`] can tell.
+pub(crate) const fn always_divides(before: char, after: char) -> bool {
+    const fn stands_alone(character: char) -> bool {
+        matches!(
+            character,
+            '\u{20}'..='\u{2FF}'
+                | '\u{370}'..='\u{482}'
+                | '\u{48A}'..='\u{590}'
+                | '\u{5D0}'..='\u{5EA}'
+                | '\u{620}'..='\u{64A}'
+                | '\u{2010}'..='\u{20CF}'
+                | '\u{2100}'..='\u{2CEE}'
+                | '\u{3000}'..='\u{3029}'
+                | '\u{3030}'..='\u{3098}'
+                | '\u{309B}'..='\u{A4CF}'
+                | '\u{AC00}'..='\u{D7A3}'
+                | '\u{FF01}'..='\u{FF9D}'
+        )
+    }
+    stands_alone(before) && stands_alone(after)
+}
+
 /// U+FFFC OBJECT REPLACEMENT CHARACTER, which holds the place of an attachment in the text, as
 /// `NSTextAttachment.character` does.
 pub(crate) const OBJECT_REPLACEMENT: char = '\u{FFFC}';
@@ -1226,4 +1253,23 @@ pub(crate) fn ends_line(character: char, next: Option<char>) -> bool {
 /// Converts a byte offset that [`Analyzer::analyze`] has already checked to fit in 32 bits.
 fn byte_offset(offset: usize) -> u32 {
     u32::try_from(offset).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{always_divides, grapheme_cluster_ends};
+
+    #[test]
+    fn two_characters_that_always_divide_share_no_cluster() {
+        let alone = (' '..=char::MAX).filter(|&character| always_divides(character, character));
+        for character in alone {
+            let text = format!("{character}{character}a{character}한{character}");
+            let ends: Vec<usize> = grapheme_cluster_ends(&text).collect();
+            let edges = text.char_indices().map(|(start, _)| start).skip(1);
+            let edges: Vec<usize> = edges.chain([text.len()]).collect();
+            assert_eq!(ends, edges, "{character:?}");
+        }
+        assert!(always_divides('。', '今'));
+        assert!(!always_divides('e', '\u{301}'));
+    }
 }

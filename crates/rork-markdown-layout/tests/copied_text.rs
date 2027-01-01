@@ -484,6 +484,21 @@ fn taken(
     (forms, texts.built)
 }
 
+#[test]
+fn an_image_without_alternative_text_leaves_no_empty_lines_at_the_ends_of_a_copy() -> Result {
+    for (markdown, plain) in [
+        ("![](a.png)\n\nOne", "One"),
+        ("One\n\n![](a.png)", "One"),
+        ("One\n\n![](a.png)\n\nTwo", "One\n\n\n\nTwo"),
+        ("-\n- One", "•\t\n•\tOne"),
+    ] {
+        let layout = lay_out(markdown, true, None)?;
+        let ([text, ..], _) = taken(&layout, layout.width(), None);
+        assert_eq!(text.as_deref(), Some(plain), "{markdown:?}");
+    }
+    Ok(())
+}
+
 /// Asserts that a selection takes each element of a document whole as the platform shows it.
 ///
 /// A selection that starts at the end of the element above takes an element whole, and one that

@@ -16,7 +16,7 @@ use std::ops::Range;
 
 use rork_markdown_core::{Record, RecordKind};
 
-use crate::analysis::grapheme_cluster_ends;
+use crate::analysis::{always_divides, grapheme_cluster_ends};
 use crate::attributed_text::{StyledParagraphs, TextShape, right_to_left};
 use crate::content::{FirstLetter, PartContent, TextElement};
 use crate::display_list::WritingDirection;
@@ -1121,10 +1121,11 @@ fn add_run(runs: &mut Vec<TextRun>, end: u32, run: &TextRun) {
     }
 }
 
-/// The ends of the grapheme clusters of a line, which a line of ASCII never looks for.
+/// The ends of the grapheme clusters of a line, which it looks for only beside a character that can
+/// share a cluster with the one next to it.
 struct Boundaries<'a> {
     line: &'a [u16],
-    /// The offsets where the clusters end, once an offset lies beside a character outside ASCII.
+    /// The offsets where the clusters end, once an offset lies beside such a character.
     ends: Option<Vec<u32>>,
 }
 
@@ -1137,7 +1138,13 @@ impl<'a> Boundaries<'a> {
     fn at_or_after(&mut self, offset: u32) -> u32 {
         let index = offset as usize;
         let is_ascii = |index: usize| self.line.get(index).is_none_or(|unit| *unit < 0x80);
-        if index == 0 || (is_ascii(index - 1) && is_ascii(index)) {
+        if index == 0 || index >= self.line.len() || (is_ascii(index - 1) && is_ascii(index)) {
+            return offset;
+        }
+        let character = |index: usize| char::from_u32(u32::from(*self.line.get(index)?));
+        if let (Some(before), Some(after)) = (character(index - 1), character(index))
+            && always_divides(before, after)
+        {
             return offset;
         }
         let line = self.line;

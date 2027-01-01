@@ -7,6 +7,8 @@ use rork_markdown_core::{Record, RecordKind};
 use crate::block_text::{Attachment, BlockText, Formula, TextMarkerKind, segment_text};
 use crate::content::{PART_BLOCK_BITS, PLAIN_TEXT_PART, TextElement};
 
+use super::push_utf16;
+
 const LINE_FEED: u16 = 0x0A;
 /// U+2028, which breaks a line inside a paragraph and stands for each line break of a formula.
 const LINE_SEPARATOR: u16 = 0x2028;
@@ -42,31 +44,38 @@ pub struct SelectedText<'a> {
 /// document, which `goes_on` tells, the cell is one line like every other row.
 #[must_use]
 pub fn plain_text(selection: &[SelectedText<'_>], goes_on: bool) -> String {
-    let mut parts: Vec<(&SelectedText<'_>, Vec<Shown>)> = selection
+    let mut parts: Vec<(&SelectedText<'_>, Shown)> = selection
         .iter()
         .filter_map(|selected| Some((selected, selected.shown_text()?)))
         .collect();
-    let held = |(_, text): &(&SelectedText<'_>, Vec<Shown>)| !text.is_empty();
+    let held = |(_, text): &(&SelectedText<'_>, Shown)| !text.is_empty;
     parts.truncate(parts.iter().rposition(held).map_or(0, |last| last + 1));
     parts.drain(..parts.iter().position(held).unwrap_or(0));
     let is_alone = parts.len() == 1 && !goes_on;
-    let mut copy = Vec::new();
+    let mut copy = String::new();
     let mut above: Option<&SelectedText<'_>> = None;
-    for (selected, text) in parts {
-        copy.extend(above.map_or(&[][..], |above| selected.separator(above)));
+    for (selected, mut text) in parts {
+        copy.push_str(above.map_or("", |above| selected.separator(above)));
         let is_line = selected.is_row() && !(is_alone && selected.is_in_one_cell());
-        copy.extend(text.into_iter().flatten().map(|unit| match unit {
-            LINE_SEPARATOR if is_line => u16::from(b' '),
-            LINE_SEPARATOR => LINE_FEED,
-            unit => unit,
-        }));
+        for unit in &mut text.units {
+            if *unit == LINE_SEPARATOR {
+                *unit = if is_line { u16::from(b' ') } else { LINE_FEED };
+            }
+        }
+        push_utf16(&text.units, &mut copy);
         above = Some(selected);
     }
-    String::from_utf16_lossy(&copy)
+    copy
 }
 
-/// A code unit of a copy, or `None` for a zero-width space that only holds a place.
-type Shown = Option<u16>;
+/// What a copy has of a stretch of text.
+#[derive(Debug, Default)]
+struct Shown {
+    units: Vec<u16>,
+    /// Whether the stretch is empty. One with only the zero-width space that holds a place is not,
+    /// although it has no units.
+    is_empty: bool,
+}
 
 impl<'a> SelectedText<'a> {
     /// Selects the whole text of an element.
@@ -85,8 +94,7 @@ impl SelectedText<'_> {
     /// Returns whether a copy of the element holds a character, which one of a thematic break or of
     /// empty code does not.
     pub(crate) fn has_text(&self) -> bool {
-        let shown = self.shown_text();
-        shown.is_some_and(|text| text.iter().any(Option::is_some))
+        self.shown_text().is_some_and(|text| !text.units.is_empty())
     }
 
     fn is_row(&self) -> bool {
@@ -109,26 +117,26 @@ impl SelectedText<'_> {
     ///
     /// Nothing stands between the marker of a list item and the card beside it, because the marker
     /// ends with a tab.
-    fn separator(&self, above: &Self) -> &'static [u16] {
+    fn separator(&self, above: &Self) -> &'static str {
         const BLOCK: u64 = (1 << PART_BLOCK_BITS) - 1;
         let is_plain_text = (self.part | above.part) & PLAIN_TEXT_PART != 0;
         if self.part & above.part & PLAIN_TEXT_PART != 0 {
-            &[]
+            ""
         } else if self.part != above.part
             && (is_plain_text || (self.part ^ above.part) & BLOCK != 0)
         {
-            &[LINE_FEED, LINE_FEED]
+            "\n\n"
         } else if above.is_marker && self.part == above.part + (1 << PART_BLOCK_BITS) {
-            &[]
+            ""
         } else {
-            &[LINE_FEED]
+            "\n"
         }
     }
 
     /// Returns the selected text without its thematic breaks, or `None` when it holds nothing else.
     ///
     /// A thematic break is a paragraph of one character. The line feed after it goes too.
-    fn shown_text(&self) -> Option<Vec<Shown>> {
+    fn shown_text(&self) -> Option<Shown> {
         let text = &self.text.text;
         let end = self.range.end.min(length(text));
         let mut start = self.range.start.min(end);
@@ -141,7 +149,7 @@ impl SelectedText<'_> {
                 .binary_search_by_key(&offset, |found| found.offset)
                 .is_ok()
         };
-        let mut shown: Option<Vec<Shown>> = None;
+        let mut shown: Option<Shown> = None;
         loop {
             let rest = &text[index(start)..index(end)];
             let line = rest.iter().position(|&unit| unit == LINE_FEED);
@@ -151,8 +159,9 @@ impl SelectedText<'_> {
                 let part = self.described(start..line_end);
                 match &mut shown {
                     Some(shown) => {
-                        shown.push(Some(LINE_FEED));
-                        shown.extend(part);
+                        shown.units.push(LINE_FEED);
+                        shown.units.extend(part.units);
+                        shown.is_empty = false;
                     }
                     None => shown = Some(part),
                 }
@@ -165,9 +174,12 @@ impl SelectedText<'_> {
     }
 
     /// Returns a stretch of the text in which boxes, formulas and images show what a reader copies.
-    fn described(&self, range: Range<u32>) -> Vec<Shown> {
+    fn described(&self, range: Range<u32>) -> Shown {
         if range.is_empty() {
-            return Vec::new();
+            return Shown {
+                is_empty: true,
+                ..Shown::default()
+            };
         }
         let markers = &self.text.markers;
         let first = markers.partition_point(|marker| marker.range.start < range.start);
@@ -199,19 +211,31 @@ impl SelectedText<'_> {
         let text = &self.text.text;
         let mut described = Vec::with_capacity(index(range.end - range.start));
         let mut start = range.start;
-        let drawn = |range: Range<u32>| {
-            range.map(|offset| {
-                let unit = text[index(offset)];
-                (unit != ZERO_WIDTH_SPACE || !self.is_placeholder(offset)).then_some(unit)
-            })
+        let mut holds_place = false;
+        let mut add_drawn = |range: Range<u32>, described: &mut Vec<u16>| {
+            let units = &text[index(range.start)..index(range.end)];
+            if !units.contains(&ZERO_WIDTH_SPACE) {
+                described.extend_from_slice(units);
+                return;
+            }
+            for (offset, &unit) in range.zip(units) {
+                if unit == ZERO_WIDTH_SPACE && self.is_placeholder(offset) {
+                    holds_place = true;
+                } else {
+                    described.push(unit);
+                }
+            }
         };
         for (replaced, replacement) in replaced {
-            described.extend(drawn(start..replaced.start.max(start)));
-            described.extend(replacement.into_iter().map(Some));
+            add_drawn(start..replaced.start.max(start), &mut described);
+            described.extend(replacement);
             start = replaced.end.max(start);
         }
-        described.extend(drawn(start..range.end.max(start)));
-        described
+        add_drawn(start..range.end.max(start), &mut described);
+        Shown {
+            is_empty: described.is_empty() && !holds_place,
+            units: described,
+        }
     }
 
     /// Returns whether a zero-width space stands alone in its cell or on its line, where the layout

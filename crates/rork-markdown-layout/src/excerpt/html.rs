@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rork_markdown_core::{Record, RecordKind};
 
-use crate::analysis::grapheme_cluster_ends;
+use crate::analysis::{always_divides, grapheme_cluster_ends};
 use crate::block_text::{MAX_DEPTH, delimiters, is_break, size, visible_lines};
 use crate::content::{SHOWS_WAITING_TEXT, WAITS};
 
@@ -273,13 +273,19 @@ impl HtmlWriter<'_> {
     fn shown_text(&self, index: usize) -> String {
         let mut text = Vec::new();
         self.add_text(index, &mut text);
-        with_line_feeds(&text)
-            .chars()
+        let text = with_line_feeds(&text);
+        let is_other =
+            |character| matches!(character, '\u{85}' | '\u{200B}' | '\u{2028}' | '\u{2029}');
+        if !text.contains(is_other) {
+            return text;
+        }
+        text.chars()
             .filter(|character| *character != '\u{200B}')
-            .map(|character| match character {
-                '\u{85}' | '\u{2028}' | '\u{2029}' => '\n',
-                _ => character,
-            })
+            .map(
+                |character| {
+                    if is_other(character) { '\n' } else { character }
+                },
+            )
             .collect()
     }
 
@@ -446,11 +452,20 @@ impl HtmlWriter<'_> {
 /// Moves the characters that finish a grapheme cluster to the text that the cluster starts in.
 ///
 /// A link can end between a letter and its accent, and the document then shows both with the
-/// attributes of the letter. No character before U+0300 goes on with a cluster, so most text needs
-/// no search.
+/// attributes of the letter. Most texts start with a character that always starts a cluster of its
+/// own, and need no search.
 fn join_clusters(texts: &mut [(usize, String)]) {
-    let can_go_on = |text: &str| text.starts_with(|first| first >= '\u{300}');
-    if !texts.iter().skip(1).any(|(_, text)| can_go_on(text)) {
+    let mut before: Option<char> = None;
+    let goes_on = texts.iter().any(|(_, text)| {
+        let mut characters = text.chars();
+        let Some(first) = characters.next() else {
+            return false;
+        };
+        let can_go_on = before.is_some_and(|before| !always_divides(before, first));
+        before = Some(characters.next_back().unwrap_or(first));
+        can_go_on
+    });
+    if !goes_on {
         return;
     }
     let all: String = texts.iter().map(|(_, text)| text.as_str()).collect();
