@@ -66,6 +66,15 @@ internal object CoreLibrary {
         text: ByteArray,
     ): ByteArray
 
+    /**
+     * Gives the glyphs of a font characters of their own, for [GlyphFonts], and returns whether that
+     * worked.
+     *
+     * @param file A direct buffer with the whole file, which this changes.
+     * @param index The index of the font in a file that holds several, or 0.
+     */
+    external fun nameGlyphs(file: ByteBuffer, index: Int): Boolean
+
     /** Returns the file of a font whose glyphs have characters of their own, for [GlyphFonts]. */
     external fun glyphFont(path: ByteArray, index: Int): ByteBuffer?
 
@@ -197,6 +206,9 @@ internal object CoreLibrary {
         part: Int,
         cardOffset: Int,
     ): ByteArray
+
+    /** Returns whether the document has a link to an address, which is UTF-8. */
+    external fun documentHasLink(document: Long, address: ByteArray): Boolean
 
     /**
      * Returns the offset of the marker of the task whose box a finger at a point means, or -1

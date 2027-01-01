@@ -197,6 +197,12 @@ extension MarkdownSurfaceView {
         return list.indexPath(for: cell) == nil
     }
 
+    /// Whether the view is in a cell that shows a row of a collection view.
+    var isInRowOfList: Bool {
+        scrollView is UICollectionView && enclosingCell is UICollectionViewCell
+            && !isInCellWithoutRow
+    }
+
     /// The points that the view has grown and the enclosing cell has not, or 0 if no cell holds the
     /// view.
     ///
@@ -566,6 +572,9 @@ extension MarkdownSurfaceView {
         guard keepsVisibleContentInPlace, let scrollView,
             !leavesEndToHost || !(scrollView is UITableView)
         else {
+            if scrollView != nil {
+                scrollAnchor?.hostTookScrolling()
+            }
             scrollAnchor = nil
             return
         }

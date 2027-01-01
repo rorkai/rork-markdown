@@ -9,9 +9,9 @@ use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 
 use rork_markdown_layout::collection::{
-    CollectionLayout, CollectionLayoutChange, ContentChange, Extent, HorizontalAlignment, Item,
-    ItemPlace, ItemSize, Margins, PlaceInView, ScrollPosition, Section, SectionPlace,
-    SectionsUpdate, TextInView, Viewport,
+    CollectionLayout, CollectionLayoutChange, CollectionUpdate, ContentChange, Extent,
+    HorizontalAlignment, Item, ItemPlace, ItemSize, Margins, PlaceInView, ScrollPosition, Section,
+    SectionPlace, TextInView, Viewport,
 };
 
 use super::document::places::write_all;
@@ -191,7 +191,8 @@ pub struct RmdItemPlace {
     pub width: f64,
     /// The height.
     pub height: f64,
-    /// The height from the top that shows, which is less than `height` while the item opens or closes.
+    /// The height from the top that shows, which is less than `height` while the item opens, closes or
+    /// gets higher, and more while it gets lower.
     pub shown_height: f64,
     /// The distance of the content from the left edge of the view.
     ///
@@ -204,22 +205,34 @@ pub struct RmdItemPlace {
     pub is_estimated: bool,
 }
 
-/// How a collection takes other sections.
+/// How a collection takes other sections or sizes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct RmdSectionsUpdate {
+pub struct RmdCollectionUpdate {
     /// The id of the item that stays where the reader sees it, such as the title of a row that opens.
     pub anchor: u64,
     /// Whether the update names an item that stays. Otherwise, the item of an earlier update stays as
-    /// long as items open and close. If there is none, or if the collection does not have the item
-    /// before and after, the text at the reader's place stays.
+    /// long as heights change. If there is none, or if the collection does not have the item before
+    /// and after, the text at the reader's place stays. An item that came with other sizes stays only
+    /// until the next update of the sections.
     pub has_anchor: bool,
-    /// Whether items open and close over some frames.
+    /// Whether heights change over some frames.
     ///
     /// A new item opens if its section was there before with one of the items that it has now. An item
     /// that is gone closes if its section is still there with another one. All others come and go at
     /// once, and so does what is outside the view. Items that open or close already go on in any case.
+    ///
+    /// The items below one with another size follow it to their new places.
     pub is_animated: bool,
+}
+
+impl From<RmdCollectionUpdate> for CollectionUpdate {
+    fn from(update: RmdCollectionUpdate) -> Self {
+        Self {
+            anchor: update.has_anchor.then_some(update.anchor),
+            is_animated: update.is_animated,
+        }
+    }
 }
 
 /// Where the box of a section lies, in points.
@@ -397,7 +410,7 @@ pub unsafe extern "C" fn rmd_collection_layout_set_sections(
     section_count: usize,
     items: *const RmdItem,
     item_count: usize,
-    update: RmdSectionsUpdate,
+    update: RmdCollectionUpdate,
     out_change: Option<&mut MaybeUninit<RmdCollectionLayoutChange>>,
 ) -> RmdStatus {
     // SAFETY: The caller guarantees that `sections` points to `section_count` readable values that
@@ -414,15 +427,11 @@ pub unsafe extern "C" fn rmd_collection_layout_set_sections(
         let Some(sections) = sections_of(sections, &items) else {
             return RMD_INVALID_ARGUMENT;
         };
-        let update = SectionsUpdate {
-            anchor: update.has_anchor.then_some(update.anchor),
-            is_animated: update.is_animated,
-        };
         change(
             Function::CollectionLayoutSetSections,
             layout,
             out_change,
-            |layout| layout.update_sections(sections, update),
+            |layout| layout.update_sections(sections, update.into()),
         )
     })
 }
@@ -536,6 +545,9 @@ fn sections_of<'a>(sections: &[RmdSection], items: &'a [Item]) -> Option<Vec<Sec
 
 /// Gives items other sizes.
 ///
+/// If `update` is animated, the host then calls `rmd_collection_layout_advance_heights` in each frame
+/// until `rmd_collection_layout_has_moving_heights` gives false.
+///
 /// The call leaves out each item that the collection does not have, and each one whose height is not
 /// a finite number from 0 on. It returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is
 /// null and when `sizes` is null with a nonzero `count`, and `RMD_POISONED` after a panic. Any other
@@ -551,6 +563,7 @@ pub unsafe extern "C" fn rmd_collection_layout_set_sizes(
     layout: Option<&RmdCollectionLayout>,
     sizes: *const RmdItemSize,
     count: usize,
+    update: RmdCollectionUpdate,
     out_change: Option<&mut MaybeUninit<RmdCollectionLayoutChange>>,
 ) -> RmdStatus {
     // SAFETY: The caller guarantees that `sizes` points to `count` readable values that nothing
@@ -563,7 +576,8 @@ pub unsafe extern "C" fn rmd_collection_layout_set_sizes(
             clear(out_change, NO_CHANGE),
             |layout| {
                 let sizes = sizes.unwrap_or_default().iter();
-                layout.set_sizes(sizes.map(|size| (size.id, ItemSize::from(size))))
+                let sizes = sizes.map(|size| (size.id, ItemSize::from(size)));
+                layout.update_sizes(sizes, update.into())
             },
         )
     })

@@ -70,13 +70,7 @@ internal class AndroidFontTest {
         }
 
     private fun pick(sample: Sample, face: Face, cluster: String): AndroidFont =
-        AndroidFont.pick(
-            face.number,
-            face.weight,
-            face.isItalic,
-            LocaleList.forLanguageTags(sample.language),
-            cluster,
-        )
+        face.pick(LocaleList.forLanguageTags(sample.language), cluster)
 
     private fun hasGlyph(font: AndroidFont, codePoint: Int): Boolean =
         CharacterMap(font.opened.buffer, font.collectionIndex).has(codePoint)

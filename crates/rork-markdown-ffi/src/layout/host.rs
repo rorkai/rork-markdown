@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::{CodeColor, ImageRequest};
 use rork_markdown_layout::content::TextElement;
-use rork_markdown_layout::document::{BlockRequest, CodeViewKind, ElementRequest, FragmentMetrics};
+use rork_markdown_layout::document::{
+    BlockRequest, CodeViewKind, ElementRequest, FragmentMetrics, TouchTargets,
+};
 use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
 };
@@ -314,13 +316,14 @@ impl Drop for OwnedContext {
 #[derive(Clone, Debug)]
 pub(super) struct Fragment(Arc<Object>);
 
-/// An object of the host with where the lines of its element start.
+/// An object of the host with the lines of its element and what a touch finds there.
 #[derive(Debug)]
 struct Object {
     pointer: *mut c_void,
     release: RmdReleaseCallback,
     byte_count: usize,
     drawn: Arc<Drawn>,
+    touch_targets: TouchTargets,
 }
 
 /// The lines that an object of the host draws.
@@ -362,6 +365,11 @@ impl Fragment {
     /// Returns the lines that the object of the host draws.
     pub(super) fn drawn(&self) -> &Arc<Drawn> {
         &self.0.drawn
+    }
+
+    /// Returns the links and the boxes of tasks in these lines.
+    pub(super) fn touch_targets(&self) -> &TouchTargets {
+        &self.0.touch_targets
     }
 }
 
@@ -597,8 +605,10 @@ impl ElementHost for Platform<'_> {
             text_length: 0,
             simplification: Simplification::PlainText,
         };
+        let mut touch_targets = TouchTargets::default();
         let (mut text, mut fragment) = (ptr::null_mut(), ptr::null_mut());
         if let Some(laid_out) = laid_out {
+            touch_targets = TouchTargets::from_layout(&laid_out.text, &laid_out.layout);
             let layout = RmdLayoutFragment::new(laid_out.layout);
             drawn = Drawn {
                 lines: Arc::clone(layout.lines()),
@@ -634,6 +644,7 @@ impl ElementHost for Platform<'_> {
             release: self.functions.release,
             byte_count,
             drawn: Arc::new(drawn),
+            touch_targets,
         }))
     }
 

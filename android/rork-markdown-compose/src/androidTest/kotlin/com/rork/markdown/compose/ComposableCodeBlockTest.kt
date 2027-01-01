@@ -131,6 +131,7 @@ internal class ComposableCodeBlockTest {
             }.use { screen ->
                 val view = screen.views.single()
                 screen.waitUntil("The composables do not show.") { view.childCount == 3 }
+                screen.waitForFocus()
                 assertTrue(screen.onScreen { view.requestFocus(View.FOCUS_FORWARD) })
                 fun name(): String = screen.onScreen { focused.ifEmpty { view.focusedLink() } }
                 val stops = listOf("one", "a", "b", "two", "c", "three")

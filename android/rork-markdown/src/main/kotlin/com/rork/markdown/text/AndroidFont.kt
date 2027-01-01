@@ -13,13 +13,13 @@ import android.os.LocaleList
 import com.rork.markdown.core.CoreLibrary
 import java.io.File
 import java.nio.ByteBuffer
+import kotlin.math.abs
 
 /**
  * A font as Android draws a text with it, which is a font file and what Android adds to its glyphs.
  *
- * @property file The font file of the system, or `null` for a font of the app, whose bytes
- *   [FontsInMemory] has.
- * @property source The number of the font in [FontsInMemory], or 0 for a font with a [file].
+ * @property file The font file of the system, or `null` for a font that a [TextTypeface] keeps.
+ * @property source The number of the font in that typeface, or 0 for a font with a [file].
  * @property collectionIndex The index of the font in a file that holds several, or 0.
  * @property axes The font's place on its axes, such as the weight, or none for a font that has no
  *   axes.
@@ -35,6 +35,7 @@ internal class AndroidFont private constructor(
     val axes: List<FontVariationAxis>,
     val isMadeBolder: Boolean,
     val isSlanted: Boolean,
+    private val typeface: TextTypeface?,
 ) {
     /**
      * The font to draw glyphs with in every size.
@@ -43,16 +44,23 @@ internal class AndroidFont private constructor(
      * call throws a [java.io.IOException] when Android cannot read the file.
      */
     val opened: Font by lazy {
-        val builder = if (file == null) Font.Builder(FontsInMemory[source]) else Font.Builder(file)
+        val font = typeface?.font(source)
+        val builder =
+            when {
+                file != null -> Font.Builder(file)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> Font.Builder(font!!)
+                else -> Font.Builder(font!!.buffer)
+            }
         builder
             .setTtcIndex(collectionIndex)
             .setFontVariationSettings(axes.toTypedArray())
             .build()
     }
 
-    /** The typeface to draw glyphs with as [GlyphFonts] does, or `null` for a font of the app. */
+    /** The typeface to draw glyphs with as [GlyphFonts] does, or `null` when Android has none. */
     val glyphs: Typeface? by lazy {
-        file?.let { GlyphFonts.typeface(it.path, collectionIndex, axes) }
+        if (file != null) return@lazy GlyphFonts.typeface(file.path, collectionIndex, axes)
+        typeface?.glyphFile(source)?.let { GlyphFonts.typeface(it, collectionIndex, axes) }
     }
 
     /**
@@ -63,7 +71,7 @@ internal class AndroidFont private constructor(
      * 1. The font's index in its file.
      * 2. 1 for a font that is made bolder, or 0.
      * 3. 1 for a font that is slanted, or 0.
-     * 4. The number of the font in [FontsInMemory], or 0 for a font with a file.
+     * 4. The number of the font in its [TextTypeface], or 0 for a font with a file.
      * 5. The number of axes.
      * 6. For each axis its tag, and its value as a floating-point number.
      *
@@ -110,8 +118,11 @@ internal class AndroidFont private constructor(
          * targets Android 15 or later, Android 15 and later take the other one.
          *
          * @param typeface The number of the typeface in [Typefaces]. Android 10 and 11 cannot tell
-         *   the fonts of a typeface, and take those of the system there.
+         *   the fonts of a typeface, so those of the system take their place there, unless it has a
+         *   [TextTypeface.family].
          * @param weight The weight from 1 to 1000, where 400 is regular and 700 is bold.
+         * @param isFallback Whether the first font of the style lacks the text. Android 10 and 11
+         *   then take a font of the system, because nothing there tells which characters a font has.
          * @param languages At least one language, in the order of preference. They decide between
          *   the Chinese, Japanese and Korean forms of a character.
          * @param text The text, which is not empty, such as one grapheme cluster.
@@ -120,27 +131,75 @@ internal class AndroidFont private constructor(
             typeface: Int,
             weight: Int,
             isItalic: Boolean,
+            isFallback: Boolean,
             languages: LocaleList,
             text: String,
         ): AndroidFont {
-            val shaped =
+            val known = Typefaces[typeface]
+            val font =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    shape(Typefaces[typeface], weight, isItalic, languages, text)
+                    shape(known, weight, isItalic, languages, text)
+                } else if (!isFallback) {
+                    matchInFamily(known, weight, isItalic)
                 } else {
                     null
                 }
-            return shaped ?: match(Typefaces.nameOf(typeface), weight, isItalic, languages, text)
+            return font ?: match(known.name, weight, isItalic, languages, text)
         }
 
-        /** Reads a font that [toBytes] wrote, up to the end of the buffer. */
-        fun read(buffer: ByteBuffer): AndroidFont {
+        /**
+         * Returns the font of a family that Android 10 and 11 take for a text, or `null` for a
+         * typeface without one or when the library cannot draw with that font.
+         *
+         * They count each step of 100 between the weights as one, and the wrong slant as two. The
+         * first font with the lowest sum wins.
+         */
+        private fun matchInFamily(
+            typeface: TextTypeface,
+            weight: Int,
+            isItalic: Boolean,
+        ): AndroidFont? {
+            val family = typeface.family ?: return null
+            val font = (0 until family.size).map(family::getFont).minBy { font ->
+                val steps = abs(font.style.weight / 100 - weight / 100)
+                if (isItalic(font) == isItalic) steps else steps + 2
+            }
+            return AndroidFont(
+                file = null,
+                typeface.keepWithGlyphs(font) ?: return null,
+                font.ttcIndex,
+                font.axes.orEmpty().toList(),
+                isMadeBolder = isMadeBolder(weight, font.style.weight),
+                isSlanted = isItalic && !isItalic(font),
+                typeface,
+            )
+        }
+
+        private fun isItalic(font: Font): Boolean =
+            font.style.slant != FontStyle.FONT_SLANT_UPRIGHT
+
+        /**
+         * Reads a font that [toBytes] wrote, up to the end of the buffer.
+         *
+         * @param typefaces The typefaces of the app that can keep the font.
+         */
+        fun read(buffer: ByteBuffer, typefaces: Set<TextTypeface>): AndroidFont {
             val collectionIndex = buffer.getInt()
             val isMadeBolder = buffer.getInt() != 0
             val isSlanted = buffer.getInt() != 0
             val source = buffer.getInt()
             val axes = readAxes(buffer)
             val file = if (buffer.hasRemaining()) File(readPath(buffer)) else null
-            return AndroidFont(file, source, collectionIndex, axes, isMadeBolder, isSlanted)
+            val typeface = if (file == null) Typefaces.withFont(source, typefaces) else null
+            return AndroidFont(
+                file,
+                source,
+                collectionIndex,
+                axes,
+                isMadeBolder,
+                isSlanted,
+                typeface,
+            )
         }
 
         /** Returns whether only the system writes a font file. */
@@ -149,14 +208,14 @@ internal class AndroidFont private constructor(
         /** Returns the font of the first glyph, or `null` when there is none. */
         @TargetApi(Build.VERSION_CODES.S)
         private fun shape(
-            typeface: Typeface,
+            typeface: TextTypeface,
             weight: Int,
             isItalic: Boolean,
             languages: LocaleList,
             text: String,
         ): AndroidFont? {
             val paint = Paint()
-            paint.typeface = Typeface.create(typeface, weight, isItalic)
+            paint.typeface = typeface.styled(weight, isItalic)
             paint.textLocales = languages
             val glyphs =
                 TextRunShaper.shapeTextRun(text, 0, text.length, 0, text.length, 0f, 0f, false, paint)
@@ -165,7 +224,7 @@ internal class AndroidFont private constructor(
             }
             val font = glyphs.getFont(0)
             val file = font.file?.takeIf(::isOfSystem)
-            val source = if (file == null) FontsInMemory.keep(font) else 0
+            val source = if (file == null) typeface.keep(font) else 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                 return AndroidFont(
                     file,
@@ -174,6 +233,7 @@ internal class AndroidFont private constructor(
                     drawnAxes(font, glyphs),
                     isMadeBolder = glyphs.getFakeBold(0),
                     isSlanted = glyphs.getFakeItalic(0),
+                    typeface,
                 )
             }
             return AndroidFont(
@@ -182,7 +242,8 @@ internal class AndroidFont private constructor(
                 font.ttcIndex,
                 font.axes.orEmpty().toList(),
                 isMadeBolder = isMadeBolder(weight, font.style.weight),
-                isSlanted = isItalic && font.style.slant == FontStyle.FONT_SLANT_UPRIGHT,
+                isSlanted = isItalic && !isItalic(font),
+                typeface,
             )
         }
 
@@ -224,6 +285,7 @@ internal class AndroidFont private constructor(
                 axes,
                 isMadeBolder = isMadeBolder(weight, fontWeight),
                 isSlanted = isItalic && !isFontItalic,
+                typeface = null,
             )
         }
 

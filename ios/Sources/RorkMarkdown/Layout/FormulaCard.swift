@@ -40,6 +40,11 @@ package struct FormulaCard: Equatable, Sendable {
     ///
     /// It starts at the left edge of ``frame`` and goes on past its right edge.
     package let content: Range<CGFloat>
+
+    /// The part of the card inside the document, in points from the left edge of the fragment.
+    var columns: Range<CGFloat> {
+        max(0, frame.minX)..<frame.maxX
+    }
 }
 
 extension [FormulaCard] {

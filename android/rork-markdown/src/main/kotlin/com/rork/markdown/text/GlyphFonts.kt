@@ -13,8 +13,9 @@ import java.util.concurrent.ConcurrentHashMap
  * The fonts that draw single glyphs on Android 10 and 11, whose canvas takes only text.
  *
  * Each glyph has a character of its own in them, which starts at [FIRST_CHARACTER] for the glyph with
- * the id 0. They stay until the process ends. The file of a font lies in memory once more for that,
- * but only the few pages that differ take any.
+ * the id 0. Those of the system stay until the process ends. The file of such a font lies in memory
+ * once more for that, but only the few pages that differ take any. A font of the app needs a whole
+ * copy, which its [TextTypeface] keeps.
  */
 internal object GlyphFonts {
     /** The first of the characters that Unicode leaves to private use past U+FFFF. */
@@ -37,6 +38,21 @@ internal object GlyphFonts {
                 ?: CoreLibrary.glyphFont(path.encodeToByteArray(), index)
                     ?.also { files[path to index] = it }
                 ?: return null
+        return typeface(file, index, axes)
+    }
+
+    /**
+     * Returns a copy of the file of a font from the app whose glyphs have characters, or `null` when
+     * its tables leave no room for them.
+     */
+    fun fileOf(font: Font): ByteBuffer? {
+        val bytes = font.buffer.duplicate().apply { clear() }
+        val file = ByteBuffer.allocateDirect(bytes.capacity()).put(bytes)
+        return file.takeIf { CoreLibrary.nameGlyphs(it, font.ttcIndex) }
+    }
+
+    /** Returns the typeface for a font in a file whose glyphs have characters. */
+    fun typeface(file: ByteBuffer, index: Int, axes: List<FontVariationAxis>): Typeface? {
         val font =
             try {
                 Font.Builder(file)

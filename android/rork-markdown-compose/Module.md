@@ -156,6 +156,8 @@ fun noteStyle(): MarkdownStyle {
 }
 ```
 
+A style takes a typeface of Android and not a font family of Compose. If your app has fonts of its own and runs on Android 10 or 11, give their files to [createTypeface][com.rork.markdown.MarkdownStyle.Companion.createTypeface]. Any other typeface with a font of the app shows as sans serif there, also one that Compose made from the same files.
+
 To color code by its syntax, write a [MarkdownCodeHighlighter][com.rork.markdown.MarkdownCodeHighlighter] and pass it as `codeHighlighter`. The library brings none of its own.
 
 ## Show code with a composable of your own

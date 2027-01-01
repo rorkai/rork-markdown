@@ -61,19 +61,31 @@ internal class TextTapsTest {
         assertEquals(emptyList(), uris)
     }
 
-    /** The first line moves the link down, and the highlight goes once it no longer fits. */
+    /**
+     * The link that the finger landed on moves down, and another one takes its place.
+     *
+     * The highlight goes once it no longer fits.
+     */
     @Test
-    fun theLinkThatWasPressedOpensAlsoWhenTextMovesIt() = onMainThread {
-        val view = viewOf("[Address](/first)")
-        val link = view.areaOf(Color.GREEN)
-        val (x, y) = link.centerX() to link.centerY()
-        view.touch(MotionEvent.ACTION_DOWN, x, y)
-        assertTrue(Color.YELLOW in view.picture().colors())
-        view.document!!.text = "Text\n\n[Address](/second)"
-        view.layoutAt()
-        assertFalse(Color.YELLOW in view.picture().colors())
-        view.touch(MotionEvent.ACTION_UP, x, y)
-        assertEquals(listOf("/first"), uris)
+    fun theLinkThatWasPressedOpensOnlyWhileTheTextHasIt() = onMainThread {
+        for ((later, isTap) in
+            listOf(
+                "[Other](/second)\n\n[Address](/first)" to true,
+                "[Address](/second)" to false,
+                "Address /first" to false,
+            )) {
+            val view = viewOf("[Address](/first)")
+            val link = view.areaOf(Color.GREEN)
+            val (x, y) = link.centerX() to link.centerY()
+            view.touch(MotionEvent.ACTION_DOWN, x, y)
+            assertTrue(Color.YELLOW in view.picture().colors())
+            view.document!!.text = later
+            view.layoutAt()
+            assertFalse(Color.YELLOW in view.picture().colors())
+            view.touch(MotionEvent.ACTION_UP, x, y)
+            assertEquals(if (isTap) listOf("/first") else emptyList(), uris, later)
+            uris.clear()
+        }
     }
 
     /** A scrolling view that moves the text back to its place moves the view under the finger. */

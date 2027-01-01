@@ -38,7 +38,7 @@ enum PanicChecks {
             + [documentContentShowPlainText(), documentContentShowWaitingText()]
             + [documentContentElement(), documentContentFree()]
             + [textElementContents(), textElementIsEqual(), textElementsExport()]
-            + [textElementFree()]
+            + [shownAddress(), textElementFree()]
             + [layoutStyleCreate(), layoutStyleFree()]
             + [attributedTextCreate(), attributedTextContents(), attributedTextFree()]
             + [fontStateFree()]
@@ -942,6 +942,23 @@ enum PanicChecks {
         )
         _ = rmd_buffer_free(&buffer)
         _ = rmd_text_element_free(&element)
+        return check.result
+    }
+
+    private static func shownAddress() -> PanicCheck {
+        var check = Expectations(export: "rmd_shown_address")
+        let address = Array("https://example.com".utf8)
+        var buffer = unwritten
+        let status = panicking(in: check.export) {
+            rmd_shown_address(address, address.count, &buffer)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(buffer == nil, "left a buffer in its output")
+        check.expect(
+            rmd_shown_address(address, address.count, &buffer) == RMD_OK,
+            "failed once the panic was over"
+        )
+        _ = rmd_buffer_free(&buffer)
         return check.result
     }
 

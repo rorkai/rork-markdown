@@ -1,7 +1,10 @@
 package com.rork.markdown
 
 import android.graphics.Typeface
+import android.graphics.fonts.FontFamily
 import com.rork.markdown.text.StyleValues
+import com.rork.markdown.text.SharedFonts
+import com.rork.markdown.text.Typefaces
 
 /**
  * The typefaces, sizes, weights, colors and spacing of the text in a [MarkdownView].
@@ -47,8 +50,13 @@ import com.rork.markdown.text.StyleValues
  * line height that is 0, negative or not a number counts as not set. The largest number is
  * 1,000,000, also for an infinite one, and a weight lies between 1 and 1000.
  *
- * The library keeps every typeface until the process ends, so an app loads one once and not for
- * each view. It also keeps the fonts of every text size until then, or until it has about a
+ * Texts share a font of the app only when they have the same typeface, so an app loads one once and
+ * not for each view. It also keeps its style, because the style keeps the fonts in memory between two
+ * texts. The library lets go of them after the last style, document and view with the typeface, once
+ * the app makes another document or view. From Android 12 on, Android itself keeps the fonts of a
+ * typeface that [createTypeface] did not make until the process ends.
+ *
+ * The library keeps the fonts of the system in every text size until then, or until it has about a
  * thousand of them. Another size of a text with headings, code, formulas and five scripts added
  * about 50 KB on emulators with Android 14 and 16 (2026-12-29). It also lays out the text again, so
  * a style is not made to change the size in every frame, as while two fingers zoom.
@@ -56,6 +64,13 @@ import com.rork.markdown.text.StyleValues
  * In Kotlin, the function [MarkdownStyle] makes a style. In Java, [Builder] does.
  */
 public class MarkdownStyle private constructor(internal val parts: Builder) {
+    /**
+     * The fonts of the texts in this style, which stay in memory for as long as the style.
+     *
+     * Any thread may set them, and each of them sets the same ones.
+     */
+    @Volatile internal var fonts: SharedFonts? = null
+
     /** @suppress */
     override fun equals(other: Any?): Boolean =
         this === other || (other is MarkdownStyle && other.parts.values == parts.values)
@@ -214,9 +229,8 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
          * the typeface has no such face, and characters that it lacks come from the fonts of the
          * system. The font of the system also takes the place of one that the library cannot read.
          *
-         * Android 10 and 11 do not tell which font a typeface has. The library knows only
-         * `Typeface.SANS_SERIF`, `Typeface.SERIF` and `Typeface.MONOSPACE` there, and any other one,
-         * such as a font of the app, shows as the sans-serif font of the system.
+         * A font of the app needs a typeface from [createTypeface] on Android 10 and 11. Any other
+         * one shows as the sans-serif font of the system there.
          *
          * An app that makes a font of bytes or of a file, as with `Font.Builder`, leaves them as they
          * are from then on. Android and the library both draw with them.
@@ -559,6 +573,31 @@ public class MarkdownStyle private constructor(internal val parts: Builder) {
         /** The style that sets nothing, which every view has at first. */
         @JvmField
         public val DEFAULT: MarkdownStyle = Builder().build()
+
+        /**
+         * Creates a typeface from a font family.
+         *
+         * On Android 10 and 11, the library can show only `Typeface.SANS_SERIF`, `Typeface.SERIF`,
+         * `Typeface.MONOSPACE` and the typefaces that this function creates. On later versions, any
+         * typeface works.
+         *
+         * ```kotlin
+         * val regular = Font.Builder(resources, R.font.acme_regular).build()
+         * val bold = Font.Builder(resources, R.font.acme_bold).build()
+         * val acme = MarkdownStyle.createTypeface(FontFamily.Builder(regular).addFont(bold).build())
+         * markdownView.style = MarkdownStyle { text.typeface = acme }
+         * ```
+         *
+         * The app names the file of each face. Android draws a face that the family lacks with
+         * bolder or slanted letters of another one, and takes the characters that it lacks from the
+         * fonts of the system. The result also works in a `TextView`. A typeface that
+         * `Typeface.create` makes out of it shows as sans serif on Android 10 and 11, so set the
+         * weight of a text with [TextStyle.weight].
+         *
+         * @param family The fonts, which can be variable ones at a place on their axes.
+         */
+        @JvmStatic
+        public fun createTypeface(family: FontFamily): Typeface = Typefaces.create(family)
     }
 }
 

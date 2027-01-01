@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 52u
+#define RMD_ABI_VERSION 55u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -2664,7 +2664,7 @@ typedef struct {
 } RmdItem;
 
 /**
- * How a collection takes other sections.
+ * How a collection takes other sections or sizes.
  */
 typedef struct {
   /**
@@ -2673,19 +2673,22 @@ typedef struct {
   uint64_t anchor;
   /**
    * Whether the update names an item that stays. Otherwise, the item of an earlier update stays as
-   * long as items open and close. If there is none, or if the collection does not have the item
-   * before and after, the text at the reader's place stays.
+   * long as heights change. If there is none, or if the collection does not have the item before
+   * and after, the text at the reader's place stays. An item that came with other sizes stays only
+   * until the next update of the sections.
    */
   bool has_anchor;
   /**
-   * Whether items open and close over some frames.
+   * Whether heights change over some frames.
    *
    * A new item opens if its section was there before with one of the items that it has now. An item
    * that is gone closes if its section is still there with another one. All others come and go at
    * once, and so does what is outside the view. Items that open or close already go on in any case.
+   *
+   * The items below one with another size follow it to their new places.
    */
   bool is_animated;
-} RmdSectionsUpdate;
+} RmdCollectionUpdate;
 
 /**
  * What a call changed for the scroll view, which has to follow the content in the same frame.
@@ -2878,7 +2881,8 @@ typedef struct {
    */
   double height;
   /**
-   * The height from the top that shows, which is less than `height` while the item opens or closes.
+   * The height from the top that shows, which is less than `height` while the item opens, closes or
+   * gets higher, and more while it gets lower.
    */
   double shown_height;
   /**
@@ -3806,6 +3810,127 @@ typedef struct {
    */
   double distance;
 } RmdQuoteRule;
+
+/**
+ * A rectangle by its edges, in points.
+ */
+typedef struct {
+  /**
+   * The left edge.
+   */
+  double left;
+  /**
+   * The top.
+   */
+  double top;
+  /**
+   * The right edge.
+   */
+  double right;
+  /**
+   * The bottom.
+   */
+  double bottom;
+} RmdFrame;
+
+/**
+ * A card at the height of a touch, or a view of the app in the place of one.
+ *
+ * A card covers the text around it and hides what the reader scrolled out of sight. Distances
+ * count from the top left corner of the document.
+ */
+typedef struct {
+  /**
+   * The fragment with the wide part of a formula on the card. Of a card with a whole block, only
+   * the id of the block counts.
+   */
+  RmdFragmentId fragment;
+  /**
+   * The index of the line that holds the part of the formula, or 0 for a whole block.
+   */
+  size_t line;
+  /**
+   * Whether the card holds a part of a formula and not a whole block.
+   */
+  bool is_formula_part;
+  /**
+   * Where the card lies, with its borders.
+   */
+  RmdFrame frame;
+  /**
+   * The left end of the columns that show the content of the card.
+   */
+  double left;
+  /**
+   * The right end of these columns.
+   */
+  double right;
+  /**
+   * How far the content moved to the left, which is negative when it moved to the right.
+   */
+  double offset;
+} RmdTouchCard;
+
+/**
+ * The link under a touch.
+ */
+typedef struct {
+  /**
+   * The fragment that holds the link. Its `version` is 0 when no link lies at the point.
+   */
+  RmdFragmentId fragment;
+  /**
+   * The offset in UTF-16 code units where the link starts in the text of the fragment.
+   */
+  uint32_t text_start;
+} RmdTouchedLink;
+
+/**
+ * How far a finger can be from the box of a task, in points.
+ */
+typedef struct {
+  /**
+   * The shortest side of the area around a box in which a touch can mean the box.
+   */
+  double shortest_side;
+  /**
+   * How far that area can reach past the left edge of the document.
+   */
+  double past_left;
+  /**
+   * How far that area can reach past the right edge of the document.
+   */
+  double past_right;
+} RmdTaskReach;
+
+/**
+ * The box of a task that a touch means.
+ */
+typedef struct {
+  /**
+   * The fragment that holds the box. Its `version` is 0 when the touch means no box.
+   */
+  RmdFragmentId fragment;
+  /**
+   * The offset in UTF-16 code units of the source where the marker of the task starts, such as
+   * `[ ]`.
+   */
+  uint32_t marker_start;
+  /**
+   * Whether the box has a check mark.
+   */
+  bool is_checked;
+  /**
+   * Where the box lies, from the top left corner of the document.
+   */
+  RmdFrame frame;
+  /**
+   * Where a touch can mean the box, from the top left corner of the document.
+   *
+   * A touch there means something else on text, on a card and closer to another box.
+   */
+  RmdFrame touch_area;
+} RmdTouchedTaskBox;
 
 /**
  * The height that the view of a code block asks for.
@@ -6548,7 +6673,7 @@ RmdStatus rmd_collection_layout_set_sections(const RmdCollectionLayout *layout,
                                              size_t section_count,
                                              const RmdItem *items,
                                              size_t item_count,
-                                             RmdSectionsUpdate update,
+                                             RmdCollectionUpdate update,
                                              RmdCollectionLayoutChange *out_change);
 
 /**
@@ -6602,6 +6727,9 @@ RmdStatus rmd_collection_layout_closed_items(const RmdCollectionLayout *layout,
 /**
  * Gives items other sizes.
  *
+ * If `update` is animated, the host then calls `rmd_collection_layout_advance_heights` in each frame
+ * until `rmd_collection_layout_has_moving_heights` gives false.
+ *
  * The call leaves out each item that the collection does not have, and each one whose height is not
  * a finite number from 0 on. It returns `RMD_INVALID_ARGUMENT` when `layout` or `out_change` is
  * null and when `sizes` is null with a nonzero `count`, and `RMD_POISONED` after a panic. Any other
@@ -6616,6 +6744,7 @@ RmdStatus rmd_collection_layout_closed_items(const RmdCollectionLayout *layout,
 RmdStatus rmd_collection_layout_set_sizes(const RmdCollectionLayout *layout,
                                           const RmdItemSize *sizes,
                                           size_t count,
+                                          RmdCollectionUpdate update,
                                           RmdCollectionLayoutChange *out_change);
 
 /**
@@ -7965,6 +8094,89 @@ RmdStatus rmd_document_layout_card_place(const RmdDocumentLayout *layout,
                                          size_t *out_count);
 
 /**
+ * Finds the link whose text lies at a point of the document.
+ *
+ * `x` and `y` count in points from the top left corner of the document. The point belongs to the
+ * fragment whose box or ink holds it. Where the box of one fragment and the ink of another both do,
+ * it belongs to the ink. Where the ink of two fragments overlaps, the links of both count, those of
+ * the upper one first.
+ *
+ * `cards` holds the cards at the height of the point, and can hold others. A link that a card
+ * scrolls out of sight does not count.
+ *
+ * On `RMD_OK`, `*out_link` is the link, or has a fragment with the `version` 0 without one. On
+ * another status, it has that too. The call returns `RMD_INVALID_ARGUMENT` for null `layout` or
+ * `out_link`, for null `cards` with a nonzero count and for a coordinate that is not a number. It
+ * returns `RMD_PANIC`, `RMD_POISONED` or `RMD_RECURSIVE_CALL` as `RmdDocumentLayout` describes. It
+ * reads the cards only while it runs and keeps no pointer.
+ *
+ * # Safety
+ *
+ * `layout` is null or a document from `rmd_document_layout_create` that no other thread uses.
+ * `cards` points to `card_count` readable cards unless `card_count` is 0. `out_link` is null or
+ * points to aligned storage for an `RmdTouchedLink`, which may be uninitialized. Nothing writes the
+ * cards or uses that storage during the call, and the two do not overlap.
+ */
+RmdStatus rmd_document_layout_link_at(const RmdDocumentLayout *layout,
+                                      double x,
+                                      double y,
+                                      const RmdTouchCard *cards,
+                                      size_t card_count,
+                                      RmdTouchedLink *out_link);
+
+/**
+ * Finds the box of a task that a touch at a point of the document means.
+ *
+ * This is the closest box whose area holds the point. No box counts on text, on a link or on a
+ * card, because the reader sees something else there. The point can lie beside the document, as far
+ * as `reach` says.
+ *
+ * `cards` holds the cards at the height of the point, and can hold others. The text of a table or a
+ * code block without a card counts like any other text.
+ *
+ * `*out_task_box` and the statuses are as in `rmd_document_layout_link_at`, and a null `reach` is
+ * an invalid argument too.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_link_at`. `reach` is null or points to a readable `RmdTaskReach`,
+ * which nothing writes during the call and which does not overlap the storage of `out_task_box`.
+ */
+RmdStatus rmd_document_layout_task_box_at(const RmdDocumentLayout *layout,
+                                          double x,
+                                          double y,
+                                          const RmdTaskReach *reach,
+                                          const RmdTouchCard *cards,
+                                          size_t card_count,
+                                          RmdTouchedTaskBox *out_task_box);
+
+/**
+ * Tells whether a block of the document has a link to an address.
+ *
+ * `address` holds `length` bytes of UTF-8, as the element of a link that
+ * `rmd_document_layout_link_at` found gives it. A finger that lifts opens the link that it landed
+ * on only then, because the text can change in between. The link can lie elsewhere by now, and it
+ * counts even if it is not laid out yet. After `rmd_document_layout_wait_for_growth`, the blocks
+ * that the reader still sees count. The call reads every record of the document, and `address` only
+ * while it runs.
+ *
+ * `*out_has_link` is false on every status but `RMD_OK`. The call returns `RMD_INVALID_ARGUMENT`
+ * for null `layout` or `out_has_link` and for null `address` with a nonzero length. It returns
+ * `RMD_PANIC`, `RMD_POISONED` or `RMD_RECURSIVE_CALL` as `RmdDocumentLayout` describes.
+ *
+ * # Safety
+ *
+ * `layout` is null or a document from `rmd_document_layout_create` that no other thread uses.
+ * `address` points to `length` readable bytes unless `length` is 0. `out_has_link` is null or
+ * points to storage for a `bool`, which may be uninitialized. Nothing writes the address or uses
+ * that storage during the call, and the two do not overlap.
+ */
+RmdStatus rmd_document_layout_has_link(const RmdDocumentLayout *layout,
+                                       const uint8_t *address,
+                                       size_t length,
+                                       bool *out_has_link);
+
+/**
  * Gives the code blocks their views again, after the app changed which languages it draws.
  *
  * `has_views` tells whether the app draws any code blocks with views of its own. The document asks
@@ -8250,6 +8462,20 @@ RmdStatus rmd_end_follower_follows_end(const RmdEndFollower *follower,
                                        bool *out_follows_end);
 
 /**
+ * Gives whether other content than text moves the reader with the end too, because a text still grows
+ * or has grown since the last touch.
+ *
+ * The call returns the same statuses as `rmd_end_follower_follows_end`, and leaves
+ * `*out_follows_other_content` false in the same cases.
+ *
+ * # Safety
+ *
+ * As for `rmd_end_follower_follows_end`.
+ */
+RmdStatus rmd_end_follower_follows_other_content(const RmdEndFollower *follower,
+                                                 bool *out_follows_other_content);
+
+/**
  * Gives whether the reader stays at the end while rows take other heights in the same frame, as after
  * a step to an end that was not exact.
  *
@@ -8518,6 +8744,29 @@ RmdStatus rmd_layout_job_run(RmdLayoutJob *job, const RmdLayoutCallbacks *callba
  * the caller owns and that no other call uses.
  */
 RmdStatus rmd_layout_job_free(RmdLayoutJob **job);
+
+/**
+ * Writes the text that tells the reader where a link goes before they open it.
+ *
+ * `address` holds `length` bytes of UTF-8 and is the address that the host opens. A host that turns
+ * the destination of a link into an address of the system passes that one, because the system can
+ * find another server in it than a browser does. Bytes that are not UTF-8 read as U+FFFD.
+ *
+ * The text leaves out a user name and a password. A long address loses its end but not its server,
+ * and a server of more than 120 characters loses its start. The text begins with U+2066 and ends
+ * with U+2069, so it reads from left to right wherever it stands. It is UTF-8.
+ *
+ * On `RMD_OK`, `*out_buffer` holds a buffer that the caller owns and frees with `rmd_buffer_free`.
+ * `address` may be null when `length` is 0. A null `out_buffer` and a null `address` with another
+ * length return `RMD_INVALID_ARGUMENT`. A panic leaves `*out_buffer` null. The call reads `address`
+ * only while it runs, and several threads may call it at once.
+ *
+ * # Safety
+ *
+ * `address` points to `length` readable bytes unless `length` is 0. `out_buffer` is null or points
+ * to aligned storage for a pointer, which may be uninitialized and is not a part of `address`.
+ */
+RmdStatus rmd_shown_address(const uint8_t *address, size_t length, RmdBuffer **out_buffer);
 
 /**
  * Gives the columns of a table.

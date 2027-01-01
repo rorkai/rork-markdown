@@ -1630,12 +1630,8 @@ package final class DocumentLayout {
 
     /// Finds the link at a point.
     ///
-    /// The point belongs to the shown fragment whose box or ink reaches it. Of two fragments that
-    /// both reach it, as they can where the ink of one fragment reaches into the box of the other,
-    /// it belongs to the one that ``PlacedFragment/upperFragmentHolds(_:upper:lower:)`` gives it
-    /// to, and only that fragment's links count. Where the ink of the two fragments overlaps, as
-    /// ``PlacedFragment/inksOverlap(upper:lower:)`` finds it, the links of both count, the upper
-    /// fragment's first. A link that a card hides outside its border does not count.
+    /// The core decides which link this is, as `rmd_document_layout_link_at` describes. A link that
+    /// a card hides outside its border does not count.
     ///
     /// - Parameters:
     ///   - point: The point in points from the top-left corner of the document.
@@ -1647,68 +1643,78 @@ package final class DocumentLayout {
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedLink? {
-        var owners: [PlacedFragment] = []
-        for fragment in fragments(drawingIn: CGRect(x: point.x, y: point.y, width: 0, height: 0)) {
-            if let upper = owners.last {
-                if PlacedFragment.inksOverlap(upper: upper, lower: fragment) {
-                    owners.append(fragment)
-                    continue
-                }
-                if PlacedFragment.upperFragmentHolds(point.y, upper: upper, lower: fragment) {
-                    continue
-                }
-            }
-            owners = [fragment]
-        }
-        for owner in owners {
-            let y = point.y - owner.top
-            let card = card(of: owner, formulaCard: owner.layout.formulaCard(at: y))
-            if let card, !card.columns.contains(point.x) {
-                continue
-            }
-            let local = CGPoint(x: point.x + offset(of: card?.id, in: offsets), y: y)
-            if let link = owner.layout.links.first(where: { link in
-                link.frames.contains { $0.contains(local) }
-            }) {
-                return PlacedLink(link: link, fragment: owner)
-            }
-        }
-        return nil
+        core.link(at: point, cards: touchCards(at: point.y, scrolledBy: offsets))
     }
 
     /// Finds the task box that a touch at a point means.
     ///
-    /// It is the closest of the boxes whose ``TaskBox/touchArea`` holds the point. A point on text,
-    /// a card or the view of a renderer belongs to no box, because the reader sees something else
+    /// The core decides which box this is, as `rmd_document_layout_task_box_at` describes. A point
+    /// on text, a card or the view of a renderer belongs to no box, because the reader sees
+    /// something else there.
+    ///
+    /// - Parameters:
+    ///   - point: The point in points from the top-left corner of the document. It can lie left or
+    ///     right of the document, as far as ``PlacedTaskBox/reachPastEdge``.
+    ///   - offsets: How far each card is scrolled, as ``link(at:scrolledBy:)`` takes it.
+    /// - Returns: The box, or `nil` when the touch means none.
+    package func taskBox(
+        at point: CGPoint,
+        scrolledBy offsets: [CardID: CGFloat] = [:]
+    ) -> PlacedTaskBox? {
+        core.taskBox(at: point, cards: touchCards(at: point.y, scrolledBy: offsets))
+    }
+
+    /// Returns whether a block has a link to an address.
+    ///
+    /// The blocks that the reader still sees count until those of a longer text arrive.
+    ///
+    /// - Parameter destination: The address, as ``PlacedLink/destination`` gives it.
+    /// - Returns: `true` if the document has such a link, even if it is not laid out yet.
+    func hasLink(to destination: String) -> Bool {
+        core.hasLink(to: destination)
+    }
+
+    /// Returns the cards and the views of renderers at a height, as the core takes them for a touch
     /// there.
     ///
-    /// - Parameter point: The point in points from the top-left corner of the document. It can lie
-    ///   left or right of the document, as far as ``PlacedTaskBox/reachPastEdge``.
-    /// - Returns: The box, or `nil` when the touch means none.
-    package func taskBox(at point: CGPoint) -> PlacedTaskBox? {
-        let reach = TaskBox.shortestTouchSide / 2
-        let nearby = fragments(
-            in: CGRect(x: point.x, y: point.y - reach, width: 0, height: 2 * reach)
-        )
-        let closest = nearby.flatMap { fragment in
-            fragment.layout.taskBoxes.map {
-                PlacedTaskBox(box: $0, fragmentTop: fragment.top, documentWidth: width)
+    /// The core tells from the line whether a part of a formula lies at the height, so a paragraph
+    /// there gives the cards of all its lines. The area is a little higher than a point, because an
+    /// area without a height misses what starts exactly there.
+    private func touchCards(
+        at y: CGFloat,
+        scrolledBy offsets: [CardID: CGFloat]
+    ) -> [RmdTouchCard] {
+        let place = CGRect(x: 0, y: y, width: 0, height: y.nextUp - y)
+        let blocks = cards(in: place).filter { $0.kind != .formulaPiece }.map { card in
+            RmdTouchCard(
+                block: card.id.block,
+                frame: card.frame,
+                columns: card.kind.columns(
+                    of: card.frame.minX..<card.frame.maxX,
+                    in: card.style
+                ),
+                offset: offset(of: card.id, in: offsets)
+            )
+        }
+        let formulas = fragments(drawingIn: place).flatMap { fragment in
+            fragment.layout.formulaCards.map { formula in
+                let id = CardID(block: fragment.id.block, formulaPiece: formula.id)
+                return RmdTouchCard(
+                    formula,
+                    in: fragment,
+                    offset: offset(of: id, in: offsets)
+                )
             }
         }
-        .filter { $0.touchArea.contains(point) }
-        .min { $0.distance(to: point) < $1.distance(to: point) }
-        guard let closest else {
-            return nil
+        let views = customBlocks(in: place).map { block in
+            RmdTouchCard(
+                block: block.id,
+                frame: block.frame,
+                columns: block.frame.minX..<block.frame.maxX,
+                offset: 0
+            )
         }
-        let place = CGRect(origin: point, size: .zero)
-        let isCovered =
-            nearby.contains {
-                $0.card == nil && $0.layout.hasText(at: CGPoint(x: point.x, y: point.y - $0.top))
-            }
-            || link(at: point) != nil
-            || cards(in: place).contains { $0.frame.contains(point) }
-            || customBlocks(in: place).contains { $0.frame.contains(point) }
-        return isCovered ? nil : closest
+        return blocks + formulas + views
     }
 
     /// Returns whether the source has a task whose marker starts at an offset.
@@ -1737,7 +1743,7 @@ package final class DocumentLayout {
         if let formulaCard {
             return CardInterior(
                 id: CardID(block: fragment.id.block, formulaPiece: formulaCard.id),
-                columns: max(0, formulaCard.frame.minX)..<formulaCard.frame.maxX
+                columns: formulaCard.columns
             )
         }
         guard let id = fragment.card, let block = core.block(id.block),
@@ -1745,11 +1751,10 @@ package final class DocumentLayout {
         else {
             return nil
         }
-        let background = kind.background(in: style.text.style)
-        let card = card(of: block).extent
-        let left = max(0, card.lowerBound + (background?.borderWidth(on: .left) ?? 0))
-        let right = card.upperBound - (background?.borderWidth(on: .right) ?? 0)
-        return CardInterior(id: id, columns: left..<max(left, right))
+        return CardInterior(
+            id: id,
+            columns: kind.columns(of: card(of: block).extent, in: style.text.style)
+        )
     }
 
     /// Counts the elements of a block.

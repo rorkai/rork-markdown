@@ -193,13 +193,13 @@ impl AndroidFonts {
 
     fn pick_for_latin(&self, style: FontStyle) -> Option<u16> {
         if style.typeface >= FIRST_OF_APP {
-            let fonts = [" ", "a"].map(|text| self.pick(&style, None, text));
+            let fonts = [" ", "a"].map(|text| self.pick(&style, None, text, false));
             let is_of_app = |index: &u16| self.get(*index).is_some_and(|font| font.is_in_memory());
             if let Some(font) = fonts.into_iter().flatten().find(is_of_app) {
                 return Some(font);
             }
         }
-        self.pick(&style, None, "a")
+        self.pick(&style, None, "a", false)
     }
 
     /// Returns the index of the math font in a size in pixels, or `None` when the app does not have
@@ -223,13 +223,22 @@ impl AndroidFonts {
     /// A font of the system takes the place of one of the app that the layout cannot read. Without
     /// either, the text shows the sign for a missing glyph for as long as the state lives. Every app
     /// may read the fonts of the system, and one glyph is no reason to end the whole layout.
-    fn pick(&self, style: &FontStyle, language: Option<&str>, text: &str) -> Option<u16> {
+    ///
+    /// `is_fallback` tells whether the font of the style lacks the text.
+    fn pick(
+        &self,
+        style: &FontStyle,
+        language: Option<&str>,
+        text: &str,
+        is_fallback: bool,
+    ) -> Option<u16> {
         let languages = language.map(|language| format!("{language},{}", self.languages));
         let request = FontRequest {
             typeface: style.typeface,
             weight: style.weight,
             italic: style.italic,
             languages: languages.as_ref().unwrap_or(&self.languages),
+            is_fallback,
         };
         let description = callbacks::pick_font(&request, text)?.into();
         let added = self.add(AddedFont {
@@ -243,7 +252,7 @@ impl AndroidFonts {
             typeface: SANS_SERIF,
             ..*style
         };
-        self.pick(&style, language, text)
+        self.pick(&style, language, text, is_fallback)
     }
 
     /// Returns the index of a font, and adds the font when the state does not have it yet.
@@ -256,7 +265,7 @@ impl AndroidFonts {
         }
         let opened = match math {
             Some(math) => math?,
-            None => added.open(&font.description)?,
+            None => added.open(&font.description, font.style.typeface)?,
         };
         let size = f32::from_bits(font.style.size);
         let digits = FeatureSetting {
@@ -298,11 +307,11 @@ fn math_font() -> Option<Font> {
 }
 
 impl AddedFonts {
-    /// Returns a font at its place on its axes.
+    /// Returns a font of a typeface at its place on its axes.
     ///
     /// Each file is mapped only once, because the file of the Chinese, Japanese and Korean fonts
     /// holds a font for each language and takes 20 MB of addresses.
-    fn open(&mut self, bytes: &Arc<[u8]>) -> Option<Font> {
+    fn open(&mut self, bytes: &Arc<[u8]>, typeface: u32) -> Option<Font> {
         if let Some((_, font)) = self.opened.iter().find(|(known, _)| known == bytes) {
             return Some(font.clone());
         }
@@ -312,7 +321,7 @@ impl AddedFonts {
             Entry::Occupied(file) => file.into_mut(),
             Entry::Vacant(place) => {
                 let file = if file.as_os_str().is_empty() {
-                    FontFile::Kept(callbacks::font_in_memory(source)?)
+                    FontFile::Kept(callbacks::font_in_memory(typeface, source)?)
                 } else {
                     FontFile::Mapped(MappedFile::open(file)?)
                 };
@@ -334,7 +343,7 @@ impl AddedFonts {
 
 impl FontFallback for AndroidFonts {
     fn fallback_font(&self, base: u16, language: Option<&str>, cluster: &str) -> Option<u16> {
-        self.pick(&self.get(base)?.style, language, cluster)
+        self.pick(&self.get(base)?.style, language, cluster, true)
     }
 
     /// Returns `None`, because Android has no such list. It picks a font for the whole cluster, and

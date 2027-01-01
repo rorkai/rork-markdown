@@ -7,6 +7,7 @@ import android.graphics.fonts.FontFamily
 import android.graphics.fonts.FontStyle
 import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
+import com.rork.markdown.MarkdownStyle
 import java.io.File
 import java.nio.ByteBuffer
 
@@ -29,14 +30,7 @@ internal object AppTypefaces {
     val family: Typeface by lazy { typefaceOf(serif()) }
 
     /** A font with one face that is as bold as its axis says. */
-    private val variable: Typeface by lazy {
-        val font =
-            Font.Builder(bytesOf("Roboto-Regular.ttf"))
-                .setFontVariationSettings("'wght' 350")
-                .setWeight(350)
-                .build()
-        typefaceOf(FontFamily.Builder(font).build())
-    }
+    private val variable: Typeface by lazy { typefaceOf(variableFamily()) }
 
     /** A family with another one of the app for the letters that it lacks. */
     private val fallback: Typeface by lazy {
@@ -67,15 +61,24 @@ internal object AppTypefaces {
         typefaceOf(FontFamily.Builder(Font.Builder(bytes).build()).build()).also { bytes.putInt(0, 0) }
     }
 
+    /** Those that the library can show on this version of Android. */
     val all: List<Pair<String, Typeface>>
-        get() =
-            listOf(
-                "asset" to asset,
-                "family" to family,
-                "variable" to variable,
-                "fallback" to fallback,
-                "file" to Typeface.createFromFile(copyOf("DroidSansMono.ttf")),
-            )
+        get() {
+            val created =
+                listOf(
+                    "created" to MarkdownStyle.createTypeface(serif()),
+                    "created variable" to MarkdownStyle.createTypeface(variableFamily()),
+                )
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return created
+            return created +
+                listOf(
+                    "asset" to asset,
+                    "family" to family,
+                    "variable" to variable,
+                    "fallback" to fallback,
+                    "file" to Typeface.createFromFile(copyOf("DroidSansMono.ttf")),
+                )
+        }
 
     /** Copies a font of the system into a file of the app. */
     fun copyOf(name: String): File {
@@ -85,6 +88,15 @@ internal object AppTypefaces {
 
     private fun arabic(): FontFamily =
         FontFamily.Builder(Font.Builder(bytesOf("NotoNaskhArabic-Regular.ttf")).build()).build()
+
+    private fun variableFamily(): FontFamily {
+        val font =
+            Font.Builder(bytesOf("Roboto-Regular.ttf"))
+                .setFontVariationSettings("'wght' 350")
+                .setWeight(350)
+                .build()
+        return FontFamily.Builder(font).build()
+    }
 
     private fun serif(): FontFamily {
         fun font(face: String, weight: Int, slant: Int) =
@@ -99,7 +111,7 @@ internal object AppTypefaces {
     private fun typefaceOf(family: FontFamily): Typeface =
         Typeface.CustomFallbackBuilder(family).setSystemFallback("sans-serif").build()
 
-    private fun bytesOf(name: String): ByteBuffer {
+    fun bytesOf(name: String): ByteBuffer {
         val bytes = File(FOLDER, name).readBytes()
         return ByteBuffer.allocateDirect(bytes.size).put(bytes).apply { flip() }
     }

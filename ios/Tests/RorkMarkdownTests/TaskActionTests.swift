@@ -58,22 +58,23 @@ private final class ReactingDocument {
         )
     }
 
-    /// Returns the boxes of the document from top to bottom.
+    /// Returns the boxes that touches in the document find, from top to bottom.
     var boxes: [PlacedTaskBox] {
-        hosted.document.layout.allFragments().flatMap { fragment in
-            fragment.layout.taskBoxes.map {
-                PlacedTaskBox(
-                    box: $0,
-                    fragmentTop: fragment.top,
-                    documentWidth: hosted.document.layout.width
-                )
+        let layout = hosted.document.layout
+        var boxes: [Int: PlacedTaskBox] = [:]
+        for y in stride(from: 0, through: layout.height, by: 4) {
+            for x in stride(from: -4, through: layout.width + 4, by: 4) {
+                if let box = layout.taskBox(at: CGPoint(x: x, y: y)) {
+                    boxes[box.markerStart] = box
+                }
             }
         }
+        return boxes.values.sorted { $0.markerStart < $1.markerStart }
     }
 
     /// Returns the text of the task that a touch at a point means, or `nil` for no task.
     func task(at x: CGFloat, _ y: CGFloat) -> String? {
-        guard let box = hosted.surface.reactingTaskBox(at: CGPoint(x: x, y: y))?.box else {
+        guard let box = hosted.surface.reactingTaskBox(at: CGPoint(x: x, y: y)) else {
             return nil
         }
         let source = hosted.document.text as NSString
@@ -103,7 +104,7 @@ func touchesFindTheirBox() async throws {
     )
     let boxes = document.boxes
     try #require(boxes.count == 5)
-    let edge = boxes[0].box.textEdge
+    let edge = boxes[0].touchArea.maxX
     let rows = boxes.map(\.frame.midY)
 
     #expect(
@@ -153,7 +154,7 @@ func touchesFindTheBoxOfRightToLeftText() async throws {
     )
     let surface = document.hosted.surface
     let box = try #require(document.boxes.last)
-    let edge = box.box.textEdge
+    let edge = box.touchArea.minX
     #expect(edge > surface.bounds.maxX - 44)
     #expect(document.task(at: surface.bounds.maxX + 7.5, box.frame.midY) == "\u{05DE}\u{05D4}")
     #expect(document.task(at: surface.bounds.maxX + 8.5, box.frame.midY) == nil)
@@ -193,7 +194,7 @@ func pointerFindsBoxes() async throws {
     let surface = document.hosted.surface
     let box = try #require(document.boxes.first)
     let onBox = CGPoint(x: box.frame.midX, y: box.frame.midY)
-    let onText = CGPoint(x: box.box.textEdge + 5, y: box.frame.midY)
+    let onText = CGPoint(x: box.touchArea.maxX + 5, y: box.frame.midY)
 
     #expect(surface.hitTest(onBox, with: HoverEvent()) is TaskPointerView)
     #expect(surface.hitTest(onText, with: HoverEvent()) === surface)
@@ -222,8 +223,8 @@ func actionRunsForTheTouchedTask(newText: String, expected: String?) async throw
     let document = try await ReactingDocument("Intro\n\n- [ ] one\n- [ ] two")
     let responder = try #require(document.hosted.surface.taskResponder)
     let box = try #require(document.boxes.last)
-    #expect(responder.task(markedAt: box.box.markerStart, isChecked: true) == nil)
-    let touched = try #require(responder.task(markedAt: box.box.markerStart, isChecked: false))
+    #expect(responder.task(markedAt: box.markerStart, isChecked: true) == nil)
+    let touched = try #require(responder.task(markedAt: box.markerStart, isChecked: false))
     document.hosted.document.update(text: newText, isComplete: true)
     #expect(responder.perform(touched) == (expected != nil))
     #expect(document.checked == [expected].compactMap(\.self))
@@ -258,7 +259,7 @@ func actionSkipsATaskOfAnotherText() async throws {
     let document = try await ReactingDocument("- [ ]\n  Pay\n- [ ] Call")
     let responder = try #require(document.hosted.surface.taskResponder)
     let touched = try document.boxes.map {
-        try #require(responder.task(markedAt: $0.box.markerStart, isChecked: false))
+        try #require(responder.task(markedAt: $0.markerStart, isChecked: false))
     }
     let texts = [
         "- [ ]\n  Buy\n- [ ] Call", "- [ ]\n  Pay rent\n- [ ] Call", "- [ ]\n  Pay\n- [ ] Cook",
