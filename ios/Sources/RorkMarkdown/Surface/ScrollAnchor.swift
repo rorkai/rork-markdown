@@ -2820,11 +2820,45 @@ final class ScrollAnchor {
         guard viewWithText != nil, let list = scrollView as? UICollectionView else {
             return
         }
-        if Self.rowCount(of: list) == rowCount {
+        if Self.rowCount(of: list) == rowCount
+            || earlier.map({ movedWithRowOfText(since: $0, in: list) }) ?? false
+        {
+            rowCount = Self.rowCount(of: list)
             followRowOffScreen(in: list)
         } else {
             viewWithText = nil
         }
+    }
+
+    /// Returns whether the list moved its offset by as much as the row with the reader's text moves in the
+    /// layout.
+    ///
+    /// A layout of the app does so when the app adds rows above, for example earlier messages. The text then
+    /// stays where it is on screen. An app that scrolls to another row does not move the offset by just that
+    /// distance.
+    private func movedWithRowOfText(
+        since earlier: AnchorBeforeMove,
+        in list: UICollectionView
+    ) -> Bool {
+        guard let earlierFrame = earlier.rowWithText,
+            let frame = frameOfRowWithText(since: earlier, in: list)
+        else {
+            return false
+        }
+        return abs(frame.minY - earlierFrame.minY - earlier.distance) < 1
+    }
+
+    /// Returns the frame in the layout of the row that had the reader's text before a move of the offset.
+    private func frameOfRowWithText(
+        since earlier: AnchorBeforeMove,
+        in list: UICollectionView
+    ) -> CGRect? {
+        guard let cell = earlier.viewWithText?.enclosingCell as? UICollectionViewCell,
+            let indexPath = list.indexPath(for: cell)
+        else {
+            return nil
+        }
+        return list.collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame
     }
 
     /// Returns whether the list moved up after the app added rows that a reader at the end does not
@@ -2852,9 +2886,7 @@ final class ScrollAnchor {
         in list: UICollectionView
     ) -> Bool {
         guard let earlierFrame = earlier.rowWithText,
-            let cell = earlier.viewWithText?.enclosingCell as? UICollectionViewCell,
-            let indexPath = list.indexPath(for: cell),
-            let frame = list.collectionViewLayout.layoutAttributesForItem(at: indexPath)?.frame
+            let frame = frameOfRowWithText(since: earlier, in: list)
         else {
             return false
         }
