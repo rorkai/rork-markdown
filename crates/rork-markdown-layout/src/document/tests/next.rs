@@ -165,7 +165,7 @@ fn blocks_near_the_visible_area_come_first_and_do_not_hold_the_others_back() {
 
     let near = block_count(page.take_job());
     assert!((1..60).contains(&near), "{near} blocks");
-    page.layout.images_changed(&mut page.app);
+    page.layout.images_changed(None, &mut page.app);
     page.push(&paragraphs(1));
     let others = block_count(page.take_job());
     assert_eq!(near + others, 151);

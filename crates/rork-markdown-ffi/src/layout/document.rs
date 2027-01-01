@@ -609,7 +609,7 @@ pub unsafe extern "C" fn rmd_document_layout_images_changed(
         Function::DocumentLayoutImagesChanged,
         layout,
         out_change,
-        |layout, platform| layout.images_changed(platform),
+        |layout, platform| layout.images_changed(None, platform),
     )
 }
 
@@ -1320,6 +1320,15 @@ impl RmdDocumentLayout {
             return Err(RMD_RECURSIVE_CALL);
         };
         self.catch(function, || work(&state))
+    }
+
+    /// Runs work of another module that only reads the layout, as [`read`](Self::read) does.
+    pub(super) fn read_layout<T>(
+        &self,
+        function: Function,
+        work: impl FnOnce(&DocumentLayout<Fragment>) -> T,
+    ) -> Result<T, RmdStatus> {
+        self.read(function, |state| work(&state.layout))
     }
 
     fn catch<T>(&self, function: Function, work: impl FnOnce() -> T) -> Result<T, RmdStatus> {

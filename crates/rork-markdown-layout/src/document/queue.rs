@@ -3,8 +3,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
-use rork_markdown_core::RecordKind;
-
 use super::elements::script_of;
 use super::request::{BlockRequest, TableMeasuring};
 use super::{BlockLayoutResult, DocumentLayout, Host, LayoutElements};
@@ -218,8 +216,9 @@ impl<T> DocumentLayout<T> {
     /// needs every element from the first one that waits.
     ///
     /// The fragments after the last change stay only if the block shows the layout from right before
-    /// it, with every element in the style and at the width of the job. The columns of a table
-    /// depend on every row, so a job lays out all rows of a table from the first one that waits.
+    /// it, with every element in the style and at the width of the job. The rows of a table after
+    /// the change also need widths that still hold, and a job lays them out too if the columns get
+    /// other widths.
     fn end_of_changed_elements(
         &self,
         index: usize,
@@ -231,11 +230,11 @@ impl<T> DocumentLayout<T> {
         let width = block.fragments_width;
         let is_kept = changed.revision == block.revision
             && changed.range.start == first
-            && block.shown_revision == block.revision.checked_sub(1)
+            && block.shown_revision == Some(changed.earlier_revision)
             && block.shows_every_element(&self.style)
             && block.fragments.len() == block.elements.len()
             && width.is_some_and(|width| width.total_cmp(&self.width).is_eq())
-            && block.elements.kind() != Some(RecordKind::Table)
+            && block.has_widths_after(&changed.range, &self.style)
             && block.fragments_insets == Self::insets(block, &self.style, self.width, host);
         is_kept.then_some(changed.range.end)
     }

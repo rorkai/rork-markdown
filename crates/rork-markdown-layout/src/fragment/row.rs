@@ -3,8 +3,9 @@
 use std::ops::Range;
 
 use super::ink::GlyphInk;
-use super::text::Text;
+use super::text::{Text, bounds, is_white_space};
 use super::{LayoutFragment, LayoutInput, Line, Paragraph, Rectangle, TextExtent};
+use crate::analysis::OBJECT_REPLACEMENT;
 use crate::geometry::LineGroups;
 use crate::table::CellAlignment;
 
@@ -30,7 +31,7 @@ pub struct RowCell<'a, G: ?Sized> {
 /// What a table row leaves around its cells, in points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RowMetrics {
-    /// The space above the cell whose first line is the tallest.
+    /// The space above the cell whose first line is the tallest, and above a picture that is higher.
     pub top_padding: f64,
     /// The space below the lowest cell.
     pub bottom_padding: f64,
@@ -45,8 +46,10 @@ pub struct RowMetrics {
 
 /// Lays out the cells of a table row side by side.
 ///
-/// The first lines of all cells share a baseline. The row is as high as its tallest cell needs, and
-/// its height holds the ink of every cell, so that the lines around two rows meet.
+/// The first lines of all cells share a baseline. A first line with nothing but pictures shares it
+/// only if they are no higher than the letters beside them. Higher ones start at the top of the row,
+/// so that the text beside them does too. The row is as high as its tallest cell needs, and its
+/// height holds the ink of every cell, so that the lines around two rows meet.
 ///
 /// The lines count in the order of the text, so those of the second cell follow those of the first
 /// one although they lie beside them. A cell moves each of its lines to where its alignment puts the
@@ -64,14 +67,15 @@ pub fn layout_row<G: LineGroups + ?Sized>(
         let first = cell.fragment.lines.first();
         first.map_or(0.0, |line| line.baseline)
     };
-    let baseline = cells.iter().map(baseline_of).fold(0.0, f64::max);
+    let with_text = cells.iter().filter(|cell| !starts_with_pictures(cell));
+    let baseline = with_text.map(baseline_of).fold(0.0, f64::max);
     let ink: Vec<(f64, f64)> = cells
         .iter()
         .map(|cell| ink_heights(cell.fragment))
         .collect();
     let tops: Vec<f64> = cells
         .iter()
-        .map(|cell| metrics.top_padding + baseline - baseline_of(cell))
+        .map(|cell| metrics.top_padding + (baseline - baseline_of(cell)).max(0.0))
         .collect();
     let highest_ink = tops
         .iter()
@@ -170,6 +174,23 @@ impl LayoutFragment {
         self.decorations
             .add_moved(&fragment.decorations, first_line, lefts, top);
     }
+}
+
+/// Returns whether the first line of a cell shows pictures and no text.
+fn starts_with_pictures<G: ?Sized>(cell: &RowCell<'_, G>) -> bool {
+    let text = cell.paragraphs.first().map_or(&[][..], |first| first.text);
+    let second = cell
+        .fragment
+        .lines
+        .get(1)
+        .filter(|line| line.paragraph == 0);
+    let first = second.and_then(|line| text.get(bounds(&(0..line.text_start))));
+    let first = first.unwrap_or(text);
+    let is_picture = |&unit: &u16| char::from_u32(u32::from(unit)) == Some(OBJECT_REPLACEMENT);
+    first.iter().any(is_picture)
+        && first
+            .iter()
+            .all(|unit| is_picture(unit) || is_white_space(*unit))
 }
 
 /// Returns the top and the bottom of what the lines of a cell draw, where the boxes of the lines

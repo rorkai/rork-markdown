@@ -40,13 +40,14 @@ internal class ImagesTest {
         loader.sizes["none"] = Size(0, 0)
         val text =
             "![](known)\n\n![](wide)\n\n![](unknown)\n\nText ![](letter) text\n\n- ![](item)\n\n" +
-                "![Words](none)\n\n| ![Cell](cell) |\n| - |"
+                "![Words](none)\n\n| ![Cell](cell) |\n| - |\n"
         val view = brightView(densityDpi = 160)
         view.document = MarkdownDocument(text)
         assertEquals(emptyList(), view.layoutAt().boxes())
         view.imageLoader = loader
         val boxes = view.layoutAt().boxes().associate { it.image.source to it.frame }
-        assertEquals(listOf("known", "wide", "unknown", "letter", "item"), boxes.keys.toList())
+        val sources = listOf("known", "wide", "unknown", "letter", "item", "cell")
+        assertEquals(sources, boxes.keys.toList())
         assertEquals(300 to 100, boxes.getValue("known").size)
         assertEquals(VIEW_WIDTH to 100, boxes.getValue("wide").size)
         assertEquals(480 to 320, boxes.getValue("unknown").size)
@@ -55,10 +56,15 @@ internal class ImagesTest {
         assertTrue(width in 14..24, "The letters are $width pixels high.")
         assertEquals(480, boxes.getValue("item").width())
         assertTrue(boxes.getValue("item").left > 0)
+        val (side, letters) = boxes.getValue("cell").size
+        assertEquals(side, letters)
+        assertTrue(side in 20..24, "The square in the cell is $side pixels high.")
         assertTrue(loader.loads.isEmpty())
 
         view.imageLoader = null
         assertEquals(emptyList(), view.layoutAt().boxes())
+        val words = brightView(densityDpi = 160).apply { document = MarkdownDocument(text) }
+        assertEquals(words.layoutAt().measuredHeight, view.measuredHeight)
     }
 
     @Test

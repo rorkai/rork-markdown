@@ -6,6 +6,7 @@ extension PanicChecks {
         documentCalls.map { poisoningCall($0) } + [recentLayoutsAdd(), textElementCopy()]
             + objects.flatMap { [creation(of: $0), release(of: $0)] }
             + [droppedLayoutsReleaseNext(), droppedLayoutsFree(), fadesForget()]
+            + [imageSizesBox(), imageSizesInDocument()]
     }
 
     /// An export that takes a document.
@@ -371,6 +372,12 @@ extension PanicChecks {
                 make: { rmd_fades_create(&$1) },
                 release: { rmd_fades_free(&$0) }
             ),
+            ObjectCalls(
+                create: "rmd_image_sizes_with_picture",
+                free: "rmd_image_sizes_free",
+                make: { rmd_image_sizes_with_picture(nil, nil, 0, 90, 20, &$1) },
+                release: { rmd_image_sizes_free(&$0) }
+            ),
         ]
     }
 
@@ -415,6 +422,43 @@ extension PanicChecks {
             "failed once the panic was over"
         )
         _ = rmd_recent_layouts_free(&other)
+        return check.result
+    }
+
+    private static func imageSizesBox() -> PanicCheck {
+        var check = Expectations(export: "rmd_image_sizes_box")
+        var (width, height) = (9.0, 9.0)
+        let status = panicking(in: check.export) {
+            rmd_image_sizes_box(nil, nil, 0, true, 300, 20, &width, &height)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(width == 0 && height == 0, "left a size in its outputs")
+        check.expect(
+            rmd_image_sizes_box(nil, nil, 0, true, 300, 20, &width, &height) == RMD_OK
+                && width == 300 && height == 200,
+            "failed once the panic was over"
+        )
+        return check.result
+    }
+
+    private static func imageSizesInDocument() -> PanicCheck {
+        var check = Expectations(export: "rmd_image_sizes_in_document")
+        let document = DocumentSample()
+        var sizes: OpaquePointer?
+        guard rmd_image_sizes_with_picture(nil, nil, 0, 90, 20, &sizes) == RMD_OK else {
+            return check.failing("could not create sizes before the check")
+        }
+        var kept = unwritten
+        let status = panicking(in: check.export) {
+            rmd_image_sizes_in_document(sizes, document.layout, &kept)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(kept == nil, "left sizes in its output")
+        check.expect(
+            rmd_image_sizes_in_document(sizes, document.layout, &kept) == RMD_POISONED,
+            "left the document usable"
+        )
+        _ = rmd_image_sizes_free(&sizes)
         return check.result
     }
 

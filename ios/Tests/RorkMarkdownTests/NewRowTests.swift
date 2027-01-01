@@ -53,6 +53,64 @@ func pageLeavesTheReaderInPlaceAfterAJumpBack(kind: ListKind, barHeight: CGFloat
     #expect(abs(list.distanceFromTop(ofRow: 7) - distance) < 1)
 }
 
+/// The last row gets its earlier cell back, which still shows the document, so no view reports anything.
+@MainActor
+@Test(
+    "A page leaves a reader in place if the last row gets its earlier cell back after a jump",
+    arguments: ListKind.allCases
+)
+func pageLeavesTheReaderInPlaceIfTheLastRowGetsItsCellBack(kind: ListKind) async throws {
+    let list = try await ListOfDocuments(kind: kind, hasCellPerRow: true)
+    list.view.contentOffset.y = 0
+    await list.settle()
+    list.view.contentOffset.y = list.end
+    await list.settle()
+    let distance = list.distanceFromTop(ofRow: 7)
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
+
+    #expect(abs(list.distanceFromTop(ofRow: 7) - distance) < 1)
+}
+
+/// A collection view gives a reused cell the height of its next row before the app gives it the document.
+@MainActor
+@Test(
+    "A page leaves a reader in place after a jump past rows of other heights",
+    arguments: ListKind.allCases
+)
+func pageLeavesTheReaderInPlaceAfterAJumpPastOtherHeights(kind: ListKind) async throws {
+    let list = try await ListOfDocuments(kind: kind, hasShortRows: true)
+    for _ in 0..<2 {
+        list.view.contentOffset.y = 0
+        await list.settle()
+        list.view.contentOffset.y = list.end
+        await list.settle()
+    }
+    let distance = list.distanceFromTop(ofRow: 13)
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
+
+    #expect(abs(list.distanceFromTop(ofRow: 13) - distance) < 1)
+}
+
+/// The rows take less than their estimated heights after the jump, so the reader is past the end when the page
+/// comes.
+@MainActor
+@Test("A page leaves a reader in place while UIKit still scrolls back to the end after a jump")
+func pageLeavesTheReaderInPlaceInTheFrameAfterAJump() async throws {
+    let list = try await ListOfDocuments(
+        kind: .collectionView,
+        cells: .document,
+        hasCellPerRow: true
+    )
+    list.view.contentOffset.y = 0
+    await list.settle()
+    list.view.contentOffset.y = list.end
+    await list.waitForFrame()
+    let distance = list.distanceFromTop(ofRow: 15)
+    await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, laysOutLater: true)
+
+    #expect(abs(list.distanceFromTop(ofRow: 15) - distance) < 1)
+}
+
 @MainActor
 @Test("Finished documents leave a reader in place if the app reloads the list with them")
 func reloadWithFinishedDocumentsLeavesTheReaderInPlace() async throws {
@@ -431,23 +489,36 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
     private var laterDocuments: [MarkdownDocument] = []
     private let window: UIWindow
     private let cells: CellKind
+    private let hasCellPerRow: Bool
+
+    /// The number of rows that can have a kind of cell of their own.
+    private static let cellKindCount = 24
 
     /// Shows the documents and scrolls to the end in several steps.
     ///
     /// The rows take their heights on the way. In SwiftUI cells, the list shows 16 documents of several lengths
     /// instead of 8. They have no layout before the first step, which
     /// passes most of them. In the test runner, the last row can be too short even after 8 steps, and then takes
-    /// its height with the next new row (iOS 27.2 simulator, 2026-12-31).
+    /// its height with the next new row (iOS 27.2 simulator, 2026-12-31). If `hasCellPerRow` is `true`, no two
+    /// rows share a cell. If `hasShortRows` is `true`, the list shows 14 documents, and every second one is a
+    /// single line between long ones.
     init(
         kind: ListKind,
         barHeight: CGFloat = 40,
         cells: CellKind = .markdownView,
+        hasCellPerRow: Bool = false,
+        hasShortRows: Bool = false,
         steps: Int = 8
     ) async throws {
         let isHosted = cells != .markdownView
         self.cells = cells
-        documents = (0..<(isHosted ? 16 : 8)).map {
-            MarkdownDocument("Row \($0)\n\n" + paragraphs(isHosted ? 1 + $0 % 4 : 3))
+        self.hasCellPerRow = hasCellPerRow
+        let counts =
+            hasShortRows
+            ? (0..<14).map { $0 % 2 == 0 ? 0 : 14 + $0 % 5 * 4 }
+            : (0..<(isHosted ? 16 : 8)).map { isHosted ? 1 + $0 % 4 : 3 }
+        documents = counts.enumerated().map {
+            MarkdownDocument("Row \($0.offset)\n\n" + paragraphs($0.element))
         }
         window = try makeWindow()
         let frame = CGRect(x: 0, y: 0, width: 320, height: 480)
@@ -467,12 +538,19 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         view.contentInset.bottom = barHeight
         if let table = view as? UITableView {
             table.separatorStyle = .none
-            table.register(TableCell.self, forCellReuseIdentifier: "row")
-            table.register(UITableViewCell.self, forCellReuseIdentifier: "hosted")
+            for row in 0..<Self.cellKindCount {
+                table.register(TableCell.self, forCellReuseIdentifier: "row \(row)")
+                table.register(UITableViewCell.self, forCellReuseIdentifier: "hosted \(row)")
+            }
             table.dataSource = self
         } else if let list = view as? UICollectionView {
-            list.register(ListCell.self, forCellWithReuseIdentifier: "row")
-            list.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "hosted")
+            for row in 0..<Self.cellKindCount {
+                list.register(ListCell.self, forCellWithReuseIdentifier: "row \(row)")
+                list.register(
+                    UICollectionViewListCell.self,
+                    forCellWithReuseIdentifier: "hosted \(row)"
+                )
+            }
             list.dataSource = self
         }
         for document in documents where !isHosted {
@@ -619,6 +697,13 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
             ?? (view as? UICollectionView)?.layoutAttributesForItem(at: path)?.frame ?? .zero
     }
 
+    /// Waits for the next frame.
+    func waitForFrame() async {
+        await withCheckedContinuation { continuation in
+            NextFrame.main.schedule { continuation.resume() }
+        }
+    }
+
     /// Lets the list take the exact heights of the documents on screen, in several frames.
     func settle() async {
         for _ in 0..<4 {
@@ -627,9 +712,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
                 await document.storage?.layout.waitForLayout()
             }
             await Task.yield()
-            await withCheckedContinuation { continuation in
-                NextFrame.main.schedule { continuation.resume() }
-            }
+            await waitForFrame()
         }
         window.layoutIfNeeded()
     }
@@ -640,7 +723,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(
-            withIdentifier: cells == .markdownView ? "row" : "hosted",
+            withIdentifier: identifierOfCell(inRow: indexPath.row),
             for: indexPath
         )
         if let cell = cell as? TableCell {
@@ -661,7 +744,7 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         -> UICollectionViewCell
     {
         let cell = collectionView.dequeueReusableCell(
-            withReuseIdentifier: cells == .markdownView ? "row" : "hosted",
+            withReuseIdentifier: identifierOfCell(inRow: indexPath.item),
             for: indexPath
         )
         if let cell = cell as? ListCell {
@@ -680,6 +763,10 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
                 Markdown(document)
             }
         }
+    }
+
+    private func identifierOfCell(inRow row: Int) -> String {
+        "\(cells == .markdownView ? "row" : "hosted") \(hasCellPerRow ? row : 0)"
     }
 
     private func show(_ document: MarkdownDocument, in markdownView: MarkdownView) {

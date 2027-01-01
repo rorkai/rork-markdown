@@ -232,6 +232,10 @@ impl ElementHost for Platform {
         })
     }
 
+    fn shows_images_in_cells(&self) -> bool {
+        false
+    }
+
     fn row_metrics(&self, _: &ElementRequest<'_>, _: &TableMeasures) -> RowMetrics {
         RowMetrics {
             top_padding: 3.0,
@@ -519,7 +523,7 @@ fn estimated_columns_narrower_than_2_em_have_room_only_for_text_on_one_line() ->
     let rows: Vec<_> = elements.iter().map(Arc::as_ref).collect();
     let options = TableOptions {
         earlier: None,
-        unchanged_rows: 0,
+        changed_rows: None,
         room: AvailableTableWidth {
             left: 0.0,
             right: 100.0,

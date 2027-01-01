@@ -27,6 +27,8 @@ pub enum AccessibilityKind {
         column: u32,
         /// The index of the address of the link that is the whole text of the cell.
         destination: Option<u32>,
+        /// Whether the cell holds nothing but an image outside of links.
+        is_image: bool,
     },
     /// The name of the language in the row above some code.
     CodeLanguage,
@@ -91,7 +93,7 @@ pub struct AccessibilityPart {
 /// part, also when the text has no other words. In an item or a quote with nothing but images, the
 /// first image or the link around it starts the item or the quote itself. A task that starts with a
 /// silent image has an empty part of text for its box before that image. In a table, each cell is a
-/// part, and a cell whose text is one link has no other part for that link.
+/// part, and a cell that is nothing but a link or an image has no other part for that.
 ///
 /// In a text with formulas or images, a run of only spaces, bullets and the punctuation of a
 /// sentence is no part, because a screen reader says nothing of use there. The markers beside a card
@@ -106,7 +108,7 @@ pub fn parts(
     has_code_row: bool,
 ) -> Vec<AccessibilityPart> {
     if !text.cells.is_empty() {
-        return cells(text);
+        return cells(&SelectedText::whole(element, text));
     }
     let is_marker = element.content == PartContent::Marker;
     if is_marker && !is_marker_read(text) {
@@ -290,7 +292,7 @@ impl Cutter<'_> {
                 let image = &self.whole.text.attachments[index];
                 if !self.waiting.last().is_some_and(is_in) {
                     let mut part = part(AccessibilityKind::Image, range, self.item);
-                    part.is_silent = !self.is_image_read(image);
+                    part.is_silent = !is_image_read(&self.whole, image);
                     self.waiting.push(part);
                 }
             }
@@ -353,12 +355,13 @@ impl Cutter<'_> {
         let mut images = text.attachments[images_in(text, range)].iter();
         characters(slice(text, range))
             .any(|character| !is_space(character) && character != '\u{FFFC}')
-            || images.any(|image| self.is_image_read(image))
+            || images.any(|image| is_image_read(&self.whole, image))
     }
+}
 
-    fn is_image_read(&self, image: &Attachment) -> bool {
-        characters(&self.whole.alternative_text(image)).any(|character| !is_space(character))
-    }
+/// Returns whether a screen reader has something to say for an image.
+fn is_image_read(whole: &SelectedText<'_>, image: &Attachment) -> bool {
+    characters(&whole.alternative_text(image)).any(|character| !is_space(character))
 }
 
 fn part(kind: AccessibilityKind, range: Range<u32>, item: Option<u32>) -> AccessibilityPart {
@@ -375,25 +378,47 @@ fn part(kind: AccessibilityKind, range: Range<u32>, item: Option<u32>) -> Access
     }
 }
 
-/// Returns the cells of a table row, each followed by the links in it.
-fn cells(text: &BlockText) -> Vec<AccessibilityPart> {
+/// Returns the cells of a table row, each followed by the links and the images in it.
+fn cells(whole: &SelectedText<'_>) -> Vec<AccessibilityPart> {
+    let text = whole.text;
     let mut parts = Vec::with_capacity(text.cells.len());
     let mut links = text.links.iter().peekable();
+    let mut images = text.attachments.iter().peekable();
     for (column, cell) in (0..).zip(&text.cells) {
         let index = parts.len();
+        let first = images.peek().map(|image| image.offset..image.offset + 1);
         let kind = AccessibilityKind::Cell {
             column,
             destination: None,
+            is_image: first.as_ref() == Some(&cell.range),
         };
         let mut cell_part = part(kind, cell.range.clone(), None);
         cell_part.copied = Some(cell.range.clone());
         parts.push(cell_part);
-        while let Some(link) = links.next_if(|link| link.range.end <= cell.range.end) {
+        loop {
+            let link = links.next_if(|link| link.range.end <= cell.range.end);
+            let before = link.map_or(cell.range.end, |link| link.range.start);
+            while let Some(image) = images.next_if(|image| image.offset < before) {
+                let range = image.offset..image.offset + 1;
+                if range != cell.range {
+                    let mut image_part = part(AccessibilityKind::Image, range, None);
+                    image_part.is_silent = !is_image_read(whole, image);
+                    parts.push(image_part);
+                }
+            }
+            let Some(link) = link else {
+                break;
+            };
+            while images
+                .next_if(|image| image.offset < link.range.end)
+                .is_some()
+            {}
             let destination = link.destination;
             if link.range == cell.range && !link.range.is_empty() {
                 parts[index].kind = AccessibilityKind::Cell {
                     column,
                     destination: Some(destination),
+                    is_image: false,
                 };
             } else if !link.range.is_empty() {
                 let kind = AccessibilityKind::Link { destination };

@@ -131,6 +131,7 @@ static OPTIONS: LazyLock<BlockTextOptions<'_>> = LazyLock::new(|| BlockTextOptio
     code_colors: &[],
     source_formulas: &[],
     shows_images: true,
+    cell_room: None,
     is_plain_text: false,
     locates_records: false,
     marker_widths: &WIDTHS,
@@ -740,6 +741,7 @@ fn the_host_gets_the_width_of_the_lines_and_whole_heights_for_an_image() -> Resu
         record: 1,
         maximum_width: 92.0,
         line_height: 9.0,
+        cell: None,
     };
     assert_eq!(host.requests, [request]);
     Ok(())

@@ -126,7 +126,7 @@ impl Elements {
         }
     }
 
-    /// Returns the elements in a range that hold an image outside the cells of a table.
+    /// Returns the elements in a range that hold an image.
     pub(super) fn with_images(
         &self,
         range: Range<usize>,
@@ -136,10 +136,25 @@ impl Elements {
         items.filter(|item| item.has_images).take(count)
     }
 
-    /// Returns the index of the first element with an image outside the cells of a table.
-    pub(super) fn first_with_images(&self) -> Option<usize> {
+    /// Returns the range from the first to the last element that holds an image, or one with some
+    /// address.
+    pub(super) fn range_with_images(&self, source: Option<&str>) -> Option<Range<usize>> {
         let first = self.sums.partition_point(|sum| sum.with_images == 0);
-        (first < self.sums.len()).then(|| first.saturating_sub(1))
+        let first = first.checked_sub(1).filter(|_| first < self.sums.len())?;
+        let holds_image = |element: &Arc<TextElement>| {
+            element.has_images
+                && source.is_none_or(|source| {
+                    let mut records = element.records.iter();
+                    records.any(|record| {
+                        record.kind == RecordKind::Image
+                            && element.string(record.values[0]).unwrap_or_default() == source
+                    })
+                })
+        };
+        let items = &self.items[first..];
+        let start = first + items.iter().position(holds_image)?;
+        let end = first + items.iter().rposition(holds_image)? + 1;
+        Some(start..end)
     }
 
     /// Returns the record at the root of the block, or that of the card for a part that is a card.

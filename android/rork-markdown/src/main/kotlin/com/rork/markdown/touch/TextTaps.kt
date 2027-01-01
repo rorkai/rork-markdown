@@ -12,6 +12,7 @@ import android.view.SoundEffectConstants
 import android.view.ViewConfiguration
 import com.rork.markdown.MarkdownTask
 import com.rork.markdown.MarkdownView
+import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.drawing.highlightColor
 import com.rork.markdown.drawing.pressedColor
@@ -199,11 +200,13 @@ internal class TextTaps(private val view: MarkdownView) {
      * A picture hides the mark of a link below it, so this one goes over the picture. Another image
      * can take the place of the pressed one in a new text and gets no mark.
      */
-    fun markOf(place: PlacedImage): Paint? {
+    fun markOf(place: PlacedImage, card: DocumentPlaces.Card?): Paint? {
         val isPressed = place.id == image?.id && place.image.source == image?.image?.source
-        val (x, y) = place.frame.centerX() to place.frame.centerY()
-        val isInPressedLink = shownLink()?.frames.orEmpty().any { it.contains(x, y) }
-        return pressedImage.takeIf { isPressed || isInPressedLink }
+        if (isPressed) return pressedImage
+        val link = shownLink() ?: return null
+        val frame = view.shownFrame(place, card) ?: return null
+        val (x, y) = frame.centerX() to frame.centerY()
+        return pressedImage.takeIf { link.frames.any { it.contains(x, y) } }
     }
 
     /** Returns the pressed link, or `null` when it can lie elsewhere now. */
@@ -290,15 +293,26 @@ internal class TextTaps(private val view: MarkdownView) {
         return findImage { it.contains(place.centerX(), it.top) && Rect.intersects(it, place) }
     }
 
+    /** Returns the image of a cell with a frame in the view, if the app wants taps on images. */
+    fun imageInCell(frame: Rect): PlacedImage? {
+        val place = Rect(frame).apply { offset(-view.viewX(0), -view.viewY(0)) }
+        return findImage { Rect.intersects(it, place) }
+    }
+
     /**
-     * Finds an image by its box.
+     * Finds an image by the part of its box that the reader sees.
      *
      * The box has whole pixels and a link does not, so a point at the edge of an image can miss the
      * link around it. That image does not count.
      */
     private fun findImage(matches: (Rect) -> Boolean): PlacedImage? {
         if (imageListener == null || !view.drawsText) return null
-        val image = view.images.find { matches(it.frame) }
+        val cards = view.cards.associateBy { it.id }
+        val image =
+            view.images.find { image ->
+                val frame = view.shownFrame(image, image.card?.let(cards::get))
+                frame != null && matches(frame)
+            }
         return image?.takeIf { it.image.linkDestination == null }
     }
 

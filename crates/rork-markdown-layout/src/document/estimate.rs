@@ -62,7 +62,8 @@ impl EstimateMetrics {
 
     /// Estimates the height of some elements of a block in whole points, which is 0 for none.
     ///
-    /// An image that shares its line with no text counts with the height of its box.
+    /// An image that shares its line with no text counts with the height of its box, except in a
+    /// table. The app would have to size the images of every row of a long table at once.
     pub(super) fn height(
         &self,
         elements: &Elements,
@@ -87,8 +88,10 @@ impl EstimateMetrics {
             return counts.estimated_height(&self.code, f64::INFINITY, 0.0);
         }
         let mut images = 0.0;
-        for element in elements.with_images(range.clone()) {
-            images = self.add_images(images, element, width, host);
+        if kind != Some(RecordKind::Table) {
+            for element in elements.with_images(range.clone()) {
+                images = self.add_images(images, element, width, host);
+            }
         }
         if elements.wraps_like_paragraphs() {
             let follows_text = range.start > 0;
@@ -158,6 +161,7 @@ impl EstimateMetrics {
                 record,
                 maximum_width: width.max(self.point_length),
                 line_height: self.letter_height,
+                cell: None,
             };
             let image = box_size(host.image_size(element, &request, self.text_size));
             let image_height = image.map_or(0.0, |(_, height)| height);

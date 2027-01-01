@@ -21,6 +21,7 @@ mod end_follower;
 pub(crate) mod formulas;
 pub(crate) mod fragment;
 mod host;
+mod image_sizes;
 mod job;
 
 use std::ffi::c_void;
@@ -153,6 +154,10 @@ pub use host::{
     RmdEstimatedImageSizeCallback, RmdFragmentMetrics, RmdLaidOutElement, RmdLayoutCallbacks,
     RmdMakeFragmentCallback, RmdShouldContinueCallback, RmdSimplification, RmdTextSources,
     RmdTextSourcesCallback,
+};
+pub use image_sizes::{
+    RmdImageSizes, rmd_image_sizes_box, rmd_image_sizes_free, rmd_image_sizes_in_document,
+    rmd_image_sizes_with_picture,
 };
 pub use job::{RmdLayoutJob, rmd_layout_job_free, rmd_layout_job_run};
 

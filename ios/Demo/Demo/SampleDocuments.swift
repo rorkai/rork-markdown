@@ -350,6 +350,10 @@ enum SampleDocuments {
 
         [![Map of the valley](demo:map.fill?300x150)](https://example.com/map)
 
+        Behind the last bend, the lake lies between two firs:
+
+        ![The lake between two firs](demo:tree.fill?later=180x260)
+
         This one was taken last winter:
 
         ![The lake under ice](lake.jpg)

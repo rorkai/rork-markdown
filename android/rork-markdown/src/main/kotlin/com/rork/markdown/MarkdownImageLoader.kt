@@ -88,7 +88,8 @@ import android.util.Size
  * A document keeps the sizes of its images while the loaders of its views are equal. Give the rows
  * of a list the same loader, because the document lays out its images again for each new one.
  *
- * An image in a table cell shows its alternative text.
+ * Images in the cells of tables load in the same way, also in columns that the reader has to scroll
+ * to. The columns make room for them.
  */
 public fun interface MarkdownImageLoader {
     /**
@@ -104,6 +105,11 @@ public fun interface MarkdownImageLoader {
      * as its line is wide, and one between words at most as high as the letters. The text on the
      * screen stays in its place when a box above it changes.
      *
+     * In a table cell, the box of an image that is alone starts as a square of 20 dp, or as high as
+     * the letters if they are higher. A badge then shows in its own size up to 16 em wide and 40 dp
+     * high, or as high as the letters if they are higher. A larger picture is at most as wide as an
+     * equal part of the text for each column, but at least 8 em, and at most twice as high as that.
+     *
      * An empty size, such as `Size(0, 0)`, stands for an image that the app does not show. Its
      * alternative text shows, and [load] is not called.
      *
@@ -115,7 +121,7 @@ public fun interface MarkdownImageLoader {
      * the text below the image shows later.
      *
      * @param maxWidth The width of the lines that the image is on, inside the list or the quote
-     *   that holds it.
+     *   that holds it. In a table cell, it is the largest width that an image can have there.
      * @param lineHeight The height of the letters around the image, from the top of the highest one
      *   to the bottom of the lowest one. An image between words that is no higher leaves its line as
      *   high as the others.

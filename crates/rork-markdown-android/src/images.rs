@@ -31,6 +31,37 @@ pub fn forget_asked() {
     ASKED.set(None);
 }
 
+/// The images of an element, in the order of the text.
+#[derive(Clone)]
+struct ElementImages {
+    element: Arc<TextElement>,
+    images: Arc<[Image]>,
+    /// The latest box of each image, or `None` for one that shows its alternative text.
+    boxes: Vec<Option<ImageBox>>,
+}
+
+impl ElementImages {
+    fn new(element: &Arc<TextElement>) -> Self {
+        let images: Arc<[Image]> = if element.has_images {
+            Image::all_in(element).into()
+        } else {
+            Arc::default()
+        };
+        Self {
+            element: Arc::clone(element),
+            boxes: vec![None; images.len()],
+            images,
+        }
+    }
+}
+
+/// A row of a table, by the id and the version of its block and its index there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    pub table: (u64, u64),
+    pub index: usize,
+}
+
 /// The images of the element that is laid out, in a document that shows images.
 #[derive(Clone, Default)]
 pub struct Images {
@@ -38,9 +69,14 @@ pub struct Images {
     /// The number of the loader that gives the sizes.
     loader: u32,
     /// The element whose images were read last.
-    read: Option<(Arc<TextElement>, Arc<[Image]>)>,
-    /// The latest box of each of these images, or `None` for one that shows its alternative text.
-    boxes: Vec<Option<ImageBox>>,
+    read: Option<ElementImages>,
+    /// The place of that element in a table, or `None` outside of tables.
+    row: Option<Row>,
+    /// The rows of that table that were read before and have no place yet, by their indexes.
+    ///
+    /// A table measures all of its rows before it places the first one, and a row that is placed
+    /// does not ask for the sizes of its images again.
+    rows: HashMap<usize, ElementImages>,
     /// The boxes that the screen shows for the element, by the records of their images, or `None` to
     /// ask the app.
     shown: Option<HashMap<usize, ImageBox>>,
@@ -71,23 +107,33 @@ impl Images {
     }
 
     /// Reads the images of an element, for which [`box_of`](Self::box_of) then answers.
-    pub fn read(&mut self, element: &Arc<TextElement>) {
-        let earlier = self.read.as_ref();
-        if earlier.is_some_and(|(earlier, _)| Arc::ptr_eq(earlier, element)) {
+    ///
+    /// `row` is the place of the element in a table, or `None` outside of tables.
+    pub fn read(&mut self, element: &Arc<TextElement>, row: Option<Row>) {
+        let is_element = |read: &ElementImages| Arc::ptr_eq(&read.element, element);
+        if self.row == row && self.read.as_ref().is_some_and(is_element) {
             return;
         }
-        let images: Arc<[Image]> = if element.has_images {
-            Image::all_in(element).into()
-        } else {
-            Arc::default()
-        };
-        self.boxes = vec![None; images.len()];
-        self.read = Some((Arc::clone(element), images));
+        let earlier = (self.row.take(), self.read.take());
+        if let (Some(earlier), Some(images)) = earlier
+            && !images.images.is_empty()
+        {
+            self.rows.insert(earlier.index, images);
+        }
+        if earlier.0.map(|row| row.table) != row.map(|row| row.table) {
+            self.rows.clear();
+        }
+        let known = row.and_then(|row| self.rows.remove(&row.index));
+        let known = known.filter(is_element);
+        self.read = Some(known.unwrap_or_else(|| ElementImages::new(element)));
+        self.row = row;
     }
 
-    /// Returns the images of the element that was read last, in the order of the text.
-    pub fn all(&self) -> &[Image] {
-        self.read.as_ref().map_or(&[], |(_, images)| images)
+    /// Forgets the images of the row that was read last, because it has its place.
+    pub fn forget_row(&mut self) {
+        if self.row.is_some() {
+            self.read = None;
+        }
     }
 
     /// Returns the width and the height in pixels of the box of an image, or `None` to show its
@@ -95,10 +141,12 @@ impl Images {
     ///
     /// `density` is the number of pixels in a density-independent pixel.
     pub fn box_of(&mut self, request: &ImageRequest, density: f64) -> Option<(f64, f64)> {
-        let images = self.all();
-        let index = images.binary_search_by_key(&request.record, |image| image.record);
+        let read = self.read.as_mut()?;
+        let index = read
+            .images
+            .binary_search_by_key(&request.record, |image| image.record);
         let index = index.ok()?;
-        let image = &images[index];
+        let image = &read.images[index];
         let found = if let Some(shown) = &self.shown {
             shown.get(&image.record).copied()
         } else {
@@ -114,7 +162,7 @@ impl Images {
                 callbacks::image_size(&bytes, request)
             })
         };
-        self.boxes[index] = found;
+        read.boxes[index] = found;
         found.map(|found| (found.width, found.height))
     }
 }
@@ -130,7 +178,11 @@ pub struct PlacedImage {
     /// The box that the layout got for the image, before it is rounded.
     pub laid_out: ImageBox,
     /// The box in whole pixels from the top left corner of the element.
+    ///
+    /// On a card, it is where the box lies before the reader scrolls the card.
     pub frame: Frame,
+    /// Whether the image lies on the card of a table, which moves and hides it.
+    pub is_on_card: bool,
 }
 
 impl PlacedImage {
@@ -138,18 +190,20 @@ impl PlacedImage {
     /// order of the text.
     ///
     /// `attachments` are those of the element's text, and `groups` the line groups of its paragraphs.
+    /// `is_on_card` tells whether the element is a row of a table.
     pub fn all_in(
         images: &Images,
         attachments: &[Attachment],
         layout: &ElementLayout,
         groups: &[CheckedLineGroups<'_>],
+        is_on_card: bool,
     ) -> Box<[Self]> {
-        let known = images;
-        let images = known.all();
-        let mut placed: Vec<Self> = Vec::new();
-        if images.is_empty() {
+        let loader = images.loader;
+        let Some(read) = images.read.as_ref().filter(|read| !read.images.is_empty()) else {
             return Box::default();
-        }
+        };
+        let (images, boxes_of_images) = (&read.images, &read.boxes);
+        let mut placed: Vec<Self> = Vec::new();
         for line in &layout.fragment.lines {
             for (group, index) in drawing::parts(line) {
                 let Some(group) = groups[line.paragraph].group(group) else {
@@ -164,7 +218,7 @@ impl PlacedImage {
                     let index = images.binary_search_by_key(&offset, |image| image.offset);
                     let Some((index, laid_out)) = index
                         .ok()
-                        .and_then(|index| Some((index, known.boxes[index]?)))
+                        .and_then(|index| Some((index, boxes_of_images[index]?)))
                     else {
                         continue;
                     };
@@ -181,7 +235,7 @@ impl PlacedImage {
                     let image = Self {
                         image: images[index].clone(),
                         text_offset,
-                        loader: known.loader,
+                        loader,
                         laid_out,
                         frame: Frame {
                             left,
@@ -189,6 +243,7 @@ impl PlacedImage {
                             right: left + width.round().max(1.0),
                             bottom: top + height.round().max(1.0),
                         },
+                        is_on_card,
                     };
                     placed.insert(place, image);
                 }
@@ -203,8 +258,9 @@ impl PlacedImage {
     /// which comes first and has 64. The offset of the image in the source text and the left, top,
     /// right and bottom edge of its box follow, and then the largest width and height that the box
     /// can get. The next byte is 0 for a box in the size that the app gave, 1 for one in the shape
-    /// of the latest picture and 2 for one that needs another layout for a picture. At last come the
-    /// image's [`bytes`].
+    /// of the latest picture and 2 for one that needs another layout for a picture. The one after it
+    /// is 1 for an image on the card of a table and otherwise 0. At last come the image's
+    /// [`bytes`].
     ///
     /// `is_current` tells whether the box needs no other layout for the pictures so far.
     /// `known` is the image that Kotlin has for the same block and offset, and `link` the link
@@ -234,6 +290,7 @@ impl PlacedImage {
             BoxShape::Picture | BoxShape::Assumed if is_current => 1,
             BoxShape::Picture | BoxShape::Assumed => 2,
         });
+        to.push(self.is_on_card.into());
         to.extend(bytes(&self.image, known, link));
     }
 }

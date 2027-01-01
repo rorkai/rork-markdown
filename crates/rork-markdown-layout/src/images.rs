@@ -4,13 +4,13 @@
 //! turns what the app knows into a box, by one rule for every platform.
 
 use std::collections::BTreeMap;
-use std::ops::Range;
 use std::sync::Arc;
 
 use rork_markdown_core::{Record, RecordKind};
 
 use crate::block_text::{
-    ImageRequest, box_size, breaks_line, descendants, lines, segment_text, size, waits_for_address,
+    CellRoom, ImageRequest, LINE_FEED, box_size, breaks_line, descendants, is_break, lines,
+    segment_text, size, waits_for_address,
 };
 use crate::content::TextElement;
 
@@ -22,6 +22,20 @@ const UNKNOWN_ASPECT_RATIO: f64 = 1.5;
 
 /// The largest height in points of the box for a picture of unknown size.
 const UNKNOWN_HEIGHT_LIMIT: f64 = 320.0;
+
+/// The largest width in em of the box for a low picture in a table cell, such as a badge.
+const LOW_CELL_WIDTH: f64 = 16.0;
+
+/// The largest height in points of such a box when the picture is alone.
+const LOW_CELL_HEIGHT: f64 = 40.0;
+
+/// The least width in em that a higher picture can take in a cell, however many columns there are.
+const LEAST_CELL_SHARE: f64 = 8.0;
+
+/// The least height in points of the box for a picture of unknown size that is alone in a cell.
+///
+/// Most badges are as high, so their rows keep their heights when they arrive.
+const UNKNOWN_CELL_HEIGHT: f64 = 20.0;
 
 /// An image in the text of an element.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,7 +54,7 @@ pub struct Image {
     ///
     /// The images in one link share it.
     pub link_destination: Option<Arc<str>>,
-    /// Whether the image shares its line of the paragraph with no text.
+    /// Whether the image shares its line of the paragraph or of the table cell with no text.
     ///
     /// The line can hold other images. In a list, the marker of the item does not count as text.
     pub is_alone: bool,
@@ -116,6 +130,82 @@ pub struct ImageBox {
     pub largest_height: f64,
     /// Where the shape of the box comes from.
     pub shape: BoxShape,
+    room: Room,
+}
+
+/// How large a box can get in one place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Room {
+    /// The largest widths and heights. A picture takes the one that shows it larger.
+    limits: [(f64, f64); 2],
+    /// The width and the height of the box until a picture tells its size.
+    unknown: (f64, f64),
+}
+
+impl Room {
+    fn new(is_alone: bool, request: &ImageRequest, point_length: f64) -> Self {
+        let width = request.maximum_width.max(point_length);
+        let letters = request.line_height;
+        if let Some(cell) = &request.cell {
+            let low_width = LOW_CELL_WIDTH * cell.point_size;
+            if !is_alone {
+                return Self {
+                    limits: [(low_width, letters); 2],
+                    unknown: (letters, letters),
+                };
+            }
+            let share = cell.width_of_column();
+            let side = letters.max(UNKNOWN_CELL_HEIGHT * point_length);
+            return Self {
+                limits: [
+                    (low_width, letters.max(LOW_CELL_HEIGHT * point_length)),
+                    (share, share * HEIGHT_LIMIT),
+                ],
+                unknown: (side, side),
+            };
+        }
+        if is_alone {
+            let widest = UNKNOWN_HEIGHT_LIMIT * point_length * UNKNOWN_ASPECT_RATIO;
+            let unknown_width = width.min(widest);
+            Self {
+                limits: [(width, width * HEIGHT_LIMIT); 2],
+                unknown: (unknown_width, unknown_width / UNKNOWN_ASPECT_RATIO),
+            }
+        } else {
+            let side = letters.min(width);
+            Self {
+                limits: [(width, letters); 2],
+                unknown: (side, side),
+            }
+        }
+    }
+
+    /// Returns the size of a picture in this place.
+    fn size_of(&self, picture: &Picture, point_length: f64) -> (f64, f64) {
+        let scales = self
+            .limits
+            .map(|(width, height)| (width / picture.width).min(height / picture.height));
+        let scale = scales[0].max(scales[1]);
+        let scale = if picture.is_fitted {
+            scale
+        } else {
+            scale.min(point_length)
+        };
+        (picture.width * scale, picture.height * scale)
+    }
+}
+
+impl CellRoom {
+    /// Returns an equal part of the width of the text for each column, which is not too narrow for
+    /// a picture.
+    fn width_of_column(&self) -> f64 {
+        self.column_share.max(LEAST_CELL_SHARE * self.point_size)
+    }
+
+    /// Returns the largest width of a box in the cell.
+    pub(crate) fn largest_width(&self) -> f64 {
+        self.width_of_column().max(LOW_CELL_WIDTH * self.point_size)
+    }
 }
 
 /// Where the shape of a box comes from.
@@ -167,6 +257,14 @@ impl ImageSizes {
     /// as its line but at most 480 points wide and 320 points high. One between words gets a square
     /// as high as the letters.
     ///
+    /// In a table cell, the box does not depend on the width of the column, so that the columns can
+    /// make room for it. A picture that is alone there is at most 16 em wide and 40 points high, or
+    /// as high as the letters if they are higher. If that shows it larger, it is instead at most as
+    /// wide as an equal part of the text for each column and twice as high as that. That part is at
+    /// least 8 em wide. One between words is at most as high as the letters and 16 em wide. Until
+    /// its size is known, one that is alone gets a square as high as the letters or 20 points,
+    /// whichever is more.
+    ///
     /// # Parameters
     ///
     /// - `request` tells the room that the image has.
@@ -193,14 +291,34 @@ impl ImageSizes {
                 largest_width: width * scale,
                 largest_height: height * scale,
                 shape: BoxShape::App,
+                room: Room::new(image.is_alone, request, point_length),
             });
         }
-        let largest_height = if image.is_alone {
-            line_width * HEIGHT_LIMIT
-        } else {
-            request.line_height
-        };
-        self.box_in(image, (line_width, largest_height), point_length)
+        self.box_of_unknown(&image.source, image.is_alone, request, point_length)
+    }
+
+    /// Returns the box of an image whose size the app does not know, or `None` to show its
+    /// alternative text because its picture failed.
+    ///
+    /// [`box_of`](Self::box_of) describes the box. `source` is the address of the image, and
+    /// `is_alone` tells whether it shares its line with no text.
+    #[must_use]
+    pub fn box_of_unknown(
+        &self,
+        source: &str,
+        is_alone: bool,
+        request: &ImageRequest,
+        point_length: f64,
+    ) -> Option<ImageBox> {
+        let address = self.addresses.get(source);
+        if address.is_some_and(|address| address.has_failed) {
+            return None;
+        }
+        self.box_in(
+            source,
+            Room::new(is_alone, request, point_length),
+            point_length,
+        )
     }
 
     /// Returns whether a box has the shape of the latest picture with the address of its image, or
@@ -210,43 +328,29 @@ impl ImageSizes {
     /// [`box_of`](Self::box_of).
     #[must_use]
     pub fn is_current(&self, image: &Image, shown: &ImageBox, point_length: f64) -> bool {
-        let room = (shown.largest_width, shown.largest_height);
         match shown.shape {
             BoxShape::App => true,
             BoxShape::Assumed => false,
-            BoxShape::Picture => self.box_in(image, room, point_length) == Some(*shown),
+            BoxShape::Picture => {
+                self.box_in(&image.source, shown.room, point_length) == Some(*shown)
+            }
         }
     }
 
-    /// Returns the box of an image whose size the app does not know, for the largest width and
-    /// height that it can get.
-    fn box_in(&self, image: &Image, room: (f64, f64), point_length: f64) -> Option<ImageBox> {
-        let (line_width, largest_height) = room;
-        let address = self.addresses.get(&image.source);
+    /// Returns the box in a place of an image whose size the app does not know.
+    fn box_in(&self, source: &str, room: Room, point_length: f64) -> Option<ImageBox> {
+        let address = self.addresses.get(source);
         let picture = address.and_then(|address| address.picture);
-        let (width, height) = if let Some(picture) = picture {
-            let scale = (line_width / picture.width).min(largest_height / picture.height);
-            let scale = if picture.is_fitted {
-                scale
-            } else {
-                scale.min(point_length)
-            };
-            (picture.width * scale, picture.height * scale)
-        } else if image.is_alone {
-            let widest = UNKNOWN_HEIGHT_LIMIT * point_length * UNKNOWN_ASPECT_RATIO;
-            let width = line_width.min(widest);
-            (width, width / UNKNOWN_ASPECT_RATIO)
-        } else {
-            let side = largest_height.min(line_width);
-            (side, side)
-        };
-        let (width, height) = box_size(Some((width, height)))?;
+        let size = picture.map_or(room.unknown, |picture| room.size_of(&picture, point_length));
+        let (width, height) = box_size(Some(size))?;
+        let [first, second] = room.limits;
         Some(ImageBox {
             width,
             height,
-            largest_width: line_width,
-            largest_height,
+            largest_width: first.0.max(second.0),
+            largest_height: first.1.max(second.1),
             shape: picture.map_or(BoxShape::Assumed, |_| BoxShape::Picture),
+            room,
         })
     }
 
@@ -309,6 +413,12 @@ impl ImageSizes {
         self.addresses = Arc::new(addresses);
     }
 
+    /// Returns whether the document knows nothing about any picture.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.addresses.is_empty()
+    }
+
     /// Forgets which pictures cannot be shown, so that their images get boxes again.
     ///
     /// Returns whether there were any. The document then has to lay out its images again.
@@ -362,19 +472,20 @@ fn alternative_text(element: &TextElement, image: usize) -> String {
 pub(crate) fn images_without_text(element: &TextElement) -> Vec<usize> {
     let mut found = Vec::new();
     for (index, record) in element.records.iter().enumerate() {
-        if matches!(record.kind, RecordKind::Paragraph | RecordKind::Heading) {
-            find_images_without_text(element, descendants(&element.records, index), &mut found);
+        if matches!(
+            record.kind,
+            RecordKind::Paragraph | RecordKind::Heading | RecordKind::Cell
+        ) {
+            find_images_without_text(element, index, &mut found);
         }
     }
     found
 }
 
-/// Adds the images among the records of a paragraph that share their lines with no text.
-fn find_images_without_text(
-    element: &TextElement,
-    paragraph: Range<usize>,
-    found: &mut Vec<usize>,
-) {
+/// Adds the images among the records of a paragraph or a table cell that share their lines with no text.
+fn find_images_without_text(element: &TextElement, paragraph: usize, found: &mut Vec<usize>) {
+    let is_cell = element.records[paragraph].kind == RecordKind::Cell;
+    let paragraph = descendants(&element.records, paragraph);
     let mut line_start = found.len();
     let mut has_text = false;
     let mut index = paragraph.start;
@@ -387,7 +498,14 @@ fn find_images_without_text(
             index += size(record);
             continue;
         }
-        for character in shown_text(element, record) {
+        let ends_line =
+            is_cell && record.kind == RecordKind::InlineHtml && is_break(element, record);
+        let text = if ends_line {
+            vec![LINE_FEED]
+        } else {
+            shown_text(element, record)
+        };
+        for character in text {
             if breaks_line(character) {
                 if has_text {
                     found.truncate(line_start);
