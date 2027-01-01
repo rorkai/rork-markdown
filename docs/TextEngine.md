@@ -895,6 +895,24 @@ A view of the app can also change its own height, for example when a person taps
 
 A `UIHostingConfiguration` keeps its content in the middle of the view, and SwiftUI animates the content from its place in the earlier height. So the content of a view that gets 120 points higher starts 60 points too low. The content of such a cell in a collection view also leaves its place by up to 60 points (iOS 27.2 simulator, 2026-12-31). The view learns the new height only from the layout pass that starts this animation. The content stays at the top if its outermost view has `.frame(minHeight: 0, maxHeight: .infinity, alignment: .top)`.
 
+### Reading with VoiceOver
+
+VoiceOver reads the internal scroll view on iOS item by item, and inside a document as [Selection, hit testing and accessibility](#selection-hit-testing-and-accessibility) describes. A view that adopts `UITextInput` counts as one element as soon as an assistive technology runs, so the scroll view says that it is none (iOS 27.2, 2026-12-31). A view of the app keeps its own elements and its own words.
+
+VoiceOver goes on to an element only once its view is there. While it runs, the items up to a screen beside those on the screen therefore have views, as the cells of a collection view do (iOS 27.2 simulator, 2026-12-31). The item after a paragraph that is taller than the screen has one too. The rotor finds a heading up to there, also as in a collection view. To find one farther away, the scroll view would have to lay out documents that nobody has scrolled to.
+
+| What happens | Where VoiceOver goes |
+| --- | --- |
+| A row opens | It stays on the title. The next flick goes into the body. |
+| A body closes while VoiceOver reads it | To the title, or to the closest item above it that is left. |
+| An item gets another view | To the new view, if VoiceOver read the earlier one. |
+| A growing text moves what VoiceOver reads off the screen | It stays there. The item keeps its view, and the next flick goes on from it. A collection view uses the cell for other content, and the next flick then lands somewhere else (iOS 27.2 simulator, 2026-12-31). |
+| A document gets more text | It stays on its element, and the new text follows it. |
+
+The view posts `layoutChanged` when items come, go or get another view, once the new views are there. It posts nothing for new text, for a scroll and for an update that leaves the items as they are. The notification alone is not enough, and neither is an order of the elements. UIKit keeps the elements that it found last until it hears of a change. Without an order from the view, it sorts them by their places at that moment, and a body that has just begun to open lies where the next title is. VoiceOver then left out the body (iOS 27.2 simulator, 2027-01-01).
+
+The view does not know which item is a title, so the app tells whether a row is open. In UIKit that is `accessibilityExpandedStatus`, and in SwiftUI an `accessibilityValue`.
+
 ### Sizing rows
 
 A host sizes each row from its document's `height`, so no cell measures itself while it enters. A collection view of cells that size themselves ran 7 to 14 self-sizing passes in a frame where a cell entered, and the longest main-thread turn of such a frame took 9.4 ms (iPhone 17 Pro, 2026-12-17). In a `UICollectionViewCompositionalLayout` with estimated heights, UIKit also solves the rows again when a row gives its real height for the first time. With 140 rows, that took about 8 ms of one frame in a fling, and a `UICollectionViewFlowLayout` with the documents' heights had no such frame (iOS 27.2 simulator at the pace of an iPhone 17 Pro, 2026-12-30).

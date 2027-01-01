@@ -146,6 +146,12 @@ package final class MarkdownScrollView: UIScrollView {
     /// Whether the view moves the offset to the reader's place at this moment.
     private var isMovingOffset = false
 
+    /// Whether items came or went since VoiceOver last heard of it.
+    private var hasOtherElements = false
+
+    /// The item that VoiceOver goes to because the one that it read is gone.
+    private var nextItemForVoiceOver: UInt64?
+
     /// Whether the next layout pass scrolls to the text field with the focus, which the reader saw
     /// before the change that needs the pass.
     private var keepsFocusVisible = false
@@ -199,6 +205,18 @@ package final class MarkdownScrollView: UIScrollView {
 
     /// Whether the content goes to the end at once.
     var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+
+    var isVoiceOverRunning: () -> Bool = { UIAccessibility.isVoiceOverRunning }
+
+    /// Returns the element that VoiceOver reads.
+    var elementThatVoiceOverReads: () -> Any? = {
+        UIAccessibility.focusedElement(using: .notificationVoiceOver)
+    }
+
+    /// Tells VoiceOver that elements came or went, and the view to go to if it read one that is gone.
+    var postLayoutChange: (UIView?) -> Void = {
+        UIAccessibility.post(notification: .layoutChanged, argument: $0)
+    }
 
     private var textInteraction: UITextInteraction?
     private var handleDrag: HandleDrag?
@@ -298,6 +316,12 @@ package final class MarkdownScrollView: UIScrollView {
             view.updateDocuments()
             view.setNeedsLayout()
         }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(setNeedsLayout),
+            name: UIAccessibility.voiceOverStatusDidChangeNotification,
+            object: nil
+        )
         registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) {
             (view: Self, _: UITraitCollection) in
             view.shownSelection = nil
@@ -353,6 +377,8 @@ package final class MarkdownScrollView: UIScrollView {
         noteScroll()
         let earlierEnd = layout.distanceToEnd(from: contentOffset.y).height
         let earlierLast = order.last
+        let earlierElements = itemsWithElements
+        let read = itemThatVoiceOverReads
         let earlier = items
         if earlier.isEmpty {
             hasOpened = false
@@ -404,11 +430,56 @@ package final class MarkdownScrollView: UIScrollView {
                 follower.handle(.rowOpened)
             }
         }
+        noteElements(after: earlierElements, read: read)
         if hadSelection {
             inputDelegate?.selectionWillChange(self)
             selectionDidChange()
             inputDelegate?.selectionDidChange(self)
         }
+    }
+
+    /// The items in their order with their views, or none while VoiceOver does not run.
+    private var itemsWithElements: [(number: UInt64, view: UIView?)] {
+        isVoiceOverRunning() ? order.map { ($0, view(of: $0)) } : []
+    }
+
+    /// Has the next layout pass tell VoiceOver that items came or went, or that one has another view.
+    ///
+    /// If the view that VoiceOver read is gone, VoiceOver goes to the item's new view. If the item is gone
+    /// too, such as the body of a row that closed, VoiceOver goes to the closest item above it.
+    private func noteElements(
+        after earlier: [(number: UInt64, view: UIView?)],
+        read: UInt64?
+    ) {
+        guard isVoiceOverRunning() else {
+            return
+        }
+        let shown = Set(order)
+        let gone = Set(
+            earlier.filter { number, earlierView in
+                !shown.contains(number) || earlierView != nil && earlierView !== view(of: number)
+            }.map(\.number)
+        )
+        guard !gone.isEmpty || order != earlier.map(\.number) else {
+            return
+        }
+        hasOtherElements = true
+        if let read, gone.contains(read) {
+            let above = earlier.map(\.number).prefix { $0 != read }
+            nextItemForVoiceOver = shown.contains(read) ? read : above.last(where: shown.contains)
+        }
+        setNeedsLayout()
+    }
+
+    /// Tells VoiceOver that items came or went, once their views are there.
+    private func postElementChange() {
+        guard hasOtherElements else {
+            return
+        }
+        hasOtherElements = false
+        let next = nextItemForVoiceOver.flatMap(view(of:))
+        nextItemForVoiceOver = nil
+        postLayoutChange(next)
     }
 
     /// Keeps the items that are gone from the sections but still close.
@@ -1157,6 +1228,7 @@ package final class MarkdownScrollView: UIScrollView {
                 showItemsAsOnePiece()
             }
         }
+        postElementChange()
     }
 
     /// Shows the items on the screen, also after they took other heights there than expected.
@@ -1387,17 +1459,54 @@ package final class MarkdownScrollView: UIScrollView {
         return bounds.minY - above..<bounds.maxY + below + growth
     }
 
+    /// The heights of the content whose items have views.
+    ///
+    /// VoiceOver goes on to an element only once its view is there. So the items up to a screen beside
+    /// those on the screen have views while it runs, as in a collection view (iOS 27.2, 2026-12-31).
+    private var heightsWithViews: Range<CGFloat> {
+        let shown = shownHeights
+        guard isVoiceOverRunning() else {
+            return shown
+        }
+        let frames = layout.items(in: shown).map(\.frame)
+        let top = min(shown.lowerBound, frames.first?.minY ?? .infinity)
+        let bottom = max(shown.upperBound, frames.last?.maxY ?? -.infinity)
+        return top - bounds.height..<bottom + bounds.height
+    }
+
+    /// The item with the element that VoiceOver reads, or `nil` if it reads nothing in the view.
+    ///
+    /// The item keeps its view when a text that streams in moves it off the screen, so that the reader
+    /// goes on from there.
+    private var itemThatVoiceOverReads: UInt64? {
+        guard isVoiceOverRunning() else {
+            return nil
+        }
+        var element = elementThatVoiceOverReads() as AnyObject?
+        while let current = element, current !== self {
+            if let view = current as? UIView, view.superview === self {
+                return documentViews.first { $0.value === view }?.key
+                    ?? contentViews.first { $0.value === view }?.key
+            }
+            element =
+                (current as? UIView)?.superview ?? current.accessibilityContainer as AnyObject?
+        }
+        return nil
+    }
+
     /// Shows the items on the screen in views and puts the others away.
     ///
     /// - Parameter laysOut: Whether the views lay out in this call, as in an animation.
     private func showItems(laysOut: Bool) {
         let earlierViews = contentViews
-        var places = layout.items(in: shownHeights)
-        for number in documentViews.keys where !places.contains(where: { $0.id == number }) {
+        var places = layout.items(in: heightsWithViews)
+        let read = itemThatVoiceOverReads
+        for number in documentViews.keys
+        where number != read && !places.contains(where: { $0.id == number }) {
             putAwayDocumentView(of: number)
         }
         for place in layout.farItems(beyond: bounds.height)
-        where !places.contains(where: { $0.id == place.id }) {
+        where place.id != read && !places.contains(where: { $0.id == place.id }) {
             if let document = items[place.id]?.content.document {
                 discardLines(of: document, at: place)
             } else if contentViews[place.id]?.hasFocus != true {
@@ -1406,7 +1515,7 @@ package final class MarkdownScrollView: UIScrollView {
         }
         while let place = places.first(where: { needsView($0.id) }) {
             showView(of: place.id)
-            places = layout.items(in: shownHeights)
+            places = layout.items(in: heightsWithViews)
         }
         if !hasOpened, !places.isEmpty, viewport.width > 0 {
             hasOpened = true
@@ -1485,6 +1594,28 @@ package final class MarkdownScrollView: UIScrollView {
         super.isFirstResponder || textTouch?.waitsForFirstResponder == true
     }
 
+    /// Always `false`, so that VoiceOver reads the elements of the items one by one.
+    ///
+    /// A view that adopts `UITextInput` counts as one element as soon as an assistive technology runs
+    /// (iOS 27.2, 2026-12-31).
+    package override var isAccessibilityElement: Bool {
+        get { false }
+        set {}
+    }
+
+    /// The views of the items in their order, without those that close, and the scroll bar after them.
+    ///
+    /// Without this order, UIKit sorts the views by their places. It keeps the order from the moment in
+    /// which a row begins to open, when its body lies where the next title is, and VoiceOver then leaves
+    /// out the body (iOS 27.2, 2027-01-01).
+    package override var accessibilityElements: [Any]? {
+        get {
+            let views = order.compactMap(view(of:))
+            return views + viewsOfUIKit.filter { !$0.isHidden && $0.isAccessibilityElement }
+        }
+        set {}
+    }
+
     /// Forgets a gesture that selected text when the view left its window.
     package override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -1551,6 +1682,11 @@ package final class MarkdownScrollView: UIScrollView {
         return container
     }
 
+    /// Returns the view of an item, or `nil` for one without a view.
+    private func view(of number: UInt64) -> UIView? {
+        documentViews[number] ?? contentViews[number]
+    }
+
     private func needsView(_ number: UInt64) -> Bool {
         switch items[number]?.content {
         case .document(let document, _):
@@ -1572,7 +1708,7 @@ package final class MarkdownScrollView: UIScrollView {
     /// Fades in the view of a new item if it does not open in an animation.
     private func fadeIn(_ number: UInt64) {
         guard fadingItems.remove(number) != nil,
-            let view: UIView = documentViews[number] ?? contentViews[number]
+            let view = view(of: number)
         else {
             return
         }
