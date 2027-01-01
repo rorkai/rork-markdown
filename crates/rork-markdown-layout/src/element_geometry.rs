@@ -492,7 +492,8 @@ impl<'a> ElementGeometry<'a> {
             return position;
         }
         let end = if line + 1 < stack.lines.end {
-            self.lines()[line + 1].text_start
+            let next = self.lines()[line + 1].text_start;
+            next - u32::from(self.ends_line(next - 1))
         } else {
             stack.text.end
         };

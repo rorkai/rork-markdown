@@ -224,6 +224,24 @@ fn a_selection_in_a_table_stays_in_the_columns() -> Result {
     })
 }
 
+/// The first line ends with 9 spaces, and the edge of the column lies between two of them.
+#[test]
+fn a_point_at_the_edge_of_a_column_finds_the_end_of_a_line_before_a_break() -> Result {
+    let column = CellPlacement {
+        left: 10.0,
+        width: 27.0,
+        text_width: f64::INFINITY,
+    };
+    with_element(
+        "| `a         `<br>b |\n| :-: |",
+        Some(&[column]),
+        |geometry| {
+            assert_eq!(geometry.position_on_line(0, 37.0), before(10));
+            assert_eq!(geometry.position_on_line(0, 30.0), after(2));
+        },
+    )
+}
+
 /// The cell is 6 characters wide, so its first line ends inside the formula.
 #[test]
 fn a_formula_that_wraps_in_a_cell_has_a_caret_only_at_its_ends() -> Result {
