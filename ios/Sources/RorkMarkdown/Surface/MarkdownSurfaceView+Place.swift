@@ -284,7 +284,7 @@ extension MarkdownSurfaceView {
     ///
     /// The height can be that of a document in the cell or of other content, such as a row of
     /// buttons.
-    private var moveInCell: CGFloat {
+    var moveInCell: CGFloat {
         guard let cell = enclosingCell else {
             return 0
         }
