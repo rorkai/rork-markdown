@@ -91,27 +91,44 @@ final class CoreCollectionLayout {
         /// The frame in the box of the section, without the margins of the item.
         var frame: CGRect
 
-        /// The frame at the width that the content is laid out at, which a box as wide as its widest
-        /// item can be too narrow for.
+        /// How far the item shows from its place while it moves there.
+        var translation: CGVector
+
+        /// How opaque the item is, which is less than 1 while all of its section comes or goes.
+        var opacity: CGFloat
+
+        /// Where the content shows, at the width that it is laid out at, which a box as wide as its
+        /// widest item can be too narrow for.
         var contentFrame: CGRect
 
         /// The height from the top that shows, which is less than all of it while the item opens, closes
         /// or gets higher, and more while it gets lower.
         var shownHeight: CGFloat
 
-        /// The part of the frame that shows.
+        /// The frame where the item shows now, also with the part of it that is cut off.
+        var currentFrame: CGRect {
+            frame.offsetBy(dx: translation.dx, dy: translation.dy)
+        }
+
+        /// Where the part of the item that shows lies now.
         var shownFrame: CGRect {
-            CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: shownHeight)
+            var frame = currentFrame
+            frame.size.height = shownHeight
+            return frame
         }
 
         /// Whether the height is an estimate, as before the item gets its first size.
         var isEstimated: Bool
     }
 
-    /// Where the box of a section lies in the content.
+    /// Where the box of a section shows in the content, which is on the way to its place while it
+    /// moves.
     struct SectionPlace: Equatable {
         var id: UInt64
         var frame: CGRect
+
+        /// How opaque the box is, which is less than 1 while all of the section comes or goes.
+        var opacity: CGFloat
     }
 
     /// What the content of an item did when its height changed.
@@ -191,11 +208,13 @@ final class CoreCollectionLayout {
     ///   - sections: The sections with their items.
     ///   - anchor: The id of the item that stays where the reader sees it, or `nil` for the text at the
     ///     reader's place.
-    ///   - isAnimated: Whether items that come and go below others open and close over some frames.
+    ///   - followsEnd: Whether the reader stays at the end if that text moves to another place.
+    ///   - isAnimated: Whether items open, close and move to their new places over some frames.
     /// - Returns: What changed for the scroll view.
     func setSections(
         _ sections: [Section],
         anchor: UInt64? = nil,
+        followsEnd: Bool = false,
         isAnimated: Bool = false
     ) -> Change {
         let items = sections.flatMap(\.items).map {
@@ -221,7 +240,11 @@ final class CoreCollectionLayout {
                 hugs_content: section.hugsContent
             )
         }
-        let update = RmdCollectionUpdate(anchor: anchor, isAnimated: isAnimated)
+        let update = RmdCollectionUpdate(
+            anchor: anchor,
+            followsEnd: followsEnd,
+            isAnimated: isAnimated
+        )
         return change {
             rmd_collection_layout_set_sections(
                 layout,
@@ -235,16 +258,17 @@ final class CoreCollectionLayout {
         }
     }
 
-    /// Whether an item opens or closes.
-    var hasMovingHeights: Bool {
-        var hasMovingHeights = false
-        _ = rmd_collection_layout_has_moving_heights(layout, &hasMovingHeights)
-        return hasMovingHeights
+    /// Whether an item opens, closes, moves or changes its height.
+    var isAnimating: Bool {
+        var isAnimating = false
+        _ = rmd_collection_layout_is_animating(layout, &isAnimating)
+        return isAnimating
     }
 
-    /// Moves on the items that open or close by the time since the last frame.
-    func advanceHeights(by seconds: CFTimeInterval) -> Change {
-        change { rmd_collection_layout_advance_heights(layout, seconds, &$0) }
+    /// Moves on the items that open, close, move or change their heights by the time since the last
+    /// frame.
+    func advanceAnimation(by seconds: CFTimeInterval) -> Change {
+        change { rmd_collection_layout_advance_animation(layout, seconds, &$0) }
     }
 
     /// The ids of the items that closed in the latest step.
@@ -330,14 +354,15 @@ final class CoreCollectionLayout {
         all { rmd_collection_layout_far_items(layout, reach, $0, $1, &$2) }.map(Place.init)
     }
 
-    /// Returns the items that lie in some heights of the content, from top to bottom.
+    /// Returns the items that lie or show in some heights of the content, in the order of their places.
     func items(in heights: Range<CGFloat>) -> [Place] {
         let (start, end) = (heights.lowerBound, heights.upperBound)
         return all { rmd_collection_layout_items_in(layout, start, end, $0, $1, &$2) }
             .map(Place.init)
     }
 
-    /// Returns the sections whose boxes lie in some heights of the content, from top to bottom.
+    /// Returns the sections whose boxes lie or show in some heights of the content, in the order of
+    /// their places.
     func sections(in heights: Range<CGFloat>) -> [SectionPlace] {
         let (start, end) = (heights.lowerBound, heights.upperBound)
         return all { rmd_collection_layout_sections_in(layout, start, end, $0, $1, &$2) }
@@ -378,8 +403,13 @@ final class CoreCollectionLayout {
 }
 
 extension RmdCollectionUpdate {
-    fileprivate init(anchor: UInt64?, isAnimated: Bool) {
-        self.init(anchor: anchor ?? 0, has_anchor: anchor != nil, is_animated: isAnimated)
+    fileprivate init(anchor: UInt64?, followsEnd: Bool = false, isAnimated: Bool) {
+        self.init(
+            anchor: anchor ?? 0,
+            has_anchor: anchor != nil,
+            follows_end: followsEnd,
+            is_animated: isAnimated
+        )
     }
 }
 
@@ -401,9 +431,11 @@ extension CoreCollectionLayout.Place {
             index: place.index,
             section: place.section_id,
             frame: CGRect(x: place.left, y: place.top, width: place.width, height: place.height),
+            translation: CGVector(dx: place.translation_x, dy: place.translation_y),
+            opacity: place.opacity,
             contentFrame: CGRect(
-                x: place.content_left,
-                y: place.top,
+                x: place.content_left + place.translation_x,
+                y: place.top + place.translation_y,
                 width: place.content_width,
                 height: place.height
             ),
@@ -417,7 +449,8 @@ extension CoreCollectionLayout.SectionPlace {
     fileprivate init(_ place: RmdSectionPlace) {
         self.init(
             id: place.id,
-            frame: CGRect(x: place.left, y: place.top, width: place.width, height: place.height)
+            frame: CGRect(x: place.left, y: place.top, width: place.width, height: place.height),
+            opacity: place.opacity
         )
     }
 }

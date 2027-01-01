@@ -39,7 +39,7 @@ struct ScenarioStyle: ViewModifier {
                 .markdownCodeBlockRenderer(ConsoleRenderer())
         case .images:
             content.markdownImageRenderer(DemoImageRenderer())
-        case .chat, .streaming, .long, .history, .tables, .math, .uikit, .sections:
+        case .chat, .streaming, .long, .history, .tables, .math, .uikit, .sections, .rows:
             content
         }
     }

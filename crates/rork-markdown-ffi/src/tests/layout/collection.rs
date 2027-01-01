@@ -7,11 +7,11 @@ use crate::{
     RMD_HORIZONTAL_ALIGNMENT_LEADING, RMD_HORIZONTAL_ALIGNMENT_TRAILING, RMD_INVALID_ARGUMENT,
     RMD_OK, RMD_SCROLL_POSITION_BOTTOM, RMD_SCROLL_POSITION_TOP, RmdCollectionLayout,
     RmdCollectionLayoutChange, RmdCollectionUpdate, RmdItem, RmdItemPlace, RmdItemSize, RmdMargins,
-    RmdSection, RmdSectionPlace, RmdStatus, RmdViewport, rmd_collection_layout_advance_heights,
+    RmdSection, RmdSectionPlace, RmdStatus, RmdViewport, rmd_collection_layout_advance_animation,
     rmd_collection_layout_closed_items, rmd_collection_layout_create,
     rmd_collection_layout_distance_moved_since, rmd_collection_layout_distance_to_end,
     rmd_collection_layout_far_items, rmd_collection_layout_free,
-    rmd_collection_layout_has_moving_heights, rmd_collection_layout_items_in,
+    rmd_collection_layout_is_animating, rmd_collection_layout_items_in,
     rmd_collection_layout_next_item, rmd_collection_layout_offset,
     rmd_collection_layout_offset_of_item, rmd_collection_layout_place,
     rmd_collection_layout_place_in_view, rmd_collection_layout_scroll,
@@ -63,6 +63,7 @@ const SECTION: RmdSection = RmdSection {
 const AT_ONCE: RmdCollectionUpdate = RmdCollectionUpdate {
     anchor: 0,
     has_anchor: false,
+    follows_end: false,
     is_animated: false,
 };
 
@@ -151,17 +152,15 @@ impl Items {
         }
     }
 
-    fn has_moving_heights(&self) -> bool {
+    fn is_animating(&self) -> bool {
         // SAFETY: The layout is from this library, and the output points to storage.
-        output(|answer| unsafe {
-            rmd_collection_layout_has_moving_heights(self.layout(), Some(answer))
-        })
+        output(|answer| unsafe { rmd_collection_layout_is_animating(self.layout(), Some(answer)) })
     }
 
-    fn advance_heights(&self, seconds: f64) -> RmdCollectionLayoutChange {
+    fn advance_animation(&self, seconds: f64) -> RmdCollectionLayoutChange {
         // SAFETY: The layout is from this library, and the output points to storage.
         output(|change| unsafe {
-            rmd_collection_layout_advance_heights(self.layout(), seconds, Some(change))
+            rmd_collection_layout_advance_animation(self.layout(), seconds, Some(change))
         })
     }
 
@@ -440,11 +439,12 @@ fn a_collection_tells_how_far_the_reader_sees_the_text_move() {
 #[test]
 fn a_row_opens_below_its_title_and_closes_again() {
     let items = Items::new([1, 2]);
-    let _ = items.advance_heights(0.1);
-    assert!(!items.has_moving_heights());
+    let _ = items.advance_animation(0.1);
+    assert!(!items.is_animating());
     let animated = RmdCollectionUpdate {
         anchor: 1,
         has_anchor: true,
+        follows_end: false,
         is_animated: true,
     };
     let shown = |ids: &[u64]| {
@@ -460,10 +460,10 @@ fn a_row_opens_below_its_title_and_closes_again() {
 
     let _ = shown(&[1, 3, 2]);
     assert_eq!(shown_height(3), Some(0.0));
-    assert!(items.has_moving_heights());
+    assert!(items.is_animating());
     let mut frames = 0;
-    while items.has_moving_heights() {
-        let change = items.advance_heights(1.0 / 60.0);
+    while items.is_animating() {
+        let change = items.advance_animation(1.0 / 60.0);
         assert!(change.changes_height);
         frames += 1;
         assert!(frames < 100, "The row never comes to rest.");
@@ -471,9 +471,9 @@ fn a_row_opens_below_its_title_and_closes_again() {
     assert_eq!(shown_height(3), height);
 
     let _ = shown(&[1, 2]);
-    while items.has_moving_heights() {
+    while items.is_animating() {
         assert_eq!(items.closed_items(), [] as [u64; 0]);
-        let _ = items.advance_heights(1.0 / 60.0);
+        let _ = items.advance_animation(1.0 / 60.0);
     }
     assert_eq!(items.closed_items(), [3]);
     assert_eq!(shown_height(3), None);
@@ -483,15 +483,50 @@ fn a_row_opens_below_its_title_and_closes_again() {
     unsafe {
         for (layout, seconds) in [(items.layout(), f64::NAN), (None, 0.0)] {
             assert_eq!(
-                rmd_collection_layout_advance_heights(layout, seconds, Some(&mut change)),
+                rmd_collection_layout_advance_animation(layout, seconds, Some(&mut change)),
                 RMD_INVALID_ARGUMENT
             );
         }
         assert_eq!(
-            rmd_collection_layout_has_moving_heights(items.layout(), None),
+            rmd_collection_layout_is_animating(items.layout(), None),
             RMD_INVALID_ARGUMENT
         );
     }
+}
+
+#[test]
+fn rows_go_to_their_new_places() {
+    let items = Items::new([]);
+    let update = |rows: &[u64], update| {
+        let shown: Vec<_> = rows.iter().copied().map(item).collect();
+        let sections: Vec<_> = rows
+            .iter()
+            .map(|&id| RmdSection {
+                id,
+                item_count: 1,
+                ..SECTION
+            })
+            .collect();
+        output(|change| items.update_sections(&sections, &shown, update, change))
+    };
+    let animated = RmdCollectionUpdate {
+        is_animated: true,
+        ..AT_ONCE
+    };
+    let _ = update(&[1, 2, 3], AT_ONCE);
+    let place = |id| items.place(id);
+    let shown_top = |id| place(id).map(|place| place.top + place.translation_y);
+    let tops = [1, 2, 3].map(shown_top);
+
+    let _ = update(&[3, 4, 2, 1], animated);
+    assert_eq!([1, 2, 3].map(shown_top), tops);
+    assert_eq!(place(3).map(|place| place.top), tops[0]);
+    assert_eq!(place(4).map(|place| place.opacity), Some(0.0));
+    while items.is_animating() {
+        let _ = items.advance_animation(1.0 / 60.0);
+    }
+    assert_eq!(shown_top(3), tops[0]);
+    assert_eq!(place(4).map(|place| place.opacity), Some(1.0));
 }
 
 #[test]

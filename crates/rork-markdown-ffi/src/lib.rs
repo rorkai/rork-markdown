@@ -169,16 +169,16 @@ pub use layout::{
     RmdTextShape, RmdTextSources, RmdTextSourcesCallback, RmdTextStyle, RmdThematicBreak,
     RmdTouchCard, RmdTouchedLink, RmdTouchedTaskBox, RmdVariation, RmdViewHeight, RmdViewport,
     RmdVisibleArea, RmdVisibleAreaOptions, RmdWritingDirection, rmd_attributed_text_contents,
-    rmd_attributed_text_create, rmd_attributed_text_free, rmd_collection_layout_advance_heights,
+    rmd_attributed_text_create, rmd_attributed_text_free, rmd_collection_layout_advance_animation,
     rmd_collection_layout_closed_items, rmd_collection_layout_create,
     rmd_collection_layout_distance_moved_since, rmd_collection_layout_distance_to_end,
     rmd_collection_layout_end_selection, rmd_collection_layout_far_items,
-    rmd_collection_layout_free, rmd_collection_layout_has_moving_heights,
-    rmd_collection_layout_items_in, rmd_collection_layout_keep_selection,
-    rmd_collection_layout_next_item, rmd_collection_layout_offset,
-    rmd_collection_layout_offset_of_item, rmd_collection_layout_place,
-    rmd_collection_layout_place_in_view, rmd_collection_layout_position_order,
-    rmd_collection_layout_scroll, rmd_collection_layout_sections_in, rmd_collection_layout_select,
+    rmd_collection_layout_free, rmd_collection_layout_is_animating, rmd_collection_layout_items_in,
+    rmd_collection_layout_keep_selection, rmd_collection_layout_next_item,
+    rmd_collection_layout_offset, rmd_collection_layout_offset_of_item,
+    rmd_collection_layout_place, rmd_collection_layout_place_in_view,
+    rmd_collection_layout_position_order, rmd_collection_layout_scroll,
+    rmd_collection_layout_sections_in, rmd_collection_layout_select,
     rmd_collection_layout_select_all, rmd_collection_layout_selected_items,
     rmd_collection_layout_selection, rmd_collection_layout_selection_in_item,
     rmd_collection_layout_set_needs_layout, rmd_collection_layout_set_sections,
@@ -304,7 +304,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 57_u32;
+pub const RMD_ABI_VERSION: u32 = 58_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -501,8 +501,8 @@ enum Function {
     CollectionLayoutCreate,
     CollectionLayoutFree,
     CollectionLayoutSetSections,
-    CollectionLayoutHasMovingHeights,
-    CollectionLayoutAdvanceHeights,
+    CollectionLayoutIsAnimating,
+    CollectionLayoutAdvanceAnimation,
     CollectionLayoutClosedItems,
     CollectionLayoutSetSizes,
     CollectionLayoutSetViewport,
@@ -1290,8 +1290,8 @@ impl Function {
             Self::CollectionLayoutCreate => "rmd_collection_layout_create",
             Self::CollectionLayoutFree => "rmd_collection_layout_free",
             Self::CollectionLayoutSetSections => "rmd_collection_layout_set_sections",
-            Self::CollectionLayoutHasMovingHeights => "rmd_collection_layout_has_moving_heights",
-            Self::CollectionLayoutAdvanceHeights => "rmd_collection_layout_advance_heights",
+            Self::CollectionLayoutIsAnimating => "rmd_collection_layout_is_animating",
+            Self::CollectionLayoutAdvanceAnimation => "rmd_collection_layout_advance_animation",
             Self::CollectionLayoutClosedItems => "rmd_collection_layout_closed_items",
             Self::CollectionLayoutSetSizes => "rmd_collection_layout_set_sizes",
             Self::CollectionLayoutSetViewport => "rmd_collection_layout_set_viewport",

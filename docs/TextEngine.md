@@ -898,7 +898,7 @@ Android 10 to 14 have no such request. A glide or a fade moves there in every fr
 
 The internal scroll view on iOS can show a row that opens under a tap, such as a step of some work with a title and a log. The row is a section. Its first item is the title, and the body comes in as the second one when the app applies the section again. No type stands for such a row. The body can be a document with selectable text or any view of the app, and both can change while the row is open.
 
-An update with an animation opens each new item of a section that keeps another item, and closes each item that is gone from it. All other items come and go at once, and so does everything off the screen. New items have no height yet, so thousands of them would otherwise be on the screen together. The app can also name the item that stays in place, such as the title that a person tapped. The view cannot know it. A button of SwiftUI can change its state one turn of the run loop after the touch, and VoiceOver, a keyboard and Switch Control open a row without a touch.
+An update with an animation opens each new item and closes each one that is gone. What ends up off the screen is there at once. New items have no height yet, so thousands of them would otherwise be on the screen together. [Rows that move](#rows-that-move) describes the rest of such an update. The app can also name the item that stays in place, such as the title that a person tapped. The view cannot know it. A button of SwiftUI can change its state one turn of the run loop after the touch, and VoiceOver, a keyboard and Switch Control open a row without a touch.
 
 | What happens | What stays where it is |
 | --- | --- |
@@ -917,6 +917,29 @@ A view of the app can also change its own height, for example when a person taps
 
 A `UIHostingConfiguration` keeps its content in the middle of the view, and SwiftUI animates the content from its place in the earlier height. So the content of a view that gets 120 points higher starts 60 points too low. The content of such a cell in a collection view also leaves its place by up to 60 points (iOS 27.2 simulator, 2026-12-31). The view learns the new height only from the layout pass that starts this animation. The content stays at the top if its outermost view has `.frame(minHeight: 0, maxHeight: .infinity, alignment: .top)`.
 
+### Rows that move
+
+An update with an animation takes each row of the internal scroll view on iOS from where the reader sees it to its new place.
+
+| What changes | What the reader sees |
+| --- | --- |
+| A new row comes | Its space opens, the row fades in and the rows below move down. |
+| A row goes | It fades out while its space closes, and the rows below move up. |
+| Rows change their order | Each row slides to its new place. One that was off the screen comes in at the edge. |
+| A row gets other content | The new content at once, and the rows below follow its height. If the row also changes its place, it slides there with the new content. |
+| A row is off the screen before and after | Nothing. It is at its new place at once. |
+| No row is left | The new rows at once. |
+
+The core gives every row its new place at once and keeps how far from it the row still shows. This distance goes to 0 with the spring of a row that opens. An update in the middle of another one therefore goes on from what shows at that moment, and at its speed. One without an animation does too, but only for the rows that already move. The layout has the new places all the time, so a scroll or a text that grows meanwhile needs no rule of its own. The edges of the box around a section go the same way. The view puts its rows, their backgrounds, the highlight and the handles of a selection and the frames for VoiceOver where the rows show.
+
+The text at the top of the screen stays where it is. If its row goes to another place in the order, the reader does not go with it, because a list that scrolls after a move is hard to follow. Most rows keep their order, and the closest one of them stays instead. If a long row between it and the screen is gone, it comes up to the edge of the screen. In the reverse order, none of them does, and the rows on the screen then stay on it. A reader who [follows the end](#following-the-end) stays there, and a finished row that comes in below them moves them by the same rules as without an animation.
+
+A row fades only if all of its section comes or goes. A body that opens below its title shows with its full color and is cut off at its lower edge. If the reader has turned animations off, a new row fades in at its place and all others are at theirs at once.
+
+A selection stays as long as its start lies above its end. If a row with one of its ends goes, that end moves to the closest row that is left in the selection. The selection ends if nothing is left in it, if its ends change their order, or if another text takes the place of the one that holds one of them. After Select All, the other text is selected too.
+
+The core keeps a list of what moves, and a frame of the animation looks at nothing else. The median frame takes 0.2 to 0.4 ms of the main thread with 100 rows and with 10,000. The update before it still looks at every row. It takes about 1 ms with 100 rows, 4 to 8 ms with 1,000 and 60 to 85 ms with 10,000 (release build on the iOS 27.2 simulator, 2027-01-01).
+
 ### Reading with VoiceOver
 
 VoiceOver reads the internal scroll view on iOS item by item, and inside a document as [Selection, hit testing and accessibility](#selection-hit-testing-and-accessibility) describes. A view that adopts `UITextInput` counts as one element as soon as an assistive technology runs, so the scroll view says that it is none (iOS 27.2, 2026-12-31). A view of the app keeps its own elements and its own words.
@@ -931,7 +954,7 @@ VoiceOver goes on to an element only once its view is there. While it runs, the 
 | A growing text moves what VoiceOver reads off the screen | It stays there. The item and those beside it keep their views, and the next flick goes on from it. A collection view uses the cell for other content, and the next flick then lands somewhere else (iOS 27.2 simulator, 2026-12-31). |
 | A document gets more text | It stays on its element, and the new text follows it. |
 
-The view posts `layoutChanged` when items come, go or get another view, once the new views are there. It posts nothing for new text, for a scroll and for an update that leaves the items as they are. The notification alone is not enough, and neither is an order of the elements. UIKit keeps the elements that it found last until it hears of a change. Without an order from the view, it sorts them by their places at that moment, and a body that has just begun to open lies where the next title is. VoiceOver then left out the body (iOS 27.2 simulator, 2027-01-01).
+The view posts `layoutChanged` when items come, go, change their order or get another view, once the new views are there, and again when all of them are at their places. VoiceOver draws its cursor where the element was when it last heard of a change. So the cursor does not go along while a row moves, and about a second after the second notification it is around the text again. In a collection view, which posts nothing at the end, it stayed at the old place for more than two seconds (iOS 27.2 simulator, 2027-01-01). A finger finds each row where it shows all the time. The view posts nothing for new text, for a scroll and for an update that leaves the items as they are. The notification alone is not enough, and neither is an order of the elements. UIKit keeps the elements that it found last until it hears of a change. Without an order from the view, it sorts them by their places at that moment, and a body that has just begun to open lies where the next title is. VoiceOver then left out the body (iOS 27.2 simulator, 2027-01-01).
 
 The view does not know which item is a title, so the app tells whether a row is open. In UIKit that is `accessibilityExpandedStatus`, and in SwiftUI an `accessibilityValue`.
 
