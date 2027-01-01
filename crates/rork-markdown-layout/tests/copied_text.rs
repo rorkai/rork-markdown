@@ -357,7 +357,12 @@ fn a_copy_without_a_character_is_empty_in_every_form() -> Result {
         ("```\n```\n\nOne", true),
         ("$x$", true),
     ] {
-        let copy = copy_of(markdown, None, true)?;
+        let layout = lay_out(markdown, true, None)?;
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &[], &mut kept);
+        let whole = text.whole_text().ok_or("no text")?.into();
+        assert_eq!(text.has_text_to_copy(&whole), has_text, "{markdown:?}");
+        let copy = text.copied(&whole);
         let together = copied_together(&[markdown])?;
         assert_eq!(copy.has_text(), has_text, "{markdown:?}");
         assert_eq!(together.has_text(), has_text, "{markdown:?}");

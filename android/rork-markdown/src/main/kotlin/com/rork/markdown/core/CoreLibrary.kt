@@ -276,6 +276,12 @@ internal object CoreLibrary {
     external fun documentSelectedPart(document: Long): Int
 
     /**
+     * Returns whether a copy of the selection has any text, which one of a thematic break or of empty
+     * code does not.
+     */
+    external fun documentHasTextToCopy(document: Long): Boolean
+
+    /**
      * Returns what the selection covers in some heights, as [SelectionAreas] reads it, or nothing
      * without a selection.
      */
