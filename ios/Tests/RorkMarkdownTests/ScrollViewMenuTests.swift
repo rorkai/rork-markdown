@@ -215,8 +215,14 @@ struct ScrollViewMenuTests {
     func rightClickSelectsTheWordUnderIt() throws {
         let screen = try ListScreen(items: [#"Use (\(x\)y) here now"#])
         let list = screen.list
-        func select(_ distance: CGFloat, from offset: Int) throws -> String? {
-            list.selectedTextRange = nil
+        func select(
+            _ distance: CGFloat,
+            from offset: Int,
+            besideSelection: Bool = false
+        ) throws -> String? {
+            if !besideSelection {
+                list.selectedTextRange = nil
+            }
             let caret = list.caretRect(for: try screen.position(offset, in: 0))
             _ = list.hitTest(
                 CGPoint(x: caret.minX + distance, y: caret.midY),
@@ -225,6 +231,7 @@ struct ScrollViewMenuTests {
             return list.selectedTextRange.flatMap(list.text)
         }
         #expect(try select(-1, from: 8)?.contains("x") == true)
+        #expect(try select(1, from: 8, besideSelection: true) == "y")
         #expect(try select(1, from: 5)?.contains("x") == true)
         #expect(try select(1, from: 15) == "here")
         #expect(try select(-1, from: 16) == "now")

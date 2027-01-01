@@ -232,9 +232,9 @@ extension MarkdownScrollView {
     func selectWord(atClick point: CGPoint) {
         guard let textInteraction, interactionShouldBegin(textInteraction, at: point),
             let place = closestPosition(to: point),
-            !isSelected(place),
             let word = word(at: place, under: point, reach: 0)
                 ?? word(at: place, under: point, reach: 8),
+            !isSelected(place, in: word),
             becomeFirstResponder()
         else {
             return
@@ -259,13 +259,17 @@ extension MarkdownScrollView {
         }
     }
 
-    /// Returns whether a place in the text lies in the selection.
-    private func isSelected(_ place: UITextPosition) -> Bool {
+    /// Returns whether a place in a word lies in the selection, together with a part of the word.
+    ///
+    /// The place between the selection and a word right beside it belongs to both.
+    private func isSelected(_ place: UITextPosition, in word: UITextRange) -> Bool {
         guard let range = selectedTextRange, !range.isEmpty else {
             return false
         }
         return compare(range.start, to: place) != .orderedDescending
             && compare(place, to: range.end) != .orderedDescending
+            && compare(range.start, to: word.end) == .orderedAscending
+            && compare(word.start, to: range.end) == .orderedAscending
     }
 
     /// Shows the menu for the selection, which UIKit does only after its own gestures.
