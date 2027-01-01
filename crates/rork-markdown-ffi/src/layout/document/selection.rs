@@ -1,6 +1,6 @@
 //! The exports that find the places in the text of a document for a selection.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::mem::MaybeUninit;
 use std::ops::Range;
@@ -16,6 +16,7 @@ use rork_markdown_layout::geometry::Affinity;
 
 use super::super::collection::{RmdDocumentPosition, RmdDocumentSelection};
 use super::super::host::{Drawn, Fragment};
+use super::super::selection_lines::{HeldSelection, SelectionLines};
 use super::texts::SelectedTexts;
 use super::touch::{RmdFrame, RmdTouchCard};
 use super::{RmdDocumentLayout, write};
@@ -43,16 +44,20 @@ pub struct RmdCaret {
 /// A document keeps no lines, so it lays an element out again when a finger asks for a place there.
 /// The results stay here for the next question. They are those of at most 128 elements, of any
 /// number of documents. The texts of the elements with the two ends stay here too, because a change
-/// of the text before an end ends the selection.
+/// of the text before an end ends the selection. So do the lines of these elements from the latest
+/// job, so that text that still arrives there needs no second layout.
 ///
 /// A view creates one with `rmd_selected_texts_create` when a selection starts and frees it with
-/// `rmd_selected_texts_free` when the selection ends. One thread at a time can use it, with the
-/// documents that it is passed along with. The host never reads its fields.
+/// `rmd_selected_texts_free` when the selection ends, also while a job of a document runs. One thread
+/// at a time can use it, with the documents that it is passed along with. The host never reads its
+/// fields.
 #[derive(Debug, Default)]
 pub struct RmdSelectedTexts {
     kept: RefCell<KeptTexts>,
     /// The texts that held the start and the end of the selection when it was held last.
     ends: RefCell<[Option<Arc<BlockText>>; 2]>,
+    /// The lines of the elements that hold the ends, once the selection was held.
+    lines: OnceCell<Arc<SelectionLines>>,
 }
 
 /// Creates the texts of a selection, which hold nothing yet.
@@ -189,6 +194,7 @@ pub unsafe extern "C" fn rmd_document_layout_touched_point(
                 layout: &state.layout,
                 platform: state.platform(),
                 kept: &mut kept,
+                lines: texts.lines.get().map(Arc::as_ref),
             };
             let mut document = DocumentText::new(&state.layout, &[], &mut texts);
             Ok(document.touched_point(&mut touched, |touched| {
@@ -478,7 +484,7 @@ pub unsafe extern "C" fn rmd_document_layout_whole_characters(
 }
 
 /// Remembers the texts of the elements that hold the ends of a selection, for
-/// `rmd_document_layout_kept_selection`.
+/// `rmd_document_layout_kept_selection`, and keeps the lines of their next layouts.
 ///
 /// An end outside the document leaves what `texts` holds for that end. A selection that goes over
 /// several documents therefore holds its start with one call and its end with another.
@@ -514,6 +520,7 @@ pub unsafe extern "C" fn rmd_document_layout_hold_selection(
             }
             Ok(())
         });
+        let held = held.and_then(|()| layout.hold_lines(function, texts, &selection));
         write(held, &mut ())
     })
 }
@@ -625,6 +632,25 @@ fn ask<T: Default>(
 }
 
 impl RmdDocumentLayout {
+    /// Lets the texts of a selection keep the lines of the elements with its ends in the document.
+    fn hold_lines(
+        &self,
+        function: Function,
+        texts: &RmdSelectedTexts,
+        selection: &TextSelection,
+    ) -> Result<(), RmdStatus> {
+        let elements = [selection.start, selection.end].map(|end| Some(end?.fragment));
+        if elements == [None; 2] {
+            return Ok(());
+        }
+        let document = ptr::from_ref(self).addr();
+        let lines = texts.lines.get_or_init(Arc::default);
+        lines.hold(document, elements);
+        self.change(function, |state| {
+            state.selection = Some(HeldSelection::new(document, lines));
+        })
+    }
+
     /// Runs work with the texts of the document, and keeps them with those of the selection.
     fn with_texts<T>(
         &self,
@@ -641,6 +667,7 @@ impl RmdDocumentLayout {
                 layout: &state.layout,
                 platform: state.platform(),
                 kept: &mut kept,
+                lines: texts.lines.get().map(Arc::as_ref),
             })
         })?
     }

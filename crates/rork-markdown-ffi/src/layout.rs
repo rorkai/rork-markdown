@@ -23,6 +23,7 @@ pub(crate) mod fragment;
 mod host;
 mod image_sizes;
 mod job;
+mod selection_lines;
 
 use std::ffi::c_void;
 use std::mem::{self, MaybeUninit};
