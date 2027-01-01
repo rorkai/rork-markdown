@@ -629,6 +629,9 @@ final class ScrollAnchor {
 
     /// The Markdown view at the place before the latest new width, or the first one below it, or `nil`
     /// if there was none on screen, or if the reader or the app has scrolled since.
+    ///
+    /// A scroll by the reader counts only after the first frame of the turn. UIKit makes the next step of a fling
+    /// before that frame (iOS 27.2 simulator, 2027-01-01), and the text still has to slide to its place then.
     private(set) weak var viewAtEarlierWidth: MarkdownSurfaceView?
 
     /// Whether the content of a list or a table view did not fit on the screen before the latest new
@@ -3981,10 +3984,12 @@ final class ScrollAnchor {
         noteLineInTurn()
         offset = scrollView.contentOffset.y
         noteRowCount(of: scrollView)
-        viewAtEarlierWidth = nil
         placeInRow = nil
         let end = Self.end(of: scrollView, growth: 0)
         let isMovedByReader = isTouched(scrollView) || scrollView.isDecelerating
+        if !isMovedByReader || !scrollView.startsWidthAnimation {
+            viewAtEarlierWidth = nil
+        }
         largestOffsetOfReader = max(largestOffsetOfReader, offset)
         if offset >= end - 1, isMovedByReader || offset <= end + 1 {
             followsEnd = !Self.isTableViewAtTop(scrollView)

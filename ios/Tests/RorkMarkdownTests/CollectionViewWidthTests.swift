@@ -369,6 +369,21 @@ struct CollectionViewWidthTests {
         #expect(abs(list.end - list.view.contentOffset.y) < 1)
     }
 
+    /// The fling makes its step between the layout of the new size and the first frame of the turn.
+    @Test(
+        "A line starts a turn where the reader's scroll has taken it",
+        arguments: Scroll.allCases
+    )
+    private func lineStartsATurnWhereAScrollHasTakenIt(scroll: Scroll) async throws {
+        let list = try await ListOfDocuments(showsMarkdownViews: true)
+        try await list.scroll(toRow: 3, distanceFromTop: 700)
+        let line = try #require(list.firstLineBelowBar(inRow: 3))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        list.view.scroll = scroll
+        list.startTurn(scrollingBy: -20)
+        #expect(abs(try #require(list.distanceFromTop(of: line)).atStart - distance - 20) < 1)
+    }
+
     /// UIKit moves the offset for the rows above only in a later layout pass of the same frame.
     @Test(
         "The text moves with the reader's scroll in the frame of a turn",
@@ -1051,11 +1066,19 @@ private final class ListOfDocuments {
     ///
     /// The views replace UIKit's animations of the rows in the commit.
     ///
-    /// - Parameter change: Runs in the animation after the list has its new size.
-    func startTurn(change: @escaping @MainActor () -> Void = {}) {
+    /// - Parameters:
+    ///   - distance: The distance that the reader scrolls before the first frame of the animation.
+    ///   - change: Runs in the animation after the list has its new size.
+    func startTurn(
+        scrollingBy distance: CGFloat = 0,
+        change: @escaping @MainActor () -> Void = {}
+    ) {
         UIView.animate(withDuration: 3_600) {
             self.turn()
             change()
+        }
+        if distance != 0 {
+            view.contentOffset.y += distance
         }
         CATransaction.flush()
     }
