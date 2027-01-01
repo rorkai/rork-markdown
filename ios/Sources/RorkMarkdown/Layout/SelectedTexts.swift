@@ -29,7 +29,11 @@ final class TouchedText {
     /// The number of the item with the document in a ``DocumentScrollView``, and 0 in another view.
     let item: UInt64
 
-    let document: DocumentLayout
+    /// The document, which is `nil` once the app let go of it.
+    ///
+    /// A view keeps the touched text until the next finger lands, which can be long after the document
+    /// is gone.
+    private(set) weak var document: DocumentLayout?
 
     /// The text in the core.
     fileprivate let touched: OpaquePointer
