@@ -790,21 +790,62 @@ fn a_row_goes_to_the_other_side_with_its_box() {
     }
 }
 
+/// Returns the size of a text whose longest line has a width.
+fn sized(width: f64) -> ItemSize {
+    ItemSize {
+        extent: Some(Extent {
+            left: 0.0,
+            right: width,
+        }),
+        ..size(50.0, ContentChange::Scaled)
+    }
+}
+
+#[test]
+fn a_box_that_gets_another_item_gets_wider_at_once() {
+    let item = |id| Item {
+        id,
+        estimated_height: 50.0,
+        ..Item::default()
+    };
+    let (first, second) = (item(1), item(2));
+    let both = [first, second];
+    let section = |id, alignment, items| Section {
+        id,
+        alignment,
+        hugs_content: true,
+        items,
+        ..Section::default()
+    };
+    let (leading, trailing) = (HorizontalAlignment::Leading, HorizontalAlignment::Trailing);
+    let mut layout = CollectionLayout::new();
+    let _ = layout.set_viewport(SCREEN);
+    let _ = layout.set_sections([
+        section(1, trailing, &both[..1]),
+        section(2, leading, &both[1..]),
+    ]);
+    let _ = layout.set_sizes([(1, sized(100.0)), (2, sized(100.0))]);
+    let update = CollectionUpdate {
+        is_animated: true,
+        ..CollectionUpdate::default()
+    };
+    let _ = layout.update_sections([section(1, trailing, &both)], update);
+    let left = |layout: &CollectionLayout, id| {
+        let place = layout.place(id);
+        place.map_or(f64::NAN, |place| place.content_left + place.translation_x)
+    };
+    assert_near(left(&layout, 2), 0.0);
+    let _ = layout.set_size(1, sized(300.0));
+    assert_near(left(&layout, 1), 100.0);
+    assert_near(left(&layout, 2), 0.0);
+}
+
 #[test]
 fn a_box_that_goes_to_the_other_side_learns_its_width_on_the_way() {
     let item = Item {
         id: 1,
         estimated_height: 50.0,
         ..Item::default()
-    };
-    let sized = |width: f64| ItemSize {
-        height: 50.0,
-        content: ContentChange::Scaled,
-        extent: Some(Extent {
-            left: 0.0,
-            right: width,
-        }),
-        is_estimated: false,
     };
     let show = |layout: &mut CollectionLayout, alignment, maximum_width| {
         let section = Section {

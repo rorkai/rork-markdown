@@ -257,33 +257,32 @@ impl CollectionLayout {
         }
     }
 
-    /// Gives a box the width of its items, and has it go on from where it shows if it moves to a side.
+    /// Gives a box the width of its items.
+    ///
+    /// A box that moves to a side goes on from where it shows with all its items. In any other one, only
+    /// the items that move there do.
     pub(super) fn fit_section(&mut self, index: usize) {
         let section = &self.sections[index];
-        let items = section.items.clone();
         let columns = section.shown_columns();
-        let moves = !section.edges.left.is_at_rest()
-            || !section.edges.right.is_at_rest()
-            || items
-                .clone()
-                .any(|item| !self.items[item].translation.x.is_at_rest());
+        let moves = !section.edges.left.is_at_rest() || !section.edges.right.is_at_rest();
         let left = |layout: &Self, item: usize| {
             layout.content_left(&layout.items[item], &layout.sections[index])
         };
-        let lefts: Vec<f64> = items
+        let lefts: Vec<(usize, f64)> = section
+            .items
             .clone()
-            .filter(|_| moves)
-            .map(|item| left(self, item) + self.items[item].translation.x.points())
+            .map(|item| (item, self.items[item].translation.x))
+            .filter(|(_, distance)| moves || !distance.is_at_rest())
+            .map(|(item, distance)| (item, left(self, item) + distance.points()))
             .collect();
         let section = &mut self.sections[index];
         section.fit(&self.items, &self.viewport);
-        if !moves {
-            return;
+        if moves {
+            let right = section.left + section.width;
+            section.edges.left.start(columns.start - section.left);
+            section.edges.right.start(columns.end - right);
         }
-        let right = section.left + section.width;
-        section.edges.left.start(columns.start - section.left);
-        section.edges.right.start(columns.end - right);
-        for (item, shown) in items.zip(lefts) {
+        for (item, shown) in lefts {
             let distance = shown - left(self, item);
             self.items[item].translation.x.start(distance);
         }
