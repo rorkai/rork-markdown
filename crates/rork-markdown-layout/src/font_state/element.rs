@@ -82,8 +82,7 @@ pub struct ElementText<'a> {
     pub shapes: &'a [TextShape],
     /// The cells of a table row in the order of the text, or nothing for any other text.
     ///
-    /// A character between two cells, such as a tab, lays out in neither. A row has no attachments
-    /// and no shapes.
+    /// A character between two cells, such as a tab, lays out in neither. A row has no shapes.
     pub cells: &'a [CellText],
     /// The space in points left of the text that the indents of the styles hold.
     pub left_padding: f64,

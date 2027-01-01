@@ -80,6 +80,7 @@ pub unsafe extern "C" fn rmd_image_sizes_box(
             record: 0,
             maximum_width,
             line_height,
+            cell: None,
         };
         let nothing = ImageSizes::default();
         let sizes = sizes.map_or(&nothing, |sizes| &sizes.sizes);

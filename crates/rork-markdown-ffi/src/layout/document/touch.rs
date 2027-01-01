@@ -90,21 +90,28 @@ pub struct RmdTouchedTaskBox {
     pub touch_area: RmdFrame,
 }
 
-/// Finds the link whose text lies at a point of the document.
+/// Finds the link that a touch at a point of the document means.
 ///
-/// `x` and `y` count in points from the top left corner of the document. The point belongs to the
-/// fragment whose box or ink holds it. Where the box of one fragment and the ink of another both do,
-/// it belongs to the ink. Where the ink of two fragments overlaps, the links of both count, those of
-/// the upper one first.
+/// `x` and `y` count in points from the top left corner of the document. This is the link whose text
+/// lies at the point. Without one there, it is the closest link whose text lies less than `reach`
+/// points away, because a finger often lands a little beside a short link. With a `reach` of 0, only
+/// the text at the point counts. A host whose links have a reach asks without it first and then for
+/// the box of a task, so that a box comes before a link beside it.
 ///
-/// `cards` holds the cards at the height of the point, and can hold others. A link that a card
-/// scrolls out of sight does not count.
+/// A height belongs to the fragment whose box or ink holds it. Where the box of one fragment and the
+/// ink of another both do, it belongs to the ink. Where the ink of two fragments overlaps, the links
+/// of both count, those of the upper one first.
+///
+/// `cards` holds the cards up to `reach` points above and below the point, and can hold others. A
+/// link that a card scrolls out of sight does not count. At a point on a card, or on a view of the
+/// app in the place of a block, no link beside the card does either.
 ///
 /// On `RMD_OK`, `*out_link` is the link, or has a fragment with the `version` 0 without one. On
 /// another status, it has that too. The call returns `RMD_INVALID_ARGUMENT` for null `layout` or
-/// `out_link`, for null `cards` with a nonzero count and for a coordinate that is not a number. It
-/// returns `RMD_PANIC`, `RMD_POISONED` or `RMD_RECURSIVE_CALL` as `RmdDocumentLayout` describes. It
-/// reads the cards only while it runs and keeps no pointer.
+/// `out_link`, for null `cards` with a nonzero count, for a coordinate that is not a number and for a
+/// `reach` that is negative or not finite. It returns `RMD_PANIC`, `RMD_POISONED` or
+/// `RMD_RECURSIVE_CALL` as `RmdDocumentLayout` describes. It reads the cards only while it runs and
+/// keeps no pointer.
 ///
 /// # Safety
 ///
@@ -117,6 +124,7 @@ pub unsafe extern "C" fn rmd_document_layout_link_at(
     layout: Option<&RmdDocumentLayout>,
     x: f64,
     y: f64,
+    reach: f64,
     cards: *const RmdTouchCard,
     card_count: usize,
     out_link: Option<&mut MaybeUninit<RmdTouchedLink>>,
@@ -126,12 +134,12 @@ pub unsafe extern "C" fn rmd_document_layout_link_at(
     let cards = unsafe { values(cards, card_count) };
     find(
         Function::DocumentLayoutLinkAt,
-        layout,
+        layout.filter(|_| reach.is_finite() && reach >= 0.0),
         (x, y),
         cards,
         out_link,
         |state, cards| {
-            let link = state.layout.link_at(x, y, cards);
+            let link = state.layout.link_at(x, y, reach, cards);
             link.map(RmdTouchedLink::from)
         },
     )

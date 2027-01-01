@@ -121,6 +121,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         is_complete: bool,
         host: &mut dyn Host,
     ) -> DocumentLayoutChange {
+        self.shows_images_in_cells |= host.shows_images_in_cells();
         let awaited = self.text.awaited.take();
         let awaited_height = awaited.map(|text| self.awaited_height(&text, self.width));
         let is_edit = self.text.awaited_change.take() == Some(AwaitedChange::Edit);
@@ -407,6 +408,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         block.replace_elements(first, update.elements, same_count);
         block.revision += 1;
         block.changed_elements = (same_count > 0).then(|| ChangedElements {
+            earlier_revision: block.revision - 1,
             revision: block.revision,
             range: first..first + update.elements.len(),
         });

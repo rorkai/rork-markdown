@@ -501,7 +501,8 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             text = null
             contentDescription = view.context.getString(android.R.string.copy)
         }
-        if (stop.kind == TextStop.Kind.IMAGE) {
+        val isImage = stop.kind == TextStop.Kind.IMAGE || stop.kind == TextStop.Kind.IMAGE_CELL
+        if (isImage && words.isNotEmpty()) {
             className = IMAGE
             text = null
             contentDescription = words
@@ -653,11 +654,14 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
      * The frame ends at the edges of the card. A cell that the card hides has a narrow frame at the
      * edge past which it lies, because Android counts what lies outside of the window as not seen.
      * The name of a language has a narrow frame too where a card has no room for it.
+     *
+     * @property isHidden Whether the stop lies past an edge of its card.
      */
     private class Place(
         val frame: Rect,
         val card: DocumentPlaces.Card?,
         val isLaidOut: Boolean,
+        val isHidden: Boolean,
     )
 
     private fun place(number: Int): Place? {
@@ -668,16 +672,18 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
             val cards = core.places(frame.top, frame.bottom).cards
             cards.find { it.id.block == table && it.id.formula < 0 }
         }
+        var isHidden = false
         if (card != null) {
             frame.offset(-view.offset(card), 0)
             val left = card.frame.left.toInt()
             val right = max(card.frame.right.toInt(), left + 1)
+            isHidden = frame.right <= left || frame.left >= right
             frame.left = frame.left.coerceIn(left, right - 1)
             frame.right = frame.right.coerceIn(frame.left + 1, right)
         }
         frame.right = max(frame.right, frame.left + 1)
         frame.offset(view.viewX(0), view.viewY(0))
-        return Place(frame, card, place.isLaidOut)
+        return Place(frame, card, place.isLaidOut, isHidden)
     }
 
     private fun focus(number: Int): Boolean {
@@ -719,8 +725,14 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (isBox) return stop.markerStart?.let { { taps.checkTask(it) } }
         if (stop.destination != null) return { taps.openLink(stop.destination) }
         if (stop.button != null) return { taps.codeButtons.copy(stop.button) }
-        if (stop.kind != TextStop.Kind.IMAGE || !place.isLaidOut) return null
-        return taps.imageIn(place.frame)?.let { { taps.openImage(it) } }
+        if (!place.isLaidOut || place.isHidden) return null
+        val image =
+            when (stop.kind) {
+                TextStop.Kind.IMAGE -> taps.imageIn(place.frame)
+                TextStop.Kind.IMAGE_CELL -> taps.imageInCell(place.frame)
+                else -> null
+            }
+        return image?.let { { taps.openImage(it) } }
     }
 
     /** Does what a tap on the box of a task does, or on what else a stop has, and reports a click. */

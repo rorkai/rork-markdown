@@ -157,6 +157,7 @@ fn build(element: &TextElement, cell: Option<usize>) -> Option<BlockText> {
         code_colors: &colors,
         source_formulas: &[],
         shows_images: true,
+        cell_room: None,
         is_plain_text: false,
         locates_records: true,
         marker_widths: &MarkerWidths::new(),

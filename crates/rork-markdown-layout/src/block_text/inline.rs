@@ -33,8 +33,7 @@ pub(super) struct Inline {
 pub(super) enum Place {
     #[default]
     Paragraph,
-    /// A table cell, in which `<br>` is the only way to break a line and images show their
-    /// alternative text.
+    /// A table cell, in which `<br>` is the only way to break a line.
     Cell,
     /// The alternative text of an image, which holds no boxes of other images.
     AlternativeText,
@@ -160,9 +159,12 @@ impl Builder<'_> {
                 return self.add_inline_formula(index, inline, text, attributes);
             }
             RecordKind::Image
-                if self.options.shows_images
-                    && !self.options.is_plain_text
-                    && inline.place == Place::Paragraph =>
+                if !self.options.is_plain_text
+                    && match inline.place {
+                        Place::Paragraph => self.options.shows_images,
+                        Place::Cell => self.options.cell_room.is_some(),
+                        Place::AlternativeText => false,
+                    } =>
             {
                 return self.add_image(index, inline, text, attributes);
             }
@@ -247,10 +249,15 @@ impl Builder<'_> {
         let font = self.font(text.font)?;
         let (ascent, descent) = (font.ascent().floor(), font.descent().floor());
         let line_height = ascent + descent;
+        let cell = self
+            .options
+            .cell_room
+            .filter(|_| inline.place == Place::Cell);
         let request = ImageRequest {
             record: index,
-            maximum_width: self.line_width,
+            maximum_width: cell.map_or(self.line_width, |cell| cell.largest_width()),
             line_height,
+            cell,
         };
         let Some((width, height)) = box_size(self.host.image_size(&request)) else {
             let inline = Inline {

@@ -137,7 +137,7 @@ fn write_element(element: &TextElement, transcript: &mut String) {
         element.counts.half_ems,
         element.counts.paragraphs,
         element.counts.line_breaks,
-        element.has_images,
+        element.has_images_outside_tables(),
         ends.len(),
         strings.len(),
     );

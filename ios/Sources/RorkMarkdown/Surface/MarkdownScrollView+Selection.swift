@@ -223,6 +223,55 @@ extension MarkdownScrollView {
         return layout.selection.map { $0.start == position || $0.end == position } ?? false
     }
 
+    /// Selects the word below a right click, before the menu for the selection opens.
+    ///
+    /// The text interaction selects nothing here. It takes the place of the word from offsets in the
+    /// text of the whole view (iPadOS 27.2, 2027-01-01), which the view would have to build from every
+    /// document. A click in the selection or beside all words leaves the selection as it is, and so does
+    /// one while a text field refuses to give up the keyboard.
+    func selectWord(atClick point: CGPoint) {
+        guard let textInteraction, interactionShouldBegin(textInteraction, at: point),
+            let place = closestPosition(to: point),
+            let word = word(at: place, under: point, reach: 0)
+                ?? word(at: place, under: point, reach: 8),
+            !isSelected(place, in: word),
+            becomeFirstResponder()
+        else {
+            return
+        }
+        moveSelection(from: word.start, to: word.end)
+    }
+
+    /// Returns the word before or after a place that a point lies on, or that is no farther from it
+    /// than `reach`, as between two words.
+    private func word(
+        at place: UITextPosition,
+        under point: CGPoint,
+        reach: CGFloat
+    ) -> UITextRange? {
+        let words = [UITextStorageDirection.forward, .backward].compactMap {
+            tokenizer.rangeEnclosingPosition(place, with: .word, inDirection: .storage($0))
+        }
+        return words.first { word in
+            rects(for: word).contains {
+                $0.rect.insetBy(dx: -reach, dy: -reach).contains(point)
+            }
+        }
+    }
+
+    /// Returns whether a place in a word lies in the selection, together with a part of the word.
+    ///
+    /// The place between the selection and a word right beside it belongs to both.
+    private func isSelected(_ place: UITextPosition, in word: UITextRange) -> Bool {
+        guard let range = selectedTextRange, !range.isEmpty else {
+            return false
+        }
+        return compare(range.start, to: place) != .orderedDescending
+            && compare(place, to: range.end) != .orderedDescending
+            && compare(range.start, to: word.end) == .orderedAscending
+            && compare(word.start, to: range.end) == .orderedAscending
+    }
+
     /// Shows the menu for the selection, which UIKit does only after its own gestures.
     func showEditMenu() {
         guard let selection = layout.selection, selection.start != selection.end else {
@@ -459,6 +508,23 @@ extension MarkdownScrollView {
     /// that.
     func copiedItems() -> CopiedItems {
         copiedItems(layout.selectedItems)
+    }
+
+    /// Returns the app's menu for the selected text, or `nil` for the menu of the system.
+    func menuOfSelection(_ suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let editMenuProvider else {
+            return nil
+        }
+        guard !firstSelectedText.isEmpty else {
+            return nil
+        }
+        let parts = layout.selectedItems
+        return editMenuProvider(
+            self,
+            MarkdownSelection(copiedItems(parts)),
+            parts.compactMap { items[$0.id]?.id },
+            suggestedActions
+        )
     }
 
     /// Returns the text of all items in any range.

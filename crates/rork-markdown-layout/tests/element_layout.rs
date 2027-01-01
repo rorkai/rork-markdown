@@ -232,6 +232,10 @@ impl ElementHost for Platform {
         })
     }
 
+    fn shows_images_in_cells(&self) -> bool {
+        false
+    }
+
     fn row_metrics(&self, _: &ElementRequest<'_>, _: &TableMeasures) -> RowMetrics {
         RowMetrics {
             top_padding: 3.0,
@@ -519,7 +523,7 @@ fn estimated_columns_narrower_than_2_em_have_room_only_for_text_on_one_line() ->
     let rows: Vec<_> = elements.iter().map(Arc::as_ref).collect();
     let options = TableOptions {
         earlier: None,
-        unchanged_rows: 0,
+        changed_rows: None,
         room: AvailableTableWidth {
             left: 0.0,
             right: 100.0,
@@ -574,7 +578,7 @@ fn a_document_finds_the_links_and_the_boxes_in_its_text() -> Result {
     let generation = job.generation();
     layout.install(job.run(&mut elements), generation, &mut elements);
 
-    let link = layout.link_at(35.0, 5.0, &[]).ok_or("no link")?;
+    let link = layout.link_at(35.0, 5.0, 0.0, &[]).ok_or("no link")?;
     assert_eq!(link.destination, "/a_b");
     let frames = [(29.0, 0.0, 49.0), (19.0, 10.0, 94.0)];
     let frames = frames.map(|(left, top, right)| Frame {
@@ -584,8 +588,8 @@ fn a_document_finds_the_links_and_the_boxes_in_its_text() -> Result {
         bottom: top + 10.0,
     });
     assert_eq!(link.frames, frames);
-    assert_eq!(layout.link_at(28.0, 5.0, &[]), None);
-    assert_eq!(layout.link_at(18.0, 15.0, &[]), None);
+    assert_eq!(layout.link_at(28.0, 5.0, 0.0, &[]), None);
+    assert_eq!(layout.link_at(18.0, 15.0, 0.0, &[]), None);
 
     let reach = TaskReach {
         shortest_side: 20.0,

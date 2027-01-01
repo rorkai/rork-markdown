@@ -4,16 +4,21 @@ mod kept_text;
 mod written_font;
 mod written_platform;
 
+use std::fs;
 use std::ops::Range;
+use std::path::Path;
+use std::sync::Arc;
 
+use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::collection::CopiedItems;
 use rork_markdown_layout::document::{
-    CopiedText, DocumentLayout, DocumentText, TextPosition, TextSelection,
+    CopiedText, DocumentLayout, DocumentText, FragmentId, LaidOutText, TextPosition, TextSelection,
 };
+use rork_markdown_layout::element_layout::{ElementLayouts, LaidOutElement, Simplification};
 
 use kept_text::KeptText;
 use written_font::Result;
-use written_platform::{Shown, WrittenDocument, lay_out};
+use written_platform::{Platform, Shown, WrittenDocument, document_style, lay_out};
 
 /// Copies the text of a document from an offset in its first element to an offset in its last one.
 fn copied(layout: &DocumentLayout<Shown>, start: u32, end: Option<u32>) -> Result<String> {
@@ -404,5 +409,103 @@ fn documents_and_views_are_copied_together_with_their_structure() -> Result {
         assert_eq!(copied.markdown(), markdown, "{items:?}");
         assert_eq!(copied.html().as_deref(), html, "{items:?}");
     }
+    Ok(())
+}
+
+/// The texts of a document whose images have boxes, with the elements that had to be built.
+struct TextsWithImages<'a> {
+    layout: &'a DocumentLayout<Shown>,
+    width: f64,
+    built: Vec<FragmentId>,
+}
+
+impl LaidOutText for TextsWithImages<'_> {
+    fn laid_out(&mut self, _: FragmentId) -> Option<Arc<LaidOutElement>> {
+        None
+    }
+
+    fn text(&mut self, id: FragmentId) -> Option<Arc<BlockText>> {
+        self.built.push(id);
+        let mut platform = Platform::new(None).ok()?;
+        platform.fonts.image_size = Some((20.0, 10.0));
+        let element = self.layout.element(id)?;
+        ElementLayouts::new(&mut platform)
+            .text(element, &document_style(), self.width, Simplification::None)
+            .map(Arc::new)
+    }
+}
+
+/// Copies a document from a place on in each form, and returns the elements that it had to build for
+/// that.
+fn taken(
+    layout: &DocumentLayout<Shown>,
+    width: f64,
+    start: Option<TextPosition>,
+) -> ([Option<String>; 3], Vec<FragmentId>) {
+    let mut texts = TextsWithImages {
+        layout,
+        width,
+        built: Vec::new(),
+    };
+    let end = None;
+    let copied = DocumentText::new(layout, &[], &mut texts).copied(&TextSelection { start, end });
+    let forms = [
+        Some(copied.plain_text()),
+        Some(copied.markdown()),
+        copied.html(),
+    ];
+    (forms, texts.built)
+}
+
+/// Asserts that a selection takes each element of a document whole as the platform shows it.
+///
+/// A selection that starts at the end of the element above takes an element whole, and one that
+/// starts in the element itself takes the text of the platform.
+fn assert_whole_elements(markdown: &str, is_finished: bool) -> Result {
+    let layout = lay_out(markdown, is_finished, None)?;
+    for width in [layout.width(), 53.0, 20.0] {
+        let mut whole = taken(&layout, width, None).0;
+        for fragment in layout.fragments(0.0..f64::INFINITY) {
+            let start_at = |offset| {
+                Some(TextPosition {
+                    fragment: fragment.id,
+                    offset,
+                })
+            };
+            let (copy, built) = taken(&layout, width, start_at(0));
+            assert_eq!(built.first(), Some(&fragment.id));
+            assert_eq!(copy, whole, "{:?} of {markdown:?}", fragment.id);
+            whole = taken(&layout, width, start_at(u32::MAX)).0;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_element_that_is_selected_whole_is_copied_as_the_document_shows_it() -> Result {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/short-documents");
+    for entry in fs::read_dir(fixtures)? {
+        assert_whole_elements(&fs::read_to_string(entry?.path())?, true)?;
+    }
+    for (markdown, is_finished) in [
+        ("1. 1. b\n\nEnd", true),
+        ("1. > 1. b\n\nEnd", true),
+        ("1. 1. ```\n      b\n      ```", true),
+        ("a![b](", false),
+        ("See![](/a)", true),
+        ("| a | c |\n| - | - |\n| ![a<br>b](/x) | d |\n\nEnd", true),
+    ] {
+        assert_whole_elements(markdown, is_finished)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_whole_elements_asks_the_platform_for_no_text() -> Result {
+    let markdown = "# Plan\n\nOne\n\n- a\n  - b\n\n> $x$\n\n```\nc\n```\n\n| d |\n| - |\n| e |";
+    let layout = lay_out(markdown, true, None)?;
+    assert_eq!(taken(&layout, layout.width(), None).1, []);
+    let image = lay_out("One\n\n![Two](/a)", true, None)?;
+    assert_eq!(taken(&image, image.width(), None).1.len(), 1);
     Ok(())
 }

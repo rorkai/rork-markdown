@@ -21,6 +21,7 @@ use rork_markdown_layout::document::{
     CodeViewKind, DocumentLayout, DocumentStyle, FragmentId, KeptFragments, LaidOutText, TextUnit,
 };
 use rork_markdown_layout::element_layout::{ElementLayouts, LaidOutElement, Simplification};
+use rork_markdown_layout::images::ImageSizes;
 use rork_markdown_math::Spoken;
 
 use written_font::Result;
@@ -751,9 +752,56 @@ fn an_image_that_the_app_starts_to_show_is_a_stop_before_a_layout() -> Result {
 
     read.platform.get_mut().fonts.image_size = Some((10.0, 10.0));
     let mut elements = ElementLayouts::new(read.platform.get_mut());
-    read.document.layout.images_changed(&mut elements);
+    read.document.layout.images_changed(None, &mut elements);
     read.update();
     assert_eq!(words(&read), ["One", "See a boat", "a boat"]);
+    Ok(())
+}
+
+/// A picture beside words is a part of its own, as a link is, and the one that fills its cell is
+/// the cell. A picture in a link belongs to the link.
+#[test]
+fn an_image_in_a_cell_is_a_stop_unless_it_fills_the_cell() -> Result {
+    let row =
+        "| ![a boat](/a) | on ![a sea](/b) ![](/c) | [![a map](/d)](/e) | [see ![](/f)](/g)! |";
+    let mut read = Read::new("", false)?;
+    let platform = read.platform.get_mut();
+    platform.fonts.pictures = Some(ImageSizes::default());
+    read.document.add(
+        &format!("| a | b | c | d |\n| - | - | - | - |\n{row}"),
+        true,
+    );
+    read.update();
+    let cells = read.tree.elements().skip(4);
+    let parts: Vec<_> = cells
+        .map(|element| {
+            let fills_cell = matches!(
+                element.part.kind,
+                AccessibilityKind::Cell { is_image: true, .. }
+            );
+            let is_silent = element.part.is_silent;
+            (
+                kind(&element.part),
+                read.words(element),
+                fills_cell,
+                is_silent,
+            )
+        })
+        .collect();
+    let part =
+        |kind, words: &str, fills_cell, is_silent| (kind, words.to_owned(), fills_cell, is_silent);
+    assert_eq!(
+        parts,
+        [
+            part("cell", "a boat", true, false),
+            part("cell", "on a sea", false, false),
+            part("image", "a sea", false, false),
+            part("image", "", false, true),
+            part("cell", "a map", false, false),
+            part("cell", "see !", false, false),
+            part("link", "see", false, false),
+        ]
+    );
     Ok(())
 }
 
@@ -768,7 +816,7 @@ fn a_formula_keeps_its_number_when_an_image_hides_the_one_before_it() -> Result 
     let before = read.numbers();
     read.platform.get_mut().fonts.image_size = Some((10.0, 10.0));
     let mut elements = ElementLayouts::new(read.platform.get_mut());
-    read.document.layout.images_changed(&mut elements);
+    read.document.layout.images_changed(None, &mut elements);
     read.update();
     let kept = kept(&before, &read.numbers());
     assert_eq!(kept, [("{y}".to_owned(), "{y}".to_owned())]);

@@ -16,7 +16,7 @@ extension MarkdownSurfaceView {
     /// rotor, as Apple advises for actions that go with selected text (WWDC 2026).
     func textActions(of element: CardContentAccessibilityElement) -> [UIAccessibilityCustomAction]?
     {
-        guard allowsTextSelection, let range = element.textRange,
+        guard allowsTextSelection || touchView != nil, let range = element.textRange,
             let selection = markdownSelection(from: range.start, to: range.end)
         else {
             return nil

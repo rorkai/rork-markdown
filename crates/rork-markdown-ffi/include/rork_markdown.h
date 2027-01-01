@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 55u
+#define RMD_ABI_VERSION 56u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -7006,11 +7006,14 @@ RmdStatus rmd_copied_items_free(RmdCopiedItems **copy);
 /**
  * Adds the selected part of a document.
  *
- * The core builds the text of each selected element again and asks the callbacks of the document
- * for it, so a document that is not laid out has all of its text too. The call returns
- * `RMD_INVALID_ARGUMENT` for a null argument, `RMD_RECURSIVE_CALL` while a call on the document or
- * the copy runs, and `RMD_POISONED` when an earlier call on the document panicked. Any other status
- * than `RMD_OK` leaves the copy as it was.
+ * The core builds the text of an element again that holds an end of the selection, and asks the
+ * callbacks of the document for it. It builds that of the elements between them without the
+ * callbacks, once `rmd_copied_items_export` writes the copy for the first time. So a document that is
+ * selected whole costs little here, and one that is not laid out has all of its text too.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` for a null argument, `RMD_RECURSIVE_CALL` while a call on
+ * the document or the copy runs, and `RMD_POISONED` when an earlier call on the document panicked.
+ * Any other status than `RMD_OK` leaves the copy as it was.
  *
  * # Safety
  *
@@ -8094,21 +8097,28 @@ RmdStatus rmd_document_layout_card_place(const RmdDocumentLayout *layout,
                                          size_t *out_count);
 
 /**
- * Finds the link whose text lies at a point of the document.
+ * Finds the link that a touch at a point of the document means.
  *
- * `x` and `y` count in points from the top left corner of the document. The point belongs to the
- * fragment whose box or ink holds it. Where the box of one fragment and the ink of another both do,
- * it belongs to the ink. Where the ink of two fragments overlaps, the links of both count, those of
- * the upper one first.
+ * `x` and `y` count in points from the top left corner of the document. This is the link whose text
+ * lies at the point. Without one there, it is the closest link whose text lies less than `reach`
+ * points away, because a finger often lands a little beside a short link. With a `reach` of 0, only
+ * the text at the point counts. A host whose links have a reach asks without it first and then for
+ * the box of a task, so that a box comes before a link beside it.
  *
- * `cards` holds the cards at the height of the point, and can hold others. A link that a card
- * scrolls out of sight does not count.
+ * A height belongs to the fragment whose box or ink holds it. Where the box of one fragment and the
+ * ink of another both do, it belongs to the ink. Where the ink of two fragments overlaps, the links
+ * of both count, those of the upper one first.
+ *
+ * `cards` holds the cards up to `reach` points above and below the point, and can hold others. A
+ * link that a card scrolls out of sight does not count. At a point on a card, or on a view of the
+ * app in the place of a block, no link beside the card does either.
  *
  * On `RMD_OK`, `*out_link` is the link, or has a fragment with the `version` 0 without one. On
  * another status, it has that too. The call returns `RMD_INVALID_ARGUMENT` for null `layout` or
- * `out_link`, for null `cards` with a nonzero count and for a coordinate that is not a number. It
- * returns `RMD_PANIC`, `RMD_POISONED` or `RMD_RECURSIVE_CALL` as `RmdDocumentLayout` describes. It
- * reads the cards only while it runs and keeps no pointer.
+ * `out_link`, for null `cards` with a nonzero count, for a coordinate that is not a number and for a
+ * `reach` that is negative or not finite. It returns `RMD_PANIC`, `RMD_POISONED` or
+ * `RMD_RECURSIVE_CALL` as `RmdDocumentLayout` describes. It reads the cards only while it runs and
+ * keeps no pointer.
  *
  * # Safety
  *
@@ -8120,6 +8130,7 @@ RmdStatus rmd_document_layout_card_place(const RmdDocumentLayout *layout,
 RmdStatus rmd_document_layout_link_at(const RmdDocumentLayout *layout,
                                       double x,
                                       double y,
+                                      double reach,
                                       const RmdTouchCard *cards,
                                       size_t card_count,
                                       RmdTouchedLink *out_link);

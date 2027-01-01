@@ -995,7 +995,7 @@ impl RmdTextElementContents {
                 Some(WritingDirection::RightToLeft) => RMD_WRITING_DIRECTION_RIGHT_TO_LEFT,
                 None => RMD_WRITING_DIRECTION_NATURAL,
             },
-            has_images: element.has_images,
+            has_images: element.has_images_outside_tables(),
         }
     }
 }

@@ -30,6 +30,29 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         gestureRecognizers = Set(surface.gestureRecognizers ?? []).subtracting(others)
     }
 
+    /// Keeps the click that UIKit is about to deliver from every other gesture recognizer of the view.
+    ///
+    /// The text interaction would otherwise select the word and open the edit menu over this menu.
+    /// The view cannot refuse its recognizers in `gestureRecognizerShouldBegin(_:)`, because UIKit
+    /// asks about them only for the first click (iPadOS 27.2, 2027-01-01).
+    ///
+    /// A disabled recognizer gets no new touches. UIKit delivers the click before the main queue
+    /// runs its next block, which enables the recognizers again. A recognizer whose gesture has
+    /// begun stays enabled, because disabling it would cancel the gesture.
+    func takeClick() {
+        let others = (surface?.gestureRecognizers ?? []).filter {
+            $0.isEnabled && $0.state == .possible && !gestureRecognizers.contains($0)
+        }
+        for recognizer in others {
+            recognizer.isEnabled = false
+        }
+        DispatchQueue.main.async {
+            for recognizer in others {
+                recognizer.isEnabled = true
+            }
+        }
+    }
+
     func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
@@ -77,8 +100,8 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
         guard let link = configuration.identifier as? VisibleLink else {
             return
         }
-        animator.addCompletion { [weak surface] in
-            surface?.onOpenLink?(link.destination)
+        animator.addCompletion {
+            link.open()
         }
     }
 
@@ -130,8 +153,8 @@ final class LinkMenu: NSObject, UIContextMenuInteractionDelegate {
                 ? String(localized: "Open Link", bundle: #bundle)
                 : String(localized: "Open", bundle: #bundle),
             image: UIImage(systemName: "safari")
-        ) { [weak surface] _ in
-            surface?.onOpenLink?(link.destination)
+        ) { _ in
+            link.open()
         }
         let read = UIAction(
             title: String(localized: "Add to Reading List", bundle: #bundle),
@@ -222,17 +245,27 @@ final class VisibleLink: NSObject, NSCopying {
         frames.reduce(.null) { $0.union($1) }
     }
 
+    /// What opened links in the view when the menu was made.
+    ///
+    /// While the menu is open, the view can get another document, whose links open in another way.
+    private let onOpen: ((String) -> Void)?
+
     /// Creates a link from the rectangles that the reader sees.
     ///
     /// The result is `nil` if the destination is not an address, which a tap does not open either,
     /// or if the reader sees none of the link.
-    init?(destination: String, frames: [CGRect]) {
+    init?(destination: String, frames: [CGRect], onOpen: ((String) -> Void)?) {
         guard let url = URL(string: destination), !frames.isEmpty else {
             return nil
         }
         self.destination = destination
         self.url = url
         self.frames = frames
+        self.onOpen = onOpen
+    }
+
+    func open() {
+        onOpen?(destination)
     }
 
     func copy(with zone: NSZone? = nil) -> Any {
@@ -276,5 +309,15 @@ private final class SharedAddress: NSObject, UIActivityItemSource {
         metadata.url = item as? URL
         metadata.title = title
         return metadata
+    }
+}
+
+extension UIEvent {
+    /// Whether the event is a click or a touch that opens a context menu at once.
+    ///
+    /// UIKit opens one for the secondary button of a pointer, and for every click and touch while the
+    /// Control key is down (iPadOS 27.2, 2027-01-01).
+    var isSecondaryClick: Bool {
+        type == .touches && (buttonMask.contains(.secondary) || modifierFlags.contains(.control))
     }
 }

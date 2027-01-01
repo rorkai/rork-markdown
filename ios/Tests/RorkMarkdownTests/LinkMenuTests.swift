@@ -44,22 +44,39 @@ func linkMenuLoadsPagesOnlyWithPreviews() throws {
     #expect(menu.previewProvider(for: mail) == nil)
 }
 
-/// A gesture recognizer of the text interaction that gets a right click.
-private final class RightClickRecognizer: UIGestureRecognizer {
-    var point = CGPoint.zero
+/// The event that starts a click.
+final class Click: UIEvent {
+    private let button: ButtonMask
+    private let keys: UIKeyModifierFlags
 
-    override var buttonMask: UIEvent.ButtonMask {
-        .secondary
+    init(_ button: ButtonMask, keys: UIKeyModifierFlags) {
+        self.button = button
+        self.keys = keys
+        super.init()
     }
 
-    override func location(in view: UIView?) -> CGPoint {
-        point
+    override var type: EventType {
+        .touches
+    }
+
+    override var buttonMask: ButtonMask {
+        button
+    }
+
+    override var modifierFlags: UIKeyModifierFlags {
+        keys
     }
 }
 
 @MainActor
-@Test("A right click on a link goes to the link's menu and not to the text interaction")
-func rightClickOnLinkOpensItsMenu() async throws {
+@Test(
+    "A right click on a link goes to the link's menu and to no other gesture of the view",
+    arguments: [(UIEvent.ButtonMask.secondary, UIKeyModifierFlags()), (.primary, .control)]
+)
+func rightClickOnLinkOpensItsMenu(
+    button: UIEvent.ButtonMask,
+    keys: UIKeyModifierFlags
+) async throws {
     let document = DocumentStorage(width: LayoutSample.width, style: TextSize.standard.style)
     document.update(text: "[Example](https://example.com) and more", isComplete: true)
     await document.layout.waitForLayout()
@@ -67,14 +84,32 @@ func rightClickOnLinkOpensItsMenu() async throws {
         frame: CGRect(x: 0, y: 0, width: LayoutSample.width, height: 100)
     )
     surface.layout = document.layout
-    let recognizer = RightClickRecognizer()
+    let recognizer = UITapGestureRecognizer()
     surface.addGestureRecognizer(recognizer)
     let link = try #require(document.layout.allFragments().first?.layout.links.first?.frames.first)
-    recognizer.point = CGPoint(x: link.midX, y: link.midY)
-    _ = surface.hitTest(recognizer.point, with: nil)
-    #expect(!surface.gestureRecognizerShouldBegin(recognizer))
-    recognizer.point.x = link.maxX + 20
-    #expect(surface.gestureRecognizerShouldBegin(recognizer))
+
+    _ = surface.hitTest(CGPoint(x: link.midX, y: link.midY), with: Click(.primary, keys: []))
+    #expect(recognizer.isEnabled)
+
+    let click = Click(button, keys: keys)
+    _ = surface.hitTest(CGPoint(x: link.maxX + 20, y: link.midY), with: click)
+    #expect(recognizer.isEnabled)
+
+    _ = surface.hitTest(CGPoint(x: link.midX, y: link.midY), with: click)
+    #expect(!recognizer.isEnabled)
+    let menus = surface.interactions.compactMap {
+        ($0 as? UIContextMenuInteraction)?.delegate as? LinkMenu
+    }
+    let menu = try #require(menus.first)
+    #expect(!menu.gestureRecognizers.isEmpty)
+    #expect(menu.gestureRecognizers.allSatisfy { $0.isEnabled })
+
+    await withCheckedContinuation { continuation in
+        DispatchQueue.main.async {
+            continuation.resume()
+        }
+    }
+    #expect(recognizer.isEnabled)
 }
 
 @MainActor

@@ -207,7 +207,7 @@ extension PanicChecks {
             DocumentCall(name: "rmd_document_layout_link_at") { document in
                 var link = RmdTouchedLink()
                 link.fragment.version = 1
-                let status = rmd_document_layout_link_at(document.layout, 0, 0, nil, 0, &link)
+                let status = rmd_document_layout_link_at(document.layout, 0, 0, 0, nil, 0, &link)
                 return (status, link.fragment.version == 0)
             },
             DocumentCall(name: "rmd_document_layout_task_box_at") { document in

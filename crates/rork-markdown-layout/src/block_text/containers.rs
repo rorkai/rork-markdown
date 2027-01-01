@@ -117,6 +117,7 @@ pub fn card_insets(
         code_colors: &[],
         source_formulas: &[],
         shows_images: false,
+        cell_room: None,
         is_plain_text: false,
         locates_records: false,
         marker_widths,

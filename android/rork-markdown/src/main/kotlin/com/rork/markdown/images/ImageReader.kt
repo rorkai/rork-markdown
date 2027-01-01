@@ -2,6 +2,7 @@ package com.rork.markdown.images
 
 import android.graphics.Rect
 import com.rork.markdown.MarkdownImage
+import com.rork.markdown.drawing.DocumentPlaces.Card
 import java.nio.ByteBuffer
 
 /**
@@ -9,7 +10,7 @@ import java.nio.ByteBuffer
  *
  * @param link The destination of the link around the image that was read before these.
  */
-internal class ImageReader(bytes: ByteArray, link: String? = null) {
+internal class ImageReader(private val bytes: ByteArray, link: String? = null) {
     private val rest = ByteBuffer.wrap(bytes)
 
     /** The destination of the latest link, which the next images in it share. */
@@ -26,7 +27,9 @@ internal class ImageReader(bytes: ByteArray, link: String? = null) {
             val frame = Rect(rest.getInt(), rest.getInt(), rest.getInt(), rest.getInt())
             val (largestWidth, largestHeight) = rest.getInt() to rest.getInt()
             val shape = PlacedImage.Shape.entries[rest.get().toInt()]
-            PlacedImage(id, frame, largestWidth, largestHeight, shape, image(known[id]))
+            val isOnCard = rest.get() != 0.toByte()
+            val card = if (isOnCard) Card.Id(id.block, -1, 0) else null
+            PlacedImage(id, frame, largestWidth, largestHeight, shape, card, image(known[id]))
         }
 
     /**
@@ -56,10 +59,9 @@ internal class ImageReader(bytes: ByteArray, link: String? = null) {
     private fun text(): String? {
         val length = rest.getInt()
         if (length < 0) return null
-        val end = rest.position() + length
-        val text = Charsets.UTF_8.decode(rest.duplicate().limit(end) as ByteBuffer).toString()
-        rest.position(end)
-        return text
+        val start = rest.position()
+        rest.position(start + length)
+        return String(bytes, start, length, Charsets.UTF_8)
     }
 
     private companion object {

@@ -11,11 +11,12 @@ use super::{
     BlockLayoutResult, CardInsets, DocumentLayout, DocumentStyle, Fragment, FragmentId,
     FragmentMetrics, Host, LARGEST_FRAME_ELEMENT, MeasuredTable, TextElement,
 };
+use crate::block_text::CellRoom;
 use crate::display_list::WritingDirection;
 use crate::script_sample::{SampledScript, ScriptSample};
 use crate::table::{
     AvailableTableWidth, CellMetrics, CellWidths, MeasureCells, RowWidths, TableMeasures,
-    TableOptions,
+    TableOptions, cell_count,
 };
 
 /// The most rows that count as a screen when a frame estimates the columns of a table.
@@ -197,6 +198,11 @@ pub(super) enum TableMeasuring {
 pub(super) struct TableRequest {
     /// The part of the width of the document that the table can take.
     pub(super) room: AvailableTableWidth,
+    /// The number of columns, which is that of the cells in the header row.
+    pub(super) column_count: usize,
+    /// The width of the table for the sizes of its images, or `None` if their alternative texts
+    /// show.
+    pub(super) width_for_images: Option<f64>,
     /// The measures from the latest layout of the table, or `None` without one in the same style.
     pub(super) measured: Option<MeasuredTable>,
     /// The columns of the rows that stay above the first one to lay out.
@@ -266,6 +272,29 @@ impl<'a> BlockRequest<'a> {
             element_count: id.element + 1,
             range: id.element..id.element + 1,
             ..self
+        }
+    }
+}
+
+impl ElementRequest<'_> {
+    /// Returns the room for the images in the cells of a row.
+    ///
+    /// The header row gives the number of columns, because another row can have fewer cells. A row
+    /// outside a document has only its own.
+    pub(crate) fn cell_room(&self) -> CellRoom {
+        let (block, style) = (self.block, &self.block.style);
+        let room = block.available_table_width();
+        let width = room.map_or(block.width, |room| room.width());
+        let table = block.table.as_ref();
+        let columns = table.map_or_else(|| cell_count(self.element), |table| table.column_count);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a table has far fewer columns than an f64 counts"
+        )]
+        let column = width / columns.max(1) as f64;
+        CellRoom {
+            point_size: block.table_text().point_size,
+            column_share: column - style.cell_left_padding - style.cell_right_padding,
         }
     }
 }
@@ -379,15 +408,16 @@ impl BlockRequest<'_> {
         if !has_time || self.lacks_columns(table.as_ref()) {
             return self.result(start, Vec::new(), None);
         }
-        let first = if self.is_in_job && self.has_other_columns(table.as_ref()) {
-            0
+        let starts_over = self.is_in_job && self.has_other_columns(table.as_ref());
+        let (first, end) = if starts_over {
+            (0, self.element_count)
         } else {
-            start
+            (start, self.range.end)
         };
         let most = self.largest_count(table.as_ref(), frame_rows);
         let mut fragments: Vec<Fragment<T>> = Vec::new();
         let mut height = 0.0;
-        while first + fragments.len() < self.range.end && fragments.len() < most {
+        while first + fragments.len() < end && fragments.len() < most {
             let index = first + fragments.len();
             let last = fragments.last().map(|last| &last.metrics);
             if last.is_some_and(|last| !self.limit.allows(height + last.height, host))
@@ -402,7 +432,12 @@ impl BlockRequest<'_> {
             }
             fragments.push(fragment);
         }
-        self.result(first, fragments, table)
+        let mut result = self.result(first, fragments, table);
+        if starts_over && self.keeps_fragments_after {
+            result.keeps_fragments_after = false;
+            result.is_complete = result.fragments.len() == end;
+        }
+        result
     }
 
     /// Lays out the elements from the last one up, until the limit or an element that is too long
@@ -525,10 +560,10 @@ impl BlockRequest<'_> {
         let measures_every_row = self.measuring == TableMeasuring::EveryRow;
         let options = TableOptions {
             earlier: table.measured.as_ref().map(|table| &table.measures),
-            unchanged_rows: table
+            changed_rows: table
                 .measured
                 .as_ref()
-                .map_or(0, |table| table.unchanged_rows),
+                .and_then(|table| table.changed_rows.clone()),
             room: table.room,
             metrics: CellMetrics {
                 point_size: text.point_size,
@@ -547,7 +582,8 @@ impl BlockRequest<'_> {
         let measures = TableMeasures::new(&rows, &options, &mut cells)?;
         Some(MeasuredTable {
             measures,
-            unchanged_rows: rows.len(),
+            changed_rows: None,
+            width_for_images: table.width_for_images,
         })
     }
 
@@ -629,7 +665,7 @@ impl<T> DocumentLayout<T> {
             longest_element: LARGEST_FRAME_ELEMENT,
             measuring: TableMeasuring::Later,
             joins_rows: false,
-            table: is_table.then(|| self.table_request(index, &card_insets, style)),
+            table: is_table.then(|| self.table_request(index, &card_insets, style, host)),
             card_insets,
             sampled_script: None,
         }
@@ -641,11 +677,15 @@ impl<T> DocumentLayout<T> {
     /// document. A new width or style, or new text in place of the whole document, lays them out as
     /// if they had never been shown. Rows in estimated columns keep no height either, because they
     /// can be too tall.
+    ///
+    /// The widths of text hold at every width of the document, but those of images do not. A table that
+    /// starts or stops to show its images also lays out as if it had never been shown.
     fn table_request(
         &self,
         index: usize,
         card_insets: &CardInsets,
         style: &Arc<DocumentStyle>,
+        host: &dyn Host,
     ) -> TableRequest {
         let block = &self.blocks[index];
         let is_style = |other: &Option<Arc<DocumentStyle>>| {
@@ -653,20 +693,6 @@ impl<T> DocumentLayout<T> {
                 .as_ref()
                 .is_some_and(|other| Arc::ptr_eq(other, style))
         };
-        let measured = block
-            .table
-            .as_ref()
-            .filter(|_| is_style(&block.table_style));
-        let width = block.fragments_width;
-        let keeps_heights = measured.is_some_and(|table| !table.measures.is_estimate())
-            && is_style(&block.fragments_style)
-            && width.is_some_and(|width| width.total_cmp(&self.width).is_eq())
-            && block
-                .fragments_insets
-                .leading
-                .total_cmp(&card_insets.leading)
-                .is_eq();
-        let shown = block.fragments.iter().filter(|_| keeps_heights);
         let room = if block.elements.has_card_containers() {
             AvailableTableWidth {
                 left: card_insets.left(),
@@ -684,9 +710,38 @@ impl<T> DocumentLayout<T> {
                 direction: None,
             }
         };
+        let width_for_images = host.shows_images_in_cells().then(|| room.width());
+        let measured = block
+            .table
+            .as_ref()
+            .filter(|_| is_style(&block.table_style));
+        let rows_with_images = measured
+            .filter(|table| table.width_for_images != width_for_images)
+            .and_then(|_| block.elements.range_with_images(None));
+        let measured = measured.filter(|table| {
+            let showed_images = table.width_for_images.is_some();
+            rows_with_images.is_none() || showed_images == width_for_images.is_some()
+        });
+        let width = block.fragments_width;
+        let keeps_heights = measured.is_some_and(|table| !table.measures.is_estimate())
+            && is_style(&block.fragments_style)
+            && width.is_some_and(|width| width.total_cmp(&self.width).is_eq())
+            && block
+                .fragments_insets
+                .leading
+                .total_cmp(&card_insets.leading)
+                .is_eq();
+        let shown = block.fragments.iter().filter(|_| keeps_heights);
+        let mut measured = measured.cloned();
+        if let (Some(table), Some(rows)) = (&mut measured, rows_with_images) {
+            table.discard_rows(rows);
+        }
+        let header = block.elements.items().first();
         TableRequest {
             room,
-            measured: measured.cloned(),
+            column_count: header.map_or(0, |header| cell_count(header)),
+            width_for_images,
+            measured,
             shown: block
                 .table
                 .as_ref()

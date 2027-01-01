@@ -269,11 +269,14 @@ package final class MarkdownSurfaceView: UIView {
     /// Gives the pointer of an iPad its shape on the boxes of tasks, or `nil` while no box reacts.
     var taskPointerView: TaskPointerView?
 
-    /// The address of the link under the finger that touched the view last, or `nil` when it touched
-    /// none.
+    /// The address of the link under the finger that touched the view last or close beside it, or
+    /// `nil` when there was none.
     ///
     /// The text can move until the finger lifts, and another link can then lie under it.
     var touchedLink: String?
+
+    /// Whether the finger that touched the view last landed beside the ``touchedLink``, not on it.
+    var isBesideLink = false
 
     /// The task under the finger that touched the view last, or `nil` when it touched none.
     ///
@@ -783,15 +786,16 @@ package final class MarkdownSurfaceView: UIView {
             layoutIfNeeded()
         }
         replaceAnimationsOfRows()
+        if let scrollView {
+            scrollAnchor?.noteRowsAtEndAgain(of: scrollView)
+        }
         restIfHidden()
     }
 
     /// Returns whether a gesture can begin where it is.
     ///
     /// A tap begins only where the finger landed on a link or on the box of a task that reacts, so
-    /// taps elsewhere reach the views below. A right click on a link opens the link's menu, so the
-    /// text interaction does not take it. Both would accept the click, and UIKit then opens the
-    /// link's menu or the edit menu of the text at random (iPadOS 27.2, 2026-12-23).
+    /// taps elsewhere reach the views below.
     ///
     /// UIKit also asks the view about the recognizers of its ancestors, such as the pan of an
     /// enclosing scroll view, and those begin as they would without the view.
@@ -800,12 +804,6 @@ package final class MarkdownSurfaceView: UIView {
     ) -> Bool {
         if gestureRecognizer === tap {
             return touchedTask != nil || touchedLink != nil
-        }
-        if gestureRecognizer.view === self, gestureRecognizer.buttonMask.contains(.secondary),
-            let linkMenu, !linkMenu.gestureRecognizers.contains(gestureRecognizer),
-            shownLink(at: gestureRecognizer.location(in: self)) != nil
-        {
-            return false
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
@@ -819,8 +817,8 @@ package final class MarkdownSurfaceView: UIView {
                     && reactingTaskBox(at: point) != nil)
     }
 
-    /// Returns the view for a touch, and adds the menu of links for the first touch or click that
-    /// lands on one.
+    /// Returns the view for a touch, adds the menu of links for the first touch or click that lands
+    /// on one, and leaves a right click on a link to that menu.
     ///
     /// UIKit collects the gesture recognizers of a touch after it finds the view, so the menu
     /// already opens for that touch.
@@ -828,6 +826,9 @@ package final class MarkdownSurfaceView: UIView {
         let view = super.hitTest(point, with: event)
         if linkMenu == nil, view != nil, link(at: point) != nil {
             linkMenu = LinkMenu(on: self)
+        }
+        if let linkMenu, event?.isSecondaryClick == true, view != nil, shownLink(at: point) != nil {
+            linkMenu.takeClick()
         }
         return view
     }
