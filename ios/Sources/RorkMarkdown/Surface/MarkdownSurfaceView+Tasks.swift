@@ -10,18 +10,24 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
 
     /// Remembers the link or the task that a finger lands on, for the tap that can follow.
     ///
-    /// A finger that lands on neither can still mean a link close beside it.
+    /// A finger that lands on neither can still mean a link close beside it. A ``touchView`` asks each
+    /// of its documents about every touch, also about one on a part of a document that does not show.
     package func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldReceive touch: UITouch
     ) -> Bool {
+        touchedTask = nil
+        touchedLink = nil
+        isBesideLink = false
         let point = touch.location(in: self)
+        guard touchView == nil || self.point(inside: point, with: nil) else {
+            return false
+        }
         let box = reactingTaskBox(at: point)
         touchedTask = box.flatMap {
             taskResponder?.task(markedAt: $0.markerStart, isChecked: $0.isChecked)
         }
         touchedLink = link(at: point)?.destination
-        isBesideLink = false
         if touchedLink == nil, box == nil {
             touchedLink = link(beside: touch)?.destination
             isBesideLink = touchedLink != nil
@@ -37,8 +43,9 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
     /// view. While text is selected, a tap beside a link ends the selection, as it does elsewhere. A
     /// view that opens no links leaves the tap to the views around it.
     private func link(beside touch: UITouch) -> PlacedLink? {
-        guard onOpenLink != nil, touch.type == .direct, touch.view === self,
-            selectedTextRange?.isEmpty != false
+        let view: any UIView & UITextInput = touchView ?? self
+        guard onOpenLink != nil, touch.type == .direct, touch.view === view,
+            view.selectedTextRange?.isEmpty != false
         else {
             return nil
         }
@@ -59,7 +66,8 @@ extension MarkdownSurfaceView: UIGestureRecognizerDelegate {
     }
 
     private func isTextGesture(_ recognizer: UIGestureRecognizer) -> Bool {
-        textInteraction?.gesturesForFailureRequirements.contains(recognizer) == true
+        let interaction = touchView?.textInteraction ?? textInteraction
+        return interaction?.gesturesForFailureRequirements.contains(recognizer) == true
     }
 
     private func isSingleTap(_ recognizer: UIGestureRecognizer) -> Bool {
