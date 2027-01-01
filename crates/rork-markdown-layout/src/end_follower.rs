@@ -253,7 +253,8 @@ enum Place {
 enum Way {
     /// The content glides, unless the reader turned animations off.
     Glide,
-    /// They go there at once, however many steps that takes.
+    /// They go there at once, however many steps that takes, along with everything that comes in below
+    /// until they arrive.
     AtOnce,
     /// They go there at once in the next step, because the latest one left its frame to a scroll of
     /// the reader or the app.
@@ -264,6 +265,11 @@ enum Way {
 }
 
 impl Way {
+    /// Returns whether everything that comes in below moves the reader too.
+    fn takes_all_along(self) -> bool {
+        matches!(self, Self::AtOnce | Self::Sent)
+    }
+
     /// Returns the way in a step, which depends on whether somebody scrolled in its frame.
     fn next(self, end: EndDistance, goes_at_once: bool, has_scrolled: bool) -> Self {
         match (goes_at_once, has_scrolled) {
@@ -655,7 +661,7 @@ impl EndFollower {
         let has_more = earlier.is_exact && (growth > self.units.pixel / 2.0 || !end.is_exact);
         let follows_all = self.activity == Activity::TextSinceTouch;
         let is_sent = self.way == Way::Sent;
-        let is_followed = follows_all || has_text || is_resized || is_sent;
+        let is_followed = follows_all || has_text || is_resized || self.way.takes_all_along();
         if has_more && self.place == Place::AtEnd && !is_followed {
             self.place = if has_scrolled {
                 Place::Above

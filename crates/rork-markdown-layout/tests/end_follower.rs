@@ -1181,10 +1181,14 @@ fn a_reader_goes_to_the_end_with_a_row_that_opens_there() {
         if goes_at_once {
             screen.follower.return_to_end();
         }
-        for _ in 0..40 {
+        for frame in 0..50 {
             screen.play(Frame);
             if goes_at_once {
                 assert_eq!(screen.distance, screen.closed_height);
+            }
+            if frame == 20 {
+                screen.play(Content(20.0));
+                screen.closed_height += 20.0;
             }
             screen.closed_height = (screen.closed_height - 2.0).max(0.0);
         }
