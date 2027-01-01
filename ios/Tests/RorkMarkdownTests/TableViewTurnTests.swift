@@ -120,7 +120,7 @@ func rowStaysInPlaceAfterTheLastDocumentLeftATableView(comesBack: Bool) async th
     try #require(table.documents.isEmpty)
     if comesBack {
         await table.changeRowWithoutADocument(paragraphs: 30)
-        table.view.reloadRows(at: [IndexPath(row: 4, section: 0)], with: .none)
+        table.view.reloadRows(at: [4, 5].map { IndexPath(row: $0, section: 0) }, with: .none)
         try #require(!table.documents.isEmpty)
     }
     await table.endTurn()
