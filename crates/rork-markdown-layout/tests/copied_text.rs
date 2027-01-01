@@ -4,16 +4,21 @@ mod kept_text;
 mod written_font;
 mod written_platform;
 
+use std::fs;
 use std::ops::Range;
+use std::path::Path;
+use std::sync::Arc;
 
+use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::collection::CopiedItems;
 use rork_markdown_layout::document::{
-    CopiedText, DocumentLayout, DocumentText, TextPosition, TextSelection,
+    CopiedText, DocumentLayout, DocumentText, FragmentId, LaidOutText, TextPosition, TextSelection,
 };
+use rork_markdown_layout::element_layout::{ElementLayouts, LaidOutElement, Simplification};
 
 use kept_text::KeptText;
 use written_font::Result;
-use written_platform::{Shown, WrittenDocument, lay_out};
+use written_platform::{Platform, Shown, WrittenDocument, document_style, lay_out};
 
 /// Copies the text of a document from an offset in its first element to an offset in its last one.
 fn copied(layout: &DocumentLayout<Shown>, start: u32, end: Option<u32>) -> Result<String> {
@@ -404,5 +409,83 @@ fn documents_and_views_are_copied_together_with_their_structure() -> Result {
         assert_eq!(copied.markdown(), markdown, "{items:?}");
         assert_eq!(copied.html().as_deref(), html, "{items:?}");
     }
+    Ok(())
+}
+
+/// The texts of a document whose images have boxes, with the elements that had to be built.
+struct TextsWithImages<'a> {
+    layout: &'a DocumentLayout<Shown>,
+    built: Vec<FragmentId>,
+}
+
+impl LaidOutText for TextsWithImages<'_> {
+    fn laid_out(&mut self, _: FragmentId) -> Option<Arc<LaidOutElement>> {
+        None
+    }
+
+    fn text(&mut self, id: FragmentId) -> Option<Arc<BlockText>> {
+        self.built.push(id);
+        let mut platform = Platform::new(None).ok()?;
+        platform.fonts.image_size = Some((20.0, 10.0));
+        let (element, width) = (self.layout.element(id)?, self.layout.width());
+        ElementLayouts::new(&mut platform)
+            .text(element, &document_style(), width, Simplification::None)
+            .map(Arc::new)
+    }
+}
+
+/// Copies a part of a document in each form and returns the elements that it had to build for that.
+fn taken(
+    layout: &DocumentLayout<Shown>,
+    start: Option<TextPosition>,
+    end: Option<TextPosition>,
+) -> ([Option<String>; 3], Vec<FragmentId>) {
+    let built = Vec::new();
+    let mut texts = TextsWithImages { layout, built };
+    let copied = DocumentText::new(layout, &[], &mut texts).copied(&TextSelection { start, end });
+    let forms = [
+        Some(copied.plain_text()),
+        Some(copied.markdown()),
+        copied.html(),
+    ];
+    (forms, texts.built)
+}
+
+/// An element that is selected whole builds its text without the platform. A selection from the end
+/// of the element above it takes it whole, and one from its own start takes the text of the platform.
+#[test]
+fn an_element_that_is_selected_whole_is_copied_as_the_document_shows_it() -> Result {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/short-documents");
+    let mut count = 0;
+    for entry in fs::read_dir(fixtures)? {
+        let path = entry?.path();
+        let layout = lay_out(&fs::read_to_string(&path)?, true, None)?;
+        let (whole, built) = taken(&layout, None, None);
+        assert_eq!(built, [], "{path:?}");
+        let mut without_platform = whole;
+        for fragment in layout.fragments(0.0..f64::INFINITY) {
+            let Some(shown) = fragment
+                .fragment
+                .value
+                .as_ref()
+                .and_then(|shown| shown.0.as_ref())
+            else {
+                continue;
+            };
+            let end_at = |offset| {
+                Some(TextPosition {
+                    fragment: fragment.id,
+                    offset,
+                })
+            };
+            let (copy, built) = taken(&layout, end_at(0), None);
+            assert_eq!(built, [fragment.id], "{path:?}");
+            assert_eq!(copy, without_platform, "{path:?} from {:?}", fragment.id);
+            let length = u32::try_from(shown.text.text.len())?;
+            without_platform = taken(&layout, end_at(length), None).0;
+            count += 1;
+        }
+    }
+    assert!(count > 0);
     Ok(())
 }

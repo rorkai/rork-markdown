@@ -7006,11 +7006,14 @@ RmdStatus rmd_copied_items_free(RmdCopiedItems **copy);
 /**
  * Adds the selected part of a document.
  *
- * The core builds the text of each selected element again and asks the callbacks of the document
- * for it, so a document that is not laid out has all of its text too. The call returns
- * `RMD_INVALID_ARGUMENT` for a null argument, `RMD_RECURSIVE_CALL` while a call on the document or
- * the copy runs, and `RMD_POISONED` when an earlier call on the document panicked. Any other status
- * than `RMD_OK` leaves the copy as it was.
+ * The core builds the text of an element again that holds an end of the selection, and asks the
+ * callbacks of the document for it. It builds that of the elements between them without the
+ * callbacks, once `rmd_copied_items_export` writes the copy for the first time. So a document that is
+ * selected whole costs little here, and one that is not laid out has all of its text too.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` for a null argument, `RMD_RECURSIVE_CALL` while a call on
+ * the document or the copy runs, and `RMD_POISONED` when an earlier call on the document panicked.
+ * Any other status than `RMD_OK` leaves the copy as it was.
  *
  * # Safety
  *

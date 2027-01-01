@@ -2,10 +2,12 @@
 
 use std::cmp::Ordering;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rork_markdown_core::RecordKind;
 
+use super::block::Block;
+use super::text::length;
 use super::{DocumentLayout, DocumentText, FragmentId, TextPosition, TextSelection};
 use crate::block_text::BlockText;
 use crate::content::TextElement;
@@ -13,7 +15,8 @@ use crate::excerpt::{self, SelectedText};
 
 /// The selected part of a document, which a host writes in the forms that the clipboard takes.
 ///
-/// It keeps the text of its moment, also after the document changed.
+/// It keeps the text of its moment, also after the document changed. Taking a selection costs little
+/// beside writing it, because an element that is selected whole builds its text only then.
 #[derive(Clone, Debug, Default)]
 pub struct CopiedText {
     elements: Vec<CopiedElement>,
@@ -30,8 +33,31 @@ struct CopiedElement {
     /// The first element of a table or of a block of code, whose header row or language the others
     /// need, unless this is that element.
     first: Option<Arc<TextElement>>,
+    /// The text as the document shows it with the selected part of it, which holds an end of the
+    /// selection. An element that is selected whole gets its text from
+    /// [`selected`](Self::selected).
+    selected: OnceLock<SelectedPart>,
+}
+
+/// The text of an element with the part of it that is selected.
+#[derive(Clone, Debug, Default)]
+struct SelectedPart {
     text: Arc<BlockText>,
     range: Range<u32>,
+}
+
+impl CopiedElement {
+    /// Returns the text with its selected part, and builds it for an element that is selected whole.
+    fn selected(&self) -> &SelectedPart {
+        self.selected.get_or_init(|| {
+            let text = BlockText::without_fonts(&self.element).unwrap_or_default();
+            let range = 0..length(&text);
+            SelectedPart {
+                text: Arc::new(text),
+                range,
+            }
+        })
+    }
 }
 
 impl CopiedText {
@@ -70,7 +96,9 @@ impl CopiedText {
 
     /// Returns whether the selection holds any text.
     pub(crate) fn has_text(&self) -> bool {
-        self.elements.iter().any(|copied| !copied.range.is_empty())
+        self.elements
+            .iter()
+            .any(|copied| !copied.selected().range.is_empty())
     }
 
     /// Returns the kinds of the first and of the last selected block of the document.
@@ -86,12 +114,15 @@ impl CopiedText {
     fn selection(&self) -> Vec<SelectedText<'_>> {
         self.elements
             .iter()
-            .map(|copied| SelectedText {
-                part: copied.part,
-                is_marker: copied.is_marker,
-                element: &copied.element,
-                text: &copied.text,
-                range: copied.range.clone(),
+            .map(|copied| {
+                let selected = copied.selected();
+                SelectedText {
+                    part: copied.part,
+                    is_marker: copied.is_marker,
+                    element: &copied.element,
+                    text: &selected.text,
+                    range: selected.range.clone(),
+                }
             })
             .collect()
     }
@@ -103,7 +134,7 @@ impl CopiedText {
         for copied in self
             .elements
             .iter()
-            .filter(|copied| !copied.range.is_empty())
+            .filter(|copied| !copied.selected().range.is_empty())
         {
             let is_new = elements
                 .last()
@@ -132,42 +163,64 @@ impl<T> DocumentText<'_, T> {
             let order = self.document.position_order(range.start, range.end);
             order == Some(Ordering::Less)
         };
-        let Some(range) = self.selected_range(selection).filter(order) else {
+        let Some(range) = self.reach(selection).filter(order) else {
             return CopiedText::default();
         };
-        let mut next = Some(range.start.fragment);
-        while let Some(id) = next {
-            if let Some(text) = self.texts.text(id)
-                && let Some(element) = self.document.element(id)
+        let offset_in = |end: Option<TextPosition>, id: FragmentId| {
+            end.filter(|end| end.fragment == id).map(|end| end.offset)
+        };
+        let document = self.document;
+        for (id, block) in document.elements_between(range.start.fragment, range.end.fragment) {
+            let ends = [selection.start, selection.end].map(|end| offset_in(end, id));
+            if let Some(element) = block.element(id.element)
+                && let Some(selected) = self.selected_part(id, ends)
             {
-                let end = u32::try_from(text.text.len()).unwrap_or(u32::MAX);
-                let start = if id == range.start.fragment {
-                    range.start.offset
-                } else {
-                    0
-                };
-                let end = if id == range.end.fragment {
-                    range.end.offset.min(end)
-                } else {
-                    end
-                };
                 elements.push(CopiedElement {
                     part: id.block,
-                    is_marker: self.document.is_marker(id),
+                    is_marker: block.is_marker(),
                     element: Arc::clone(element),
-                    first: self.document.first_element(id).cloned(),
-                    text,
-                    range: start.min(end)..end,
+                    first: block.first_element(id.element).cloned(),
+                    selected,
                 });
             }
-            next = Some(id)
-                .filter(|&id| id != range.end.fragment)
-                .and_then(|id| self.document.element_beside(Some(id), true));
         }
         CopiedText {
             elements,
             goes_on: selection.goes_on(),
         }
+    }
+
+    /// Returns the first and the last place that a selection can reach, or `None` when the document
+    /// has no text or no longer has an end that lies inside it.
+    ///
+    /// The last place of a selection that goes on below the document is past the end of the text, so
+    /// that no element has to build its text for it.
+    fn reach(&self, selection: &TextSelection) -> Option<Range<TextPosition>> {
+        let outer = |is_start: bool| {
+            let fragment = self.document.element_beside(None, is_start)?;
+            let offset = if is_start { 0 } else { u32::MAX };
+            Some(TextPosition { fragment, offset })
+        };
+        let start = selection.start.or_else(|| outer(true))?;
+        let end = selection.end.or_else(|| outer(false))?;
+        self.has_ends(selection).then_some(start..end)
+    }
+
+    /// Returns the selected part of an element with the offsets of the ends that lie in it, which is
+    /// not built yet without any, or `None` when the element shows no text.
+    fn selected_part(
+        &mut self,
+        id: FragmentId,
+        [start, end]: [Option<u32>; 2],
+    ) -> Option<OnceLock<SelectedPart>> {
+        if start.is_none() && end.is_none() {
+            return Some(OnceLock::new());
+        }
+        let text = self.texts.text(id)?;
+        let length = length(&text);
+        let end = end.map_or(length, |end| end.min(length));
+        let range = start.unwrap_or(0).min(end)..end;
+        Some(OnceLock::from(SelectedPart { text, range }))
     }
 }
 
@@ -176,22 +229,55 @@ impl<T> DocumentLayout<T> {
     /// `None` when the document no longer has it.
     #[must_use]
     pub fn element(&self, id: FragmentId) -> Option<&Arc<TextElement>> {
-        let block = &self.blocks[self.index_of_version(id.block, id.version)?];
-        let position = id.element.checked_sub(block.first_fragment);
-        let placed = position.and_then(|position| block.fragments.get(position));
+        self.blocks[self.index_of_version(id.block, id.version)?].element(id.element)
+    }
+
+    /// Returns the elements with text from one to another that is not above it, each with its block.
+    fn elements_between(
+        &self,
+        first: FragmentId,
+        last: FragmentId,
+    ) -> impl Iterator<Item = (FragmentId, &Block<T>)> {
+        let index = |id: FragmentId| self.index_of_version(id.block, id.version);
+        let blocks = index(first).zip(index(last));
+        let blocks = blocks.and_then(|(first, last)| self.blocks.get(first..=last));
+        blocks.unwrap_or_default().iter().flat_map(move |block| {
+            let start = if block.id == first.block {
+                first.element
+            } else {
+                0
+            };
+            let end = if block.id == last.block {
+                last.element + 1
+            } else {
+                block.text_element_count()
+            };
+            let id_of = |element| FragmentId {
+                block: block.id,
+                version: block.version,
+                element,
+            };
+            (start..end).map(move |element| (id_of(element), block))
+        })
+    }
+}
+
+impl<T> Block<T> {
+    /// Returns the element that a fragment shows, or the latest text of one that is not laid out.
+    fn element(&self, index: usize) -> Option<&Arc<TextElement>> {
+        let position = index.checked_sub(self.first_fragment);
+        let placed = position.and_then(|position| self.fragments.get(position));
         placed.map_or_else(
-            || block.elements.items().get(id.element),
+            || self.elements.items().get(index),
             |placed| Some(&placed.fragment.element),
         )
     }
 
-    /// Returns the first element of the table or the block of code that an element belongs to, which
-    /// holds the header row or the language, or `None` for the first element itself and for any other
-    /// block.
-    fn first_element(&self, id: FragmentId) -> Option<&Arc<TextElement>> {
-        let root = self.element(id)?.records.first()?.kind;
-        let is_shared = matches!(root, RecordKind::Table | RecordKind::Code) && id.element > 0;
-        self.element(FragmentId { element: 0, ..id })
-            .filter(|_| is_shared)
+    /// Returns the first element of a table or a block of code, which holds the header row or the
+    /// language, or `None` for that element itself and for any other block.
+    fn first_element(&self, index: usize) -> Option<&Arc<TextElement>> {
+        let root = self.element(index)?.records.first()?.kind;
+        let is_shared = matches!(root, RecordKind::Table | RecordKind::Code) && index > 0;
+        self.element(0).filter(|_| is_shared)
     }
 }

@@ -451,28 +451,11 @@ impl<'a, T> DocumentText<'a, T> {
     }
 
     /// Returns whether the document has the text of each end that lies inside it.
-    fn has_ends(&self, selection: &TextSelection) -> bool {
+    pub(super) fn has_ends(&self, selection: &TextSelection) -> bool {
         let ends = [selection.start, selection.end];
         ends.into_iter()
             .flatten()
             .all(|end| self.document.has_text_element(end.fragment))
-    }
-
-    /// Returns the first and the last selected place in the document, or `None` when it shows no
-    /// text or no longer has an end that lies inside it.
-    pub(super) fn selected_range(
-        &mut self,
-        selection: &TextSelection,
-    ) -> Option<Range<TextPosition>> {
-        let start = match selection.start {
-            Some(start) => start,
-            None => self.end_of_document(false)?,
-        };
-        let end = match selection.end {
-            Some(end) => end,
-            None => self.end_of_document(true)?,
-        };
-        self.has_ends(selection).then_some(start..end)
     }
 
     /// Returns all text of the document, or `None` when it shows none.
@@ -1014,7 +997,7 @@ fn stop(
     }
 }
 
-fn length(text: &BlockText) -> u32 {
+pub(super) fn length(text: &BlockText) -> u32 {
     u32::try_from(text.text.len()).unwrap_or(u32::MAX)
 }
 
