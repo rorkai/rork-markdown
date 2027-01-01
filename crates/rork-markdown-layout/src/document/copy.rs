@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use rork_markdown_core::RecordKind;
+use rork_markdown_core::{Record, RecordKind};
 
 use super::block::Block;
 use super::text::length;
@@ -16,7 +16,7 @@ use crate::excerpt::{self, SelectedText};
 /// The selected part of a document, which a host writes in the forms that the clipboard takes.
 ///
 /// It keeps the text of its moment, also after the document changed. Taking a selection costs little
-/// beside writing it, because an element that is selected whole builds its text only then.
+/// beside writing it, because most elements that are selected whole build their text only then.
 #[derive(Clone, Debug, Default)]
 pub struct CopiedText {
     elements: Vec<CopiedElement>,
@@ -33,9 +33,8 @@ struct CopiedElement {
     /// The first element of a table or of a block of code, whose header row or language the others
     /// need, unless this is that element.
     first: Option<Arc<TextElement>>,
-    /// The text as the document shows it with the selected part of it, which holds an end of the
-    /// selection. An element that is selected whole gets its text from
-    /// [`selected`](Self::selected).
+    /// The text as the document shows it with the selected part of it. Without one,
+    /// [`selected`](Self::selected) builds the text of an element that is selected whole.
     selected: OnceLock<SelectedPart>,
 }
 
@@ -173,7 +172,7 @@ impl<T> DocumentText<'_, T> {
         for (id, block) in document.elements_between(range.start.fragment, range.end.fragment) {
             let ends = [selection.start, selection.end].map(|end| offset_in(end, id));
             if let Some(element) = block.element(id.element)
-                && let Some(selected) = self.selected_part(id, ends)
+                && let Some(selected) = self.selected_part(id, element, ends)
             {
                 elements.push(CopiedElement {
                     part: id.block,
@@ -206,14 +205,18 @@ impl<T> DocumentText<'_, T> {
         self.has_ends(selection).then_some(start..end)
     }
 
-    /// Returns the selected part of an element with the offsets of the ends that lie in it, which is
-    /// not built yet without any, or `None` when the element shows no text.
+    /// Returns the selected part of an element with the offsets of the ends that lie in it, or `None`
+    /// when the element shows no text.
+    ///
+    /// The part of an element without any end is not built yet, unless its text depends on the
+    /// platform.
     fn selected_part(
         &mut self,
         id: FragmentId,
+        element: &TextElement,
         [start, end]: [Option<u32>; 2],
     ) -> Option<OnceLock<SelectedPart>> {
-        if start.is_none() && end.is_none() {
+        if start.is_none() && end.is_none() && !depends_on_platform(element) {
             return Some(OnceLock::new());
         }
         let text = self.texts.text(id)?;
@@ -222,6 +225,18 @@ impl<T> DocumentText<'_, T> {
         let range = start.unwrap_or(0).min(end)..end;
         Some(OnceLock::from(SelectedPart { text, range }))
     }
+}
+
+/// Returns whether the characters of an element depend on its platform or on the width of the document.
+///
+/// An image has a box or shows its alternative text. An item that starts with another list, or with a
+/// quote around one, leaves out its marker when that has no room.
+fn depends_on_platform(element: &TextElement) -> bool {
+    let starts_with_list = |records: &[Record]| {
+        records[0].kind == RecordKind::Item
+            && matches!(records[1].kind, RecordKind::List | RecordKind::Quote)
+    };
+    element.has_images || element.records.windows(2).any(starts_with_list)
 }
 
 impl<T> DocumentLayout<T> {
