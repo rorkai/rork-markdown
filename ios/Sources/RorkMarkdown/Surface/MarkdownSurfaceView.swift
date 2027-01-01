@@ -783,6 +783,9 @@ package final class MarkdownSurfaceView: UIView {
             layoutIfNeeded()
         }
         replaceAnimationsOfRows()
+        if let scrollView {
+            scrollAnchor?.noteRowsAtEndAgain(of: scrollView)
+        }
         restIfHidden()
     }
 
