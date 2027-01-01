@@ -433,7 +433,7 @@ struct MarkdownStyleInputs: Equatable {
 /// in the same style. Only the views and the documents that were laid out ahead hold the style, so
 /// it goes away with the last of them.
 @MainActor
-final class SharedLayoutStyle {
+package final class SharedLayoutStyle {
     /// The theme that the style comes from.
     let theme: MarkdownTheme
 

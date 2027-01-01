@@ -57,7 +57,7 @@ extension MarkdownSurfaceView {
     }
 
     /// Returns whether a touch at a point is for a link or the box of a task and not for the text.
-    func reactsToTouch(at point: CGPoint) -> Bool {
+    package func reactsToTouch(at point: CGPoint) -> Bool {
         link(at: point) != nil || reactingTaskBox(at: point) != nil
     }
 

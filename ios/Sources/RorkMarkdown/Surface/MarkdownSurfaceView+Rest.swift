@@ -13,7 +13,7 @@ extension MarkdownSurfaceView {
 
     /// Updates the document's anchor and asks for a layout pass if the view moved after its latest
     /// one.
-    func updateAfterMove() {
+    package func updateAfterMove() {
         if needsLayoutAfterMove() {
             updateAnchor()
             setNeedsLayout()

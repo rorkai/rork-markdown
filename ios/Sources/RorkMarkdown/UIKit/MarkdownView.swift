@@ -343,7 +343,7 @@ public final class MarkdownView: UIView {
 
 extension UIView {
     /// The traits of the view, with the direction that `semanticContentAttribute` gives it.
-    var lookTraits: UITraitCollection {
+    package var lookTraits: UITraitCollection {
         let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let direction: UITraitEnvironmentLayoutDirection =
             isRightToLeft ? .rightToLeft : .leftToRight

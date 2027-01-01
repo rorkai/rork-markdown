@@ -25,9 +25,9 @@ package final class SelectedTexts {
 /// The finger means this text also after the text moved below it, when new text arrives or the document
 /// gets another width.
 @MainActor
-final class TouchedText {
+package final class TouchedText {
     /// The number of the item with the document in a ``DocumentScrollView``, and 0 in another view.
-    let item: UInt64
+    package let item: UInt64
 
     /// The document, which is `nil` once the app let go of it.
     ///
@@ -68,7 +68,7 @@ package struct DocumentCaret: Hashable, Sendable {
 
     /// Returns the caret at another place, which belongs to the text after it, or this caret when the
     /// place is its own.
-    func moved(to position: DocumentTextPosition) -> DocumentCaret {
+    package func moved(to position: DocumentTextPosition) -> DocumentCaret {
         position == self.position ? self : DocumentCaret(position)
     }
 }

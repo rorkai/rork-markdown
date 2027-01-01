@@ -3,6 +3,7 @@ import Testing
 import UIKit
 
 @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 /// A list that takes another size as when a phone turns, also while a keyboard comes and goes.
 ///

@@ -4,6 +4,7 @@ import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 @MainActor
 @Test("Text on screen stays where it is while documents above and below come, go and grow")

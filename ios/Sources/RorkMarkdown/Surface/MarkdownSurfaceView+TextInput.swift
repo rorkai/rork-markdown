@@ -318,7 +318,7 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
     /// Returns the text that a finger lands on, or `nil` at a handle of the selection.
     ///
     /// UIKit moves the handle to the text below the finger, also after a scroll.
-    func touchedText(at point: CGPoint) -> TouchedText? {
+    package func touchedText(at point: CGPoint) -> TouchedText? {
         let ends = selectedTextRange.map { [caretRect(for: $0.start), caretRect(for: $0.end)] }
         if ends?.contains(where: { $0.insetBy(dx: -22, dy: -22).contains(point) }) == true {
             return nil
@@ -326,7 +326,7 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
         return layout?.touchedText(at: point, scrolledBy: cardOffsets)
     }
 
-    func point(on text: TouchedText) -> CGPoint? {
+    package func point(on text: TouchedText) -> CGPoint? {
         layout?.point(on: text, keeping: selectedTexts)
     }
 
@@ -531,7 +531,7 @@ extension MarkdownSurfaceView {
     }
 
     /// Highlights rectangles near the visible part of the view in place of the earlier ones.
-    func showHighlight(_ rects: [DocumentSelectionRect]) {
+    package func showHighlight(_ rects: [DocumentSelectionRect]) {
         selectionArea = selectionAreaNearScreen()
         guard !rects.isEmpty || !highlightedRects.isEmpty else {
             return
@@ -592,7 +592,7 @@ extension MarkdownSurfaceView {
 }
 
 /// A position in the text of a ``MarkdownSurfaceView``.
-final class SurfaceTextPosition: UITextPosition {
+package final class SurfaceTextPosition: UITextPosition {
     /// The position with the line of its caret, or `nil` in a document without laid-out text.
     let caret: DocumentCaret?
 
@@ -601,7 +601,7 @@ final class SurfaceTextPosition: UITextPosition {
     let touch: CGPoint?
 
     /// The position, or `nil` in a document without laid-out text.
-    var position: DocumentTextPosition? {
+    package var position: DocumentTextPosition? {
         caret?.position
     }
 
@@ -610,30 +610,30 @@ final class SurfaceTextPosition: UITextPosition {
         self.touch = touch
     }
 
-    convenience init(_ position: DocumentTextPosition?, touch: CGPoint? = nil) {
+    package convenience init(_ position: DocumentTextPosition?, touch: CGPoint? = nil) {
         self.init(position.map { DocumentCaret($0) }, touch: touch)
     }
 }
 
 /// A range of the text of a ``MarkdownSurfaceView``.
-final class SurfaceTextRange: UITextRange {
-    let startPosition: SurfaceTextPosition
-    let endPosition: SurfaceTextPosition
+package final class SurfaceTextRange: UITextRange {
+    package let startPosition: SurfaceTextPosition
+    package let endPosition: SurfaceTextPosition
 
     init(start: DocumentTextPosition, end: DocumentTextPosition) {
         startPosition = SurfaceTextPosition(start)
         endPosition = SurfaceTextPosition(DocumentCaret(end, isUpstream: start != end))
     }
 
-    override var start: UITextPosition {
+    package override var start: UITextPosition {
         startPosition
     }
 
-    override var end: UITextPosition {
+    package override var end: UITextPosition {
         endPosition
     }
 
-    override var isEmpty: Bool {
+    package override var isEmpty: Bool {
         startPosition.position == endPosition.position
     }
 }

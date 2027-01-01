@@ -2,6 +2,7 @@ import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 /// Cards in an item of a list, so that a finger can also press beside them.
 private let cardTexts = [

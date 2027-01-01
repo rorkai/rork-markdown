@@ -13,7 +13,8 @@ let package = Package(
     defaultLocalization: "en",
     platforms: [.iOS(.v26)],
     products: [
-        .library(name: "RorkMarkdown", targets: ["RorkMarkdown"])
+        .library(name: "RorkMarkdown", targets: ["RorkMarkdown"]),
+        .library(name: "RorkMarkdownScrollView", targets: ["RorkMarkdownScrollView"]),
     ],
     targets: [
         .binaryTarget(
@@ -27,9 +28,15 @@ let package = Package(
             resources: [.process("Localizable.xcstrings")],
             swiftSettings: swiftSettings
         ),
+        .target(
+            name: "RorkMarkdownScrollView",
+            dependencies: ["RorkMarkdown", "CRorkMarkdown"],
+            path: "ios/Sources/RorkMarkdownScrollView",
+            swiftSettings: swiftSettings
+        ),
         .testTarget(
             name: "RorkMarkdownTests",
-            dependencies: ["RorkMarkdown"],
+            dependencies: ["RorkMarkdown", "RorkMarkdownScrollView"],
             path: "ios/Tests/RorkMarkdownTests",
             exclude: ["Fixtures"],
             swiftSettings: swiftSettings

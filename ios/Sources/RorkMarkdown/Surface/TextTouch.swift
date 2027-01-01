@@ -1,8 +1,8 @@
-import UIKit
+package import UIKit
 
 /// A view that finds the text under a finger, for a ``TextTouch``.
 @MainActor
-protocol TouchedTextView: UIView, UITextInput {
+package protocol TouchedTextView: UIView, UITextInput {
     /// Whether a gesture of UIKit selects text.
     var isInTextInteraction: Bool { get }
 
@@ -27,7 +27,7 @@ protocol TouchedTextView: UIView, UITextInput {
 ///
 /// This recognizer fails as soon as a finger lands and prevents no other one, so all others handle the
 /// touch as they would without it.
-final class TextTouch: UIGestureRecognizer {
+package final class TextTouch: UIGestureRecognizer {
     private weak var textView: (any TouchedTextView)?
     private weak var touch: UITouch?
     private var text: TouchedText?
@@ -40,7 +40,7 @@ final class TextTouch: UIGestureRecognizer {
 
     private var isWaiting = false
 
-    init(_ textView: any TouchedTextView) {
+    package init(_ textView: any TouchedTextView) {
         self.textView = textView
         super.init(target: nil, action: nil)
         cancelsTouchesInView = false
@@ -52,7 +52,7 @@ final class TextTouch: UIGestureRecognizer {
     ///
     /// It is the same point without a finger on the view, and once the text below the finger changed or
     /// is gone.
-    func point(movedWithText point: CGPoint) -> CGPoint {
+    package func point(movedWithText point: CGPoint) -> CGPoint {
         guard touch != nil, let text, let textView, let finger = textView.point(on: text) else {
             return point
         }
@@ -61,7 +61,7 @@ final class TextTouch: UIGestureRecognizer {
     }
 
     /// Whether the view waits to become the first responder, and another view still is.
-    var waitsForFirstResponder: Bool {
+    package var waitsForFirstResponder: Bool {
         isWaiting && firstResponder?.isFirstResponder == true
     }
 
@@ -69,7 +69,7 @@ final class TextTouch: UIGestureRecognizer {
     ///
     /// Text of the library gives up its selection at once. A text field in the input accessory view of
     /// a view controller lies in another window.
-    func becomeFirstResponderOrWait() {
+    package func becomeFirstResponderOrWait() {
         guard let textView, !textView.isFirstResponder else {
             return
         }
@@ -87,7 +87,7 @@ final class TextTouch: UIGestureRecognizer {
 
     /// Makes a view that waited the first responder after a gesture, or leaves the other view as it is
     /// if the gesture selected nothing.
-    func becomeFirstResponderAfterGesture() {
+    package func becomeFirstResponderAfterGesture() {
         guard isWaiting, let textView, !textView.isInTextInteraction else {
             return
         }
@@ -101,14 +101,14 @@ final class TextTouch: UIGestureRecognizer {
     ///
     /// UIKit sets the final selection after the gesture, and the view becomes the first responder then.
     /// A gesture that selected nothing sets none.
-    func gestureDidEnd() {
+    package func gestureDidEnd() {
         DispatchQueue.main.async { [weak self] in
             self?.becomeFirstResponderAfterGesture()
         }
     }
 
     /// Ends the selection of a view that left its window before it became the first responder.
-    func viewDidLeaveWindow() {
+    package func viewDidLeaveWindow() {
         guard isWaiting, let textView else {
             return
         }
@@ -119,7 +119,7 @@ final class TextTouch: UIGestureRecognizer {
     }
 
     /// Remembers the text below a finger, unless it is the second tap of a double tap.
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    package override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         state = .failed
         touch = touches.first
         if let touch, touch.tapCount < 2 || text == nil {
@@ -128,11 +128,11 @@ final class TextTouch: UIGestureRecognizer {
         }
     }
 
-    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
+    package override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
         false
     }
 
-    override func canBePrevented(
+    package override func canBePrevented(
         by preventingGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         false
@@ -141,7 +141,7 @@ final class TextTouch: UIGestureRecognizer {
 
 extension UIView {
     /// Returns the first responder among the view and the views in it.
-    func findFirstResponder() -> UIView? {
+    package func findFirstResponder() -> UIView? {
         isFirstResponder ? self : Self.findFirstResponder(in: subviews)
     }
 

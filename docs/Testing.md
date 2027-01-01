@@ -280,7 +280,7 @@ The scan therefore does not build with Xcode. `.github/codeql/compile_swift.py` 
 The script has this shape for these reasons (CodeQL 2.27.7, 2026-12-30).
 
 - Every target writes a module. Without one, the extractor does not connect the calls in a target to the functions of the library, and no error says so.
-- The library and the tests compile in three parts at the same time, because a runner has three cores. The extractor tells extensions apart by their position in the target, and the macros `@Test` and `@Observable` add declarations only in the part that holds their file. Files with these macros come last, so that the positions before them are the same in every part.
+- Each library and the tests compile in three parts at the same time, because a runner has three cores. The extractor tells extensions apart by their position in the target, and the macros `@Test` and `@Observable` add declarations only in the part that holds their file. Files with these macros come last, so that the positions before them are the same in every part.
 - The benchmark app compiles after the tests, because it shares two files with them. CodeQL records a file only for the target that compiles it first, and the tests call the code in these files far more often.
 - The checker reads swift-syntax through a text interface that the script writes before the scan starts. The scan then covers the calls into swift-syntax but not its source.
 - The workflow starts the script with Python instead of the shell. The tracer replaces `/bin/bash` with a copy for Intel Macs, and the compiler below it then runs under Rosetta too.

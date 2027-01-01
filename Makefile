@@ -5,9 +5,10 @@ CHECK_SWIFT_BUILD ?= $(CHECK_SWIFT_PACKAGE)/.build
 BUILD_CHECK_SWIFT = env $(addprefix -u ,$(shell git rev-parse --local-env-vars)) $(SWIFT) build --package-path "$(CHECK_SWIFT_PACKAGE)" --scratch-path "$(CHECK_SWIFT_BUILD)"
 CHECK_SWIFT = $(BUILD_CHECK_SWIFT) --quiet --product check-swift && "$$($(BUILD_CHECK_SWIFT) --show-bin-path)/check-swift"
 SWIFT_SOURCES := Package.swift ios
-SCHEME := rork-markdown
+SCHEME := rork-markdown-Package
 DERIVED_DATA := .build/xcode
-DOCS_ARCHIVE := $(DERIVED_DATA)/Build/Products/Debug-iphonesimulator/RorkMarkdown.doccarchive
+DOCS_ARCHIVES := $(patsubst %,$(DERIVED_DATA)/Build/Products/Debug-iphonesimulator/%.doccarchive,RorkMarkdown RorkMarkdownScrollView)
+DOCS_ARCHIVE := .build/docs.doccarchive
 DOCS_SITE := .build/docs-site
 WARNINGS_AS_ERRORS := SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
 NEWEST_IPHONE = $(shell xcrun simctl list devices available iPhone | grep -Eo '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | tail -1)
@@ -206,7 +207,8 @@ docs-android:
 	$(GRADLE) :dokkaGenerateHtml
 
 docs-site-ios: docs
-	rm -rf $(DOCS_SITE)
+	rm -rf $(DOCS_ARCHIVE) $(DOCS_SITE)
+	xcrun docc merge $(DOCS_ARCHIVES) --output-path $(DOCS_ARCHIVE)
 	xcrun docc process-archive transform-for-static-hosting $(DOCS_ARCHIVE) --output-path $(DOCS_SITE) --hosting-base-path rork-markdown
 
 docs-site: docs-site-ios docs-android

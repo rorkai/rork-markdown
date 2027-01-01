@@ -3,7 +3,7 @@ import UIKit
 
 /// Work that an ``IdleQueue`` does piece by piece.
 @MainActor
-protocol IdleWork: AnyObject {
+package protocol IdleWork: AnyObject {
     /// Whether a piece of the work is left to do.
     var isWaiting: Bool { get }
 
@@ -16,7 +16,7 @@ protocol IdleWork: AnyObject {
 }
 
 extension IdleWork {
-    var isUrgent: Bool {
+    package var isUrgent: Bool {
         false
     }
 }
@@ -171,7 +171,7 @@ package final class IdleQueue {
     /// happens when the queue installs its observers in Core Animation's commit, and when the work
     /// arrives after the queue's observer has run. The queue therefore also wakes the main run loop
     /// for the next frame, so the work never waits for an unrelated event.
-    func add(_ work: any IdleWork) {
+    package func add(_ work: any IdleWork) {
         guard queued.insert(ObjectIdentifier(work)).inserted else {
             return
         }

@@ -105,5 +105,5 @@ jobs:
               for name in missing:
                   print(f"Missing {name!r}")
                   print(f"- `{name!r}`", file=summary)
-          if any(name.startswith("ios/Sources/RorkMarkdown/") for name in missing):
+          if any(name.startswith("ios/Sources/") for name in missing):
               raise SystemExit("CodeQL missed renderer sources.")

@@ -10,20 +10,20 @@ import UIKit.UIGestureRecognizerSubclass
 @MainActor
 package final class TouchDownRecognizer: UIGestureRecognizer {
     /// Called with the touches that land while the recognizer watches.
-    var onTouchDown: ((Set<UITouch>) -> Void)?
+    package var onTouchDown: ((Set<UITouch>) -> Void)?
 
     /// Called when the last touch lifts or is canceled, or `nil` to fail as soon as a touch
     /// lands.
-    var onTouchUp: (() -> Void)?
+    package var onTouchUp: (() -> Void)?
 
     /// Whether a finger is on the view, if ``onTouchUp`` is not `nil`.
-    var isTouched: Bool {
+    package var isTouched: Bool {
         touchCount > 0
     }
 
     private var touchCount = 0
 
-    init() {
+    package init() {
         super.init(target: nil, action: nil)
         cancelsTouchesInView = false
         delaysTouchesEnded = false

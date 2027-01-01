@@ -1,5 +1,6 @@
 import CRorkMarkdown
 import Foundation
+import RorkMarkdown
 
 extension CoreCollectionLayout {
     /// A place in an item.
@@ -191,18 +192,6 @@ extension CoreCollectionLayout.SelectedItem {
     }
 }
 
-extension DocumentTextPosition {
-    init(_ position: RmdDocumentPosition) {
-        self.init(fragment: LayoutFragmentID(position.fragment), offset: Int(position.offset))
-    }
-}
-
-extension RmdDocumentPosition {
-    init(_ position: DocumentTextPosition) {
-        self.init(fragment: RmdFragmentId(position.fragment), offset: UInt32(position.offset))
-    }
-}
-
 extension RmdCollectionPosition {
     fileprivate init(_ position: CoreCollectionLayout.Position) {
         self.init()
@@ -216,18 +205,5 @@ extension RmdCollectionPosition {
         case .end:
             kind = RmdItemPositionKind(RMD_ITEM_POSITION_END)
         }
-    }
-}
-
-extension RmdDocumentSelection {
-    /// Creates the part of a document between two places, which reaches to the edge of the document
-    /// where a place is `nil`.
-    init(from start: DocumentTextPosition?, to end: DocumentTextPosition?) {
-        self.init(
-            start: start.map(RmdDocumentPosition.init) ?? RmdDocumentPosition(),
-            end: end.map(RmdDocumentPosition.init) ?? RmdDocumentPosition(),
-            has_start: start != nil,
-            has_end: end != nil
-        )
     }
 }
