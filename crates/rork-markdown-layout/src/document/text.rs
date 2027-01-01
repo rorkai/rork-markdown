@@ -550,7 +550,8 @@ impl<'a, T> DocumentText<'a, T> {
         let beside = beside.flatten();
         let mut next = geometry.line_beside(start, is_below);
         while let Some(line) = next {
-            let found = geometry.position_on_line(line, self.moved_x(fragment, Some(line), x));
+            let x = self.moved_x(fragment, Some(line), x);
+            let found = geometry.position_moved_to(line, x, is_below);
             let goes_on = geometry.line_of(found).is_some_and(|reached| {
                 if is_below {
                     reached > start
@@ -573,7 +574,8 @@ impl<'a, T> DocumentText<'a, T> {
             let geometry = self.geometry(fragment, &element);
             let mut entered = geometry.line_entered(is_below, self.moved_x(fragment, None, x));
             while let Some(line) = entered {
-                let found = geometry.position_on_line(line, self.moved_x(fragment, entered, x));
+                let x = self.moved_x(fragment, entered, x);
+                let found = geometry.position_moved_to(line, x, is_below);
                 let is_beside =
                     beside
                         .zip(geometry.caret_frame(found))

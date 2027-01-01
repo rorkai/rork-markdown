@@ -571,6 +571,20 @@ fn a_caret_passes_a_formula_that_wraps() -> Result {
     Ok(())
 }
 
+/// The space and the joiner after it are one character, and the next line starts between them.
+#[test]
+fn a_caret_moves_by_a_line_to_a_whole_character() -> Result {
+    let layout = lay_out("a \u{200D}aaaaaaaaaaaaaaaaaaa", true, None)?;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    let start = caret(&layout, 0, 0)?;
+    let below = text.caret_below(start, 0.0).ok_or("no line")?;
+    assert_eq!(below, caret(&layout, 0, 3)?);
+    let above = text.caret_above(below, 1000.0).ok_or("no line")?;
+    assert_eq!(above, caret(&layout, 0, 1)?);
+    Ok(())
+}
+
 /// The marker of an item lies beside the first line of a card, so the line below it is the second.
 #[test]
 fn a_caret_moves_from_a_marker_to_the_line_below_the_one_beside_it() -> Result {
