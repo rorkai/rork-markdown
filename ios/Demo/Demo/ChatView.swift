@@ -74,7 +74,7 @@ struct ChatView: View {
             DocumentList()
                 .ignoresSafeArea()
         } else if conversation.scenario == .sections {
-            SectionList()
+            SectionList(menu: menu)
                 .ignoresSafeArea()
         } else {
             transcript

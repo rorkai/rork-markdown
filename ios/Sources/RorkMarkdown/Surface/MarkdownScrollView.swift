@@ -75,6 +75,51 @@ package final class MarkdownScrollView: UIScrollView {
         }
     }
 
+    /// Opens a link that the reader tapped, chose in the menu of the link or activated with VoiceOver.
+    ///
+    /// The closure gets the view, the address and the id of the item with the link. If it is `nil`, the
+    /// window scene of the view opens the address in the app that the system chooses.
+    package var linkHandler:
+        ((_ view: MarkdownScrollView, _ url: URL, _ itemID: AnyHashable) -> Void)?
+
+    /// Runs when the reader taps the box of a task, such as `- [ ] Milk`.
+    ///
+    /// The closure gets the view, the task and the id of the item with the task. If it is `nil`, a box
+    /// only shows whether the task is done. The view does not change the box itself, so change the text
+    /// of the document in the closure.
+    package var taskHandler:
+        ((_ view: MarkdownScrollView, _ task: MarkdownTask, _ itemID: AnyHashable) -> Void)?
+    {
+        didSet {
+            for (number, view) in documentViews {
+                updateTaskResponder(of: view, number)
+            }
+        }
+    }
+
+    /// Returns the menu for selected text, or `nil` for the menu of the system.
+    ///
+    /// The closure gets the view, the selection, the ids of the selected items from top to bottom and
+    /// the entries that the system suggests. A selection over several items holds the text of all of
+    /// them, which is written only when the closure or an entry of the menu reads it. The view also
+    /// calls the closure for the actions that VoiceOver offers for a text.
+    package var editMenuProvider:
+        (
+            (
+                _ view: MarkdownScrollView, _ selection: MarkdownSelection,
+                _ itemIDs: [AnyHashable], _ suggestedActions: [UIMenuElement]
+            ) -> UIMenu?
+        )?
+
+    /// Whether the menu of a link to a web page shows a preview, which loads the page.
+    package var showsLinkPreviews = false {
+        didSet {
+            for view in documentViews.values {
+                view.showsLinkPreviews = showsLinkPreviews
+            }
+        }
+    }
+
     let layout = CoreCollectionLayout()
 
     /// The numbers that the core knows the items by.
@@ -220,7 +265,7 @@ package final class MarkdownScrollView: UIScrollView {
         UIAccessibility.post(notification: .layoutChanged, argument: $0)
     }
 
-    private var textInteraction: UITextInteraction?
+    private(set) var textInteraction: UITextInteraction?
     private var handleDrag: HandleDrag?
     private(set) var textTouch: TextTouch?
     private(set) lazy var editMenu = UIEditMenuInteraction(delegate: self)
@@ -1601,6 +1646,9 @@ package final class MarkdownScrollView: UIScrollView {
         if let document = view as? MarkdownSurfaceView, documentViews.values.contains(document),
             !document.reactsToTouch(at: convert(point, to: document))
         {
+            if event?.isSecondaryClick == true {
+                selectWord(atClick: point)
+            }
             return self
         }
         return isAtHandle(point) ? self : view
@@ -1787,6 +1835,10 @@ package final class MarkdownScrollView: UIScrollView {
         view.idleQueue = idleQueue
         view.appearance = document.appearance
         view.touchView = isSelectable ? self : nil
+        view.onOpenLink = { [weak self] in self?.openLink($0, of: number) }
+        view.showsLinkPreviews = showsLinkPreviews
+        view.editMenu = MarkdownEditMenu { [weak self] in self?.menu($0, of: number, $1) }
+        updateTaskResponder(of: view, number)
         view.onCardScroll = { [weak self] in
             if let self, layout.selection != nil {
                 setNeedsSelectionLayout()
@@ -1803,12 +1855,54 @@ package final class MarkdownScrollView: UIScrollView {
         restoreLines(of: document, number)
     }
 
+    /// Opens a link in the document of an item.
+    private func openLink(_ destination: String, of number: UInt64) {
+        guard let url = URL(string: destination), let item = items[number] else {
+            return
+        }
+        if let linkHandler {
+            linkHandler(self, url, item.id)
+        } else {
+            window?.windowScene?.open(url, options: nil)
+        }
+    }
+
+    /// Makes the boxes of the tasks in the view of an item react if the app handles them.
+    private func updateTaskResponder(of view: MarkdownSurfaceView, _ number: UInt64) {
+        guard taskHandler != nil, let storage = items[number]?.content.document?.storage else {
+            view.taskResponder = nil
+            return
+        }
+        let action = MarkdownTaskAction { [weak self] task in
+            if let self, let item = items[number] {
+                taskHandler?(self, task, item.id)
+            }
+        }
+        view.taskResponder = TaskResponder(document: storage, taskAction: action)
+    }
+
+    /// Returns the app's menu for text in one item, whose actions VoiceOver offers, or `nil` for the
+    /// menu of the system.
+    private func menu(
+        _ selection: MarkdownSelection,
+        of number: UInt64,
+        _ suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        guard let item = items[number] else {
+            return nil
+        }
+        return editMenuProvider?(self, selection, [item.id], suggestedActions)
+    }
+
     private func putAwayDocumentView(of number: UInt64) {
         guard let view = documentViews.removeValue(forKey: number) else {
             return
         }
         view.isHidden = true
         view.showHighlight([])
+        view.onOpenLink = nil
+        view.taskResponder = nil
+        view.editMenu = nil
         view.document = nil
         spareDocumentViews.append(view)
     }

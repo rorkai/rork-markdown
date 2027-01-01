@@ -45,7 +45,7 @@ func linkMenuLoadsPagesOnlyWithPreviews() throws {
 }
 
 /// The event that starts a click.
-private final class Click: UIEvent {
+final class Click: UIEvent {
     private let button: ButtonMask
     private let keys: UIKeyModifierFlags
 

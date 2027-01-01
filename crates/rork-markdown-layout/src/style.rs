@@ -11,7 +11,7 @@ use crate::typesetter::{ParagraphStyle, font_line_metrics};
 ///
 /// Lengths are in points, or in another unit when [`point_length`](Self::point_length) is not 1. A
 /// host that places text in pixels passes every length and font size in pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayoutStyle {
     /// The text outside of blocks with a style of their own.
     pub body: TextStyle,
@@ -71,7 +71,7 @@ pub struct LayoutStyle {
 }
 
 /// The font, the color and the line height of some text.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextStyle {
     /// The host's number of the font.
     pub font: u32,
@@ -112,7 +112,7 @@ pub struct ListStyle {
 }
 
 /// The style of quotes.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct QuoteStyle {
     /// The text in quotes, in which a heading keeps its own font.
     pub text: TextStyle,
@@ -185,7 +185,7 @@ pub struct Padding {
 }
 
 /// A font of a style in a font state, with the height that its lines ask for.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StyleFont {
     index: u16,
     ascent: f64,
