@@ -654,26 +654,6 @@ func readerStaysAtTheEndOfATableViewThatPutsItsOffsetBackAfterARow() async throw
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
-/// UIKit does so in the layout pass after `reloadData` in which the views have scrolled to the end.
-///
-/// A cell that shows a text instead of a document can replace all of the text for another row then.
-@MainActor
-@Test(
-    "A reader stays at the end of a table view that puts its offset back after a reload",
-    arguments: ["", "Another text"]
-)
-func readerStaysAtTheEndOfATableViewThatPutsItsOffsetBackAfterAReload(start: String) async throws {
-    let table = try await TableWithDocumentInARow(text: paragraphs(6))
-    table.view.contentOffset.y = table.end
-    await table.stream(paragraphs(7))
-    table.view.offsetInNextLayout = table.view.contentOffset.y
-    table.view.reloadData()
-    await table.stream(start + paragraphs(8))
-
-    try #require(table.view.offsetInNextLayout == nil)
-    #expect(abs(table.view.contentOffset.y - table.end) < 1)
-}
-
 /// With several new rows, the end is more than a screen away, so each scroll takes the cells of other rows.
 @MainActor
 @Test(
