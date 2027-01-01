@@ -72,6 +72,15 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Test the Android library on an emulator
         run: make test-android
+      - name: Keep what the emulator logged during each test if the job failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: device-log-${{ strategy.job-index }}
+          path: android/*/build/outputs/androidTest-results/managedDevice/debug/*/logcat-*.txt
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 3
 
   newest-compose:
     name: Newest Compose on Android 16
@@ -99,6 +108,15 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Test the composable and the demo app with the newest Compose that they can use
         run: make test-newest-compose
+      - name: Keep what the emulator logged during each test if the job failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: device-log-newest-compose
+          path: android/*/build/outputs/androidTest-results/managedDevice/debug/*/logcat-*.txt
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 3
 
   miri:
     name: Miri
