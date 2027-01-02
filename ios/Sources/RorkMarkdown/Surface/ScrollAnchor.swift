@@ -3898,13 +3898,13 @@ final class ScrollAnchor {
         hasSelection: Bool
     ) -> CGFloat {
         let end = Self.end(of: scrollView, growth: growth)
+        let largestBounce = isInTurn ? distancePastEnd : .infinity
         if returnsToEnd(of: scrollView, hasSelection: hasSelection) {
-            let bounce = min(distancePastEnd, max(0, offset - lastEnd))
+            let bounce = min(largestBounce, max(0, offset - lastEnd))
             return scrollView.isDecelerating ? end + bounce : end
         }
         if scrollView.isTracking || scrollView.isDecelerating {
-            let farthest = max(scrollView.contentOffset.y, end + distancePastEnd)
-            return isInTurn ? min(offset + shift, farthest) : offset + shift
+            return min(offset + shift, max(scrollView.contentOffset.y, end + largestBounce))
         }
         let offset = offsetWithRowOnScreen(in: scrollView, closestTo: offset + shift)
         return max(-scrollView.adjustedContentInset.top, min(offset, end))
