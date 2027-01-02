@@ -2525,16 +2525,22 @@ func listStaysInPlaceWhenARowPushesADocumentBelowTheScreen() async throws {
 
 /// The row of a SwiftUI `List` takes its height for the new width before the document in it has that width.
 @MainActor
-@Test("A list that slows down stays above its end while a document still has its earlier width")
-func listThatSlowsDownStaysAboveItsEndAtANewWidth() async throws {
+@Test(
+    "A list stays above its end under a finger or in a fling while a document has its earlier width",
+    arguments: [true, false]
+)
+func scrollingListStaysAboveItsEndAtANewWidth(isTouched: Bool) async throws {
     let list = try await ListWithRowsAroundADocument()
-    await list.stream(longParagraphs(8))
     list.scrollToEnd()
+    if isTouched {
+        list.view.touchDown()
+    }
+    await list.stream(longParagraphs(8))
     list.view.contentOffset.y = list.end - 16
     list.layoutCells()
-    list.view.slowsDown = true
+    list.view.slowsDown = !isTouched
     list.view.frame.size.width = 600
-    list.grow([2: -800], andMoveOffsetBy: 16 - 800)
+    list.grow([2: -500], andMoveOffsetBy: 16 - 500)
     try #require(list.end > 0)
 
     for _ in 0..<2 {
