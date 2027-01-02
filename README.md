@@ -90,7 +90,7 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android i
 You need iOS 26 and Xcode 26 or later. Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `RorkMarkdown` product. To show many texts in one scroll view with one selection, also depend on `RorkMarkdownScrollView`. It has `MarkdownScroll` for SwiftUI and `MarkdownScrollView` for UIKit.
 
 ```swift
-.package(url: "https://github.com/rorkai/rork-markdown", exact: "0.1.0-beta.31"),
+.package(url: "https://github.com/rorkai/rork-markdown", exact: "0.1.0-beta.32"),
 ```
 
 The API can still change before 0.1.0, so pin the exact version.
