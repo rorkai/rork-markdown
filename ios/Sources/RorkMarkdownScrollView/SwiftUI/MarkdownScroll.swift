@@ -263,6 +263,9 @@ private final class LatestUpdate {
     /// The position that the scroll view went to last.
     private var latestPosition = ScrollPosition()
 
+    /// How often ``latestPosition`` changed, which tells two equal ones apart.
+    private var positionCount = 0
+
     /// Connects the scroll view to the closures of the latest update.
     func connect(_ view: MarkdownScrollView) {
         view.linkHandler = { [weak self] _, url, _ in self?.openURL?(url) }
@@ -337,6 +340,7 @@ private final class LatestUpdate {
             return
         }
         latestPosition = position
+        positionCount += 1
         if position.edge == .bottom {
             view.scrollToEnd(animated: isAnimated)
         } else if let id = position.viewID {
@@ -353,14 +357,16 @@ private final class LatestUpdate {
     /// Until then, it stays the one that the view went to last, and an update does not go there again.
     private func forgetPosition() {
         let earlierPosition = latestPosition
+        let earlierCount = positionCount
         guard earlierPosition != ScrollPosition() else {
             return
         }
         Task {
-            guard latestPosition == earlierPosition else {
+            guard positionCount == earlierCount else {
                 return
             }
             latestPosition = ScrollPosition()
+            positionCount += 1
             if position?.wrappedValue == earlierPosition {
                 position?.wrappedValue = ScrollPosition()
             }

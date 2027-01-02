@@ -147,6 +147,21 @@ struct MarkdownScrollTests {
         #expect(list.contentOffset.y == 0)
     }
 
+    @Test("A place that the app sets again right after a scroll stays")
+    func positionSetAgain() async throws {
+        let screen = try NotesScreen((0..<30).map { Note($0, NotesScreen.text) })
+        let list = screen.list
+        screen.change { $0.position.scrollTo(id: 12) }
+        list.contentOffset.y -= 300
+        screen.change { $0.position = ScrollPosition() }
+        screen.change { $0.position.scrollTo(id: 12) }
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        #expect(screen.model.position.viewID(type: Int.self) == 12)
+        #expect(list.frame(ofItem: 12)?.minY == list.contentOffset.y)
+    }
+
     @Test("An update that comes while the app makes the content of an item wins")
     func updateWhileContentIsMade() throws {
         let screen = try ListScreen([])
@@ -175,13 +190,71 @@ struct MarkdownScrollTests {
                     isNested = true
                     list.apply(sections("Three", height: 60))
                 }
-            }
+            },
+            anchor: 1
         )
         screen.window.layoutIfNeeded()
         screen.frames.showAll()
         #expect(isNested)
         #expect(list.order.first.flatMap { list.items[$0]?.content.document }?.text == "Three")
         #expect(list.frame(ofItem: 1)?.height == 60)
+    }
+
+    @Test("An update that comes while a text moves the reader wins")
+    func updateWhileATextMovesTheReader() throws {
+        let screen = try ListScreen([])
+        let list = screen.list
+        func sections(_ first: String, _ last: String) -> [MarkdownScrollView.Section] {
+            [
+                MarkdownScrollView.Section(id: 0) {
+                    MarkdownScrollView.Item(id: 0, markdown: first)
+                    for id in 1..<20 {
+                        MarkdownScrollView.Item(id: id, markdown: NotesScreen.text)
+                    }
+                    MarkdownScrollView.Item(id: 20, markdown: last)
+                }
+            ]
+        }
+        list.apply(sections("One", "One"))
+        screen.window.layoutIfNeeded()
+        list.contentOffset.y = 200
+        let scrolls = FinishedScrolls()
+        list.delegate = scrolls
+        defer { scrolls.onScroll = {} }
+        scrolls.onScroll = {
+            scrolls.onScroll = {}
+            list.apply(sections("Three\n\nThree", "Three"))
+        }
+        list.apply(sections("Two\n\nTwo", "Two"))
+        let texts = list.order.compactMap { list.items[$0]?.content.document?.text }
+        #expect(list.contentOffset.y > 200)
+        #expect(texts.first == "Three\n\nThree")
+        #expect(texts.last == "Three")
+    }
+
+    @Test(
+        "The state of a SwiftUI view does not go to the view of another item",
+        arguments: [false, true]
+    )
+    func stateStaysWithItsItem(isConfiguration: Bool) throws {
+        var starts: [Int: Int] = [:]
+        let screen = try ListScreen([])
+        let list = screen.list
+        func view(_ id: Int) -> some View {
+            StateView(id: id) { starts[id] = $0 }.frame(height: 100)
+        }
+        let items = (0..<100).map { (id: Int) in
+            isConfiguration
+                ? MarkdownScrollView.Item(id: id, view: UIHostingConfiguration { view(id) })
+                : MarkdownScrollView.Item(id: id) { view(id) }
+        }
+        list.apply(items)
+        for _ in 0..<12 {
+            list.contentOffset.y += 500
+            screen.window.layoutIfNeeded()
+        }
+        #expect(starts.count > 50)
+        #expect(starts.filter { $0.key != $0.value }.isEmpty)
     }
 
     @Test("A view starts at the end or at its first position")
@@ -225,6 +298,62 @@ struct MarkdownScrollTests {
         screen.frames.showAll()
         #expect(try abs(top() - place) < 1)
         #expect(screen.restBelow > 1)
+    }
+
+    @Test("The anchor stays where the reader sees it while the text below it gets longer")
+    func anchorStaysAboveALongerText() async throws {
+        let screen = try NotesScreen((0..<30).map { Note($0, "Title \($0)") }, opensAtEnd: true)
+        let list = screen.list
+        func top() throws -> CGFloat {
+            try #require(list.frame(ofItem: 28)).minY - list.contentOffset.y
+        }
+        let place = try top()
+        screen.change { model in
+            withAnimation {
+                withTransaction(\.markdownScrollAnchor, 28) {
+                    model.notes[29].text += "\n\n" + NotesScreen.text
+                }
+            }
+        }
+        await screen.documents.last?.storage?.layout.waitForLayout()
+        screen.window.layoutIfNeeded()
+        screen.frames.showAll()
+        #expect(try abs(top() - place) < 1)
+        #expect(screen.restBelow > 1)
+    }
+
+    @Test("The anchor stays where the reader sees it while its own view gets higher")
+    func anchorStaysAtTheTopOfAHigherView() throws {
+        let screen = try ListScreen([])
+        let list = screen.list
+        func show(height: CGFloat, _ text: String, anchor: AnyHashable? = nil) {
+            let sections = (0..<32).map { (id: Int) in
+                MarkdownScrollView.Section(id: id) {
+                    switch id {
+                    case 30:
+                        MarkdownScrollView.Item(id: id) { Color.teal.frame(height: height) }
+                    case 31:
+                        MarkdownScrollView.Item(id: id, markdown: text, isComplete: false)
+                    default:
+                        MarkdownScrollView.Item(id: id, markdown: "Title")
+                    }
+                }
+            }
+            list.apply(sections, animatingDifferences: anchor != nil, anchor: anchor)
+            screen.window.layoutIfNeeded()
+        }
+        func top() throws -> CGFloat {
+            try #require(list.frame(ofItem: 30)).minY - list.contentOffset.y
+        }
+        list.opensAtEnd = true
+        show(height: 20, "One")
+        show(height: 20, "One two")
+        screen.frames.showAll()
+        let place = try top()
+        show(height: 200, "One two", anchor: 30)
+        screen.frames.showAll()
+        #expect(list.frame(ofItem: 30)?.height == 200)
+        #expect(try abs(top() - place) < 1)
     }
 
     @Test("The texts and the views take the environment of the view around them")
@@ -478,6 +607,22 @@ private struct NameView: View {
     var body: some View {
         model.latestName = name
         return Color.teal
+    }
+}
+
+/// A view that tells with which id its state began.
+private struct StateView: View {
+    private let report: (Int) -> Void
+    @State private var start: Int
+
+    init(id: Int, report: @escaping (Int) -> Void) {
+        self.report = report
+        _start = State(initialValue: id)
+    }
+
+    var body: some View {
+        let _ = report(start)
+        Color.teal
     }
 }
 

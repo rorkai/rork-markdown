@@ -95,7 +95,7 @@ extension MarkdownScrollView.Item {
     ) {
         let configuration: ViewConfiguration = { environment in
             UIHostingConfiguration {
-                let content = content()
+                let content = ItemContent(content: content)
                     .frame(
                         maxWidth: .infinity,
                         minHeight: 0,
@@ -116,5 +116,15 @@ extension MarkdownScrollView.Item {
             margins: margins,
             content: .view(configuration, estimatedHeight: estimatedHeight, text: text)
         )
+    }
+}
+
+/// Makes the content of an item in a body of its own, so that SwiftUI follows what the content reads, such
+/// as a model of the app.
+nonisolated private struct ItemContent<Content: View>: View {
+    let content: () -> Content
+
+    @MainActor var body: some View {
+        content()
     }
 }
