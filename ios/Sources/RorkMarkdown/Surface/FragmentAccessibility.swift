@@ -230,7 +230,7 @@ final class FragmentAccessibility {
                 link.range,
                 of: nil,
                 at: .rectangles(link.frames),
-                traits: holdsOnlyImages(link.range) ? [.link, .image] : .link,
+                traits: text.holdsOnlyImages(link.range) ? [.link, .image] : .link,
                 destination: link.destination
             )
         }
@@ -293,15 +293,6 @@ final class FragmentAccessibility {
     func isInLink(_ image: ImageAttachment) -> Bool {
         let index = linkRanges.partitioningIndex { $0.upperBound > image.offset }
         return linkRanges.indices.contains(index) && linkRanges[index].contains(image.offset)
-    }
-
-    private func holdsOnlyImages(_ range: Range<Int>) -> Bool {
-        !text.images.within(range).isEmpty
-            && characters.rangeOfCharacter(
-                from: Self.imagesAndSpaces.inverted,
-                options: [],
-                range: NSRange(range)
-            ).location == NSNotFound
     }
 
     /// Returns the runs of the text between the places where a list item or a quote starts or ends,
@@ -447,9 +438,6 @@ final class FragmentAccessibility {
         )
         return first.lowerBound..<last.upperBound
     }
-
-    private static let imagesAndSpaces = CharacterSet.whitespacesAndNewlines
-        .union(CharacterSet(charactersIn: "\u{FFFC}"))
 
     private static let silentCharacters = CharacterSet.whitespacesAndNewlines
         .union(

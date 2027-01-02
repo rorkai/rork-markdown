@@ -1,5 +1,5 @@
 import CRorkMarkdown
-import CoreGraphics
+import SwiftUI
 
 /// What a document knows about the sizes of its pictures, by the addresses of their images.
 ///
@@ -32,6 +32,7 @@ final class CoreImageSizes: Sendable {
         with sizes: CoreImageSizes?
     ) -> CGSize? {
         var source = image.source
+        var room = context.room
         return source.withUTF8 { source in
             withExtendedLifetime(sizes) {
                 var (width, height) = (0.0, 0.0)
@@ -40,8 +41,7 @@ final class CoreImageSizes: Sendable {
                     source.baseAddress,
                     source.count,
                     image.isAlone,
-                    max(1, context.maximumWidth),
-                    max(1, context.lineHeight),
+                    &room,
                     &width,
                     &height
                 )
@@ -87,5 +87,30 @@ final class CoreImageSizes: Sendable {
             _ = rmd_image_sizes_in_document(pointer, document, &kept)
             return kept.map(CoreImageSizes.init(taking:))
         }
+    }
+}
+
+extension MarkdownImageContext {
+    /// Creates the context that an app gets for an image in the room that the core gives it.
+    init(_ room: RmdImageRoom, dynamicTypeSize: DynamicTypeSize) {
+        self.init(
+            maximumWidth: room.is_in_cell ? room.cell_column_share : room.maximum_width,
+            lineHeight: room.line_height,
+            dynamicTypeSize: dynamicTypeSize
+        )
+        if room.is_in_cell {
+            cell = Cell(largestWidth: room.maximum_width, pointSize: room.cell_point_size)
+        }
+    }
+
+    /// The room as the core takes it, whose lengths are all at least a point.
+    fileprivate var room: RmdImageRoom {
+        RmdImageRoom(
+            maximum_width: max(1, largestWidth),
+            line_height: max(1, lineHeight),
+            is_in_cell: cell != nil,
+            cell_point_size: cell.map { max(1, $0.pointSize) } ?? 0,
+            cell_column_share: cell == nil ? 0 : max(1, maximumWidth)
+        )
     }
 }

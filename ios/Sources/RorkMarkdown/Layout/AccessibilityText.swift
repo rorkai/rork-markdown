@@ -90,6 +90,19 @@ struct AccessibilityText {
         formulas.touching(range).first?.range == range
     }
 
+    /// Returns whether a range holds images and nothing else but white space.
+    func holdsOnlyImages(_ range: Range<Int>) -> Bool {
+        !images.within(range).isEmpty
+            && characters.rangeOfCharacter(
+                from: Self.imagesAndSpaces.inverted,
+                options: [],
+                range: NSRange(range)
+            ).location == NSNotFound
+    }
+
+    private static let imagesAndSpaces = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn: "\u{FFFC}"))
+
     private func describedText(in range: Range<Int>) -> String {
         images.describedText(in: range, of: characters)
     }

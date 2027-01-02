@@ -541,10 +541,15 @@ extension MarkdownSurfaceView {
         let rects = Dictionary(grouping: highlightedRects, by: \.card)
             .mapValues { $0.map(\.unscrolledRect) }
         let backgrounds = highlightedRects.isEmpty ? [:] : opaqueBackgroundsOfText()
-        let images = imageHosts.values.map(\.view.frame)
-        highlight.show(rects[nil] ?? [], hiddenBy: images + (backgrounds[nil] ?? []), color: color)
+        var covers = backgrounds
+        for host in imageHosts.values {
+            let origin = place(of: host.image).origin
+            let frame = host.view.frame.offsetBy(dx: origin.x, dy: origin.y)
+            covers[host.image.card, default: []].append(frame)
+        }
+        highlight.show(rects[nil] ?? [], hiddenBy: covers[nil] ?? [], color: color)
         for (id, card) in cardViews {
-            card.showHighlight(rects[id] ?? [], hiddenBy: backgrounds[id] ?? [], color: color)
+            card.showHighlight(rects[id] ?? [], hiddenBy: covers[id] ?? [], color: color)
         }
     }
 

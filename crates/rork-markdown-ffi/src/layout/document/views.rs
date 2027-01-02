@@ -81,7 +81,7 @@ pub unsafe extern "C" fn rmd_document_layout_code_views_changed(
             return RMD_INVALID_ARGUMENT;
         };
         let change = layout.change(Function::DocumentLayoutCodeViewsChanged, |state| {
-            state.has_code_views = has_views;
+            state.drawn_by_app.code = has_views;
             state.with_platform(|layout, platform| layout.code_views_changed(platform))
         });
         write_change(change, out_change)

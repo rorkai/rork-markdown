@@ -58,8 +58,8 @@ public import SwiftUI
 /// can carry data to a server, so load only the addresses that you trust and return
 /// ``MarkdownImageSize/alternativeText`` for the others.
 ///
-/// An image in a table cell shows its alternative text. See [Showing Images](doc:ShowingImages) for
-/// images in a list that scrolls and accessibility.
+/// The columns of a table make room for the images in their cells. See
+/// [Showing Images](doc:ShowingImages) for tables, a list that scrolls and accessibility.
 @MainActor
 @preconcurrency
 public protocol MarkdownImageRenderer: Equatable, Sendable {
@@ -145,6 +145,10 @@ public struct MarkdownImage: Hashable, Sendable {
 public struct MarkdownImageContext: Hashable, Sendable {
     /// The width in points of the lines that the image lies on, inside the list or quote that holds
     /// it.
+    ///
+    /// In the cell of a table, it is an equal part of the text's width for each column, but at least 8
+    /// times the size of the letters. It does not depend on how wide the column is, because the column
+    /// makes room for the frame.
     public var maximumWidth: CGFloat
 
     /// The height in points of the letters around the image, from the top of the font's ascenders to
@@ -155,6 +159,21 @@ public struct MarkdownImageContext: Hashable, Sendable {
 
     /// The Dynamic Type size of the text around the image.
     public var dynamicTypeSize: DynamicTypeSize
+
+    /// What else the core tells about an image in the cell of a table, or `nil` for one elsewhere.
+    var cell: Cell?
+
+    /// The room of an image in the cell of a table besides ``maximumWidth``.
+    struct Cell: Hashable, Sendable {
+        /// The largest width in points that the frame of a low picture can have, such as a badge.
+        var largestWidth: CGFloat
+
+        /// The size in points of the letters of the table.
+        var pointSize: CGFloat
+    }
+
+    /// The largest width in points that a frame can have.
+    var largestWidth: CGFloat { cell?.largestWidth ?? maximumWidth }
 
     /// Creates a context, for example to test a renderer.
     ///
@@ -207,7 +226,7 @@ package final class ImageRenderer: Sendable {
             guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else {
                 return nil
             }
-            let scale = min(1, max(1, context.maximumWidth) / size.width)
+            let scale = min(1, max(1, context.largestWidth) / size.width)
             return CGSize(width: size.width * scale, height: size.height * scale)
         case .unknown:
             return CoreImageSizes.box(of: image, in: context, with: sizes)

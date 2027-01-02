@@ -134,7 +134,7 @@ extension MarkdownSurfaceView {
         of layout: DocumentLayout,
         scale: CGFloat
     ) {
-        let images = layout.images(in: area)
+        let images = imagesWithViews(in: area, of: layout)
         guard !images.isEmpty || !imageHosts.isEmpty else {
             return
         }
@@ -148,8 +148,12 @@ extension MarkdownSurfaceView {
                 continue
             }
             host.show(image)
-            let frame = Self.frame(of: image, in: layout, scale: scale)
+            let (container, origin) = place(of: image)
+            let frame = Self.frame(of: image, in: layout, from: origin, scale: scale)
             UIView.performWithoutAnimation {
+                if host.view.superview !== container {
+                    container.addSubview(host.view)
+                }
                 host.view.isHidden = false
                 if host.view.frame != frame {
                     host.view.frame = frame
@@ -159,15 +163,43 @@ extension MarkdownSurfaceView {
         }
     }
 
-    /// Returns the frame of an image's view, whose size stays the same wherever the image moves.
+    /// Returns the images in an area of the document that get a view.
+    ///
+    /// The lines of a text end at the edge of the screen, but the text decides how many columns a table
+    /// has. So only the images within half the card's width of what the reader sees get a view, as for
+    /// the tiles, and the others wait until the card scrolls there. The images on a card that has no
+    /// view yet wait for the layout pass that shows the card.
+    private func imagesWithViews(in area: CGRect, of layout: DocumentLayout) -> [PlacedImage] {
+        layout.images(in: area) { id in
+            guard let visible = cardViews[id]?.visibleContent else {
+                return 0..<0
+            }
+            let margin = (visible.upperBound - visible.lowerBound) / 2
+            return visible.lowerBound - margin..<visible.upperBound + margin
+        }
+    }
+
+    /// Returns the view that holds the view of an image, and the point of this view at its origin.
+    ///
+    /// The views of the images in a table lie on its card, which moves and clips them with the text.
+    func place(of image: PlacedImage) -> (container: UIView, origin: CGPoint) {
+        guard let card = image.card.flatMap({ cardViews[$0] }) else {
+            return (cardContainer, .zero)
+        }
+        return (card.imageContainer(), card.contentOrigin)
+    }
+
+    /// Returns the frame of an image's view from a point of the document, whose size stays the same
+    /// wherever the image moves.
     private static func frame(
         of image: PlacedImage,
         in layout: DocumentLayout,
+        from origin: CGPoint,
         scale: CGFloat
     ) -> CGRect {
         CGRect(
-            x: round(image.frame.minX, scale: scale),
-            y: pixelAligned(image.frame.minY, in: layout, scale: scale),
+            x: round(image.frame.minX - origin.x, scale: scale),
+            y: pixelAligned(image.frame.minY, in: layout, scale: scale) - origin.y,
             width: round(image.frame.width, scale: scale),
             height: round(image.frame.height, scale: scale)
         )
@@ -175,7 +207,20 @@ extension MarkdownSurfaceView {
 
     /// Makes the view of an image that the reader sees, or returns `nil` for any other image.
     private func makeImageHost(for image: PlacedImage, in visible: CGRect) -> ImageHost? {
-        Self.isOnScreen(image.frame, in: visible) ? makeImageHost(for: image) : nil
+        let card = image.card.flatMap { cardViews[$0] }
+        let isBesideScreen =
+            card.map { !$0.visibleContent.overlaps(image.frame.minX..<image.frame.maxX) } ?? false
+        return Self.isOnScreen(image.frame, in: visible) && !isBesideScreen
+            ? makeImageHost(for: image) : nil
+    }
+
+    /// Returns how far in points an image lies from what the reader sees, above, below or beside it.
+    private func distance(of image: PlacedImage, from visible: CGRect) -> CGFloat {
+        let content = image.card.flatMap { cardViews[$0]?.visibleContent }
+        let beside = content.map {
+            max(0, $0.lowerBound - image.frame.maxX, image.frame.minX - $0.upperBound)
+        }
+        return max(Self.distance(of: image.frame, from: visible), beside ?? 0)
     }
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
@@ -186,7 +231,7 @@ extension MarkdownSurfaceView {
         if let start = fadeStart(of: .image(Int(image.id))) {
             host.view.layer.fadeIn(from: start)
         }
-        addHidden(host.view, of: host.controller)
+        addHidden(host.view, of: host.controller, to: place(of: image).container)
         imageHosts[image.id] = host
         return host
     }
@@ -227,7 +272,7 @@ extension MarkdownSurfaceView {
         }
     }
 
-    /// Adds the view of a renderer to the container and hides it until its place is known.
+    /// Adds the view of a renderer to a container and hides it until its place is known.
     ///
     /// UIKit supports a sheet or a cover only from a controller in the hierarchy of the page, so
     /// ``pageController`` becomes the parent while this view is in a window.
@@ -235,14 +280,19 @@ extension MarkdownSurfaceView {
     /// - Parameters:
     ///   - view: The view to add.
     ///   - controller: The hosting controller of a SwiftUI view, or `nil` for a UIKit view.
-    private func addHidden(_ view: UIView, of controller: UIViewController?) {
+    ///   - container: The view that holds it from now on.
+    private func addHidden(
+        _ view: UIView,
+        of controller: UIViewController?,
+        to container: UIView
+    ) {
         view.isHidden = true
         if let controller, window != nil, let parent = pageController {
             parent.addChild(controller)
-            cardContainer.addSubview(view)
+            container.addSubview(view)
             controller.didMove(toParent: parent)
         } else {
-            cardContainer.addSubview(view)
+            container.addSubview(view)
         }
         cachedElements = nil
     }
@@ -264,15 +314,15 @@ extension MarkdownSurfaceView {
         let visible = visibleRect()
         let area = nearArea(of: visible, in: layout)
         guard !area.isNull, !area.isEmpty,
-            let image = layout.images(in: area).filter({ imageHosts[$0.id] == nil }).min(by: {
-                Self.distance(of: $0.frame, from: visible)
-                    < Self.distance(of: $1.frame, from: visible)
-            })
+            let image = imagesWithViews(in: area, of: layout)
+                .filter({ imageHosts[$0.id] == nil })
+                .min(by: { distance(of: $0, from: visible) < distance(of: $1, from: visible) })
         else {
             return false
         }
         let scale = max(1, traitCollection.displayScale)
-        makeImageHost(for: image).layout(at: Self.frame(of: image, in: layout, scale: scale).size)
+        let frame = Self.frame(of: image, in: layout, from: .zero, scale: scale)
+        makeImageHost(for: image).layout(at: frame.size)
         setNeedsLayout()
         return true
     }
@@ -432,8 +482,10 @@ extension MarkdownSurfaceView {
         guard shownLink(at: point) == nil, reactingTaskBox(at: point) == nil else {
             return false
         }
-        let views = customHosts.values.map(\.view) + imageHosts.values.map(\.view)
-        return !views.contains { view in
+        let images = imageHosts.values.filter { host in
+            host.image.card.flatMap { cardViews[$0]?.frame.contains(point) } ?? true
+        }
+        return !(customHosts.values.map(\.view) + images.map(\.view)).contains { view in
             !view.isHidden && view.convert(view.bounds, to: self).contains(point)
         }
     }
@@ -452,7 +504,7 @@ extension MarkdownSurfaceView {
         if let start = fadeStart(of: .block(block.id)) {
             host.view.layer.fadeIn(from: start)
         }
-        addHidden(host.view, of: host.controller)
+        addHidden(host.view, of: host.controller, to: cardContainer)
         customHosts[block.id] = host
         return host
     }

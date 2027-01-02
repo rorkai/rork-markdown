@@ -153,14 +153,14 @@ pub use layout::{
     RmdFontMetrics, RmdFontSource, RmdFontState, RmdFontTable, RmdFontTraits, RmdFormula,
     RmdFormulaDelimiters, RmdFormulaFonts, RmdFormulaFontsCallback, RmdFormulas, RmdFragmentId,
     RmdFragmentLine, RmdFragmentMetrics, RmdFragmentParagraph, RmdFragmentRectangle, RmdFrame,
-    RmdGlyphBounds, RmdGraphemeEdges, RmdHorizontalAlignment, RmdImageSizeCallback, RmdImageSizes,
-    RmdItem, RmdItemPlace, RmdItemPositionKind, RmdItemSize, RmdKeptFragments, RmdLaidOutElement,
-    RmdLayoutCallbacks, RmdLayoutFragment, RmdLayoutFragmentContents, RmdLayoutJob, RmdLayoutStyle,
-    RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule, RmdListItemStart,
-    RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdMakeFragmentCallback, RmdMargins,
-    RmdOutline, RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind, RmdPlaceInView,
-    RmdPlacedBlock, RmdPlacedFragment, RmdQuote, RmdQuoteRule, RmdQuoteStyle, RmdQuotedText,
-    RmdRecentLayouts, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdScrollEvent,
+    RmdGlyphBounds, RmdGraphemeEdges, RmdHorizontalAlignment, RmdImageRoom, RmdImageSizeCallback,
+    RmdImageSizes, RmdItem, RmdItemPlace, RmdItemPositionKind, RmdItemSize, RmdKeptFragments,
+    RmdLaidOutElement, RmdLayoutCallbacks, RmdLayoutFragment, RmdLayoutFragmentContents,
+    RmdLayoutJob, RmdLayoutStyle, RmdLayoutStyleValues, RmdLineBreaksCallback, RmdLineHeightRule,
+    RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdMakeFragmentCallback,
+    RmdMargins, RmdOutline, RmdPadding, RmdParagraphStyle, RmdPathElement, RmdPathElementKind,
+    RmdPlaceInView, RmdPlacedBlock, RmdPlacedFragment, RmdQuote, RmdQuoteRule, RmdQuoteStyle,
+    RmdQuotedText, RmdRecentLayouts, RmdRect, RmdRectangleKind, RmdReleaseCallback, RmdScrollEvent,
     RmdScrollPosition, RmdSection, RmdSectionPlace, RmdSelectedArea, RmdSelectedItem,
     RmdSelectedTexts, RmdSelectionRect, RmdShouldContinueCallback, RmdSimplification,
     RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback, RmdStyleFontCallback, RmdStyleRun,
@@ -232,7 +232,7 @@ pub use layout::{
     rmd_layout_fragment_paragraph, rmd_layout_fragment_right_of_lines, rmd_layout_job_free,
     rmd_layout_job_run, rmd_layout_style_create, rmd_layout_style_free, rmd_recent_layouts_add,
     rmd_recent_layouts_create, rmd_recent_layouts_free, rmd_selected_texts_create,
-    rmd_selected_texts_free, rmd_touched_text_free,
+    rmd_selected_texts_free, rmd_text_element_images_without_text, rmd_touched_text_free,
 };
 
 pub use code_header::{
@@ -311,7 +311,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 62_u32;
+pub const RMD_ABI_VERSION: u32 = 63_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -447,6 +447,7 @@ enum Function {
     LayoutJobFree,
     TableMeasuresContents,
     TextElementCopy,
+    TextElementImagesWithoutText,
     DocumentUpdateCreate,
     DocumentUpdateFree,
     DocumentStyleCreate,
@@ -1247,6 +1248,7 @@ impl Function {
             Self::LayoutJobFree => "rmd_layout_job_free",
             Self::TableMeasuresContents => "rmd_table_measures_contents",
             Self::TextElementCopy => "rmd_text_element_copy",
+            Self::TextElementImagesWithoutText => "rmd_text_element_images_without_text",
             Self::DocumentUpdateCreate => "rmd_document_update_create",
             Self::DocumentUpdateFree => "rmd_document_update_free",
             Self::DocumentStyleCreate => "rmd_document_style_create",

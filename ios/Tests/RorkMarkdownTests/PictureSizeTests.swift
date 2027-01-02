@@ -147,6 +147,41 @@ func viewsWithOneAddressComeToRest() async throws {
 }
 
 @MainActor
+@Test("A picture in a table shows at its own size or takes an equal part of the text")
+func picturesInATableGetTheirSizes() async throws {
+    let page = try await PicturePage(
+        """
+        | Status of the build | Picture |
+        | --- | --- |
+        | ![a](a.png) | Words |
+        | More words | Words |
+        | Words | ![b](b.png) |
+        """
+    )
+    let layout = page.document.layout
+    #expect(page.boxes[0].height == max(20, page.boxes[0].width))
+    #expect(page.boxes[0] == page.boxes[1])
+
+    let rows = layout.allFragments().map(\.serial)
+    page.pictures.sizes = ["a": CGSize(width: 76, height: 20)]
+    await page.settle()
+    #expect(page.boxes[0] == CGSize(width: 76, height: 20))
+    let changed = zip(rows, layout.allFragments().map(\.serial)).map { $0 != $1 }
+    #expect(changed == [false, true, false, false])
+
+    page.pictures.sizes["b"] = CGSize(width: 900, height: 600)
+    await page.settle()
+    let photo = page.boxes[1]
+    #expect(photo.width > LayoutSample.width / 3 && photo.width < LayoutSample.width / 2)
+    #expect(abs(photo.height * 1.5 - photo.width) < 0.01)
+
+    layout.setImageRenderer(nil)
+    await page.settle()
+    #expect(page.boxes.isEmpty)
+    #expect(layout.allFragments()[1].layout.text == "a\tWords")
+}
+
+@MainActor
 @Test("A new view of an image that starts with its preview again changes nothing")
 func newViewRepeatsTheSizesOfTheEarlierOne() {
     let image = PlacedImage(

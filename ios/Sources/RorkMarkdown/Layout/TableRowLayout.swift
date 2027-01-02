@@ -46,6 +46,7 @@ package final class TableRowLayout: LayoutFragment {
     package var textLength: Int { block.textLength }
     package var lines: LineFragments { block.lines }
     package var formulas: [FormulaAttachment] { block.formulas }
+    package var images: [ImageAttachment] { block.images }
     package var verticalInkExtent: ClosedRange<CGFloat>? { 0...height }
     package var advance: CGFloat { height }
     package var contentWidth: CGFloat { columns.extent.upperBound }
@@ -74,7 +75,7 @@ package final class TableRowLayout: LayoutFragment {
         links = block.links.filter { link in
             let next = block.stacks.partitioningIndex { $0.text.lowerBound > link.range.lowerBound }
             let cell = block.stacks[safe: next - 1]?.text ?? 0..<0
-            return cell.count > 1
+            return cell.count > 1 || !block.images.within(cell).isEmpty
                 || !Self.shownText(of: block.copiedText(in: cell) ?? "").isEmpty
         }
         shapes = TableRowShapes(

@@ -33,9 +33,6 @@ extension MarkdownSurfaceView {
             cardViews[id] = nil
             remove(card)
         }
-        if !highlightedRects.isEmpty {
-            drawHighlight()
-        }
         if !needed.isEmpty, let window {
             CardPool.pool(for: window).buildSpareCards(
                 in: self,

@@ -31,8 +31,7 @@ Markdown(note.text, isComplete: note.isComplete)
 
 A frame wraps with the text around it, inside lists and quotes too. An image between words that is
 no higher than ``MarkdownImageContext/lineHeight`` lies in the middle of the letters and leaves its
-line as it is. The line grows to hold a higher one. An image in a table cell keeps its alternative
-text.
+line as it is. The line grows to hold a higher one.
 
 ### Tell the size once the picture is there
 
@@ -108,6 +107,29 @@ a closure that always does the same, because the view keeps the old renderer whe
 While the text grows, an image shows nothing until its whole address has arrived. Its frame appears
 then.
 
+### Show images in tables
+
+A column is as wide as the widest frame in it, and the views of the images scroll sideways with the
+text of the table. A table with many badges therefore scrolls instead of shrinking them to the
+screen.
+
+A table can have many more columns than fit on the screen. The Markdown view makes the view of an
+image in a hidden column once the reader scrolls to within half the width of the table's card, so
+the picture does not load before that. If your app returned ``MarkdownImageSize/unknown``, the column
+can then get wider.
+
+A frame never depends on how wide its column is. If your app returns
+``MarkdownImageSize/unknown``, a badge that is alone shows at its own size, up to 16 times the size of
+the letters in width. A large picture that is alone takes an equal part of the text's width for each
+column, so two screenshots side by side fill the width of a phone. Until the picture is there, its
+frame is a square of 20 points, or as high as the letters if they are higher. A row of badges then
+keeps its height when they arrive. An image beside words is at most as high as the letters, as in a
+paragraph.
+
+If your app chooses the size, ``MarkdownImageContext/maximumWidth`` is that equal part, but at least 8
+times the size of the letters. A `<br>` in a cell ends a line, so a picture above its caption counts
+as alone.
+
 ### Choose which addresses to load
 
 The text decides which images it has, and your app may show text that it did not write. A request for
@@ -171,6 +193,18 @@ struct PhotoView: View {
 Your view can show a notice in the same frame when a picture cannot load. If the address alone tells
 that, return a smaller frame for it.
 
+### Keep many images on a screen cheap
+
+Each picture is a SwiftUI view with a hosting controller of its own. The Markdown view makes the views
+on the screen in the frame that first shows them, and those near the screen one after another in spare
+time. Making and dropping the view of a small picture took a Mac about a millisecond (iOS 27.2
+simulator, 2027-01-02), so nobody notices a few of them on a screen.
+
+With dozens of them on a screen, such as in a long table of badges, a fast scroll can need several
+views in one frame, and that frame comes late. Keep the views of such pictures simple, for example an
+`Image` without a shadow, a blur or an animation. If your app shows documents that hold little else
+than badges, it can also return ``MarkdownImageSize/alternativeText`` for these addresses.
+
 ### Handle taps
 
 A button in your view takes its own taps. A tap on an image inside a link opens the link unless your
@@ -229,5 +263,9 @@ image without alternative text has no such element.
 An image in a link is one element with the link, which reads the alternative text and opens the
 link. VoiceOver does not find the controls of your view there. If the image has no alternative text,
 VoiceOver reads the address of the link.
+
+Each cell of a table is one element, which reads the alternative texts of its images among the words.
+A double tap on it touches the image, so a view that opens the picture still does. VoiceOver does not
+find the separate controls of your view there.
 
 Smart Invert leaves the colors of your view as they are.

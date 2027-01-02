@@ -544,9 +544,9 @@ func callEveryTextExport(state: OpaquePointer?, element: OpaquePointer?) -> [Rmd
         return traits & known == traits
     }
     let formulaFonts: RmdFormulaFontsCallback = { _, _, fonts in fonts != nil }
-    let imageSize: RmdImageSizeCallback = { _, _, width, height, outWidth, outHeight in
-        outWidth?.pointee = width
-        outHeight?.pointee = height
+    let imageSize: RmdImageSizeCallback = { _, _, room, width, height in
+        width?.pointee = room?.pointee.maximum_width ?? 0
+        height?.pointee = room?.pointee.line_height ?? 0
         return true
     }
     let bulletBounds: RmdBulletBoundsCallback = { _, _, bounds in
@@ -672,9 +672,11 @@ func callEveryDocumentExport(parser: OpaquePointer?, text: [UInt8]) -> [RmdStatu
         rmd_text_element_is_equal(element, element, &isEqual),
     ]
     var copy: OpaquePointer?
+    var imageCount = 0
     var update: OpaquePointer?
     statuses += [
         rmd_text_element_copy(element, &copy),
+        rmd_text_element_images_without_text(element, nil, 0, &imageCount),
         rmd_text_element_free(&copy),
         rmd_document_update_create(content, &update),
     ]
@@ -756,13 +758,13 @@ private func documentCallbacks(of host: LayoutHost) -> RmdDocumentCallbacks {
         _,
         element,
         image,
-        maximumWidth,
-        lineHeight,
+        room,
         textSize,
         width,
         height in
-        width?.pointee = maximumWidth + Double(image)
-        height?.pointee = lineHeight + Double(textSize)
+        let cell = room?.pointee.is_in_cell == true ? room?.pointee.cell_point_size ?? 0 : 0
+        width?.pointee = (room?.pointee.cell_column_share ?? 0) + Double(image)
+        height?.pointee = cell + Double(textSize)
         return element != nil
     }
     let codeView: RmdCodeViewCallback = { _, language, length in
@@ -833,7 +835,7 @@ private func changeEveryPart(
         rmd_document_layout_height_at_width(layout, 320, kept[0], &height),
         rmd_document_layout_keep_heights_off_screen(layout),
         rmd_document_layout_update_heights_off_screen(layout, &change),
-        rmd_document_layout_images_changed(layout, &change),
+        rmd_document_layout_images_changed(layout, true, nil, 0, &change),
         rmd_document_layout_discard_lines(layout),
         rmd_document_layout_restore_lines(layout),
     ]

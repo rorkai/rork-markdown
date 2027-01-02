@@ -7,7 +7,9 @@ public enum MarkdownImageSize: Hashable, Sendable {
     /// A frame of this size in points, which stays as it is when the picture arrives.
     ///
     /// A frame wider than ``MarkdownImageContext/maximumWidth`` shrinks to that width and keeps its
-    /// proportions. A size that is not positive and finite counts as ``alternativeText``.
+    /// proportions. In the cell of a table, it shrinks only to 16 times the size of the letters if that
+    /// is more, so a badge keeps its size. A size that is not positive and finite counts as
+    /// ``alternativeText``.
     case fixed(CGSize)
 
     /// The app learns the size only once the picture is there.
@@ -15,7 +17,8 @@ public enum MarkdownImageSize: Hashable, Sendable {
     /// An image that is alone then gets a frame in the shape 3:2, as wide as its line but at most 480
     /// points wide and 320 points high. One between words gets a square as high as the letters. The
     /// frame takes the shape of the picture once the view of the image tells its size with
-    /// ``SwiftUICore/View/markdownImageSize(_:)``.
+    /// ``SwiftUICore/View/markdownImageSize(_:)``. In the cell of a table, an image that is alone gets a
+    /// square of 20 points, or as high as the letters if they are higher.
     case unknown
 
     /// The image shows its alternative text, and the renderer makes no view for it.

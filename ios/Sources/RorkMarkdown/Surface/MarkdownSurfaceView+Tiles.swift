@@ -217,8 +217,11 @@ extension MarkdownSurfaceView {
                 return
             }
         }
-        updateImages(in: area, visible: visible, of: layout, scale: scale)
         placeCards(in: area, of: layout, scale: scale)
+        updateImages(in: area, visible: visible, of: layout, scale: scale)
+        if !highlightedRects.isEmpty {
+            drawHighlight()
+        }
         var needed: Set<TileKey> = []
         var tilesOffScreen: [(tile: TileLayer, distance: CGFloat)] = []
         for fragment in layout.fragments(drawingIn: area) {
@@ -422,11 +425,10 @@ extension MarkdownSurfaceView {
         guard let id = part.card, let card = cardViews[id] else {
             return TileHost(layer: layer, origin: .zero)
         }
-        let scroll = card.scrollView
         return TileHost(
             layer: card.contentView.layer,
-            origin: CGPoint(x: card.contentLeft, y: card.frame.minY + scroll.frame.minY),
-            visible: scroll.bounds.minX + card.contentLeft..<scroll.bounds.maxX + card.contentLeft
+            origin: card.contentOrigin,
+            visible: card.visibleContent
         )
     }
 

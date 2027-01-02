@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 use rork_markdown_layout::attributed_text::TextShape;
 use rork_markdown_layout::block_text::{
-    Attachment, BlockText, BlockTextOptions, Bounds, Bullet, CodeColor, Formula, FormulaKind,
-    Heading, Host, ImageRequest, Link, ListItemStart, MeasuredLine, Quote, QuotedText, TextMarker,
-    TextMarkerKind, ThematicBreak,
+    Attachment, BlockText, BlockTextOptions, Bounds, Bullet, CellRoom, CodeColor, Formula,
+    FormulaKind, Heading, Host, ImageRequest, Link, ListItemStart, MeasuredLine, Quote, QuotedText,
+    TextMarker, TextMarkerKind, ThematicBreak,
 };
 use rork_markdown_layout::font_state::{FontState, FormulaFonts};
 use rork_markdown_layout::fragment::TextRun;
@@ -303,23 +303,60 @@ pub type RmdFormulaFontsCallback = Option<
     unsafe extern "C" fn(context: *mut c_void, font: u32, out_fonts: *mut RmdFormulaFonts) -> bool,
 >;
 
+/// The room that an image has in its text.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct RmdImageRoom {
+    /// The width in points of the lines of the image's paragraph, or the largest width of the box of
+    /// an image in a table cell.
+    pub maximum_width: f64,
+    /// The height in points of a line of letters around the image.
+    pub line_height: f64,
+    /// Whether the image is in a table cell. The lengths below are 0 elsewhere.
+    pub is_in_cell: bool,
+    /// The size in points of the letters of the table.
+    pub cell_point_size: f64,
+    /// The width in points of an equal part of the document for the text of each column, but at least
+    /// 8 times the size of the letters.
+    pub cell_column_share: f64,
+}
+
+impl RmdImageRoom {
+    pub(super) fn new(image: &ImageRequest) -> Self {
+        let cell = image.cell;
+        Self {
+            maximum_width: image.maximum_width,
+            line_height: image.line_height,
+            is_in_cell: cell.is_some(),
+            cell_point_size: cell.map_or(0.0, |cell| cell.point_size),
+            cell_column_share: cell.map_or(0.0, |cell| cell.width_of_column()),
+        }
+    }
+
+    /// Returns the room in a table cell, or `None` for an image outside a table.
+    pub(super) fn cell(&self) -> Option<CellRoom> {
+        self.is_in_cell.then_some(CellRoom {
+            point_size: self.cell_point_size,
+            column_share: self.cell_column_share,
+        })
+    }
+}
+
 /// Gives the size of the box that takes the place of an image.
 ///
-/// `image` is the index of the image's record in the element. The lines of its paragraph are
-/// `maximum_width` points wide, and a line of letters around it is `line_height` points high.
-/// `out_width` and `out_height` point to numbers of the core that are 0. The callback writes there
-/// the size in points and returns true, or returns false to show the alternative text of the image.
-/// A size that is not positive and finite counts as false. The core asks at most once for each
-/// image, in the order of the text. It does not ask for one whose address has not arrived, for one
-/// in the alternative text of another image, or for one that is nested so deep that the core shows
-/// only the text there. It holds no lock while the callback runs. The outputs are valid only during
-/// the call.
+/// `image` is the index of the image's record in the element, and `room` is the room that the image
+/// has. `out_width` and `out_height` point to numbers of the core that are 0. The callback writes
+/// there the size in points and returns true, or returns false to show the alternative text of the
+/// image. A size that is not positive and finite counts as false. The core asks at most once for
+/// each image, in the order of the text. It does not ask for one whose address has not arrived, for
+/// one in the alternative text of another image, or for one that is nested so deep that the core
+/// shows only the text there. It holds no lock while the callback runs. The room and the outputs are
+/// valid only during the call.
 pub type RmdImageSizeCallback = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
         image: u32,
-        maximum_width: f64,
-        line_height: f64,
+        room: *const RmdImageRoom,
         out_width: *mut f64,
         out_height: *mut f64,
     ) -> bool,
@@ -897,14 +934,14 @@ impl Host for TextCallbacks<'_> {
         }
         let callback = self.functions.image_size?;
         let record = u32::try_from(image.record).ok()?;
+        let room = RmdImageRoom::new(image);
         let (mut width, mut height) = (0.0, 0.0);
-        // SAFETY: As in `font`, for `RmdImageSizeCallback`, `width` and `height`.
+        // SAFETY: As in `font`, for `RmdImageSizeCallback`, `room`, `width` and `height`.
         let has_size = unsafe {
             callback(
                 self.functions.context,
                 record,
-                image.maximum_width,
-                image.line_height,
+                &raw const room,
                 &raw mut width,
                 &raw mut height,
             )

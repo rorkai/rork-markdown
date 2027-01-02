@@ -21,6 +21,17 @@ struct PictureSizes {
     /// by the ``PlacedImage/id`` of the image.
     private var told: [UInt32: (source: String, sizes: [CGSize])] = [:]
 
+    /// The addresses whose pictures told something new since ``takeChangedSources()`` last ran.
+    ///
+    /// They are UTF-8, because the core tells addresses apart that are equal as strings of Swift.
+    private var changedSources: Set<[UInt8]> = []
+
+    /// Returns the addresses whose images need other boxes since the last call, in UTF-8.
+    mutating func takeChangedSources() -> Set<[UInt8]> {
+        defer { changedSources = [] }
+        return changedSources
+    }
+
     /// Takes the size that the view of an image told, unless it is not positive and finite.
     ///
     /// - Parameters:
@@ -44,7 +55,10 @@ struct PictureSizes {
         sizes.removeAll { $0 == size }
         sizes.append(size)
         told[image.id] = (source, sizes)
-        known = CoreImageSizes.adding(size, ofPictureAt: source, to: known) ?? known
+        if let sizes = CoreImageSizes.adding(size, ofPictureAt: source, to: known) {
+            known = sizes
+            changedSources.insert(Array(source.utf8))
+        }
     }
 
     /// Forgets the pictures that a document no longer has, because another text took the place of the

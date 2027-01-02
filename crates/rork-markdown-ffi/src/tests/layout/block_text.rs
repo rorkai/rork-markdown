@@ -1,5 +1,6 @@
 //! Tests of the exports that build the text of a block with the attributes of a style.
 
+use super::document::output;
 use super::*;
 use crate::tests::content::{TestContent, free as free_element, take_patch};
 
@@ -134,8 +135,7 @@ unsafe extern "C" fn find_formula_fonts(
 unsafe extern "C" fn size_of_image(
     context: *mut c_void,
     image: u32,
-    _maximum_width: f64,
-    _line_height: f64,
+    _room: *const RmdImageRoom,
     out_width: *mut f64,
     out_height: *mut f64,
 ) -> bool {
@@ -322,6 +322,23 @@ fn a_thematic_break_comes_with_the_shape_that_keeps_room_for_it() {
         .collect();
     assert_eq!(shapes, [(0, 3.5)]);
     free(text);
+}
+
+#[test]
+fn a_line_break_in_a_cell_leaves_an_image_alone() {
+    for (text, expected) in [
+        ("a ![](b)\n", vec![]),
+        ("|![](c)<br>d|![](e) f|\n|-|-|\n", vec![3]),
+    ] {
+        let block = Block::new(text);
+        let mut records = [u32::MAX; 2];
+        // SAFETY: The element is valid, and the array has room for two records.
+        let (status, count) = output(|count| unsafe {
+            let element = block.element.as_ref();
+            rmd_text_element_images_without_text(element, records.as_mut_ptr(), 2, count)
+        });
+        assert_eq!((status, &records[..count]), (RMD_OK, &expected[..]));
+    }
 }
 
 #[test]

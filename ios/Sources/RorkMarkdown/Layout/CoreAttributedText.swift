@@ -30,25 +30,27 @@ final class CoreAttributedText: Sendable {
     /// - Parameters:
     ///   - text: The text.
     ///   - colors: The colors by the numbers that the text has for them.
-    ///   - images: The images that have boxes, in the order of the text.
-    ///   - renderer: The renderer that gave the boxes their sizes.
+    ///   - element: The element that the text shows.
+    ///   - renderer: The renderer that gave the boxes of images their sizes, or `nil` for a text in
+    ///     which every image is its alternative text.
     init(
         taking text: OpaquePointer,
         colors: [UIColor],
-        images: [MarkdownImage],
+        element: TextElement,
         renderer: ImageRenderer?
     ) throws(CoreFontState.Failure) {
         var contents = RmdAttributedTextContents()
         let status = rmd_attributed_text_contents(text, &contents)
         self.contents = contents
         self.colors = colors
-        attachments =
-            renderer.map { renderer in
-                let boxes = UnsafeBufferPointer(
-                    start: contents.attachments,
-                    count: contents.attachment_count
-                )
-                return zip(boxes, images).map { box, image in
+        let boxes = UnsafeBufferPointer(
+            start: contents.attachments,
+            count: contents.attachment_count
+        )
+        if let renderer, !boxes.isEmpty {
+            let images = ElementImages(of: element)
+            attachments = boxes.compactMap { box in
+                images[startingAt: box.identity].map { image in
                     AttachmentSpan(
                         location: Int(box.offset),
                         identity: box.identity,
@@ -56,7 +58,10 @@ final class CoreAttributedText: Sendable {
                         renderer: renderer
                     )
                 }
-            } ?? []
+            }
+        } else {
+            attachments = []
+        }
         pointer = text
         guard status == RMD_OK else {
             throw .status(status)
@@ -259,7 +264,8 @@ class TextRequests {
     /// The style of the latest text, which is simplified already.
     private(set) var style: CoreLayoutStyle?
 
-    private var records: ElementRecords?
+    /// The element of the latest text, or `nil` for a text that no image can come up in.
+    private var element: TextElement?
 
     /// The renderer that gives the box of each image its size, or `nil` to show the alternative
     /// text of every image.
@@ -271,25 +277,20 @@ class TextRequests {
     /// Whether the text gives up part of its style, so that its formulas show their source.
     private(set) var isSimplified = false
 
-    /// The images of the paragraph or the heading that the core last asked about, with the
-    /// positions of its records.
-    private var paragraph: (records: Range<Int>, images: ParagraphImages)?
-
-    /// The images that got a size, in the order of the text.
-    private(set) var images: [MarkdownImage] = []
+    /// The images of the element, once the core asked about one.
+    private var images: ElementImages?
 
     /// Sets what the next text takes.
     ///
     /// - Parameters:
-    ///   - records: The records of the element or of a table cell, or `nil` for a question that
-    ///     no image can come up in.
+    ///   - element: The element, or `nil` for a text that no image can come up in.
     ///   - state: The font state that lays out the text.
     ///   - style: The style of the text, which is simplified already.
     ///   - simplification: What the text gives up of its style.
     ///   - imageRenderer: The renderer of images in a text that keeps its style.
     ///   - imageSizes: The sizes of the pictures that the document knows.
     func start(
-        _ records: ElementRecords?,
+        _ element: TextElement?,
         state: CoreFontState,
         style: CoreLayoutStyle,
         simplification: CoreBlockLayout.Simplification,
@@ -298,23 +299,21 @@ class TextRequests {
     ) {
         self.state = state
         self.style = style
-        self.records = records
+        self.element = element
         isSimplified = simplification != .none
         self.imageRenderer = isSimplified ? nil : imageRenderer
         self.imageSizes = imageSizes
-        paragraph = nil
-        images = []
+        images = nil
     }
 
     /// Lets go of what the latest text took.
     func finish() {
         state = nil
         style = nil
-        records = nil
+        element = nil
         imageRenderer = nil
         imageSizes = nil
-        paragraph = nil
-        images = []
+        images = nil
     }
 
     /// Returns the object that a callback has as its context.
@@ -379,20 +378,12 @@ class TextRequests {
     static let imageSize: RmdImageSizeCallback = {
         context,
         record,
-        maximumWidth,
-        lineHeight,
+        room,
         width,
         height in
-        guard let requests = context.map(TextRequests.at), let width, let height
+        guard let requests = context.map(TextRequests.at), let room, let width, let height,
+            let size = requests.size(ofImageAt: Int(record), in: room.pointee)
         else {
-            return false
-        }
-        let size = requests.size(
-            ofImageAt: Int(record),
-            maximumWidth: maximumWidth,
-            lineHeight: lineHeight
-        )
-        guard let size else {
             return false
         }
         width.pointee = size.width
@@ -400,42 +391,14 @@ class TextRequests {
         return true
     }
 
-    private func size(
-        ofImageAt record: Int,
-        maximumWidth: CGFloat,
-        lineHeight: CGFloat
-    ) -> CGSize? {
-        guard let imageRenderer, let style, let image = paragraphImages(around: record)[record]
-        else {
+    private func size(ofImageAt record: Int, in room: RmdImageRoom) -> CGSize? {
+        guard let imageRenderer, let style, let element else {
             return nil
         }
-        let context = MarkdownImageContext(
-            maximumWidth: maximumWidth,
-            lineHeight: lineHeight,
-            dynamicTypeSize: style.style.dynamicTypeSize
-        )
-        guard let size = imageRenderer.size(of: image, in: context, with: imageSizes) else {
-            return nil
-        }
-        images.append(image)
-        return size
-    }
-
-    /// Returns the images of the paragraph, the heading or the table cell that holds a record.
-    ///
-    /// The core asks for the images in the order of the text, so each paragraph is read once.
-    private func paragraphImages(around record: Int) -> ParagraphImages {
-        if let paragraph, paragraph.records.contains(record) {
-            return paragraph.images
-        }
-        guard let records else {
-            preconditionFailure("The core asks for an image before a text starts.")
-        }
-        let start =
-            records[..<record].lastIndex { $0.kind == .paragraph || $0.kind == .heading } ?? 0
-        let images = ParagraphImages(under: start, in: records)
-        paragraph = (start..<start + Int(records[start].size), images)
-        return images
+        let images = images ?? ElementImages(of: element)
+        self.images = images
+        let context = MarkdownImageContext(room, dynamicTypeSize: style.style.dynamicTypeSize)
+        return images[record].flatMap { imageRenderer.size(of: $0, in: context, with: imageSizes) }
     }
 }
 
@@ -461,15 +424,14 @@ extension RmdFormulaFonts {
 extension CoreFontState {
     /// Builds the text of an element or of one table cell with the attributes of a style.
     ///
-    /// The text of a table row holds the texts of its cells with a tab between two of them.
+    /// The text of a table row holds the texts of its cells with a tab between two of them. Every
+    /// image is its alternative text.
     ///
     /// - Parameters:
     ///   - records: The records of the element or of the cell.
     ///   - style: The style.
     ///   - width: The width in points of the block.
     ///   - wrappingWidth: The width in points that lines break to fit, or infinity for none.
-    ///   - imageRenderer: The renderer that gives the box of each image its size, or `nil` to show
-    ///     the alternative text of every image.
     ///   - simplification: What the text gives up of its style so that the core takes it.
     /// - Returns: The text.
     /// - Throws: ``Failure/status(_:)`` if the core refuses a font.
@@ -478,16 +440,15 @@ extension CoreFontState {
         style: CoreLayoutStyle,
         width: CGFloat,
         wrappingWidth: CGFloat,
-        imageRenderer: ImageRenderer? = nil,
         simplification: CoreBlockLayout.Simplification = .none
     ) throws(Failure) -> CoreAttributedText {
         let requests = TextRequests()
         requests.start(
-            records,
+            nil,
             state: self,
             style: style,
             simplification: simplification,
-            imageRenderer: imageRenderer
+            imageRenderer: nil
         )
         var text: OpaquePointer?
         let status = withExtendedLifetime(requests) {
@@ -497,7 +458,7 @@ extension CoreFontState {
                 context: Unmanaged.passUnretained(requests).toOpaque(),
                 font: TextRequests.font,
                 formula_fonts: TextRequests.formulaFonts,
-                image_size: requests.imageRenderer == nil ? nil : TextRequests.imageSize,
+                image_size: nil,
                 bullet_bounds: TextRequests.bulletBounds,
                 cell: records.cell.map(UInt32.init) ?? RMD_NO_INDEX,
                 is_plain_text: simplification == .plainText
@@ -512,8 +473,8 @@ extension CoreFontState {
         return try CoreAttributedText(
             taking: text,
             colors: style.colors,
-            images: requests.images,
-            renderer: requests.imageRenderer
+            element: records.element,
+            renderer: nil
         )
     }
 }

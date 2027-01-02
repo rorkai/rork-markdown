@@ -8,11 +8,13 @@ package import UIKit
 /// lies between the row and the code.
 ///
 /// The ``MarkdownSurfaceView`` adds the tiles of the card's lines to ``contentView``, so the content
-/// scrolls without drawing again. The card clips the content to its rounded corners and draws its
-/// border above the content.
+/// scrolls without drawing again. The views of the images in a table lie above its tiles and scroll
+/// with them. The card clips the content to its rounded corners and draws its border above the
+/// content.
 ///
-/// Touches anywhere on the card except the copy button go to the surface below, because the
-/// surface's text interaction selects only text under touches that land on the surface itself.
+/// Touches anywhere on the card except the copy button and the views of images go to the surface
+/// below, because the surface's text interaction selects only text under touches that land on the
+/// surface itself.
 /// The surface holds the scroll view's pan gesture recognizer, which begins only on the card,
 /// and ``touchRecognizer``, which tells the card when a touch lands on the content and when the
 /// last touch lifts.
@@ -27,6 +29,20 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// The distance in points from the left edge of the document to where ``contentView`` starts
     /// before a scroll, which is negative for a right-to-left table wider than the document.
     private(set) var contentLeft: CGFloat = 0
+
+    /// The point of the surface where ``contentView`` has its origin before a scroll.
+    var contentOrigin: CGPoint {
+        CGPoint(x: contentLeft, y: frame.minY + scrollView.frame.minY)
+    }
+
+    /// The horizontal range that the reader sees of the content, in the surface's coordinates before
+    /// a scroll.
+    var visibleContent: Range<CGFloat> {
+        scrollView.bounds.minX + contentLeft..<scrollView.bounds.maxX + contentLeft
+    }
+
+    /// Holds the views of the images on the card, or `nil` before the card has any.
+    private var images: PassthroughView?
 
     /// How far in points the content is scrolled to the right of where it starts, or to the left
     /// when the distance is negative.
@@ -310,9 +326,24 @@ package final class CardView: UIView, UIScrollViewDelegate {
             contentView.layer.addSublayer(highlight.upperLayer)
             self.highlight = highlight
         }
-        let top = frame.minY + scrollView.frame.minY
-        let inContent = { (rect: CGRect) in rect.offsetBy(dx: -self.contentLeft, dy: -top) }
+        let origin = contentOrigin
+        let inContent = { (rect: CGRect) in rect.offsetBy(dx: -origin.x, dy: -origin.y) }
         highlight.show(rects.map(inContent), hiddenBy: covers.map(inContent), color: color)
+    }
+
+    /// Returns the view that holds the views of the images on the card.
+    ///
+    /// It lies above the tiles that come later, such as that of a header row with its background, and
+    /// below the highlight of the images that are selected.
+    func imageContainer() -> UIView {
+        if let images {
+            return images
+        }
+        let container = PassthroughView()
+        container.layer.zPosition = 0.5
+        contentView.addSubview(container)
+        images = container
+        return container
     }
 
     /// Stops the scrolling and shows the start of the content, without telling the surface.
@@ -412,15 +443,19 @@ package final class CardView: UIView, UIScrollViewDelegate {
         UINotificationFeedbackGenerator(view: copyButton).notificationOccurred(.success)
     }
 
-    /// Returns the copy button for a touch on it or beside it, and `nil` for a touch elsewhere, so
-    /// that the touch reaches the surface.
+    /// Returns the copy button for a touch on it or beside it, or the view of an image that takes the
+    /// touch.
+    ///
+    /// The answer is `nil` for a touch elsewhere, so that it reaches the surface.
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard !copyButton.isHidden, copyTouchArea.contains(point),
-            super.hitTest(point, with: event) != nil
-        else {
+        let isOnButton = !copyButton.isHidden && copyTouchArea.contains(point)
+        guard isOnButton || images != nil, let view = super.hitTest(point, with: event) else {
             return nil
         }
-        return copyButton
+        if isOnButton {
+            return copyButton
+        }
+        return images.flatMap { view.isDescendant(of: $0) ? view : nil }
     }
 
     /// Tells the surface where the reader scrolled the content, but not when the view itself moves
