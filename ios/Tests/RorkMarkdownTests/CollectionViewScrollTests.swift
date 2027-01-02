@@ -2547,6 +2547,38 @@ func listStaysInPlaceWhenARowPushesADocumentBelowTheScreen() async throws {
     #expect(list.view.contentOffset.y == offset)
 }
 
+/// The row of a SwiftUI `List` takes its height for the new width before the document in it has that width.
+@MainActor
+@Test(
+    "A list stays above its end under a finger or in a fling while a document has its earlier width",
+    arguments: [true, false]
+)
+func scrollingListStaysAboveItsEndAtANewWidth(isTouched: Bool) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    if isTouched {
+        list.view.touchDown()
+    }
+    await list.stream(longParagraphs(8))
+    list.view.contentOffset.y = list.end - 16
+    list.layoutCells()
+    list.view.slowsDown = !isTouched
+    list.view.frame.size.width = 600
+    list.grow([2: -500], andMoveOffsetBy: 16 - 500)
+    try #require(list.end > 0)
+
+    for _ in 0..<2 {
+        list.returnToPlace()
+        #expect(list.view.contentOffset.y <= list.end)
+    }
+    if isTouched {
+        list.view.touchUp()
+        list.view.slowsDown = true
+        list.returnToPlace()
+        #expect(list.view.contentOffset.y <= list.end)
+    }
+}
+
 /// A collection view with a streaming document in row 2, whose other rows are empty.
 ///
 /// At its end, row 0 lies above the screen, row 1 at its top edge, and row 3 below the document.
@@ -3331,6 +3363,9 @@ private final class ListWithRowsAroundADocument {
 private final class TouchedCollectionView: UICollectionView {
     var isTouched = false
 
+    /// Whether the collection view slows down after a finger has lifted.
+    var slowsDown = false
+
     /// The offset that the collection view goes back to in each layout pass, or `nil` if it holds none.
     var heldOffset: CGFloat?
 
@@ -3354,12 +3389,21 @@ private final class TouchedCollectionView: UICollectionView {
     }
 
     override var isTracking: Bool { isTouched }
+    override var isDecelerating: Bool { slowsDown }
 
     /// Starts a touch that lands in the collection view and stays there.
     func touchDown() {
         isTouched = true
         for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
             recognizer.touchesBegan([], with: UIEvent())
+        }
+    }
+
+    /// Lifts the finger.
+    func touchUp() {
+        isTouched = false
+        for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
+            recognizer.touchesEnded([], with: UIEvent())
         }
     }
 }
