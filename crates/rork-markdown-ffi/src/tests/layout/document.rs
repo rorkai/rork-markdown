@@ -288,10 +288,24 @@ impl TestDocument {
         &self,
         heights: Range<f64>,
     ) -> (RmdStatus, RmdDocumentLayoutChange) {
+        self.layout_visible_up_to(0, heights)
+    }
+
+    /// Lays out the visible area. An element of more than `longest_element` UTF-16 code units waits for
+    /// a job, or one of more than 2,048 when the number is 0.
+    pub(super) fn layout_visible_up_to(
+        &self,
+        longest_element: usize,
+        heights: Range<f64>,
+    ) -> (RmdStatus, RmdDocumentLayoutChange) {
         let (start, end) = (heights.start, heights.end);
+        let options = RmdVisibleAreaOptions {
+            longest_element,
+            ..OPTIONS
+        };
         // SAFETY: The document is valid.
         output(|change| unsafe {
-            rmd_document_layout_layout_visible(self.get(), start, end, Some(&OPTIONS), change)
+            rmd_document_layout_layout_visible(self.get(), start, end, Some(&options), change)
         })
     }
 

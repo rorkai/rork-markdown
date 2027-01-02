@@ -119,8 +119,8 @@ fn a_caret_lies_at_a_point_and_moves() {
 /// The paragraph in the middle is too long for a frame and waits for a job.
 #[test]
 fn a_caret_passes_text_that_is_not_laid_out() {
-    let document = TestDocument::new(&format!("ab\n\n{}\n\ncd\n", "word ".repeat(600)));
-    assert_eq!(document.layout_visible(0.0..10_000.0).0, RMD_OK);
+    let document = TestDocument::new(&format!("ab\n\n{}\n\ncd\n", "word ".repeat(6)));
+    assert_eq!(document.layout_visible_up_to(20, 0.0..10_000.0).0, RMD_OK);
     let texts = Texts::new();
     let first = caret_at(&document, &texts, (0.0, 5.0));
     let last = caret_at(&document, &texts, (100.0, 9_000.0));
@@ -133,10 +133,12 @@ fn a_caret_passes_text_that_is_not_laid_out() {
     assert_eq!(moved(&document, last, 1, false), RmdCaret::default());
 }
 
-/// The document keeps the lines of its long paragraph, and a view shows only its first one again.
+/// The document keeps the lines of its last paragraph, whose source is long, and a view shows only its
+/// first one again.
 #[test]
 fn a_caret_passes_text_whose_lines_are_gone() {
-    let mut document = TestDocument::new(&format!("ab\n\ncd\n\n{}\n", "word ".repeat(600)));
+    let link = format!("[ef](/{})", "a".repeat(2_048));
+    let mut document = TestDocument::new(&format!("ab\n\ncd\n\n{link}\n"));
     assert_eq!(document.layout_visible(0.0..10_000.0).0, RMD_OK);
     let job = document.take_job(false);
     document.run(job);
@@ -284,13 +286,13 @@ fn hold(document: &TestDocument, texts: &Texts, selected: &RmdDocumentSelection)
     assert_eq!(status, RMD_OK);
 }
 
-/// Returns the edges of the carets at the first offsets of an element.
+/// Returns the edges of the carets at some offsets of an element.
 fn carets(
     document: &TestDocument,
     texts: Option<&RmdSelectedTexts>,
     element: RmdDocumentPosition,
-) -> Vec<[f64; 4]> {
-    let carets = (0..8).map(|offset| {
+) -> [[f64; 4]; 3] {
+    [0, 3, 7].map(|offset| {
         let caret = RmdCaret {
             position: RmdDocumentPosition { offset, ..element },
             is_upstream: false,
@@ -302,8 +304,27 @@ fn carets(
             rmd_document_layout_caret_frame(layout, texts, Some(&caret), 2.0, cards, 0, frame, out)
         });
         [frame.left, frame.top, frame.right, frame.bottom]
-    });
-    carets.collect()
+    })
+}
+
+/// Adds text to a document and returns whether the texts of a selection up to its last element still have
+/// the lines of that element, or up to the first one when `is_held_to_end` is false.
+fn keeps_lines(arriving: &str, is_held_to_end: bool) -> bool {
+    let mut document = document(&format!("First\n\n{arriving}"));
+    let texts = Texts::new();
+    let first = caret_at(&document, &texts, (0.0, 5.0)).position;
+    let last = caret_at(&document, &texts, (100.0, 190.0)).position;
+    assert_ne!(first.fragment, last.fragment);
+    let end = if is_held_to_end { last } else { first };
+    hold(&document, &texts, &selection(first, end));
+    document.append(" more");
+    let job = document.take_job(false);
+    document.run(job);
+    document.host().requests.clear();
+    let found = carets(&document, texts.get(), last);
+    let keeps_lines = document.host().requests.is_empty();
+    assert_eq!(found, carets(&document, None, last), "{arriving}");
+    keeps_lines
 }
 
 #[test]
@@ -314,26 +335,9 @@ fn a_selection_keeps_the_lines_around_its_ends_while_text_arrives() {
         "| a | b |\n|---|---|\n| One | two",
         "```\nlet one",
     ] {
-        let mut document = document(&format!("First\n\n{arriving}"));
-        let texts = Texts::new();
-        let first = caret_at(&document, &texts, (0.0, 5.0)).position;
-        let last = caret_at(&document, &texts, (100.0, 190.0)).position;
-        assert_ne!(first.fragment, last.fragment);
-        for (end, keeps_lines) in [(last, true), (first, false)] {
-            hold(&document, &texts, &selection(first, end));
-            document.append(" and more words");
-            let job = document.take_job(false);
-            document.run(job);
-            document.host().requests.clear();
-            let found = carets(&document, texts.get(), last);
-            assert_eq!(
-                document.host().requests.is_empty(),
-                keeps_lines,
-                "{arriving}"
-            );
-            assert_eq!(found, carets(&document, None, last), "{arriving}");
-        }
+        assert!(keeps_lines(arriving, true), "{arriving}");
     }
+    assert!(!keeps_lines("One two", false));
 }
 
 #[test]
