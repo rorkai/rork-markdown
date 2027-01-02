@@ -2301,6 +2301,9 @@ func readerStaysIfUIKitStartsToReturnToTheEnd() async throws {
 
 /// The document gets shorter in a turn by more than the reader's distance from the top, and the list moves
 /// the offset by that height, so to above the content.
+///
+/// UIKit animates the turn of the phone, so the turn goes on until the row has its height, also if a frame passes
+/// before that.
 @MainActor
 @Test("A reader stays in place if UIKit starts to return to the top of shorter content")
 func readerStaysIfUIKitStartsToReturnToTheTop() async throws {
@@ -2311,12 +2314,14 @@ func readerStaysIfUIKitStartsToReturnToTheTop() async throws {
     let text = try #require(list.firstTextOnScreen)
     let distance = try #require(list.distanceFromTop(ofText: text))
 
-    list.setWidth(480)
+    list.startTurn(toWidth: 480)
     await list.layoutDocument { _ in }
     try #require(-list.growthOfDocumentBeforeItsRow > list.view.contentOffset.y)
     list.resizeDocument()
     #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
     #expect(!list.view.isScrollAnimating)
+    await list.endTurn()
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
 
 /// UIKit makes no step of an animation in the test runner, so the test makes the first one, unless the content
