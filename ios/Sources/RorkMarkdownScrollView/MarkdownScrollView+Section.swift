@@ -104,10 +104,10 @@ extension MarkdownScrollView {
             }
         }
 
-        /// Returns what makes the view of an item in an environment of SwiftUI, or in the one of the
-        /// system for `nil`.
+        /// Returns what makes the view of the item with a number in an environment of SwiftUI, or in the
+        /// one of the system for `nil`.
         typealias ViewConfiguration =
-            (_ environment: EnvironmentValues?) -> any UIContentConfiguration
+            (_ number: UInt64, _ environment: EnvironmentValues?) -> any UIContentConfiguration
 
         /// The id, which no other item of the view has, also not in another section.
         public var id: AnyHashable
@@ -148,6 +148,8 @@ extension MarkdownScrollView {
         /// Creates an item that shows a view of your app.
         ///
         /// A `UIHostingConfiguration` shows a SwiftUI view.
+        /// ``init(id:estimatedHeight:text:margins:content:)`` takes the view itself, and its items scroll
+        /// with less work, because they share their hosting views.
         ///
         /// ```swift
         /// MarkdownScrollView.Item(id: "photo", view: UIHostingConfiguration { PhotoView(url) })
@@ -174,7 +176,7 @@ extension MarkdownScrollView {
         ) {
             self.id = id
             self.margins = margins
-            content = .view({ _ in view }, estimatedHeight: estimatedHeight, text: text)
+            content = .view({ _, _ in view }, estimatedHeight: estimatedHeight, text: text)
         }
     }
 }
