@@ -632,6 +632,9 @@ internal class CoreDocument(
     val hasTextToCopy: Boolean
         get() = call(CoreLibrary::documentHasTextToCopy)
 
+    /** Returns whether [selectedText] has at most [length] characters in plain text. */
+    fun copyFits(length: Int): Boolean = call { CoreLibrary.documentCopyFits(it, length) }
+
     /** Returns what the selection covers in some heights, or `null` without a selection. */
     fun selectionAreas(top: Int, bottom: Int, cards: ByteArray): SelectionAreas? {
         val bytes = call { CoreLibrary.documentSelectionAreas(it, top, bottom, cards) }

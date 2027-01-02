@@ -282,6 +282,12 @@ internal object CoreLibrary {
     external fun documentHasTextToCopy(document: Long): Boolean
 
     /**
+     * Returns whether the plain text of a copy of the selection has at most [length] UTF-16 code
+     * units, without the copy.
+     */
+    external fun documentCopyFits(document: Long, length: Int): Boolean
+
+    /**
      * Returns what the selection covers in some heights, as [SelectionAreas] reads it, or nothing
      * without a selection.
      */

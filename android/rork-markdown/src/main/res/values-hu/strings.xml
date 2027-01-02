@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">Link másolása</string>
     <string name="markdown_link">Link</string>
     <string name="markdown_open_link">Link megnyitása</string>
+    <string name="markdown_share">Megosztás</string>
     <string name="markdown_share_link">Megosztás…</string>
     <string name="markdown_text_too_long_to_copy">Ez a szöveg túl hosszú a másoláshoz.</string>
 </resources>

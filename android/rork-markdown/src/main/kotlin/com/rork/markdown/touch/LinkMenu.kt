@@ -68,7 +68,7 @@ internal class LinkMenu(private val view: MarkdownView, private val taps: TextTa
             view.context.copyText(destination, html = null)
         }
         menu.add(R.id.markdown_share_link, R.string.markdown_share_link) {
-            view.context.shareLink(destination)
+            view.context.shareText(destination)
         }
         if (link.place != null && view.textSelection.canSelect) {
             menu.add(R.id.markdown_select_link, android.R.string.selectTextMode) {

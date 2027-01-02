@@ -4,5 +4,16 @@
         <activity
             android:name="com.rork.markdown.TestActivity"
             android:theme="@style/BrightColors" />
+        <activity
+            android:name="com.rork.markdown.TranslatorActivity"
+            android:enabled="false"
+            android:exported="false"
+            android:label="Test translator">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

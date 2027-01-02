@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">Kopioi linkki</string>
     <string name="markdown_link">Linkki</string>
     <string name="markdown_open_link">Avaa linkki</string>
+    <string name="markdown_share">Jaa</string>
     <string name="markdown_share_link">Jaa…</string>
     <string name="markdown_text_too_long_to_copy">Tämä teksti on liian pitkä kopioitavaksi.</string>
 </resources>

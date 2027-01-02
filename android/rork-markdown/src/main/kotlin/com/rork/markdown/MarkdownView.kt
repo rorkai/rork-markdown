@@ -609,9 +609,14 @@ public class MarkdownView @JvmOverloads constructor(
     /**
      * The entries that the app adds to the menu of selected text, which are none at first.
      *
-     * They come after "Copy" and "Select all", in the toolbar of a selection and in the menu of a
-     * right click. Choosing one ends the selection and runs the action with the text that was
+     * They come after "Copy", "Share" and "Select all", in the toolbar of a selection and in the menu
+     * of a right click. Choosing one ends the selection and runs the action with the text that was
      * selected. A selection without text, such as a thematic break alone, offers only "Select all".
+     *
+     * Below them are other apps that take selected text, such as a translator. Since Android 11, the
+     * manifest of your app has to ask for them with a `<queries>` element for the action
+     * `android.intent.action.PROCESS_TEXT` and the type `text/plain`. They and "Share" are left out for
+     * more than 100,000 characters, because Android limits what one app can pass on to another.
      *
      * ```kotlin
      * val quote = MarkdownSelectionAction(context.getString(R.string.quote)) { selection ->
@@ -625,7 +630,8 @@ public class MarkdownView @JvmOverloads constructor(
      * had no room in it.
      *
      * TalkBack cannot select text in the view. It offers the first 16 entries in its menu of actions
-     * instead, for each part that has the action "Copy". The action then gets the text of that part.
+     * instead, for each part that has the actions "Copy" and "Share". The action then gets the text of
+     * that part.
      */
     public var selectionActions: List<MarkdownSelectionAction>
         get() {
@@ -643,9 +649,9 @@ public class MarkdownView @JvmOverloads constructor(
      *
      * An app that only adds entries sets [selectionActions] instead. The callback can also remove
      * and reorder them, and it works as that of a `TextView`. When it gets the menu, the menu already
-     * holds "Copy" with the id `android.R.id.copy`, "Select all" with `android.R.id.selectAll` and
-     * the entries of [selectionActions]. If the callback handles an item, the view does nothing for
-     * it. Finishing the mode ends the selection.
+     * holds "Copy" with the id `android.R.id.copy`, "Share" with `android.R.id.shareText`, "Select all"
+     * with `android.R.id.selectAll`, the entries of [selectionActions] and those of other apps. If the
+     * callback handles an item, the view does nothing for it. Finishing the mode ends the selection.
      *
      * A selection with a mouse has no toolbar on Android 14 and later. A right click opens a menu
      * instead, to which an [OnCreateContextMenuListener][setOnCreateContextMenuListener] can add

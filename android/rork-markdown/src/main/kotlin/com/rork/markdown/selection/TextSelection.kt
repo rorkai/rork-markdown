@@ -19,10 +19,12 @@ import android.window.OnBackInvokedDispatcher
 import com.rork.markdown.MarkdownSelection
 import com.rork.markdown.MarkdownSelectionAction
 import com.rork.markdown.MarkdownView
+import com.rork.markdown.R
 import com.rork.markdown.core.CoreDocument
 import com.rork.markdown.drawing.Heights
 import com.rork.markdown.drawing.highlightColor
 import com.rork.markdown.touch.LinkPress
+import com.rork.markdown.touch.shareText
 import java.util.Collections
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -65,7 +67,7 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
             field = Collections.unmodifiableList(ArrayList(value))
             if (!hasNewTitles) return
             toolbar.followActions()
-            clickItems?.follow(field)
+            clickItems?.follow(field, canShare)
         }
 
     /** The entries of the app in the menu of the latest right click on selected text. */
@@ -166,6 +168,9 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     override val hasTextToCopy: Boolean
         get() = core?.hasTextToCopy == true
 
+    override val canShare: Boolean
+        get() = core?.let { it.hasTextToCopy && it.copyFits(LONGEST_SHARED_TEXT) } == true
+
     /** Returns the selected text in a format, or `null` without a selection. */
     fun text(format: CopyFormat): String? {
         return if (hasText) view.document?.core?.selectedText(format) else null
@@ -259,24 +264,29 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     fun onCreateContextMenu(menu: Menu) {
         if (!isMenuOfClick) return
         val hasTextToCopy = hasTextToCopy
+        val canShare = canShare
         if (hasTextToCopy) menu.addCommand(android.R.id.copy, android.R.string.copy, 'c', ::copy)
+        if (canShare) menu.addCommand(android.R.id.shareText, R.string.markdown_share, null, ::share)
         if (!hasTextToCopy || !holdsEverything) {
             menu.addCommand(android.R.id.selectAll, android.R.string.selectAll, 'a', ::selectAll)
         }
         if (!hasTextToCopy) return
-        val items = SelectionActionItems(menu) { it.setOnMenuItemClickListener(::runActionOf) }
+        val items =
+            SelectionActionItems(menu, view.context.actionsOfOtherApps()) {
+                it.setOnMenuItemClickListener(::runActionOf)
+            }
         clickItems = items
-        items.follow(actions)
+        items.follow(actions, canShare)
     }
 
     private fun runActionOf(item: MenuItem): Boolean {
-        clickItems?.let { actions.getOrNull(it.indexOf(item)) }?.let(::run)
+        clickItems?.action(item, actions)?.let(::run)
         return true
     }
 
-    private fun Menu.addCommand(id: Int, title: Int, key: Char, command: () -> Unit) {
+    private fun Menu.addCommand(id: Int, title: Int, key: Char?, command: () -> Unit) {
         val item = add(Menu.NONE, id, Menu.NONE, title)
-        item.setAlphabeticShortcut(key)
+        if (key != null) item.setAlphabeticShortcut(key)
         item.setOnMenuItemClickListener {
             if (canSelect) command()
             true
@@ -333,6 +343,13 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         val text = text(CopyFormat.PLAIN_TEXT)?.takeIf(String::isNotEmpty) ?: return
         val html = text(CopyFormat.HTML)?.takeIf(String::isNotEmpty)
         if (view.context.copyText(text, html) && toolbar.isOpen) clear()
+    }
+
+    override fun share() {
+        if (!canSelect) return
+        val text = text(CopyFormat.PLAIN_TEXT)?.takeIf(String::isNotEmpty) ?: return
+        clear()
+        view.context.shareText(text)
     }
 
     override fun run(action: MarkdownSelectionAction) {

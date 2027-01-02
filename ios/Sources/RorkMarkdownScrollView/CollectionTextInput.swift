@@ -127,9 +127,22 @@ final class CollectionSelectionRect: UITextSelectionRect {
 /// Finds words, sentences and paragraphs in the document that a position lies in.
 ///
 /// The view of the document finds them, because it takes a formula as one word. No unit goes from one
-/// item into the next, and none is found in a document without a view.
+/// item into the next.
+///
+/// Before UIKit scrolls to an end that a key moved down, it asks where the last line of the selection
+/// starts. Without an answer, it scrolls to the start of the selection (iOS 27.2 simulator, 2027-01-02).
+/// That end can lie in a document off the screen, so another view answers for it. An item without lines,
+/// such as a view of the app or a document that has only an estimated height, counts as one line.
+///
+/// A move that finds no further word or paragraph in an item ends at the closest edge of one in the
+/// next items. Without a position there, UIKit selects everything up to the end of the last item. It asks
+/// twice for each press of a key and then finds the whole word (iOS 26.5 and 27.2 simulators, 2027-01-02).
+/// The move stops at a text that still waits for its layout.
 final class CollectionTokenizer: NSObject, UITextInputTokenizer {
     private weak var scrollView: MarkdownScrollView?
+
+    /// The view for questions about a document without one, which is never in a window.
+    private lazy var unseenView = MarkdownSurfaceView(frame: .zero)
 
     init(_ scrollView: MarkdownScrollView) {
         self.scrollView = scrollView
@@ -183,14 +196,54 @@ final class CollectionTokenizer: NSObject, UITextInputTokenizer {
         toBoundary granularity: UITextGranularity,
         inDirection direction: UITextDirection
     ) -> UITextPosition? {
+        guard let scrollView, let position = position as? CollectionTextPosition else {
+            return nil
+        }
+        let isForward = [.storage(.forward), .layout(.right), .layout(.down)].contains(direction)
+        if granularity == .line || granularity == .document {
+            let item = position.position.item
+            return boundary(from: position, granularity, direction)
+                ?? CollectionTextPosition(.init(item: item, position: isForward ? .end : .start))
+        }
+        let back = UITextDirection.storage(isForward ? .backward : .forward)
+        var next: CollectionTextPosition? = position
+        while let asked = next {
+            let isInNextItem = asked !== position
+            if waitsForLayout(asked)
+                || isInNextItem && isPosition(asked, atBoundary: granularity, inDirection: back)
+            {
+                return asked
+            }
+            if let boundary = boundary(from: asked, granularity, direction) {
+                return boundary
+            }
+            next = scrollView.edge(ofItemBeside: asked, isForward: isForward)
+        }
+        return nil
+    }
+
+    /// Whether a position stands for text that no layout has yet.
+    private func waitsForLayout(_ position: CollectionTextPosition) -> Bool {
+        let document = scrollView?.layoutOfDocument(position.position.item)
+        return document?.layOut(position.position.position) == false
+    }
+
+    private func boundary(
+        from position: UITextPosition,
+        _ granularity: UITextGranularity,
+        _ direction: UITextDirection
+    ) -> CollectionTextPosition? {
         ask(position) { item, tokenizer, position in
             let boundary = tokenizer.position(
                 from: position,
                 toBoundary: granularity,
                 inDirection: direction
             )
-            return (boundary as? SurfaceTextPosition)?.position.map {
-                CollectionTextPosition(.init(item: item, position: .text($0)))
+            return (boundary as? SurfaceTextPosition)?.caret.map {
+                CollectionTextPosition(
+                    .init(item: item, position: .text($0.position)),
+                    isUpstream: $0.isUpstream
+                )
             }
         }
     }
@@ -200,12 +253,37 @@ final class CollectionTokenizer: NSObject, UITextInputTokenizer {
         _ question: (UInt64, any UITextInputTokenizer, UITextPosition) -> Answer?
     ) -> Answer? {
         guard let scrollView, let asked = position as? CollectionTextPosition,
-            let view = scrollView.documentViews[asked.position.item], let document = view.layout,
+            let document = scrollView.layoutOfDocument(asked.position.item),
+            document.layOut(asked.position.position),
             let place = scrollView.place(of: asked.position, in: document)
         else {
             return nil
         }
-        let position = SurfaceTextPosition(place, touch: asked.touch)
+        defer { unseenView.layout = nil }
+        let view = scrollView.documentViews[asked.position.item] ?? unseenView
+        if view === unseenView {
+            view.layout = document
+        }
+        let caret = DocumentCaret(place, isUpstream: asked.isUpstream)
+        let position = SurfaceTextPosition(caret, touch: asked.touch)
         return question(asked.position.item, view.tokenizer, position)
+    }
+}
+
+extension DocumentLayout {
+    /// Lays out the text at the start or the end of a document that no view has shown yet.
+    ///
+    /// - Returns: `false` if that text still waits for a layout job or for the parser, as a long one does.
+    fileprivate func layOut(_ edge: CoreCollectionLayout.ItemPosition) -> Bool {
+        var heights: Range<CGFloat> {
+            edge == .start ? 0..<1 : max(0, height - 1)..<max(1, height)
+        }
+        guard edge == .start || edge == .end else {
+            return true
+        }
+        if needsLayout(in: heights) {
+            ensureLayout(in: heights)
+        }
+        return !needsLayout(in: heights) && (textStart != nil || !isHeightEstimated)
     }
 }

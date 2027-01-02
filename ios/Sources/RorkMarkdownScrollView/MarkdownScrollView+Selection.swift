@@ -24,12 +24,24 @@ extension MarkdownScrollView {
             return shownSelection.rects
         }
         guard isInTextInteraction else {
-            var known: [UInt64: KnownSelectionRects] = [:]
-            return selectionRects(of: selection, in: areaNearScreen, known: &known)
+            return rects(for: range, in: areaNearScreen)
         }
         let rects = latestSelectionRects(of: selection)
         show(rects, of: selection)
         return rects
+    }
+
+    /// Returns the rectangles that a range covers in an area, and one at each end of it.
+    func rects(for range: UITextRange, in area: CGRect) -> [CollectionSelectionRect] {
+        guard let range = range as? CollectionTextRange else {
+            return []
+        }
+        let selection = CoreCollectionLayout.Selection(
+            start: range.startPosition.position,
+            end: range.endPosition.position
+        )
+        var known: [UInt64: KnownSelectionRects] = [:]
+        return selectionRects(of: selection, in: area, known: &known)
     }
 
     /// The visible part of the view and half a screen above and below it.
@@ -226,6 +238,27 @@ extension MarkdownScrollView {
         select(from: fixed.position, to: end.position)
         selectionDidChange()
         inputDelegate?.selectionDidChange(self)
+    }
+
+    /// Scrolls to an item without a view once a key moved an end of the selection to its edge.
+    ///
+    /// A key can select everything up to the last item. Between that item and the screen, the items can
+    /// have only estimated heights, so UIKit would not get to the end with its own scroll.
+    func showUnseenEnd(movedFrom earlier: CoreCollectionLayout.Selection?) {
+        guard let earlier, let selection = layout.selection else {
+            return
+        }
+        for end in [selection.start, selection.end]
+        where end != earlier.start && end != earlier.end {
+            guard end.position == .start || end.position == .end,
+                documentViews[end.item] == nil, contentViews[end.item] == nil,
+                let id = items[end.item]?.id
+            else {
+                continue
+            }
+            onOtherScroll?()
+            scrollToItem(id, at: end.position == .start ? .top : .bottom, animated: false)
+        }
     }
 
     /// Returns whether the selection starts or ends at a place.

@@ -5,15 +5,18 @@ import android.view.MenuItem
 import com.rork.markdown.MarkdownSelectionAction
 
 /**
- * The entries of a menu for the actions of an app, which can change while the menu is open.
+ * The entries of a menu for the actions of an app, which can change while the menu is open, and below
+ * them those of other apps, which stay the same.
  *
  * An entry knows only the place of its action in the list. The app can therefore pass new actions at
  * any time, and only a new title changes the menu.
  *
+ * @param otherActions The actions of other apps, which get the selected text.
  * @param prepare Gets each new entry.
  */
 internal class SelectionActionItems(
     private val menu: Menu,
+    private val otherActions: List<MarkdownSelectionAction>,
     private val prepare: (MenuItem) -> Unit = {},
 ) {
     private var titles = emptyList<String>()
@@ -31,11 +34,13 @@ internal class SelectionActionItems(
     /**
      * Gives each action an entry with its title, and returns whether the menu changed.
      *
+     * Those of other apps get one only if [canShare] is `true`.
+     *
      * An action with another title gets a new entry. Android keeps the entries that a toolbar shows
      * and compares them with those of the menu, so it would not see a new title of the same entry.
      */
-    fun follow(actions: List<MarkdownSelectionAction>): Boolean {
-        val next = actions.map { it.title }
+    fun follow(actions: List<MarkdownSelectionAction>, canShare: Boolean): Boolean {
+        val next = (if (canShare) actions + otherActions else actions).map { it.title }
         if (next == titles) return false
         for ((index, title) in next.withIndex()) {
             if (title == titles.getOrNull(index)) continue
@@ -48,11 +53,16 @@ internal class SelectionActionItems(
         return true
     }
 
-    /** Returns the place in the list of the action of an entry, or -1 for any other entry. */
-    fun indexOf(item: MenuItem): Int = ids.indexOf(item.itemId)
+    /**
+     * Returns the action of an entry, or `null` for any other entry of the menu.
+     *
+     * @param actions The newest actions of the app.
+     */
+    fun action(item: MenuItem, actions: List<MarkdownSelectionAction>): MarkdownSelectionAction? =
+        (actions + otherActions).getOrNull(ids.indexOf(item.itemId))
 
     private companion object {
         /** The order of the first entry, which comes after those of the view. */
-        const val FIRST_ORDER = 2
+        const val FIRST_ORDER = 3
     }
 }

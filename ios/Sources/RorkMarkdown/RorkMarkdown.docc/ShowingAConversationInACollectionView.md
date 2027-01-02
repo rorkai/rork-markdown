@@ -65,6 +65,16 @@ Change the text of the message, and set `isComplete` when the reply ends. The me
 so SwiftUI updates the row that shows it, and the cell takes its new height by itself. Apply a
 snapshot only when a message comes or goes.
 
+If SwiftUI cannot observe your messages, for example because they are structures, reconfigure the row
+of the reply with each piece and when the reply ends. Call `reconfigureItems(_:)` on a snapshot and
+apply it, or call `reconfigureItems(at:)` on the collection view if it has no diffable data source.
+The cell then stays, and its ``Markdown`` view gets the new text.
+
+If you show a ``MarkdownDocument``, keep one document for each message and change its text. The views
+then know that the row still shows the same message, and a reader at the end follows it. Choose a
+document if your app also changes earlier parts of a reply, for example to close a link that has not
+fully arrived yet.
+
 The row takes the new height of its text at once, without the animation that UIKit gives to other
 changes of a row. It moves only if your app lays the list out in an animation of its own. If the last
 piece of a text and the buttons below it come in one update, the row takes both at once. To animate

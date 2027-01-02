@@ -832,6 +832,9 @@ package final class MarkdownSurfaceView: UIView {
         if let linkMenu, event?.isSecondaryClick == true, view != nil, shownLink(at: point) != nil {
             linkMenu.takeClick()
         }
+        if let view, view !== self, selection == nil, event?.type == .touches {
+            keepTextInteractionOutOfTouch()
+        }
         return view
     }
 

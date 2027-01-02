@@ -381,6 +381,40 @@ struct TextTouchTests {
         #expect(others.contains(pressed.scrollView.panGestureRecognizer))
         #expect(others.allSatisfy { !touch.canPrevent($0) && !touch.canBePrevented(by: $0) })
     }
+
+    @Test(
+        "A touch on a view over the text does not ask the gestures that select text",
+        arguments: TextView.allCases
+    )
+    private func touchOnAnotherViewLeavesTextGesturesOut(in view: TextView) async throws {
+        let pressed = try await PressedText("One two", word: "two", in: view)
+        let gestures = (pressed.view.gestureRecognizers ?? []).filter {
+            $0.delegate is UITextInteraction
+        }
+        try #require(!gestures.isEmpty)
+        func takePart() -> Set<Bool> {
+            let point = pressed.finger.location(in: pressed.view)
+            _ = pressed.view.hitTest(point, with: Click(.primary, keys: []))
+            return Set(gestures.map(\.isEnabled))
+        }
+        #expect(takePart() == [true])
+
+        let cover = UIView(frame: pressed.view.bounds)
+        pressed.view.addSubview(cover)
+        pressed.finger.target = cover
+        for gesture in gestures {
+            let takes = gesture.delegate?.gestureRecognizer?(gesture, shouldReceive: pressed.finger)
+            #expect(takes == false)
+        }
+        #expect(takePart() == [false])
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(Set(gestures.map(\.isEnabled)) == [true])
+
+        try pressed.selectWord()
+        #expect(takePart() == [true])
+    }
 }
 
 @MainActor

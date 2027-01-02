@@ -4,6 +4,7 @@ import android.annotation.TargetApi
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
@@ -26,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.rork.markdown.selection.LONGEST_SHARED_TEXT
 import com.rork.markdown.selection.SelectionHandle
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.copyText
@@ -696,8 +698,9 @@ internal class TextSelectionTest {
         val view = viewInWindow("```\n```")
         view.onMain { selectionActions = listOf(MarkdownSelectionAction("Ask") {}) }
         TestScreen(view).use { screen ->
-            val (copy, all) =
-                listOf(android.R.string.copy, android.R.string.selectAll).map(view.context::getString)
+            val (copy, share, all) =
+                listOf(android.R.string.copy, R.string.markdown_share, android.R.string.selectAll)
+                    .map(view.context::getString)
             fun assertShows(vararg titles: String) {
                 screen.waitFor { toolbarButtons().map { "${it.text}" } == titles.toList() }
             }
@@ -712,7 +715,7 @@ internal class TextSelectionTest {
 
             screen.frame { view.document!!.append("\n\nOne") }
             screen.onScreen { (toolbarButtons().single().parent as View).performClick() }
-            assertShows(copy, "Ask")
+            assertShows(copy, share, "Ask")
         }
     }
 
@@ -731,15 +734,75 @@ internal class TextSelectionTest {
             setCustomSelectionActionModeCallback(callback)
         }
         TestScreen(view).use { screen ->
-            val all = view.context.getString(android.R.string.selectAll)
-            fun assertShows(title: String) {
-                screen.waitFor { toolbarButtons().map { "${it.text}" } == listOf(title) }
+            val (share, all) =
+                listOf(R.string.markdown_share, android.R.string.selectAll).map(view.context::getString)
+            fun assertShows(vararg titles: String) {
+                screen.waitFor { toolbarButtons().map { "${it.text}" } == titles.toList() }
             }
             screen.onScreen { repeat(2) { view.tap(view.width / 2, view.height / 2) } }
             assertShows(all)
             screen.frame { view.document!!.append("\n\nOne") }
             screen.onScreen { (toolbarButtons().single().parent as View).performClick() }
-            assertShows("Ask")
+            assertShows(share, "Ask")
+        }
+    }
+
+    @Test
+    fun theToolbarPassesTheTextOnToOtherApps() = withTranslator {
+        val view = viewInWindow("One **two**")
+        val callback = Commands()
+        view.onMain { setCustomSelectionActionModeCallback(callback) }
+        val (share, translate) = passedOn {
+            TestScreen(view).use { screen ->
+                val line = screen.onScreen { view.line(0) }
+                fun choose(title: String) {
+                    callback.mode = null
+                    screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+                    screen.waitFor { callback.mode != null }
+                    screen.onScreen {
+                        val menu = callback.mode!!.menu
+                        val items = List(menu.size(), menu::getItem)
+                        assertTrue(callback.click(items.single { "${it.title}" == title }.itemId))
+                        assertFalse(view.hasSelection())
+                    }
+                    screen.rest()
+                }
+                choose(view.context.getString(R.string.markdown_share))
+                choose("Test translator")
+            }
+        }
+        assertEquals("two", share.sharedText)
+        assertEquals(TranslatorActivity::class.java.name, translate.component?.className)
+        assertEquals("two", translate.getStringExtra(Intent.EXTRA_PROCESS_TEXT))
+        assertTrue(translate.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false))
+    }
+
+    @Test
+    fun aTextThatIsTooLongForOtherAppsCanOnlyBeCopied() = withTranslator {
+        val paragraph = "two three ".repeat(100).trim()
+        val view = viewInWindow("One\n\n" + "$paragraph\n\n".repeat(LONGEST_SHARED_TEXT / 1_000))
+        val callback = Commands()
+        view.onMain {
+            selectionActions = listOf(MarkdownSelectionAction("Ask") {})
+            setCustomSelectionActionModeCallback(callback)
+        }
+        TestScreen(view).use { screen ->
+            fun offers(): List<String> = screen.onScreen {
+                val menu = callback.mode!!.menu
+                List(menu.size(), menu::getItem).filter { it.isVisible }.map { "${it.title}" }
+            }
+            screen.onScreen {
+                repeat(2) { view.tap(view.paddingLeft + 4, view.paddingTop + 20) }
+                assertEquals("One", view.selectedText)
+            }
+            screen.waitFor { callback.mode != null }
+            val (copy, share, all) =
+                listOf(android.R.string.copy, R.string.markdown_share, android.R.string.selectAll)
+                    .map(view.context::getString)
+            val expected = listOf(copy, "Quote", share, all, "Ask", "Test translator")
+            assertEquals(emptyList(), expected - offers().toSet())
+            screen.onScreen { callback.click(android.R.id.selectAll) }
+            assertEquals(setOf(copy, "Quote", "Ask"), offers().toSet())
         }
     }
 
@@ -747,7 +810,7 @@ internal class TextSelectionTest {
     @Test
     fun theToolbarRunsTheNewestActionAndChangesOnlyWithATitle() {
         val view = viewInWindow("One **two**")
-        val callback = Commands()
+        val callback = Commands(hasShare = false)
         val chosen = mutableListOf<Pair<Int, MarkdownSelection>>()
         fun MarkdownView.offer(version: Int, vararg titles: String) {
             selectionActions = titles.map { MarkdownSelectionAction(it) { chosen += version to it } }
@@ -864,7 +927,8 @@ internal class TextSelectionTest {
             setOnCreateContextMenuListener { opened, _, _ -> menu = opened }
             offer(0)
         }
-        val (copy, all) = android.R.id.copy to android.R.id.selectAll
+        val (copy, share, all) =
+            listOf(android.R.id.copy, android.R.id.shareText, android.R.id.selectAll)
         TestScreen(view).use { screen ->
             val line = screen.onScreen { view.line(0) }
             fun click(x: Int): List<Int> {
@@ -884,7 +948,7 @@ internal class TextSelectionTest {
             }
             screen.rest()
             val offered = click(line.right - 4)
-            assertEquals(listOf(copy, all, last().itemId), offered)
+            assertEquals(listOf(copy, share, all, last().itemId), offered)
             screen.onScreen { menu!!.performIdentifierAction(copy, 0) }
             screen.onScreen { menu!!.close() }
             assertEquals("two", screen.copiedText())
@@ -895,10 +959,10 @@ internal class TextSelectionTest {
             assertEquals("One two", screen.onScreen(view::selectedText))
             screen.onScreen { menu!!.close() }
             screen.rest()
-            assertEquals(2, click(line.right - 4).size)
+            assertEquals(3, click(line.right - 4).size)
             screen.onScreen {
                 view.offer(1, "Find", "Ask")
-                assertEquals(listOf("Find", "Ask"), (1..2).map { "${menu!!.getItem(it).title}" })
+                assertEquals(listOf("Find", "Ask"), (2..3).map { "${menu!!.getItem(it).title}" })
                 menu!!.performIdentifierAction(last().itemId, 0)
                 menu!!.close()
             }
@@ -1161,8 +1225,8 @@ internal class TextSelectionTest {
         return windows.filter { it.isAttachedToWindow }.flatMap(::texts)
     }
 
-    /** Commands that an app adds to the toolbar. */
-    private class Commands : ActionMode.Callback {
+    /** Commands that an app adds to the toolbar, from which it can take "Share". */
+    private class Commands(private val hasShare: Boolean = true) : ActionMode.Callback {
         var mode: ActionMode? = null
         var quotes = 0
         var preparations = 0
@@ -1174,6 +1238,7 @@ internal class TextSelectionTest {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             this.mode = mode
             menu.add(Menu.NONE, QUOTE, Menu.NONE, "Quote")
+            if (!hasShare) menu.removeItem(android.R.id.shareText)
             return true
         }
 

@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">Copiar hiperligação</string>
     <string name="markdown_link">Hiperligação</string>
     <string name="markdown_open_link">Abrir hiperligação</string>
+    <string name="markdown_share">Partilhar</string>
     <string name="markdown_share_link">Partilhar…</string>
     <string name="markdown_text_too_long_to_copy">Este texto é demasiado longo para ser copiado.</string>
 </resources>
