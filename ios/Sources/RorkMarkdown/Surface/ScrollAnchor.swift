@@ -2921,6 +2921,9 @@ final class ScrollAnchor {
         lookForPlaceInRow(of: scrollView)
         watchAnimatedScroll(of: scrollView)
         guard !isPrior else {
+            if heightBeforeResize == nil {
+                noteOpening(of: scrollView)
+            }
             if leavesEndToHost, followsEnd {
                 noteEnd(of: scrollView)
             }
@@ -2942,7 +2945,6 @@ final class ScrollAnchor {
             }
             if heightBeforeResize == nil {
                 topBeforeResize = -scrollView.adjustedContentInset.top
-                noteOpening(of: scrollView)
             }
             heightBeforeResize = heightBeforeResize ?? scrollView.contentSize.height
             return
