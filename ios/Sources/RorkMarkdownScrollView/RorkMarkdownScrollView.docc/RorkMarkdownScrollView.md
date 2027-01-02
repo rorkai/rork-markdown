@@ -4,9 +4,9 @@ Show Markdown documents and views of your app in one scroll view, with one selec
 
 ## Overview
 
-A ``MarkdownScrollView`` places documents one below the other and mixes them with views of your app. In
-a list with a Markdown view in each cell, a selection ends at the edge of its cell. Here it goes from one
-document into the next, and a copy holds the text of all of them.
+A ``MarkdownScroll`` of SwiftUI and a ``MarkdownScrollView`` of UIKit place texts one below the other and
+mix them with views of your app. In a list with a Markdown view in each row, a selection ends at the edge
+of its row. Here it goes from one text into the next, and a copy holds all of them.
 
 The view also keeps the reader's place while items come, go and grow, opens and closes rows with an
 animation, and follows a text at the end while it grows.
@@ -20,7 +20,12 @@ on the `RorkMarkdown` module, which has the documents, the styles and the views 
 
 ## Topics
 
-### Showing Documents and Views
+### Showing Texts and Views with SwiftUI
+
+- <doc:ShowingTextsWithSwiftUI>
+- ``MarkdownScroll``
+
+### Showing Documents and Views with UIKit
 
 - <doc:ShowingDocumentsInOneScrollView>
 - ``MarkdownScrollView``

@@ -150,5 +150,5 @@ private struct EditMenuModifier: ViewModifier {
 }
 
 extension EnvironmentValues {
-    @Entry var markdownEditMenu: MarkdownEditMenu?
+    @Entry package var markdownEditMenu: MarkdownEditMenu?
 }

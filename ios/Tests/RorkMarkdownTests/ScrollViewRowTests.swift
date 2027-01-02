@@ -352,7 +352,7 @@ struct ScrollViewRowTests {
         screen.titles[1] = .init(id: "title 1", view: other, estimatedHeight: 40)
         screen.apply(open: [])
         let later = try #require(screen.titleView(of: 1))
-        #expect(later !== earlier && !later.isHidden && earlier.isHidden)
+        #expect(later !== earlier && !later.isHidden && earlier.superview == nil)
     }
 
     @Test("The rows below follow a view of the app that changes its own height")

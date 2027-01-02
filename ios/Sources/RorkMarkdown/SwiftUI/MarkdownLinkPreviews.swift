@@ -38,5 +38,5 @@ extension View {
 }
 
 extension EnvironmentValues {
-    @Entry var markdownLinkPreviewBehavior = MarkdownLinkPreviewBehavior.disabled
+    @Entry package var markdownLinkPreviewBehavior = MarkdownLinkPreviewBehavior.disabled
 }

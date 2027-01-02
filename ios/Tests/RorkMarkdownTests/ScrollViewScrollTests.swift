@@ -414,7 +414,7 @@ extension ListScreen {
 }
 
 /// Counts the animated scrolls that are over.
-private final class FinishedScrolls: NSObject, UIScrollViewDelegate {
+final class FinishedScrolls: NSObject, UIScrollViewDelegate {
     private(set) var count = 0
 
     /// What the app does in `scrollViewDidScroll(_:)`.

@@ -1,4 +1,5 @@
 import RorkMarkdown
+import SwiftUI
 import UIKit
 
 /// Holds a view of the app in a ``MarkdownScrollView`` and tells when it needs another height.
@@ -30,6 +31,12 @@ final class ContentItemView: UIView {
         }
     }
 
+    /// Whether another item can use the view once its own one does not need it anymore.
+    ///
+    /// A view of SwiftUI keeps the `@State` of its content, which the other item would show. The cells of a
+    /// collection view begin with new state for each item (iOS 27.2, 2027-01-02).
+    let fitsOtherItems: Bool
+
     private lazy var highlight = UIView()
     private let content: any UIView & UIContentView
 
@@ -45,6 +52,7 @@ final class ContentItemView: UIView {
     /// Creates a view that shows a configuration.
     init(_ configuration: any UIContentConfiguration) {
         content = configuration.makeContentView()
+        fitsOtherItems = !(configuration is any StatefulConfiguration)
         super.init(frame: .zero)
         insetsLayoutMarginsFromSafeArea = false
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -171,6 +179,11 @@ final class ContentItemView: UIView {
         }
     }
 }
+
+/// A configuration whose view keeps state of its own.
+private protocol StatefulConfiguration {}
+
+extension UIHostingConfiguration: StatefulConfiguration {}
 
 extension UIView {
     /// Whether a keyboard types into the text of the view while it has the focus.

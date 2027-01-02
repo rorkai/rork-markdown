@@ -620,7 +620,9 @@ impl EndFollower {
     /// [`needs_frame`](Self::needs_frame) returns `true`.
     ///
     /// `end` is the distance to the end in this frame, `height` is the height of what the scrolling
-    /// view shows, and `seconds` is the time since the frame of the previous call.
+    /// view shows, and `seconds` is the time since the frame of the previous call. The height is 0
+    /// before the view has a size, and also while bars and the keyboard cover all of it for a moment. A
+    /// reader who follows the end goes there at once in the second case.
     ///
     /// The result can be more than is left to an end that is not exact. The host then scrolls as far
     /// as its content goes. It is never more than the [reachable height](EndDistance::reachable_height)
@@ -633,7 +635,7 @@ impl EndFollower {
         };
         let height = self.units.whole(height);
         self.height = height;
-        if height == 0.0 {
+        if height == 0.0 && self.distance.is_none() {
             self.motion.stop();
             return 0.0;
         }

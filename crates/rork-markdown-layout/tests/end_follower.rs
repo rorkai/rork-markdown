@@ -1357,6 +1357,28 @@ fn other_content_moves_the_reader_while_a_text_grows_and_until_a_touch_after_it(
 }
 
 #[test]
+fn a_reader_stays_at_the_end_while_something_covers_all_of_the_view() {
+    let mut screen = Screen::new(0.0);
+    screen.play(Text(40.0));
+    screen.play(Rest);
+    screen.follower.handle(Resized);
+    assert_eq!(
+        screen.follower.step(EndDistance::exact(700.0), 0.0, FRAME),
+        700.0
+    );
+    assert!(!screen.follower.needs_frame());
+    assert_eq!(
+        screen.follower.step(EndDistance::exact(0.0), HEIGHT, FRAME),
+        0.0
+    );
+    assert!(screen.follower.follows_end());
+
+    let mut unseen = EndFollower::new(UNITS);
+    unseen.handle(TextGrew);
+    assert_eq!(unseen.step(EndDistance::exact(700.0), 0.0, FRAME), 0.0);
+}
+
+#[test]
 fn a_view_without_a_height_asks_for_no_frames() {
     let mut screen = Screen::new(0.0);
     let end = EndDistance {

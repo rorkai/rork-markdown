@@ -145,6 +145,14 @@ scroll view (2026-12-13). Without the change, a reader who reaches the top with 
 status bar would land back at the latest message. The iOS 27.2 simulator keeps the offset either
 way.
 
+### Let people select over several messages
+
+A selection ends at the edge of its ``Markdown`` view, and so at the edge of its message. If people have
+to select from one message into the next, use the `MarkdownScroll` of the `RorkMarkdownScrollView` module
+in place of the stack. It also keeps the reader's place when earlier messages appear.
+[Showing Texts in One Scroll View with SwiftUI](https://rorkai.github.io/rork-markdown/documentation/rorkmarkdownscrollview/showingtextswithswiftui/)
+explains it.
+
 ### Let the reader select text while a reply streams
 
 A Markdown view stops following the end of a growing reply while the reader selects text. A scroll

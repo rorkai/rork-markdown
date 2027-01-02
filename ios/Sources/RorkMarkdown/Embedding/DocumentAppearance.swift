@@ -55,4 +55,11 @@ package struct DocumentAppearance {
     package var theme: MarkdownTheme {
         style.theme
     }
+
+    /// Returns whether a document looks the same with the other appearance.
+    package func isSame(as other: Self) -> Bool {
+        style === other.style && codeHighlighter == other.codeHighlighter
+            && ImageRenderer.isSame(imageRenderer, other.imageRenderer)
+            && codeBlockRenderers.elementsEqual(other.codeBlockRenderers) { $0.isSame(as: $1) }
+    }
 }
