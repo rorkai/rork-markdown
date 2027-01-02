@@ -574,11 +574,14 @@ impl<T: FragmentLines> DocumentLayout<T> {
             }
             _ => None,
         };
+        let elsewhere = self.reader_place_elsewhere(host);
         self.anchor += shift;
-        self.reader_place = read.map(|place| PlaceInElement {
-            anchor: place.anchor + shift,
-            ..place
-        });
+        self.reader_place = read
+            .map(|place| PlaceInElement {
+                anchor: place.anchor + shift,
+                ..place
+            })
+            .or(elsewhere);
         self.anchor_in_element = self
             .reader_place
             .filter(|_| matches!(place, Some(AnchorPlace::InElement(_))))
@@ -587,6 +590,24 @@ impl<T: FragmentLines> DocumentLayout<T> {
             self.pixel_origin += shift;
         }
         self.notify(shift);
+    }
+
+    /// Returns the place of the text that the document follows, moved with that text, if the anchor is
+    /// somewhere else.
+    ///
+    /// A list view moves its offset for the new height of a row before it moves the rows below. The anchor is
+    /// somewhere else until then, and the document can change in between. Once the anchor is back, the reader
+    /// still reads on from the same text. A scroll of the reader does no harm, because the text only counts where
+    /// the anchor is.
+    fn reader_place_elsewhere(&mut self, host: &mut dyn Host) -> Option<PlaceInElement> {
+        let place = self.reader_place.filter(|read| !read.holds(self.anchor))?;
+        let index = self.index_of_version(place.block.id, place.block.version)?;
+        self.blocks[index].fragment(place.element)?;
+        let shift = self.anchor_shift(&AnchorPlace::InElement(place), host);
+        Some(PlaceInElement {
+            anchor: place.anchor + shift,
+            ..place
+        })
     }
 
     /// Returns how far the content at an earlier place of the anchor has moved down.

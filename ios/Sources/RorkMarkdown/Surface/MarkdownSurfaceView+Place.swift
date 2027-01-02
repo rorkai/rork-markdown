@@ -260,7 +260,7 @@ extension MarkdownSurfaceView {
             anchorBeforeGrowth = nil
             return
         }
-        guard bounds.height > 0 else {
+        guard bounds.height > 0, !isCenteredAtOtherWidth(in: cell) else {
             return
         }
         anchorBeforeGrowth = AnchorBeforeGrowth(
@@ -268,6 +268,24 @@ extension MarkdownSurfaceView {
             height: bounds.height,
             top: convert(CGPoint.zero, to: cell).y
         )
+    }
+
+    /// Returns whether a cell centers the view because a list has measured the cell for another width than the
+    /// view has.
+    ///
+    /// The margins of a list can change with its width. The collection view then measures the row at the last
+    /// width, but the view first gets a width in between, at which its document is taller. The cell centers it
+    /// until the view gets the last width in the same layout pass (iOS 26.5 simulator, 2027-01-02).
+    private func isCenteredAtOtherWidth(in cell: UIView) -> Bool {
+        guard let scrollAnchor, scrollAnchor.isSettlingAtNewWidth, let positionAtAnchor,
+            positionAtAnchor.cell === cell
+        else {
+            return false
+        }
+        let growth = bounds.height - positionAtAnchor.height
+        let missingHeight = growth - (cell.bounds.height - positionAtAnchor.cellHeight)
+        let top = convert(CGPoint.zero, to: cell).y
+        return missingHeight != 0 && abs(positionAtAnchor.top - missingHeight / 2 - top) < 1
     }
 
     /// Forgets the place before a growth once the cell has taken another height, so that it does not
@@ -365,13 +383,13 @@ extension MarkdownSurfaceView {
     ///
     /// While the end of shorter content keeps the offset above the place, the anchor stays on the text at
     /// the place, so that changes move the place with that text. A scroll view that places the view itself
-    /// knows the distance. In a stack, the place also lies below ``barHeightInStack``.
+    /// knows the distance. The place also lies below ``barHeight``.
     private func scrollAnchorBelowTop(of layout: DocumentLayout) -> CGFloat {
         guard watchesScrollView else {
             return placeInScrollView
         }
         guard movesOffset, let scrollView, let scrollAnchor else {
-            return 0
+            return barHeight
         }
         let distance = scrollAnchor.distanceBelowTarget(
             in: scrollView,
@@ -380,19 +398,21 @@ extension MarkdownSurfaceView {
                 ? 0 : layout.height - (presentation?.height ?? layout.height),
             hasSelection: hasSelection(in: scrollView)
         )
-        return distance + barHeightInStack
+        return distance + barHeight
     }
 
-    /// The height of the bars that cover the top of a stack, or 0 in a list and in a scroll view that the
-    /// view does not scroll.
+    /// The height of the bars that cover the top of the scroll view, or 0 in a stack that the view does not
+    /// scroll.
     ///
     /// UIKit moves the offset by the change of the top inset when the phone turns, so the text below the
     /// bars stays where it is, and the text behind them does not.
-    private var barHeightInStack: CGFloat {
-        guard watchesScrollView, movesOffset, let scrollView, !scrollView.isListOrTable else {
+    private var barHeight: CGFloat {
+        guard watchesScrollView, let scrollView, let scrollAnchor,
+            movesOffset || scrollView.isListOrTable
+        else {
             return 0
         }
-        return scrollView.adjustedContentInset.top
+        return scrollAnchor.barHeightAbovePlace(in: scrollView)
     }
 
     /// Returns how showing ``layout`` in place of `oldDocument` moves the reader's place.
@@ -421,7 +441,7 @@ extension MarkdownSurfaceView {
             return (-oldDocument.height, false)
         }
         layout.anchor = layout.height + place - oldDocument.height
-        layout.isAnchorBelowBar = false
+        layout.isAnchorFromNewWidth = false
         layout.anchorOwner = self
         return (layout.height - oldDocument.height, false)
     }
@@ -524,8 +544,8 @@ extension MarkdownSurfaceView {
     ) {
         let shift = (pendingShift ?? 0) + distanceScrolledBeforeCell
         let place = offset + change.distance
-        layout?.anchor = place - topBeforeGrowth(in: scrollView, change: change) + shift
-        layout?.isAnchorBelowBar = false
+        layout?.anchor = place - topBeforeGrowth(in: scrollView, change: change) + shift + barHeight
+        layout?.isAnchorFromNewWidth = false
     }
 
     /// Returns the top of the view in the content of a scroll view before its cell got content of another
@@ -699,7 +719,7 @@ extension MarkdownSurfaceView {
         }
         setAnchor(of: layout)
         let visible = visibleRect()
-        layout.visibleHeight = max(0, visible.height - barHeightInStack)
+        layout.visibleHeight = max(0, visible.height - barHeight)
         layout.scrollEndArea = scrollEndArea(of: layout)
     }
 
@@ -730,6 +750,7 @@ extension MarkdownSurfaceView {
         let position = positionInCell
         if isOwner, let position, let positionAtAnchor,
             position.differsOnlyInTop(from: positionAtAnchor)
+                || enclosingCell.map(isCenteredAtOtherWidth) == true
         {
             return
         }
@@ -738,7 +759,7 @@ extension MarkdownSurfaceView {
             return
         }
         layout.anchor = latestVisibleRect(of: layout).minY + scrollAnchorBelowTop(of: layout)
-        layout.isAnchorBelowBar = false
+        layout.isAnchorFromNewWidth = false
     }
 
     /// Where a view is in a cell of a collection view, and the offset of the collection view.
@@ -751,6 +772,7 @@ extension MarkdownSurfaceView {
         /// the screen there, which no reader sees.
         let hasRow: Bool
         let cellHeight: CGFloat
+        let height: CGFloat
         let top: CGFloat
         let offset: CGFloat
 
@@ -774,6 +796,7 @@ extension MarkdownSurfaceView {
             cell: cell,
             hasRow: !isInCellWithoutRow,
             cellHeight: cell.bounds.height,
+            height: bounds.height,
             top: convert(CGPoint.zero, to: cell).y,
             offset: list.contentOffset.y
         )

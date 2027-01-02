@@ -146,12 +146,11 @@ package final class DocumentLayout {
     /// anchor, every handler then receives zero.
     package weak var anchorOwner: AnyObject?
 
-    /// Whether ``anchor`` is at the lower edge of the bar that covers the top of a scroll view, and not
-    /// behind the bar at the top of the visible area.
+    /// Whether ``anchor`` is at the text that a collection view or a table view kept in place at its latest
+    /// new width.
     ///
-    /// The reader sees no text behind a bar. At a new width of a collection view, the place of the reader
-    /// therefore moves the anchor to the lower edge. It stays there until a view sets the anchor again.
-    package var isAnchorBelowBar = false
+    /// It is so until a view sets the anchor again.
+    package var isAnchorFromNewWidth = false
 
     /// Called after a change of ``height``, with the height before it.
     ///
