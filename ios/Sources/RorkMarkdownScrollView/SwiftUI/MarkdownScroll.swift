@@ -203,8 +203,8 @@ private struct ScrollSurface: UIViewRepresentable {
     let actions: ScrollActions
     var insets = EdgeInsets()
 
-    func makeCoordinator() -> ScrollCoordinator {
-        ScrollCoordinator()
+    func makeCoordinator() -> LatestUpdate {
+        LatestUpdate()
     }
 
     func makeUIView(context: Context) -> MarkdownScrollView {
@@ -251,9 +251,9 @@ private struct ScrollSurface: UIViewRepresentable {
     }
 }
 
-/// Keeps what the latest update of a ``MarkdownScroll`` gave its scroll view.
+/// What the latest update of a ``MarkdownScroll`` gave its scroll view, which the closures of that view use.
 @MainActor
-private final class ScrollCoordinator {
+private final class LatestUpdate {
     private var content: ScrollContent?
     private var actions = ScrollActions()
     private var openURL: OpenURLAction?
