@@ -129,9 +129,9 @@ final class CollectionSelectionRect: UITextSelectionRect {
 /// The view of the document finds them, because it takes a formula as one word. No unit goes from one
 /// item into the next, and none is found in a document without a view.
 ///
-/// A move that finds no further word or paragraph in an item ends at the closest edge of the next one
-/// with text. Without a position there, UIKit selects everything up to the end of the last item. It asks
-/// twice for each press of a key and then finds the word (iOS 26.5 and 27.2 simulators, 2027-01-02).
+/// A move that finds no further word or paragraph in an item ends at the closest edge of one in the
+/// next items. Without a position there, UIKit selects everything up to the end of the last item. It asks
+/// twice for each press of a key and then finds the whole word (iOS 26.5 and 27.2 simulators, 2027-01-02).
 final class CollectionTokenizer: NSObject, UITextInputTokenizer {
     private weak var scrollView: MarkdownScrollView?
 
@@ -187,7 +187,37 @@ final class CollectionTokenizer: NSObject, UITextInputTokenizer {
         toBoundary granularity: UITextGranularity,
         inDirection direction: UITextDirection
     ) -> UITextPosition? {
-        let boundary: CollectionTextPosition? = ask(position) { item, tokenizer, position in
+        if let boundary = boundary(from: position, granularity, direction) {
+            return boundary
+        }
+        guard granularity != .line, granularity != .document, let scrollView else {
+            return nil
+        }
+        let isForward = [.storage(.forward), .layout(.right), .layout(.down)].contains(direction)
+        let back = UITextDirection.storage(isForward ? .backward : .forward)
+        var last = position as? CollectionTextPosition
+        while let asked = last,
+            let edge = scrollView.edge(ofItemBeside: asked, isForward: isForward)
+        {
+            if scrollView.waitsForView(edge.position.item)
+                || isPosition(edge, atBoundary: granularity, inDirection: back)
+            {
+                return edge
+            }
+            if let boundary = boundary(from: edge, granularity, direction) {
+                return boundary
+            }
+            last = edge
+        }
+        return nil
+    }
+
+    private func boundary(
+        from position: UITextPosition,
+        _ granularity: UITextGranularity,
+        _ direction: UITextDirection
+    ) -> CollectionTextPosition? {
+        ask(position) { item, tokenizer, position in
             let boundary = tokenizer.position(
                 from: position,
                 toBoundary: granularity,
@@ -200,15 +230,6 @@ final class CollectionTokenizer: NSObject, UITextInputTokenizer {
                 )
             }
         }
-        guard boundary == nil, granularity != .line, granularity != .document, let scrollView else {
-            return boundary
-        }
-        let isForward = [.storage(.forward), .layout(.right), .layout(.down)].contains(direction)
-        var next = position as? CollectionTextPosition
-        repeat {
-            next = next.flatMap { scrollView.edge(ofItemBeside: $0, isForward: isForward) }
-        } while next.map { scrollView.hasNoText($0.position.item) } == true
-        return next
     }
 
     private func ask<Answer>(

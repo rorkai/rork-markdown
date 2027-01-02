@@ -188,14 +188,9 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
         )
     }
 
-    /// Returns whether an item is a view of the app or a document without text.
-    ///
-    /// Only a document with a view tells, because the others can wait for their layout.
-    func hasNoText(_ item: UInt64) -> Bool {
-        guard let document = items[item]?.content.document else {
-            return true
-        }
-        return documentViews[item] != nil && document.storage?.layout.textStart == nil
+    /// Returns whether an item is a document without a view, whose words nothing can find yet.
+    func waitsForView(_ item: UInt64) -> Bool {
+        items[item]?.content.document != nil && documentViews[item] == nil
     }
 
     /// Returns which of two positions comes first in the order of the items and their texts.
