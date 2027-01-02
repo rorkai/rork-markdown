@@ -1,5 +1,6 @@
 import Foundation
 @_spi(TextEngine) import RorkMarkdown
+import RorkMarkdownScrollView
 import SwiftUI
 import UIKit
 
@@ -473,7 +474,7 @@ final class BenchmarkViewController: UIViewController, UICollectionViewDataSourc
         )
         section.margins.bottom = Self.inset
         list.configuration = MarkdownViewCell.configuration
-        list.apply([section])
+        list.apply([section], animatingDifferences: false)
         list.layoutIfNeeded()
     }
 

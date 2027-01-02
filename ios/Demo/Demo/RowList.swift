@@ -1,10 +1,9 @@
 import RorkMarkdown
+import RorkMarkdownScrollView
 import SwiftUI
 import UIKit
 
 /// The days of a trip, whose rows come, go and change their order under a tap on a button.
-///
-/// The library does not offer the scroll view to apps yet.
 struct RowList: View {
     @State private var controller = RowListController()
 
@@ -72,7 +71,6 @@ final class RowListController: UIViewController {
         view.backgroundColor = .systemBackground
         list.frame = view.bounds
         list.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        list.isSelectable = true
         view.addSubview(list)
         let count = UserDefaults.standard.integer(forKey: "rows")
         rows = (0..<(count == 0 ? 12 : count)).map { _ in newRow() }

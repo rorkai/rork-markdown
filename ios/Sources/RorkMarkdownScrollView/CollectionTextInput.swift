@@ -1,15 +1,24 @@
+import RorkMarkdown
 import UIKit
 
 /// A place in the text of a ``MarkdownScrollView``.
 final class CollectionTextPosition: UITextPosition {
     let position: CoreCollectionLayout.Position
 
+    /// Whether the caret belongs to the text before the position, as in ``DocumentCaret/isUpstream``.
+    let isUpstream: Bool
+
     /// The point in the document that UIKit found the position for, or `nil` for one that it found in
     /// the text.
     let touch: CGPoint?
 
-    init(_ position: CoreCollectionLayout.Position, touch: CGPoint? = nil) {
+    init(
+        _ position: CoreCollectionLayout.Position,
+        isUpstream: Bool = false,
+        touch: CGPoint? = nil
+    ) {
         self.position = position
+        self.isUpstream = isUpstream
         self.touch = touch
     }
 }
@@ -21,7 +30,7 @@ final class CollectionTextRange: UITextRange {
 
     init(_ start: CoreCollectionLayout.Position, _ end: CoreCollectionLayout.Position) {
         startPosition = CollectionTextPosition(start)
-        endPosition = CollectionTextPosition(end)
+        endPosition = CollectionTextPosition(end, isUpstream: start != end)
     }
 
     convenience init(_ selection: CoreCollectionLayout.Selection) {

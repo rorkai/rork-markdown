@@ -256,7 +256,7 @@ package final class DocumentLayout {
     /// Code blocks, tables, thematic breaks, blocks with a background and views of the app do. So
     /// does text that still has the layout of another width, and text without a layout that is
     /// estimated at more than a line.
-    var extent: ClosedRange<CGFloat>? {
+    package var extent: ClosedRange<CGFloat>? {
         let empty = RmdDocumentExtent(left: 0, right: 0, fills_width: true)
         let extent = core.read(empty) { rmd_document_layout_extent($0, $1) }
         return extent.fills_width ? nil : extent.left...extent.right
@@ -436,10 +436,10 @@ package final class DocumentLayout {
     }
 
     /// The document in the core.
-    private var core: CoreDocumentLayout
+    private(set) var core: CoreDocumentLayout
 
     /// Returns what a call finds that needs the document in the core and changes nothing there.
-    func withCore<Result>(_ body: (OpaquePointer?) -> Result) -> Result {
+    package func withCore<Result>(_ body: (OpaquePointer?) -> Result) -> Result {
         core.withPointer(body)
     }
 
@@ -1612,7 +1612,7 @@ package final class DocumentLayout {
         within reach: CGFloat = 0,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedLink? {
-        let cards = touchCards(at: point.y, within: reach, scrolledBy: offsets)
+        let cards = touchCards(from: point.y - reach, to: point.y + reach, scrolledBy: offsets)
         return core.link(at: point, within: reach, cards: cards)
     }
 
@@ -1631,7 +1631,8 @@ package final class DocumentLayout {
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> PlacedTaskBox? {
-        core.taskBox(at: point, cards: touchCards(at: point.y, within: 0, scrolledBy: offsets))
+        let cards = touchCards(from: point.y, to: point.y, scrolledBy: offsets)
+        return core.taskBox(at: point, cards: cards)
     }
 
     /// Returns whether a block has a link to an address.
@@ -1644,21 +1645,32 @@ package final class DocumentLayout {
         core.hasLink(to: destination)
     }
 
-    /// Returns the cards and the views of renderers up to a distance above and below a height, as
-    /// the core takes them for a touch there.
+    /// Returns the cards and the views of renderers between two heights, as the core takes them for a
+    /// touch there.
     ///
     /// The core tells from the line whether a part of a formula lies at the height, so a paragraph
-    /// there gives the cards of all its lines. The area is a little higher than a point, because an
+    /// there gives the cards of all its lines. The area is a little higher than the heights, because an
     /// area without a height misses what starts exactly there.
-    private func touchCards(
-        at y: CGFloat,
-        within reach: CGFloat,
+    func touchCards(
+        from top: CGFloat,
+        to bottom: CGFloat,
         scrolledBy offsets: [CardID: CGFloat]
     ) -> [RmdTouchCard] {
-        let top = y - reach
-        let place = CGRect(x: 0, y: top, width: 0, height: (y + reach).nextUp - top)
+        placedTouchCards(from: top, to: bottom, scrolledBy: offsets).map(\.card)
+    }
+
+    /// Returns what ``touchCards(from:to:scrolledBy:)`` returns, with the name of each card and the edges
+    /// of its content.
+    ///
+    /// The views of renderers have no name.
+    func placedTouchCards(
+        from top: CGFloat,
+        to bottom: CGFloat,
+        scrolledBy offsets: [CardID: CGFloat]
+    ) -> [(id: CardID?, content: Range<CGFloat>, card: RmdTouchCard)] {
+        let place = CGRect(x: 0, y: top, width: 0, height: bottom.nextUp - top)
         let blocks = cards(in: place).filter { $0.kind != .formulaPiece }.map { card in
-            RmdTouchCard(
+            let touched = RmdTouchCard(
                 block: card.id.block,
                 frame: card.frame,
                 columns: card.kind.columns(
@@ -1667,24 +1679,28 @@ package final class DocumentLayout {
                 ),
                 offset: offset(of: card.id, in: offsets)
             )
+            return (id: CardID?(card.id), content: card.content, card: touched)
         }
         let formulas = fragments(drawingIn: place).flatMap { fragment in
             fragment.layout.formulaCards.map { formula in
                 let id = CardID(block: fragment.id.block, formulaPiece: formula.id)
-                return RmdTouchCard(
+                let touched = RmdTouchCard(
                     formula,
                     in: fragment,
                     offset: offset(of: id, in: offsets)
                 )
+                return (id: CardID?(id), content: formula.content, card: touched)
             }
         }
         let views = customBlocks(in: place).map { block in
-            RmdTouchCard(
+            let columns = block.frame.minX..<block.frame.maxX
+            let touched = RmdTouchCard(
                 block: block.id,
                 frame: block.frame,
-                columns: block.frame.minX..<block.frame.maxX,
+                columns: columns,
                 offset: 0
             )
+            return (id: CardID?.none, content: columns, card: touched)
         }
         return blocks + formulas + views
     }

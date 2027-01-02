@@ -111,7 +111,7 @@ impl block_text::Host for WithoutFormulaFonts<'_> {
 }
 
 /// The text of an element with its layout.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LaidOutElement {
     /// The text with its attributes.
     ///

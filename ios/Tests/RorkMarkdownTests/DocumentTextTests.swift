@@ -383,8 +383,8 @@ func selectionNextToAreaKeepsBothEnds() async throws {
     let fifth = try #require(
         layout.closestPosition(to: CGPoint(x: lines[4].minX, y: lines[4].midY))
     )
-    func mark(_ position: DocumentTextPosition) throws -> CGRect {
-        let caret = try #require(layout.caretRect(at: position))
+    func mark(_ position: DocumentTextPosition, isUpstream: Bool) throws -> CGRect {
+        let caret = try #require(layout.caretRect(at: position, isUpstream: isUpstream))
         return CGRect(x: caret.minX, y: caret.minY, width: 0, height: caret.height)
     }
     func area(_ top: Int, _ bottom: Int) -> CGRect {
@@ -392,9 +392,17 @@ func selectionNextToAreaKeepsBothEnds() async throws {
             .union(CGRect(x: 0, y: lines[bottom].midY, width: LayoutSample.width, height: 0))
     }
     let below = layout.selectionRects(from: fifth, to: textEnd, in: area(0, 3))
-    #expect(below.map(\.rect) == [try mark(fifth), try mark(textEnd)])
+    #expect(
+        below.map(\.rect) == [
+            try mark(fifth, isUpstream: false), try mark(textEnd, isUpstream: true),
+        ]
+    )
     let above = layout.selectionRects(from: textStart, to: fifth, in: area(4, 8))
-    #expect(above.map(\.rect) == [try mark(textStart), try mark(fifth)])
+    #expect(
+        above.map(\.rect) == [
+            try mark(textStart, isUpstream: false), try mark(fifth, isUpstream: true),
+        ]
+    )
 }
 
 @MainActor
@@ -563,6 +571,27 @@ func lineMoveOntoALineInsideACharacterLandsAfterIt(
     let position = try #require(surface.position(from: start, offset: offset))
     let below = try #require(surface.position(from: position, in: .down, offset: 1))
     #expect(surface.offset(from: start, to: below) == 3)
+}
+
+@MainActor
+@Test("A caret at the end of a wrapped line stays there when a move goes nowhere")
+func emptyMoveKeepsTheLineOfACaret() async throws {
+    let document = DocumentStorage(width: 60, style: TextSize.standard.style)
+    document.update(text: "one two three four five", isComplete: true)
+    await document.layout.waitForLayout()
+    let surface = MarkdownSurfaceView(frame: .zero)
+    surface.layout = document.layout
+    let line = try #require(document.layout.allFragments().first?.layout.lines.first).bounds
+    let end = try #require(surface.closestPosition(to: CGPoint(x: 59, y: line.midY)))
+    let caret = surface.caretRect(for: end)
+    try #require(caret.midY < line.maxY)
+    let moved = [
+        surface.position(from: end, offset: 0),
+        surface.position(from: end, in: .right, offset: 0),
+    ]
+    for position in moved {
+        #expect(surface.caretRect(for: try #require(position)) == caret)
+    }
 }
 
 @MainActor

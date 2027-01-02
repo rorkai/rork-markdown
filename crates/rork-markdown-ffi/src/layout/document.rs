@@ -12,6 +12,8 @@
 mod copy;
 mod fades;
 pub(super) mod places;
+mod selection;
+mod texts;
 mod touch;
 mod views;
 
@@ -24,13 +26,15 @@ use std::sync::Arc;
 
 use rork_markdown_core::TextCounts;
 use rork_markdown_layout::document::{
-    CodeEvent, DocumentLayout, DocumentLayoutChange, Dropped, FragmentId, KeptFragments,
-    RecentLayouts, TextPosition, VisibleAreaOptions,
+    CodeEvent, DocumentLayout, DocumentLayoutChange, Dropped, FragmentId, HeldSelection,
+    KeptFragments, RecentLayouts, TextPosition, VisibleAreaOptions,
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
 
 use super::document_style::RmdDocumentStyle;
-use super::host::{DocumentFunctions, Fragment, OwnedContext, Platform, RmdDocumentCallbacks};
+use super::host::{
+    DocumentFunctions, Drawn, Fragment, OwnedContext, Platform, RmdDocumentCallbacks,
+};
 use super::job::RmdLayoutJob;
 use crate::content::RmdDocumentUpdate;
 use crate::{
@@ -51,6 +55,15 @@ pub use places::{
     rmd_document_layout_fragment, rmd_document_layout_fragment_above,
     rmd_document_layout_fragment_below, rmd_document_layout_fragments,
     rmd_document_layout_has_current_layout, rmd_document_layout_needs_layout,
+};
+pub use selection::{
+    RmdCaret, RmdSelectedArea, RmdSelectedTexts, RmdTouchedText, rmd_document_layout_caret_at,
+    rmd_document_layout_caret_frame, rmd_document_layout_character_at,
+    rmd_document_layout_hold_selection, rmd_document_layout_kept_selection,
+    rmd_document_layout_move_caret, rmd_document_layout_position_order,
+    rmd_document_layout_selected_areas, rmd_document_layout_touched_point,
+    rmd_document_layout_touched_text, rmd_document_layout_whole_characters,
+    rmd_selected_texts_create, rmd_selected_texts_free, rmd_touched_text_free,
 };
 pub use touch::{
     RmdFrame, RmdTaskReach, RmdTouchCard, RmdTouchedLink, RmdTouchedTaskBox,
@@ -91,6 +104,9 @@ struct State {
     has_code_views: bool,
     /// What the host has not taken yet, from the earliest to the latest.
     events: Vec<CodeEvent>,
+    /// The latest selection with an end in the document, or `None` once the document noticed that it
+    /// ended.
+    selection: Option<HeldSelection<Drawn>>,
     context: OwnedContext,
 }
 
@@ -102,6 +118,7 @@ impl std::fmt::Debug for State {
             .field("styles", &self.styles)
             .field("has_code_views", &self.has_code_views)
             .field("events", &self.events)
+            .field("selection", &self.selection)
             .finish_non_exhaustive()
     }
 }
@@ -312,6 +329,7 @@ pub unsafe extern "C" fn rmd_document_layout_create(
             styles: vec![style],
             has_code_views: false,
             events: Vec::new(),
+            selection: None,
             context,
         };
         *out_layout = Box::into_raw(Box::new(RmdDocumentLayout {
@@ -897,6 +915,7 @@ pub unsafe extern "C" fn rmd_document_layout_take_job(
             return RMD_INVALID_ARGUMENT;
         };
         let job = layout.change(Function::DocumentLayoutTakeJob, |state| {
+            state.selection.take_if(|selection| selection.has_ended());
             let job = state.with_platform(|layout, platform| {
                 if is_first_screen {
                     layout.take_first_screen_job(platform)
@@ -906,7 +925,8 @@ pub unsafe extern "C" fn rmd_document_layout_take_job(
             })?;
             let style = Arc::clone(&job.blocks().first()?.style);
             let style = RmdDocumentStyle::find(&state.styles, &style)?.clone();
-            Some(RmdLayoutJob::new(job, style, is_first_screen))
+            let selection = state.selection.clone();
+            Some(RmdLayoutJob::new(job, style, is_first_screen, selection))
         });
         match job {
             Ok(job) => {
@@ -1404,7 +1424,8 @@ impl State {
         &mut self,
         work: impl FnOnce(&mut DocumentLayout<Fragment>, &mut ElementLayouts<'_, Platform<'_>>) -> T,
     ) -> T {
-        let mut platform = Platform::of_document(self.functions, &self.styles, self.has_code_views);
+        let mut platform = Platform::of_document(self.functions, &self.styles, self.has_code_views)
+            .with_selection(self.selection.clone());
         work(&mut self.layout, &mut ElementLayouts::new(&mut platform))
     }
 

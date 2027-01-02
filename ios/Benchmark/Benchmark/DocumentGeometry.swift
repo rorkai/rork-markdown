@@ -192,16 +192,16 @@ enum DocumentGeometry {
         }
     }
 
-    private static func add(_ layout: DocumentLayout, to rows: inout Rows, isDetailed: Bool) {
-        let fragments = layout.allFragments()
-        let whole = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
-        let cards = layout.cards(in: whole)
+    private static func add(_ document: DocumentLayout, to rows: inout Rows, isDetailed: Bool) {
+        let fragments = document.allFragments()
+        let whole = CGRect(x: 0, y: 0, width: document.width, height: document.height)
+        let cards = document.cards(in: whole)
         let kinds = Dictionary(cards.map { ($0.id, $0.kind) }, uniquingKeysWith: { $1 })
         rows.add(
             "reply",
             "0",
-            ("width", .number(layout.width)),
-            ("height", .number(layout.height)),
+            ("width", .number(document.width)),
+            ("height", .number(document.height)),
             ("units", .count(fragments.count))
         )
         for card in cards {
@@ -217,7 +217,7 @@ enum DocumentGeometry {
                 ] + Rows.fields(of: card.background) + Rows.fields(of: frame)
             )
         }
-        let backgrounds = layout.backgrounds(in: whole).sorted {
+        let backgrounds = document.backgrounds(in: whole).sorted {
             ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX)
         }
         for background in backgrounds {
@@ -245,7 +245,7 @@ enum DocumentGeometry {
             bottom = fragment.top + layout.height
             add(layout, ofElement: index, to: &rows)
             if isDetailed {
-                addDetails(of: layout, ofElement: index, to: &rows)
+                addDetails(of: fragment, in: document, ofElement: index, to: &rows)
             }
         }
     }
@@ -335,17 +335,33 @@ enum DocumentGeometry {
     }
 
     private static func addDetails(
-        of layout: any LayoutFragment,
+        of fragment: PlacedFragment,
+        in document: DocumentLayout,
         ofElement element: Int,
         to rows: inout Rows
     ) {
+        let layout = fragment.layout
+        let texts = SelectedTexts()
+        let extent = fragment.verticalExtent
+        let area = CGRect(
+            x: 0,
+            y: extent.lowerBound,
+            width: document.width,
+            height: extent.upperBound - extent.lowerBound
+        )
         for (line, range) in lineRanges(of: layout).enumerated() {
-            for (index, selection) in layout.selectionRects(in: range).enumerated() {
+            let selection = document.selectionRects(
+                from: DocumentTextPosition(fragment: fragment.id, offset: range.lowerBound),
+                to: DocumentTextPosition(fragment: fragment.id, offset: range.upperBound),
+                in: area,
+                keeping: texts
+            )
+            for (index, part) in selection.enumerated() {
+                let placed = part.unscrolledRect.offsetBy(dx: 0, dy: -fragment.top)
                 rows.add(
                     "selection",
                     "\(element)/\(range.lowerBound)/\(index)",
-                    [("right-to-left", .name("\(selection.isRightToLeft)"))]
-                        + Rows.fields(of: selection.rect)
+                    [("right-to-left", .name("\(part.isRightToLeft)"))] + Rows.fields(of: placed)
                 )
             }
             for (index, glyph) in glyphs(of: layout, onLine: line).enumerated() {
@@ -362,12 +378,18 @@ enum DocumentGeometry {
                 )
             }
         }
+        func addCaret(at offset: Int) {
+            let position = DocumentTextPosition(fragment: fragment.id, offset: offset)
+            let caret = document.caretRect(at: position, keeping: texts) ?? .null
+            let placed = caret.offsetBy(dx: 0, dy: -fragment.top)
+            rows.add("caret", "\(element)/\(offset)", Rows.fields(of: placed))
+        }
         var offset = 0
         while offset < layout.textLength {
-            rows.add("caret", "\(element)/\(offset)", Rows.fields(of: layout.caretRect(at: offset)))
+            addCaret(at: offset)
             offset = max(offset + 1, layout.characterRange(containing: offset).upperBound)
         }
-        rows.add("caret", "\(element)/\(offset)", Rows.fields(of: layout.caretRect(at: offset)))
+        addCaret(at: offset)
     }
 
     /// Returns the UTF-16 offsets of the text that each line holds.

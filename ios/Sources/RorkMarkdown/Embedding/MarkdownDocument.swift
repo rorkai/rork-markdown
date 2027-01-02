@@ -42,7 +42,7 @@ public import UIKit
     private weak var shownView: MarkdownSurfaceView?
 
     /// The scroll view with an item for the document, which hears of each change of its layout.
-    weak var scrollView: (any DocumentScrollView)?
+    package weak var scrollView: (any DocumentScrollView)?
 
     /// The copy of the text that ``height(measuredAtWidth:in:)`` lays out, one at a time.
     private var measurement: Measurement?
@@ -114,6 +114,13 @@ public import UIKit
     public var text: String {
         get { storage?.latestText ?? textBeforeLayout }
         set { update(text: newValue, isComplete: isComplete) }
+    }
+
+    /// Returns whether the text has the same bytes as another one.
+    ///
+    /// Swift also calls two texts equal that write a letter such as é with other code points.
+    package func hasBytes(of other: String) -> Bool {
+        DocumentStorage.hasSameBytes(text, other)
     }
 
     /// Whether the text is final.

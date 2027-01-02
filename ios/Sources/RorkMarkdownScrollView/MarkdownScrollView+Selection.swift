@@ -1,4 +1,5 @@
-import UIKit
+package import RorkMarkdown
+package import UIKit
 
 /// The selection over all items, with its highlight and its copy.
 ///
@@ -48,7 +49,7 @@ extension MarkdownScrollView {
         return rects
     }
 
-    /// Returns the rectangles of a selection in an area, with those of its ends first and last.
+    /// Returns the rectangles of a selection in an area, with one for each of its ends.
     ///
     /// An end at an item without a rectangle there, such as the upper edge of a view, lies at the
     /// closest rectangle inside the selection.
@@ -64,33 +65,37 @@ extension MarkdownScrollView {
         known = [:]
         let places = layout.items(in: area.minY..<area.maxY)
         for place in places {
-            guard let part = layout.part(of: selection, in: place.id) else {
+            guard layout.part(of: selection, in: place.id) != nil else {
                 continue
             }
             var knownInItem = earlier[place.id] ?? KnownSelectionRects()
-            rects += self.rects(of: part, at: place, in: area, known: &knownInItem)
+            rects += self.rects(of: selection, at: place, in: area, known: &knownInItem)
             known[place.id] = knownInItem
         }
         func isNear(_ end: CoreCollectionLayout.Position) -> Bool {
             places.contains { $0.id == end.item }
         }
-        if let first = rects.first, first.item == start.item || isNear(start) {
-            rects[0].isStart = true
-        } else {
-            let rect = isNear(start) ? caret(at: start) : edge(of: start)
-            rects.insert(CollectionSelectionRect(start.item, rect, isStart: true), at: 0)
+        if !rects.contains(where: \.isStart) {
+            if let first = rects.first, first.item == start.item || isNear(start) {
+                rects[0].isStart = true
+            } else {
+                let rect = isNear(start) ? caret(at: start) : edge(of: start)
+                rects.insert(CollectionSelectionRect(start.item, rect, isStart: true), at: 0)
+            }
         }
-        if let last = rects.last, last.item == end.item || isNear(end) {
-            rects[rects.count - 1].isEnd = true
-        } else {
-            let rect = isNear(end) ? caret(at: end) : edge(of: end)
-            rects.append(CollectionSelectionRect(end.item, rect, isEnd: true))
+        if !rects.contains(where: \.isEnd) {
+            if let last = rects.last, last.item == end.item || isNear(end) {
+                rects[rects.count - 1].isEnd = true
+            } else {
+                let rect = isNear(end) ? caret(at: end, isUpstream: true) : edge(of: end)
+                rects.append(CollectionSelectionRect(end.item, rect, isEnd: true))
+            }
         }
         return rects
     }
 
     private func rects(
-        of part: CoreCollectionLayout.SelectedItem,
+        of selection: CoreCollectionLayout.Selection,
         at place: CoreCollectionLayout.Place,
         in area: CGRect,
         known: inout KnownSelectionRects
@@ -102,17 +107,17 @@ extension MarkdownScrollView {
             }
             return [CollectionSelectionRect(place.id, place.currentFrame, color: color)]
         }
-        guard let start = part.start ?? document.textStart, let end = part.end ?? document.textEnd
-        else {
-            return []
-        }
         let origin = origin(of: place)
         let columns = place.currentFrame.offsetBy(dx: -origin.x, dy: -origin.y)
+        func ownPlace(of end: CoreCollectionLayout.Position) -> DocumentTextPosition? {
+            end.item == place.id ? self.place(of: end, in: document) : nil
+        }
         return document.selectionRects(
-            from: start,
-            to: end,
+            from: ownPlace(of: selection.start),
+            to: ownPlace(of: selection.end),
             in: area.offsetBy(dx: -origin.x, dy: -origin.y),
             scrolledBy: documentViews[place.id]?.cardOffsets ?? [:],
+            keeping: selectedTexts,
             known: &known
         ).map { part in
             var part = part
@@ -125,7 +130,9 @@ extension MarkdownScrollView {
                 part.rect.offsetBy(dx: origin.x, dy: origin.y),
                 color: color,
                 part: part,
-                isRightToLeft: part.isRightToLeft
+                isRightToLeft: part.isRightToLeft,
+                isStart: part.containsStart,
+                isEnd: part.containsEnd
             )
         }
     }
@@ -176,7 +183,10 @@ extension MarkdownScrollView {
         return CGPoint(x: point.x - origin.x, y: point.y - origin.y)
     }
 
-    func caret(at position: CoreCollectionLayout.Position) -> CGRect {
+    func caret(
+        at position: CoreCollectionLayout.Position,
+        isUpstream: Bool = false
+    ) -> CGRect {
         guard let place = layout.place(of: position.item) else {
             return .null
         }
@@ -184,7 +194,9 @@ extension MarkdownScrollView {
             let text = self.place(of: position, in: document),
             let caret = document.caretRect(
                 at: text,
-                scrolledBy: documentViews[position.item]?.cardOffsets ?? [:]
+                isUpstream: isUpstream,
+                scrolledBy: documentViews[position.item]?.cardOffsets ?? [:],
+                keeping: selectedTexts
             )
         {
             let origin = origin(of: place)
@@ -296,11 +308,12 @@ extension MarkdownScrollView {
     /// Where the handles are, or `nil` without a selection.
     var handles: (start: CGRect, end: CGRect)? {
         guard let shownSelection, shownSelection.selection.start != shownSelection.selection.end,
-            let first = shownSelection.rects.first, let last = shownSelection.rects.last
+            let start = shownSelection.rects.first(where: \.isStart),
+            let end = shownSelection.rects.last(where: \.isEnd)
         else {
             return nil
         }
-        return (first.edge(ofStart: true).rect, last.edge(ofStart: false).rect)
+        return (start.edge(ofStart: true).rect, end.edge(ofStart: false).rect)
     }
 
     /// Returns whether a point lies where a finger takes a handle of the selection.
@@ -313,16 +326,19 @@ extension MarkdownScrollView {
         }
     }
 
-    func touchedText(at point: CGPoint) -> TouchedText? {
+    package func touchedText(at point: CGPoint) -> TouchedText? {
         item(nearestTo: point).flatMap { place in
-            layoutOfDocument(place.id)?.touchedText(at: local(point, in: place), item: place.id)
+            layoutOfDocument(place.id)?.touchedText(
+                at: local(point, in: place),
+                scrolledBy: documentViews[place.id]?.cardOffsets ?? [:],
+                item: place.id
+            )
         }
     }
 
-    func point(on text: TouchedText) -> CGPoint? {
-        let offsets = documentViews[text.item]?.cardOffsets ?? [:]
+    package func point(on text: TouchedText) -> CGPoint? {
         guard let place = layout.place(of: text.item),
-            let point = layoutOfDocument(text.item)?.point(on: text, scrolledBy: offsets)
+            let point = layoutOfDocument(text.item)?.point(on: text, keeping: selectedTexts)
         else {
             return nil
         }
@@ -338,9 +354,18 @@ extension MarkdownScrollView {
         guard let selection = layout.selection else {
             return
         }
-        textsOfEnds = [:]
         for item in Set([selection.start.item, selection.end.item]) {
             keepWholeCharacters(in: item)
+        }
+    }
+
+    /// Keeps the texts of the selection, or lets go of them once there is no selection and no gesture
+    /// selects text.
+    func keepSelectedTexts() {
+        if layout.selection == nil, !isInTextInteraction {
+            selectedTexts = nil
+        } else if selectedTexts == nil {
+            selectedTexts = SelectedTexts()
         }
     }
 
@@ -355,7 +380,11 @@ extension MarkdownScrollView {
             return
         }
         guard let start = part.start ?? document.textStart, let end = part.end ?? document.textEnd,
-            let range = document.characterAlignedRange(from: start, to: end)
+            let range = document.characterAlignedRange(
+                from: start,
+                to: end,
+                keeping: selectedTexts
+            )
         else {
             layout.keepSelection(nil, in: item)
             return
@@ -368,10 +397,10 @@ extension MarkdownScrollView {
         if kept != part {
             layout.keepSelection(kept, in: item)
         }
-        textsOfEnds[item] = (
-            kept.start.flatMap(document.fragmentText(at:)),
-            kept.end.flatMap(document.fragmentText(at:))
-        )
+        keepSelectedTexts()
+        if let selectedTexts {
+            document.holdSelection(from: kept.start, to: kept.end, in: selectedTexts)
+        }
     }
 
     /// Returns whether a document has laid out other text near the screen since UIKit got the
@@ -402,14 +431,10 @@ extension MarkdownScrollView {
         guard part.start != nil || part.end != nil, let document = layoutOfDocument(item) else {
             return
         }
-        let texts = textsOfEnds[item]
-        let isSame = [(part.start, texts?.start), (part.end, texts?.end)].allSatisfy { end, text in
-            guard let end else {
-                return true
-            }
-            return text.map { document.hasSameText(before: end, as: $0) } ?? false
+        let kept = selectedTexts.flatMap {
+            document.keptSelection(from: part.start, to: part.end, in: $0)
         }
-        if isSame {
+        if kept != nil {
             keepWholeCharacters(in: item)
         } else {
             inputDelegate?.selectionWillChange(self)
@@ -428,9 +453,7 @@ extension MarkdownScrollView {
 
     /// Takes a new selection for the display and forgets what belonged to the last one.
     func selectionDidChange() {
-        if layout.selection == nil {
-            textsOfEnds = [:]
-        }
+        keepSelectedTexts()
         noteSelection()
         setNeedsSelectionLayout()
     }
@@ -565,6 +588,7 @@ extension MarkdownScrollView {
                 copy.append(from: part.start, to: part.end, of: document)
             }
         case .view(_, _, let text): copy.append(text ?? "")
+        case .text: break
         case nil: break
         }
     }
@@ -580,13 +604,13 @@ extension MarkdownScrollView {
     }
 
     /// Copies the selected text to the general pasteboard, as HTML and as plain text.
-    package override func copy(_ sender: Any?) {
+    @_spi(UIKit) public override func copy(_ sender: Any?) {
         layoutIfNeeded()
         copiedItems().putOnPasteboard()
     }
 
     /// Selects the text of all items.
-    package override func selectAll(_ sender: Any?) {
+    @_spi(UIKit) public override func selectAll(_ sender: Any?) {
         inputDelegate?.selectionWillChange(self)
         layout.selectAll()
         selectionDidChange()

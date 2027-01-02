@@ -2154,6 +2154,15 @@ final class ScrollAnchor {
             && (viewWithText != nil || placeInRow != nil)
     }
 
+    /// Returns whether the place stays with the text of a document that gets more text.
+    ///
+    /// At any other time, it becomes an offset when a streaming document grows. In the layout pass in which a list
+    /// takes a new width, that offset can hold the new height of a row above twice. The position of the text already
+    /// counts it, and the view in that row scrolls by it as well. The text corrects that in its own layout pass.
+    func staysWithGrowingText(in scrollView: UIScrollView) -> Bool {
+        isSettlingAtNewWidth || keepsPlaceInTurn(of: scrollView)
+    }
+
     /// Returns whether the offset of a scroll view with a stack has moved because the phone turns, and not
     /// because the reader or the app has scrolled.
     ///
@@ -4305,25 +4314,30 @@ final class ScrollAnchor {
         )
     }
 
-    /// Notes the rows at the end again if no view had text there or if the view with the first text shows it
-    /// no longer.
+    /// Notes the rows at the end again if no view had text there, if the view with the first text shows it no
+    /// longer, or if the app has removed rows.
     ///
     /// After a scroll to the end, the rows there can have no cells until the next layout pass, and SwiftUI can
-    /// give a cell another view for the same document. The place could not tell then that rows which the app
-    /// adds are below the reader. The views therefore ask for a new note once Core Animation has laid all of
-    /// them out.
+    /// give a cell another view for the same document. After a removed row, the first text is lower on the
+    /// screen. The place could not tell then that rows which the app adds are below the reader. The views
+    /// therefore ask for a new note once Core Animation has laid all of them out.
     ///
     /// The rows can take other heights than their estimates in that pass. If they take less, UIKit scrolls back
     /// to the new end over several frames. If they take more, the reader is above it until the views scroll. The
     /// reader follows the end in both cases, so the note does not depend on the offset.
+    ///
+    /// Once a document has grown, the reader follows new rows too, and the next touch notes the rows itself. The
+    /// views therefore do not count the rows while a text streams.
     func noteRowsAtEndAgain(of scrollView: UIScrollView) {
-        guard followsEnd, let rowsAtEnd,
-            rowsAtEnd.view.map({ $0.layout !== rowsAtEnd.document }) ?? true,
-            scrollView.numberOfRows == rowsAtEnd.count
-        else {
+        guard followsEnd, !followsOtherContent, let rowsAtEnd else {
             return
         }
-        self.rowsAtEnd = noteRowsAtEnd(of: scrollView, count: rowsAtEnd.count)
+        let count = scrollView.numberOfRows
+        let hasLostText = rowsAtEnd.view.map { $0.layout !== rowsAtEnd.document } ?? true
+        guard count < rowsAtEnd.count || count == rowsAtEnd.count && hasLostText else {
+            return
+        }
+        self.rowsAtEnd = noteRowsAtEnd(of: scrollView, count: count)
     }
 
     /// Notes that UIKit can still finish a scroll by the app, which it does in the next layout pass.

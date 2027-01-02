@@ -60,7 +60,7 @@ public struct MarkdownSelection: Equatable, Sendable {
     }
 
     /// Creates a selection from a copy, whose text is written when the app reads it.
-    init(_ copy: CopiedItems) {
+    package init(_ copy: CopiedItems) {
         source = .copy(copy)
     }
 
@@ -150,5 +150,5 @@ private struct EditMenuModifier: ViewModifier {
 }
 
 extension EnvironmentValues {
-    @Entry var markdownEditMenu: MarkdownEditMenu?
+    @Entry package var markdownEditMenu: MarkdownEditMenu?
 }

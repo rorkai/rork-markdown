@@ -297,14 +297,17 @@ func codeFontGivesFormulasNoHeight() async throws {
 
 /// Returns the layout of the first fragment of a document.
 @MainActor
-private func firstLayout(
-    of text: String,
-    isComplete: Bool = true
-) async throws -> CoreBlockLayout {
+private func firstLayout(of text: String) async throws -> CoreBlockLayout {
+    try #require(try await firstText(of: text).layout as? CoreBlockLayout)
+}
+
+/// Returns the text of the first fragment of a document.
+@MainActor
+private func firstText(of text: String, isComplete: Bool = true) async throws -> PlacedText {
     let document = mathDocument()
     document.update(text: text, isComplete: isComplete)
     await document.layout.waitForLayout()
-    return try #require(fragments(of: document).first?.layout as? CoreBlockLayout)
+    return document.layout.text(of: try #require(fragments(of: document).first))
 }
 
 @MainActor
@@ -314,22 +317,24 @@ private func firstLayout(
 )
 func displayFormulaStartsAListItem(marker: String) async throws {
     let sum = "\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}"
-    let item = try await firstLayout(of: marker + "$$\(sum)$$")
-    let inline = try await firstLayout(of: marker + "$\(sum)$")
+    let itemText = try await firstText(of: marker + "$$\(sum)$$")
+    let inlineText = try await firstText(of: marker + "$\(sum)$")
+    let inline = inlineText.layout
+    let item = try #require(itemText.layout as? CoreBlockLayout)
     #expect(isTypeset(item))
     #expect(item.lines.count == 1)
     #expect(item.height > inline.height + 10)
     let formula = try #require(item.formulas.first)
     let start = try #require(inline.formulas.first).range.lowerBound
     #expect(formula.range.lowerBound == start)
-    #expect(item.caretRect(at: start).minX == inline.caretRect(at: start).minX)
+    #expect(itemText.caretRect(at: start).minX == inlineText.caretRect(at: start).minX)
     #expect(formula.source(in: item.text as NSString) == "$$\(sum)$$")
 
     let source = marker + "$$" + sum + "$$"
     for length in (marker.count + 3)..<source.count {
-        let open = try await firstLayout(of: String(source.prefix(length)), isComplete: false)
-        #expect(open.caretRect(at: start).minX == item.caretRect(at: start).minX)
-        #expect(open.formulas.allSatisfy { !$0.showsSource })
+        let open = try await firstText(of: String(source.prefix(length)), isComplete: false)
+        #expect(open.caretRect(at: start).minX == itemText.caretRect(at: start).minX)
+        #expect(open.layout.formulas.allSatisfy { !$0.showsSource })
     }
 }
 
@@ -367,10 +372,11 @@ func displayFormulaLeavesTheMarkerOfItsItemAlone() async throws {
     let terms = (0..<20).map { "x_{\($0)}" }.joined(separator: " + ")
     document.update(text: "1. Text\n2. $$x$$\n3. $$\(terms)$$", isComplete: true)
     await document.layout.waitForLayout()
-    let items = fragments(of: document).map(\.layout)
+    let texts = fragments(of: document).map { document.layout.text(of: $0) }
+    let items = texts.map(\.layout)
     try #require(items.count == 3)
-    let starts = items[..<2].map { item in
-        item.caretRect(at: (item.text as NSString).range(of: "\t").location + 1).minX
+    let starts = texts[..<2].map { item in
+        item.caretRect(at: (item.layout.text as NSString).range(of: "\t").location + 1).minX
     }
     #expect(starts[0] == starts[1])
     #expect(items[2].lines.count == 2)
@@ -406,8 +412,8 @@ func taggedDisplayFormulaOfAListItemShowsItsSource() async throws {
     let marker = try #require(layout.glyphRuns(lines: 0..<1).first)
     #expect(marker.font != TextSize.standard.style.code.font)
 
-    let rows = try await firstLayout(of: "1. $$\n   x = 1\n   + 2 \\tag{2}\n   $$")
-    let text = rows.text as NSString
+    let rows = try await firstText(of: "1. $$\n   x = 1\n   + 2 \\tag{2}\n   $$")
+    let text = rows.layout.text as NSString
     let starts = ["x", "+"].map { rows.caretRect(at: text.range(of: $0).location) }
     #expect(starts[0].minX == starts[1].minX && starts[0].maxY <= starts[1].minY, "\(starts)")
 }

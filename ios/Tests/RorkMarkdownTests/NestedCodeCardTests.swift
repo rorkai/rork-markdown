@@ -58,7 +58,7 @@ private func parts(of layout: DocumentLayout) -> [Part] {
             top: fragment.top,
             height: fragment.layout.height,
             ink: fragment.layout.drawingBounds,
-            caretAtEnd: fragment.layout.caretRect(at: fragment.layout.textLength),
+            caretAtEnd: layout.text(of: fragment).caretRect(at: fragment.layout.textLength),
             card: card?.frame,
             language: card?.language
         )
@@ -187,11 +187,11 @@ func nestedCardStartsAtTheText(size: TextSize) async throws {
         let fragments = layout.allFragments()
         let above = try #require(fragments.first)
         let offset = (above.layout.text as NSString).range(of: "Text").location
-        let start = above.layout.caretRect(at: offset).minX
+        let start = layout.text(of: above).caretRect(at: offset).minX
         #expect(abs(card.frame.minX - start) <= 1, "\(text)")
         #expect(card.frame.maxX == layout.width)
         let code = try #require(fragments.last)
-        #expect(code.layout.caretRect(at: 0).minX > card.frame.minX)
+        #expect(layout.text(of: code).caretRect(at: 0).minX > card.frame.minX)
     }
 }
 

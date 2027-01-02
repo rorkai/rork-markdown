@@ -16,7 +16,7 @@
 //! let mut follower = EndFollower::new(Units { point: 1.0, pixel: 1.0 });
 //! let mut distance = 0.0;
 //! let mut show_frame = |follower: &mut EndFollower, distance: &mut f64| {
-//!     let end = EndDistance { height: *distance, is_exact: true };
+//!     let end = EndDistance::exact(*distance);
 //!     *distance -= follower.step(end, 800.0, 1.0 / 60.0);
 //! };
 //! show_frame(&mut follower, &mut distance);
@@ -104,6 +104,17 @@ impl Units {
     fn whole(self, height: f64) -> f64 {
         (height.max(0.0) / self.pixel + 0.001).floor() * self.pixel
     }
+
+    /// Returns whether the content goes to the last two screens of a way at once, which takes at least
+    /// one pixel.
+    fn is_far(self, left: f64, height: f64) -> bool {
+        left - FARTHEST_GLIDE * height > self.pixel / 2.0
+    }
+
+    /// Returns the whole number of pixels that is closest to a height.
+    fn nearest(self, height: f64) -> f64 {
+        (height / self.pixel).round() * self.pixel
+    }
 }
 
 /// How far the end of the content is below what the screen shows.
@@ -122,8 +133,40 @@ impl Units {
 pub struct EndDistance {
     /// The height down to the end, or 0 when the content ends on the screen.
     pub height: f64,
+    /// How much of the height the host can scroll in this frame.
+    ///
+    /// That is less than the height while a row below opens, because the height already counts all of
+    /// the row. The follower goes on once the host can scroll farther.
+    pub reachable_height: f64,
     /// Whether no content is below that height.
     pub is_exact: bool,
+}
+
+impl EndDistance {
+    /// Returns the distance to an end that the host can scroll to in this frame, below which no content
+    /// lies.
+    #[must_use]
+    pub const fn exact(height: f64) -> Self {
+        Self {
+            height,
+            reachable_height: height,
+            is_exact: true,
+        }
+    }
+
+    /// Returns whether the host cannot scroll all of the height in this frame.
+    fn is_limited(self) -> bool {
+        self.reachable_height < self.height
+    }
+
+    /// Returns the part of a distance that the host can scroll in this frame.
+    fn limit(self, distance: f64) -> f64 {
+        if self.is_limited() {
+            distance.min(self.reachable_height)
+        } else {
+            distance
+        }
+    }
 }
 
 /// Something that can start, pause or end the following.
@@ -148,6 +191,9 @@ pub enum ScrollEvent {
     TextSelected(bool),
     /// The reader opened a row that stays in place, and what it shows takes the end off the screen.
     RowOpened,
+    /// The app scrolls to the end for the reader, who follows it from then on, also if they selected
+    /// text before. The content glides there, but from far away only over the last two screens.
+    SentToEnd,
     /// Another document took the place of the one that the reader saw.
     DocumentReplaced,
     /// The scrolling view got another size, or its rows took new heights for it.
@@ -179,6 +225,15 @@ pub struct EndFollower {
     had_text: bool,
     growth: f64,
     motion: Motion,
+    /// The motion to an item that the app scrolls to, or `None` while it scrolls to none.
+    item_motion: Option<ItemMotion>,
+}
+
+/// The motion of the content to an item that the app scrolls to.
+#[derive(Clone, Copy, Debug)]
+struct ItemMotion {
+    is_down: bool,
+    motion: Motion,
 }
 
 /// Where the reader is.
@@ -198,11 +253,32 @@ enum Place {
 enum Way {
     /// The content glides, unless the reader turned animations off.
     Glide,
-    /// They go there at once, however many steps that takes.
+    /// They go there at once, however many steps that takes, along with everything that comes in below
+    /// until they arrive.
     AtOnce,
     /// They go there at once in the next step, because the latest one left its frame to a scroll of
     /// the reader or the app.
     AtOnceAfterScroll,
+    /// The app sent them there. The content glides over the last screens, and takes them along with
+    /// everything that comes in below until they arrive.
+    Sent,
+}
+
+impl Way {
+    /// Returns whether everything that comes in below moves the reader too.
+    fn takes_all_along(self) -> bool {
+        matches!(self, Self::AtOnce | Self::Sent)
+    }
+
+    /// Returns the way in a step, which depends on whether somebody scrolled in its frame.
+    fn next(self, end: EndDistance, goes_at_once: bool, has_scrolled: bool) -> Self {
+        match (goes_at_once, has_scrolled) {
+            (true, false) => Self::AtOnce,
+            (true, true) => Self::AtOnceAfterScroll,
+            (false, false) if self == Self::Sent && EndFollower::is_away(end) => Self::Sent,
+            (false, _) => Self::Glide,
+        }
+    }
 }
 
 /// What happened in the scrolling view so far.
@@ -411,6 +487,7 @@ impl EndFollower {
             had_text: false,
             growth: 0.0,
             motion: Motion::REST,
+            item_motion: None,
         }
     }
 
@@ -470,6 +547,15 @@ impl EndFollower {
     /// frame if [`needs_frame`](Self::needs_frame) returns `true` afterwards. It makes no difference
     /// whether it reports a scroll before or after a text that grew.
     pub fn handle(&mut self, event: ScrollEvent) {
+        if !matches!(
+            event,
+            ScrollEvent::LetGo
+                | ScrollEvent::TextGrew
+                | ScrollEvent::TextFinished
+                | ScrollEvent::Resized
+        ) {
+            self.item_motion = None;
+        }
         match event {
             ScrollEvent::Touched => {
                 self.hold.is_touched = true;
@@ -510,6 +596,12 @@ impl EndFollower {
                 self.distance = None;
                 self.motion.stop();
             }
+            ScrollEvent::SentToEnd => {
+                self.hold.is_selected = false;
+                self.fling = None;
+                self.return_to_end();
+                self.way = Way::Sent;
+            }
             ScrollEvent::DocumentReplaced => {
                 *self = Self {
                     glides: self.glides,
@@ -528,18 +620,22 @@ impl EndFollower {
     /// [`needs_frame`](Self::needs_frame) returns `true`.
     ///
     /// `end` is the distance to the end in this frame, `height` is the height of what the scrolling
-    /// view shows, and `seconds` is the time since the frame of the previous call.
+    /// view shows, and `seconds` is the time since the frame of the previous call. The height is 0
+    /// before the view has a size, and also while bars and the keyboard cover all of it for a moment. A
+    /// reader who follows the end goes there at once in the second case.
     ///
     /// The result can be more than is left to an end that is not exact. The host then scrolls as far
-    /// as its content goes.
+    /// as its content goes. It is never more than the [reachable height](EndDistance::reachable_height)
+    /// if that is less than the height to the end.
     pub fn step(&mut self, end: EndDistance, height: f64, seconds: f64) -> f64 {
         let end = EndDistance {
             height: self.units.whole(end.height),
+            reachable_height: self.units.whole(end.reachable_height),
             ..end
         };
         let height = self.units.whole(height);
         self.height = height;
-        if height == 0.0 {
+        if height == 0.0 && self.distance.is_none() {
             self.motion.stop();
             return 0.0;
         }
@@ -566,7 +662,8 @@ impl EndFollower {
         let growth = end.height - earlier.height;
         let has_more = earlier.is_exact && (growth > self.units.pixel / 2.0 || !end.is_exact);
         let follows_all = self.activity == Activity::TextSinceTouch;
-        let is_followed = follows_all || has_text || is_resized;
+        let is_sent = self.way == Way::Sent;
+        let is_followed = follows_all || has_text || is_resized || self.way.takes_all_along();
         if has_more && self.place == Place::AtEnd && !is_followed {
             self.place = if has_scrolled {
                 Place::Above
@@ -588,15 +685,11 @@ impl EndFollower {
         } else {
             0.0
         };
-        let is_far = end.height > FARTHEST_GLIDE * height;
+        let is_far = self.units.is_far(end.height, height);
         let goes_at_once = self.place == Place::AtEnd
             && Self::is_away(end)
-            && (self.way != Way::Glide || is_resized || is_far);
-        self.way = match (goes_at_once, has_scrolled) {
-            (true, false) => Way::AtOnce,
-            (true, true) => Way::AtOnceAfterScroll,
-            (false, _) => Way::Glide,
-        };
+            && (is_resized || !is_sent && (self.way != Way::Glide || is_far));
+        self.way = self.way.next(end, goes_at_once, has_scrolled);
         let is_measured = self.follows() && !is_resized;
         self.motion
             .measure(if is_measured { growth } else { 0.0 }, seconds);
@@ -609,24 +702,72 @@ impl EndFollower {
         let distance = if goes_at_once || !self.glides {
             self.motion.stop();
             self.motion.end_speed = 0.0;
-            self.way = if end.is_exact {
+            self.way = if end.is_exact && !end.is_limited() {
                 Way::Glide
             } else {
                 Way::AtOnce
             };
             end.height + if end.is_exact { 0.0 } else { height }
+        } else if is_sent && is_far {
+            self.motion.stop();
+            self.units.whole(end.height - FARTHEST_GLIDE * height)
         } else {
             let seconds = seconds.min(LONGEST_STEP);
             self.motion.step(end, seconds, self.units)
         };
-        self.distance = Some(EndDistance {
+        let distance = end.limit(distance);
+        let left = EndDistance {
             height: (end.height - distance).max(0.0),
             ..end
-        });
+        };
+        if is_sent && !Self::is_away(left) {
+            self.way = Way::Glide;
+        }
+        self.distance = Some(left);
         if let Some(fling) = &mut self.fling {
             fling.past_end += distance;
         }
         distance
+    }
+
+    /// Returns how far the host scrolls in this frame on the way to an item that the app scrolls to,
+    /// which is a whole number of pixels.
+    ///
+    /// The content moves as it does to the end. It glides over the last two screens, and goes there at
+    /// once from farther away or for a reader who turned animations off. The host reports the start as
+    /// [`ScrollEvent::RowOpened`], and calls this in each frame before [`step`](Self::step) until it is
+    /// there. After a touch or another scroll, the next call starts from rest. The reader follows the
+    /// end afterwards only if the item took them there.
+    ///
+    /// `distance` is how far down the item is in this frame, or a negative distance up. `height` and
+    /// `seconds` are those of [`step`](Self::step). The result is never more than the distance.
+    pub fn step_to_item(&mut self, distance: f64, height: f64, seconds: f64) -> f64 {
+        let is_down = distance > 0.0;
+        let left = self.units.nearest(distance.abs());
+        let height = self.units.whole(height);
+        let mut motion = self
+            .item_motion
+            .filter(|latest| latest.is_down == is_down)
+            .map_or(Motion::REST, |latest| latest.motion);
+        let moved = if !self.glides || left == 0.0 {
+            motion = Motion::REST;
+            left
+        } else if self.units.is_far(left, height) {
+            motion = Motion::REST;
+            self.units.whole(left - FARTHEST_GLIDE * height)
+        } else {
+            let end = EndDistance::exact(left);
+            let seconds = seconds.clamp(0.0, LONGEST_STEP);
+            motion.step(end, seconds, self.units)
+        };
+        self.item_motion = Some(ItemMotion { is_down, motion });
+        if moved == 0.0 {
+            return 0.0;
+        }
+        let moved = if is_down { moved } else { -moved };
+        self.fling = None;
+        self.scrolled(moved, !is_down);
+        moved
     }
 
     /// Returns whether the host has to draw another frame, because the content still moves or a text

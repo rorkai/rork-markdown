@@ -9,7 +9,7 @@ use super::block::{Block, PlacedFragment, distance};
 use super::request::{Limit, TableMeasuring};
 use super::{
     BlockLayoutResult, DocumentLayout, DocumentLayoutChange, DocumentStyle, FrameHost,
-    LARGEST_FRAME_ELEMENT,
+    LARGEST_FRAME_ELEMENT, take_serial,
 };
 use crate::fragment::FragmentLines;
 
@@ -661,7 +661,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         self.changed.add(index);
         let mut placed: Vec<PlacedFragment<T>> = Vec::with_capacity(count);
         for fragment in result.fragments {
-            let serial = self.take_serial();
+            let serial = take_serial();
             let fragments = &self.blocks[index].fragments;
             let last = fragments.last().filter(|_| side == Side::Below);
             let offset = placed.last().or(last).map_or(top, |above| {

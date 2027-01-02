@@ -48,5 +48,5 @@ extension View {
 }
 
 extension EnvironmentValues {
-    @Entry var markdownAllowsTextSelection = true
+    @Entry package var markdownAllowsTextSelection = true
 }

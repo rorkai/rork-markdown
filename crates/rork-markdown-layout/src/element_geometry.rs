@@ -29,7 +29,10 @@ pub struct SelectionArea {
     pub line: usize,
     /// The area, as high as what the line holds.
     pub frame: Frame,
-    /// Whether the paragraph of the line runs from right to left.
+    /// Whether the text of the area runs from right to left, which can differ from its paragraph.
+    ///
+    /// A selection that starts in such text starts at the right edge of the area, and one that ends
+    /// there ends at the left edge.
     pub is_right_to_left: bool,
     /// Whether the area holds the start of the selected range.
     pub contains_start: bool,
@@ -118,6 +121,24 @@ impl<'a> ElementGeometry<'a> {
     pub fn position_on_line(&self, line: usize, x: f64) -> Position {
         self.stack_with_line(line)
             .map_or_else(Position::default, |stack| self.position_on(stack, line, x))
+    }
+
+    /// Returns where a caret that moves up or down arrives on a line, which is never inside a character.
+    ///
+    /// A line can start or end inside a character, such as before an accent that has no room beside its
+    /// letter. The caret then goes to the end of that character that lies on the line. When neither
+    /// does, it goes past the character.
+    pub(crate) fn position_moved_to(&self, line: usize, x: f64, is_below: bool) -> Position {
+        let place = self.position_on_line(line, x);
+        let character = self.units.character_with(place.offset);
+        let Some(held) = character.filter(|held| held.start < place.offset) else {
+            return place;
+        };
+        let [start, end] = [held.start, held.end].map(downstream);
+        let on_line = [start, end]
+            .into_iter()
+            .find(|edge| self.line_of(*edge) == Some(line));
+        on_line.unwrap_or(if is_below { end } else { start })
     }
 
     /// Returns the grapheme cluster or the formula under a point, or the closest one on the line that
@@ -474,7 +495,8 @@ impl<'a> ElementGeometry<'a> {
             return position;
         }
         let end = if line + 1 < stack.lines.end {
-            self.lines()[line + 1].text_start
+            let next = self.lines()[line + 1].text_start;
+            next - u32::from(self.ends_line(next - 1))
         } else {
             stack.text.end
         };
@@ -531,7 +553,7 @@ impl<'a> ElementGeometry<'a> {
                         right: right.max(left),
                         bottom,
                     },
-                    is_right_to_left: lines[found.line].is_right_to_left,
+                    is_right_to_left: found.direction == WritingDirection::RightToLeft,
                     contains_start: found.contains_start && part.start == range.start,
                     contains_end: found.contains_end && part.end == range.end,
                 }

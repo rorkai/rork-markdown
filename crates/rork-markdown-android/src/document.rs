@@ -28,9 +28,10 @@ use rork_markdown_layout::content::{
 };
 use rork_markdown_layout::document::{
     self, BlockPlace, CardInsets, CardKind, DocumentLayout, DocumentLayoutChange, KeptFragments,
-    VisibleAreaOptions,
+    KeptTexts, SelectionLines, VisibleAreaOptions,
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
+use rork_markdown_layout::fragment::LineStart;
 use rork_markdown_layout::images::ImageSizes;
 
 use crate::card::{Card, CardId};
@@ -49,7 +50,7 @@ use highlights::Highlights;
 use images::SentImages;
 use reading::Reading;
 pub use reading::ReadingJob;
-use selection::{KeptTexts, Selected};
+use selection::Selected;
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.
@@ -208,6 +209,8 @@ struct Shown {
     unseen_first_screen: Option<u64>,
     /// The texts and the lines that a selection asked for last.
     kept: KeptTexts,
+    /// The lines of the elements that hold the ends of the selection, or `None` without one.
+    selection_lines: Option<Arc<SelectionLines<[LineStart]>>>,
     /// What a screen reader reads, which is nothing until one asks.
     stops: Stops,
     /// How far the lines of the blocks of code reach that a view asked for since the last change of
@@ -403,6 +406,7 @@ impl Document {
             if shown.elements.keeps_recent() {
                 elements.keep_recent();
             }
+            elements.set_selection(shown.elements.selection().cloned());
             shown.elements = elements;
             let width = shown.layout.width();
             self.set_width_and_style(width);
@@ -417,6 +421,7 @@ impl Document {
                 was_drawn: false,
                 unseen_first_screen: None,
                 kept: KeptTexts::default(),
+                selection_lines: None,
                 stops: Stops::default(),
                 code_reaches: RefCell::default(),
             });

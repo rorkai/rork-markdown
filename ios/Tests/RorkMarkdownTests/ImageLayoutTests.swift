@@ -35,6 +35,7 @@ private func layoutFirstElement(
     )
 }
 
+@MainActor
 @Test(
     "The box of an image takes the image's place in the text",
     arguments: [
@@ -49,7 +50,11 @@ func imageBoxTakesThePlaceOfTheImage(
     linkText: String?
 ) throws {
     let renderer = BoxRenderer()
-    let layout = try layoutFirstElement(of: source, with: renderer)
+    let text = try TestDocument(markdown: source).texts(
+        fonts: CoreFontState(),
+        imageRenderer: ImageRenderer(renderer)
+    )[0]
+    let layout = text.layout
     let image = try #require(layout.images.first)
     #expect(layout.images.count == 1)
     #expect(Int(image.identity) == Array(source.utf16).firstIndex(of: 0x21))
@@ -63,8 +68,8 @@ func imageBoxTakesThePlaceOfTheImage(
 
     let offset = image.offset
     #expect((layout.text as NSString).character(at: offset) == 0xFFFC)
-    #expect(layout.characterRange(at: CGPoint(x: box.midX, y: box.midY)) == offset..<(offset + 1))
-    let before = layout.offset(closestTo: CGPoint(x: box.minX + 1, y: box.midY))
+    #expect(text.characterRange(at: CGPoint(x: box.midX, y: box.midY)) == offset..<(offset + 1))
+    let before = text.offset(closestTo: CGPoint(x: box.minX + 1, y: box.midY))
     #expect(before == (isRightToLeft ? offset + 1 : offset))
     #expect(
         layout.rectangles(lines: 0..<1, scale: 3).allSatisfy { !$0.frame.intersects(box) },

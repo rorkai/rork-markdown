@@ -4,6 +4,7 @@ import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 @MainActor
 @Test("Text on screen stays where it is while documents above and below come, go and grow")
@@ -423,11 +424,11 @@ func backgroundLiesAroundTheText() async throws {
 func itemsChangeInPlace() async throws {
     let screen = try ListScreen([])
     let item = screen.item(1, text: "Yes, at noon.", margins: textMargins)
-    screen.list.apply([section(1, [item], hugsContent: false)])
+    screen.list.apply([section(1, [item], hugsContent: false)], animatingDifferences: false)
     screen.window.layoutIfNeeded()
     await screen.settle()
     #expect(screen.backgrounds.first?.frame.width == 300)
-    screen.list.apply([section(1, [item])])
+    screen.list.apply([section(1, [item])], animatingDifferences: false)
     screen.window.layoutIfNeeded()
     #expect(try #require(screen.backgrounds.first).frame.width < 150)
     for width in [0, 360.0] {

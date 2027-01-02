@@ -150,7 +150,7 @@ private struct TaskActionModifier: ViewModifier {
 }
 
 extension EnvironmentValues {
-    @Entry var markdownTaskAction: MarkdownTaskAction?
+    @Entry package var markdownTaskAction: MarkdownTaskAction?
 }
 
 /// What the boxes in a Markdown view do, which is the app's action for the tasks of the document

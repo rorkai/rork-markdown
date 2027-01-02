@@ -3,6 +3,7 @@ import Testing
 import UIKit
 
 @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 /// What a reader sees while a ``MarkdownScrollView`` takes another size in an animation.
 @MainActor
@@ -326,6 +327,37 @@ struct ScrollViewTurnTests {
         let top = screen.list.contentOffset.y
         let space = TurningList.margins.top + TurningList.margins.bottom + 1
         #expect(screen.largestGap(in: top...top + 640) < space)
+    }
+
+    @Test(
+        "The end stays above the keyboard in a turn that comes in the steps of SwiftUI",
+        arguments: [false, true]
+    )
+    func turnInStepsKeepsTheEnd(coversAll: Bool) async throws {
+        let screen = try await TurningList()
+        let list = screen.list
+        Keyboard.inset.cover(300, of: screen)
+        await screen.scrollToEnd()
+        let distance = try list.distanceOfLastItem.end
+        UIView.animate(withDuration: 3_600) {
+            if coversAll {
+                list.contentInset.bottom = 330
+            }
+            list.bounds.size = CGSize(width: 640, height: 320)
+            list.frame = CGRect(x: 0, y: 0, width: 640, height: 320)
+        }
+        screen.window.layoutIfNeeded()
+        #expect(abs(try list.distanceOfLastItem.start - distance) < 1)
+        #expect(abs(screen.distanceFromEnd) < 1)
+        list.contentInset.bottom = 200
+        screen.window.layoutIfNeeded()
+        #expect(abs(screen.distanceFromEnd) < 1)
+        await screen.endAnimations()
+
+        list.bounds.size = CGSize(width: 320, height: 640)
+        list.frame = CGRect(x: 0, y: 0, width: 320, height: 640)
+        await screen.settle()
+        #expect(abs(screen.distanceFromEnd) < 1)
     }
 
     @Test("A long scroll that the app animates builds no rows on the way")

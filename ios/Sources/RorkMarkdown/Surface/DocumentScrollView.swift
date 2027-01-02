@@ -1,4 +1,4 @@
-import UIKit
+package import UIKit
 
 /// A scroll view that shows several documents and selects text across all of them.
 ///
@@ -6,7 +6,7 @@ import UIKit
 /// can take the document over. The ``MarkdownSurfaceView`` of a document leaves the touches on its text
 /// to the scroll view.
 @MainActor
-protocol DocumentScrollView: UIView, UITextInput {
+package protocol DocumentScrollView: UIView, UITextInput {
     /// The interaction that selects text, or `nil` if the reader cannot select any.
     var textInteraction: UITextInteraction? { get }
 

@@ -7,6 +7,7 @@ extension PanicChecks {
             + objects.flatMap { [creation(of: $0), release(of: $0)] }
             + [droppedLayoutsReleaseNext(), droppedLayoutsFree(), fadesForget()]
             + [imageSizesBox(), imageSizesInDocument()]
+            + [selectedTextsCreate(), selectedTextsFree(), touchedPoint(), touchedTextFree()]
     }
 
     /// An export that takes a document.
@@ -58,7 +59,9 @@ extension PanicChecks {
         }
     }
 
-    private static var documentCalls: [DocumentCall] { changes + records + reads + places + fades }
+    private static var documentCalls: [DocumentCall] {
+        changes + records + reads + places + selections + fades
+    }
 
     private static var changes: [DocumentCall] {
         [
@@ -237,6 +240,173 @@ extension PanicChecks {
                 return (status, dropped == nil && byteCount == 0)
             },
         ]
+    }
+
+    /// The exports that find the places of a selection.
+    private static var selections: [DocumentCall] {
+        [
+            caret("caret_at") {
+                rmd_document_layout_caret_at($0.layout, $0.texts, 0, 0, nil, 0, $1)
+            },
+            caret("move_caret") { document, moved in
+                var caret = RmdCaret()
+                return rmd_document_layout_move_caret(
+                    document.layout,
+                    document.texts,
+                    &caret,
+                    1,
+                    true,
+                    nil,
+                    0,
+                    moved
+                )
+            },
+            selection("character_at") {
+                rmd_document_layout_character_at($0.layout, $0.texts, 0, 0, nil, 0, $1)
+            },
+            selection("whole_characters") { document, whole in
+                var selection = RmdDocumentSelection()
+                return rmd_document_layout_whole_characters(
+                    document.layout,
+                    document.texts,
+                    &selection,
+                    whole
+                )
+            },
+            selection("kept_selection") { document, kept in
+                var selection = RmdDocumentSelection()
+                return rmd_document_layout_kept_selection(
+                    document.layout,
+                    document.texts,
+                    &selection,
+                    kept
+                )
+            },
+            read("selected_areas", from: 9, to: 0) { document, count in
+                var selection = RmdDocumentSelection()
+                return rmd_document_layout_selected_areas(
+                    document.layout,
+                    document.texts,
+                    &selection,
+                    0,
+                    700,
+                    nil,
+                    0,
+                    nil,
+                    0,
+                    count
+                )
+            },
+            record("hold_selection") { document in
+                var selection = RmdDocumentSelection()
+                return rmd_document_layout_hold_selection(
+                    document.layout,
+                    document.texts,
+                    &selection
+                )
+            },
+            read("touched_text", from: unwritten, to: nil) {
+                rmd_document_layout_touched_text($0.layout, 0, 0, nil, 0, $1)
+            },
+            DocumentCall(name: "rmd_document_layout_caret_frame") { document in
+                var caret = RmdCaret()
+                var frame = RmdFrame(left: 1, top: 1, right: 1, bottom: 1)
+                var hasFrame = true
+                let status = rmd_document_layout_caret_frame(
+                    document.layout,
+                    document.texts,
+                    &caret,
+                    2,
+                    nil,
+                    0,
+                    &frame,
+                    &hasFrame
+                )
+                return (status, frame.right + frame.bottom == 0 && !hasFrame)
+            },
+            DocumentCall(name: "rmd_document_layout_position_order") { document in
+                var order: Int8 = 1
+                var hasOrder = true
+                let status = rmd_document_layout_position_order(
+                    document.layout,
+                    RmdDocumentPosition(),
+                    RmdDocumentPosition(),
+                    &order,
+                    &hasOrder
+                )
+                return (status, order == 0 && !hasOrder)
+            },
+        ]
+    }
+
+    private static func caret(
+        _ name: String,
+        _ call: @escaping (DocumentSample, UnsafeMutablePointer<RmdCaret>) -> RmdStatus
+    ) -> DocumentCall {
+        DocumentCall(name: "rmd_document_layout_\(name)") { document in
+            var caret = RmdCaret()
+            caret.position.fragment.version = 1
+            let status = call(document, &caret)
+            return (status, caret.position.fragment.version == 0)
+        }
+    }
+
+    private static func selection(
+        _ name: String,
+        _ call:
+            @escaping (DocumentSample, UnsafeMutablePointer<RmdDocumentSelection>)
+            -> RmdStatus
+    ) -> DocumentCall {
+        DocumentCall(name: "rmd_document_layout_\(name)") { document in
+            var selection = RmdDocumentSelection()
+            (selection.has_start, selection.has_end) = (true, true)
+            let status = call(document, &selection)
+            return (status, !selection.has_start && !selection.has_end)
+        }
+    }
+
+    private static func selectedTextsCreate() -> PanicCheck {
+        var check = Expectations(export: "rmd_selected_texts_create")
+        let texts = panicking(in: check.export) { rmd_selected_texts_create() }
+        check.expect(texts == nil, "returned an object")
+        let later = rmd_selected_texts_create()
+        check.expect(later != nil, "failed once the panic was over")
+        rmd_selected_texts_free(later)
+        return check.result
+    }
+
+    private static func selectedTextsFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_selected_texts_free")
+        let texts = rmd_selected_texts_create()
+        check.expect(texts != nil, "had nothing to free")
+        panicking(in: check.export) { rmd_selected_texts_free(texts) }
+        return check.result
+    }
+
+    /// Checks that a panic while the core looks for the character under a finger empties the outputs.
+    private static func touchedPoint() -> PanicCheck {
+        var check = Expectations(export: "rmd_document_layout_touched_point")
+        let document = DocumentSample()
+        guard let touched = document.touchedText() else {
+            return check.failing("could not touch a text before the check")
+        }
+        defer { rmd_touched_text_free(touched) }
+        var (x, y, hasPoint) = (1.0, 1.0, true)
+        let status = panicking(in: check.export) {
+            rmd_document_layout_touched_point(document.layout, nil, touched, &x, &y, &hasPoint)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(x == 0 && y == 0 && !hasPoint, "left a point in its outputs")
+        return check.result
+    }
+
+    private static func touchedTextFree() -> PanicCheck {
+        var check = Expectations(export: "rmd_touched_text_free")
+        let document = DocumentSample()
+        let touched = document.touchedText()
+        check.expect(touched != nil, "had nothing to free")
+        panicking(in: check.export) { rmd_touched_text_free(touched) }
+        return check.result
     }
 
     /// The exports that ask how the content of a document fades in.
@@ -519,6 +689,7 @@ final class DocumentSample {
     private(set) var update: OpaquePointer?
     private(set) var style: OpaquePointer?
     private(set) var recent: OpaquePointer?
+    let texts = rmd_selected_texts_create()
 
     /// A job that has laid out the document, whose results the document does not have yet.
     private(set) var job: OpaquePointer?
@@ -559,11 +730,21 @@ final class DocumentSample {
         _ = rmd_document_content_free(&content)
         _ = rmd_layout_style_free(&textStyle)
         _ = rmd_font_state_free(&fonts)
+        rmd_selected_texts_free(texts)
     }
 
     var isReady: Bool { layout != nil && job != nil }
 
     func free() -> RmdStatus { rmd_document_layout_free(&layout) }
+
+    /// Shows the text of the document and returns what a finger at its start touches.
+    func touchedText() -> OpaquePointer? {
+        var change = RmdDocumentLayoutChange()
+        var touched: OpaquePointer?
+        _ = rmd_document_layout_install(layout, job, &change)
+        _ = rmd_document_layout_touched_text(layout, 0, 0, nil, 0, &touched)
+        return touched
+    }
 
     func runJob() -> RmdStatus {
         var callbacks = callbacks.layout

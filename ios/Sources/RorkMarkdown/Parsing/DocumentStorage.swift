@@ -29,7 +29,7 @@ package final class DocumentStorage {
     ///
     /// A text that goes on from the one before it does not count, and neither do checked or unchecked
     /// task boxes.
-    private(set) var replacementCount: UInt64 = 0
+    package private(set) var replacementCount: UInt64 = 0
 
     /// The TeX delimiters that the parser reads as math.
     private let mathDelimiters: MarkdownMathDelimiters

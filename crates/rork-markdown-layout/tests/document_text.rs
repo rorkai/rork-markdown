@@ -9,10 +9,9 @@ use std::ops::Range;
 use std::path::Path;
 
 use rork_markdown_layout::document::{
-    CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, PlacedCard,
-    TextPosition, TextSelection, TextUnit,
+    CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, KeptTexts, LaidOutText,
+    LineHost, PlacedCard, SelectedArea, TextPosition, TextSelection, TextUnit,
 };
-use rork_markdown_layout::element_geometry::SelectionArea;
 use rork_markdown_layout::element_layout::ElementLayouts;
 use rork_markdown_layout::font_state::CellPlacement;
 use rork_markdown_layout::geometry::Affinity;
@@ -227,7 +226,7 @@ fn a_selection_covers_only_the_shown_heights_and_marks_its_ends() -> Result {
         (caret(&layout, 0, 1)?.position..caret(&layout, 2, 3)?.position).into();
     let mut areas = |selection: TextSelection, heights: Range<f64>| -> Vec<_> {
         let areas = text.selection_areas(&selection, heights);
-        let area = |area: &SelectionArea| {
+        let area = |area: &SelectedArea| {
             let frame = area.frame;
             let ends = (area.contains_start, area.contains_end);
             (frame.left, frame.top, frame.right, frame.bottom, ends)
@@ -399,8 +398,8 @@ fn card(content: CardContent, offset: f64) -> PlacedCard {
 }
 
 /// Returns the left and right edges of the areas of a selection.
-fn edges(areas: &[SelectionArea]) -> Vec<(f64, f64)> {
-    let edges = |area: &SelectionArea| (area.frame.left, area.frame.right);
+fn edges(areas: &[SelectedArea]) -> Vec<(f64, f64)> {
+    let edges = |area: &SelectedArea| (area.frame.left, area.frame.right);
     areas.iter().map(edges).collect()
 }
 
@@ -416,15 +415,21 @@ fn a_selection_covers_code_that_lies_past_the_width_of_the_document() -> Result 
     let at = |offset| TextPosition { offset, ..first };
     let areas = text.selection_areas(&(at(25)..at(30)).into(), 0.0..100.0);
     assert_eq!(edges(&areas), [(25.0, 50.0)]);
+    let uncut = areas.iter().map(|area| (area.uncut.left, area.card));
+    assert_eq!(uncut.collect::<Vec<_>>(), [(125.0, Some(0))]);
     let areas = text.selection_areas(&(at(25)..at(41)).into(), 0.0..100.0);
     assert_eq!(edges(&areas), [(25.0, 100.0)]);
-    let ends = |areas: &[SelectionArea]| -> Vec<_> {
-        let ends = |area: &SelectionArea| (area.contains_start, area.contains_end);
+    let ends = |areas: &[SelectedArea]| -> Vec<_> {
+        let ends = |area: &SelectedArea| (area.contains_start, area.contains_end);
         areas.iter().map(ends).collect()
     };
     let hidden = text.selection_areas(&(at(5)..at(30)).into(), 0.0..10.0);
     assert_eq!(edges(&hidden), [(0.0, 50.0)]);
     assert_eq!(ends(&hidden), [(false, true)]);
+    let scrolled_out = (at(5)..at(10)).into();
+    assert_eq!(text.selection_areas(&scrolled_out, 0.0..10.0), []);
+    let hidden = text.selection_areas_with_hidden(&scrolled_out, 0.0..10.0);
+    assert_eq!(edges(&hidden), [(0.0, 0.0)]);
     let found = text.caret_at(52.0, 5.0).ok_or("no caret")?;
     assert_eq!(found.position, at(30));
     Ok(())
@@ -448,6 +453,58 @@ fn a_point_on_the_card_of_some_code_means_no_text_above_it() -> Result {
     };
     assert_eq!(block_at(top + 1.0), Some(code.id));
     assert_ne!(block_at(top - 1.0), Some(code.id));
+    Ok(())
+}
+
+/// The quotes move their text by 10 points. The card lies between that and 50 points, and the reader
+/// scrolled its text by 20 points. The document is 100 points wide.
+#[test]
+fn the_indent_before_a_line_on_a_card_stays_in_place() -> Result {
+    for (markdown, indent) in [
+        ("> aa\n>\n> aaaaaaaaaa", (0.0, 10.0)),
+        ("> אא\n>\n> אאאאאאאאאא", (50.0, 100.0)),
+        ("> אא\n>\n> אאאאאא aaa", (50.0, 100.0)),
+    ] {
+        let layout = lay_out(markdown, true, None)?;
+        let start = caret(&layout, 0, 0)?.position;
+        let at = |offset| TextPosition { offset, ..start };
+        let content = CardContent::Line {
+            fragment: start.fragment,
+            line: 1,
+        };
+        let mut on_line = card(content, 20.0);
+        on_line.columns = 10.0..50.0;
+        let cards = [on_line];
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &cards, &mut kept);
+        let in_line = text.selection_areas(&(at(3)..at(13)).into(), 0.0..100.0);
+        assert!(in_line.iter().all(|area| area.card == Some(0)));
+        let areas = text.selection_areas(&(start..at(13)).into(), 0.0..100.0);
+        let (on_card, beside): (Vec<_>, Vec<_>) =
+            areas[1..].iter().partition(|area| area.card.is_some());
+        assert_eq!(edges(&beside), [indent], "{markdown}");
+        assert_eq!(beside[0].uncut, beside[0].frame);
+        assert_eq!(on_card.len(), in_line.len());
+        let all = edges(&areas[1..]);
+        assert!(all.windows(2).all(|pair| pair[0].1 <= pair[1].0), "{all:?}");
+    }
+    Ok(())
+}
+
+/// A reader who selects a long document and scrolls through it asks for each of its elements once.
+#[test]
+fn a_selection_keeps_fewer_elements_when_they_are_long() -> Result {
+    for (length, count) in [(10, 128), (1_000, 100), (30_000, 8)] {
+        let layout = lay_out(&"a".repeat(length), true, None)?;
+        let id = caret(&layout, 0, 0)?.position.fragment;
+        let element = KeptText(&layout).laid_out(id);
+        let mut kept = KeptTexts::default();
+        for serial in 0..200 {
+            kept.element(serial, || element.clone());
+        }
+        let known = (0..200).filter(|&serial| kept.element(serial, || None).is_some());
+        assert_eq!(known.count(), count, "{length}");
+    }
     Ok(())
 }
 
@@ -528,6 +585,47 @@ fn a_selection_stays_while_the_text_before_its_ends_does() -> Result {
     Ok(())
 }
 
+/// Returns where a finger on a point of a text lies once a piece arrived, and how often that laid out
+/// the text before it.
+fn moved_finger(
+    text: &str,
+    (x, y): (f64, f64),
+    piece: &str,
+) -> Result<(Option<(f64, f64)>, usize)> {
+    let mut document = WrittenDocument::new(None)?;
+    document.push(text, false);
+    let mut shown = KeptText(&document.layout);
+    let landed = DocumentText::new(&document.layout, &[], &mut shown).touched_text(x, y);
+    let mut touched = landed.ok_or("no text")?;
+    document.push(piece, false);
+    let mut shown = KeptText(&document.layout);
+    let mut moved = DocumentText::new(&document.layout, &[], &mut shown);
+    let mut platform = Platform::new(None)?;
+    let mut count = 0;
+    let mut point = None;
+    for _ in 0..2 {
+        point = moved.touched_point(&mut touched, |touched| {
+            count += 1;
+            touched.lay_out(&mut ElementLayouts::new(&mut LineHost(&mut platform)))
+        });
+    }
+    Ok((point, count))
+}
+
+#[test]
+fn a_finger_stays_on_the_character_that_it_landed_on() -> Result {
+    let long = "a".repeat(30);
+    for (text, point, piece, moved) in [
+        ("aa aa", (7.0, 5.0), "\n\nb", (Some((7.0, 5.0)), 0)),
+        ("aa aa", (20.0, 5.0), &long, (Some((5.0, 15.0)), 1)),
+        ("aa &am", (2.0, 5.0), "p; c", (Some((2.0, 5.0)), 1)),
+        ("aa &am", (25.0, 5.0), "p; c", (None, 1)),
+    ] {
+        assert_eq!(moved_finger(text, point, piece)?, moved, "{text:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_selection_that_goes_on_in_the_next_document_holds_the_text_that_arrives() -> Result {
     let mut document = WrittenDocument::new(None)?;
@@ -568,6 +666,20 @@ fn a_caret_passes_a_formula_that_wraps() -> Result {
     };
     let lines = [5.0, 15.0, 25.0, 35.0].map(&mut line_at);
     assert_eq!(lines, [0..61, 2..61, 2..61, 2..63].map(Some));
+    Ok(())
+}
+
+/// The space and the joiner after it are one character, and the next line starts between them.
+#[test]
+fn a_caret_moves_by_a_line_to_a_whole_character() -> Result {
+    let layout = lay_out("a \u{200D}aaaaaaaaaaaaaaaaaaa", true, None)?;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    let start = caret(&layout, 0, 0)?;
+    let below = text.caret_below(start, 0.0).ok_or("no line")?;
+    assert_eq!(below, caret(&layout, 0, 3)?);
+    let above = text.caret_above(below, 1000.0).ok_or("no line")?;
+    assert_eq!(above, caret(&layout, 0, 1)?);
     Ok(())
 }
 

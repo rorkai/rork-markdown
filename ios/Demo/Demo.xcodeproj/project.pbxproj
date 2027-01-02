@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		BEF99818249526F045954291 /* RorkMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = F1D5C5E2350BAC76D5700EAD /* RorkMarkdown */; };
+		BEF9981A249526F045954291 /* RorkMarkdownScrollView in Frameworks */ = {isa = PBXBuildFile; productRef = F1D5C5E4350BAC76D5700EAD /* RorkMarkdownScrollView */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,6 +25,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BEF99818249526F045954291 /* RorkMarkdown in Frameworks */,
+				BEF9981A249526F045954291 /* RorkMarkdownScrollView in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -67,6 +69,7 @@
 			name = RorkMarkdownDemo;
 			packageProductDependencies = (
 				F1D5C5E2350BAC76D5700EAD /* RorkMarkdown */,
+				F1D5C5E4350BAC76D5700EAD /* RorkMarkdownScrollView */,
 			);
 			productName = RorkMarkdownDemo;
 			productReference = 8602EBA6EE654FA76D4F1506 /* RorkMarkdownDemo.app */;
@@ -241,6 +244,10 @@
 		F1D5C5E2350BAC76D5700EAD /* RorkMarkdown */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RorkMarkdown;
+		};
+		F1D5C5E4350BAC76D5700EAD /* RorkMarkdownScrollView */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RorkMarkdownScrollView;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

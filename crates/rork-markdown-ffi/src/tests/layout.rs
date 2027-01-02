@@ -18,6 +18,7 @@ mod formulas;
 mod fragment;
 mod image_sizes;
 mod job;
+mod selection;
 mod touch;
 
 /// A paragraph style without a width, so that lines end only where the text ends a line, and
@@ -1063,24 +1064,6 @@ fn wrapped(fonts: &Fonts) -> *mut RmdDisplayList {
     display_list
 }
 
-/// Returns the caret position that `rmd_display_list_closest_position` finds nearest a point.
-fn closest(display_list: *mut RmdDisplayList, x: f32, y: f32) -> (RmdStatus, RmdTextPosition) {
-    let mut position = MaybeUninit::new(RmdTextPosition {
-        offset: u32::MAX,
-        affinity: u32::MAX,
-    });
-    // SAFETY: The display list came from `rmd_display_list_create` and has not been freed.
-    let status = unsafe {
-        rmd_display_list_closest_position(
-            display_list.as_ref(),
-            RmdPoint { x, y },
-            Some(&mut position),
-        )
-    };
-    // SAFETY: `rmd_display_list_closest_position` writes its output before anything else.
-    (status, unsafe { position.assume_init() })
-}
-
 /// Returns the caret rectangle that `rmd_display_list_caret_rect` gives a position.
 fn caret(
     display_list: *mut RmdDisplayList,
@@ -1251,16 +1234,6 @@ fn a_display_list_finds_its_carets_and_the_rectangles_of_its_text() {
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
     let mut display_list = wrapped(&fonts);
 
-    let upstream = RmdTextPosition {
-        offset: 3,
-        affinity: RMD_AFFINITY_UPSTREAM,
-    };
-    let downstream = RmdTextPosition {
-        offset: 3,
-        affinity: RMD_AFFINITY_DOWNSTREAM,
-    };
-    assert_eq!(closest(display_list, 100.0, 5.0), (RMD_OK, upstream));
-    assert_eq!(closest(display_list, 1.0, 15.0), (RMD_OK, downstream));
     assert_eq!(
         caret(display_list, 3, RMD_AFFINITY_UPSTREAM),
         (RMD_OK, rect(15.0, 0.0, 0.0, 10.0))
@@ -1328,10 +1301,6 @@ fn a_display_list_finds_its_carets_and_the_rectangles_of_its_text() {
     let (status, empty) = fonts.layout("", &[]);
     assert_eq!(status, RMD_OK);
     assert_eq!(
-        closest(empty, 1.0, 1.0),
-        (RMD_OK, RmdTextPosition::default())
-    );
-    assert_eq!(
         caret(empty, 0, RMD_AFFINITY_DOWNSTREAM),
         (RMD_OK, RmdRect::default())
     );
@@ -1376,20 +1345,6 @@ fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
     let fonts = Fonts::new();
     assert_eq!(fonts.add(&source.source(), &[]), (RMD_OK, 0));
     let display_list = wrapped(&fonts);
-    let invalid = (RMD_INVALID_ARGUMENT, RmdTextPosition::default());
-    assert_eq!(closest(ptr::null_mut(), 1.0, 1.0), invalid);
-    assert_eq!(closest(display_list, f32::NAN, 1.0), invalid);
-    assert_eq!(closest(display_list, 1.0, f32::NAN), invalid);
-    assert_eq!(
-        closest(display_list, f32::NEG_INFINITY, f32::INFINITY),
-        (
-            RMD_OK,
-            RmdTextPosition {
-                offset: 3,
-                affinity: RMD_AFFINITY_DOWNSTREAM
-            }
-        )
-    );
     let invalid = (RMD_INVALID_ARGUMENT, RmdRect::default());
     assert_eq!(caret(ptr::null_mut(), 0, RMD_AFFINITY_DOWNSTREAM), invalid);
     assert_eq!(caret(display_list, 0, 2), invalid);
@@ -1420,7 +1375,6 @@ fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
     // every output is aligned storage or null.
     let statuses = unsafe {
         [
-            rmd_display_list_closest_position(display_list.as_ref(), RmdPoint::default(), None),
             rmd_display_list_caret_rect(display_list.as_ref(), RmdTextPosition::default(), None),
             rmd_display_list_selection_rects(
                 display_list.as_ref(),
@@ -1449,7 +1403,7 @@ fn a_geometry_query_with_an_invalid_argument_empties_its_outputs() {
             ),
         ]
     };
-    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 6]);
+    assert_eq!(statuses, [RMD_INVALID_ARGUMENT; 5]);
     // SAFETY: `rmd_display_list_selection_rects` writes `*out_count` before anything else.
     assert_eq!(unsafe { count.assume_init() }, 0);
     take_line_groups(display_list);
@@ -1826,10 +1780,6 @@ fn a_font_matrix_scales_the_advances_of_a_paragraph_with_a_language() {
 /// empties its outputs.
 #[cfg(feature = "panic-injection")]
 fn assert_injected_panics_empty_geometry(display_list: *mut RmdDisplayList) {
-    let outcome = inject(Function::DisplayListClosestPosition, || {
-        closest(display_list, 1.0, 1.0)
-    });
-    assert_eq!(outcome, (RMD_PANIC, RmdTextPosition::default()));
     let outcome = inject(Function::DisplayListCaretRect, || {
         caret(display_list, 1, RMD_AFFINITY_DOWNSTREAM)
     });

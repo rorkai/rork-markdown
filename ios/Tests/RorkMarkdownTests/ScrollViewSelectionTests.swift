@@ -3,6 +3,7 @@ import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 extension ListScreen {
     /// Shows documents and views of the app, where a text that starts with `@` is that of a view.
@@ -377,6 +378,24 @@ func highlightStaysInTheSection() async throws {
     let handles = try #require(screen.list.handles)
     #expect(handles.end.maxY <= text.maxY && handles.end.height > 10)
     #expect(screen.selectedText == "Yes.\nAt noon.")
+}
+
+/// The rectangles of a line come from left to right, so the first one holds the end here.
+@MainActor
+@Test("The handles stand at the ends of a selection that starts on the right")
+func handlesStandAtTheEndsInHebrew() async throws {
+    let screen = try ListScreen(items: ["אחת two שלוש four"])
+    await screen.settle()
+    let list = screen.list
+    screen.select(from: list.beginningOfDocument, to: list.endOfDocument)
+    let selection = try #require(list.layout.selection)
+    let handles = try #require(list.handles)
+    let (start, end) = (
+        list.caret(at: selection.start), list.caret(at: selection.end, isUpstream: true)
+    )
+    #expect(start.minX > end.minX + 50)
+    #expect(abs(handles.start.minX - start.minX) < 0.5)
+    #expect(abs(handles.end.minX - end.minX) < 0.5)
 }
 
 @MainActor

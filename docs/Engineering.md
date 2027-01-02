@@ -72,7 +72,7 @@ The layout crate in `crates/rork-markdown-layout`, which the renderer calls thro
 
 Every public API follows the canonical guidelines of its platform, so that it reads like the platform's own frameworks. The sections below name those guidelines and say what they mean for this library, without repeating them.
 
-- The public surface stays small. Swift's `package` access shares code between the modules of this package without making it public. Rust's `pub(crate)` keeps code inside its crate, and Kotlin's `internal` keeps it inside its Gradle module for Kotlin callers, although Java code can still reach it.
+- The public surface stays small. Swift's `package` access shares code between the modules of this package without making it public. A member that is public only because UIKit calls it, such as a requirement of `UITextInput`, is marked `@_spi(UIKit)`, which keeps it out of the documentation and out of code completion in an app. Rust's `pub(crate)` keeps code inside its crate, and Kotlin's `internal` keeps it inside its Gradle module for Kotlin callers, although Java code can still reach it.
 - Every public declaration is documented, as [Writing.md](Writing.md#doc-comments) describes.
 - A concept takes the name its platform already gives it. When the platforms agree on a name, every language uses it, such as `finish` for the call that ends a document.
 - Before 1.0, a breaking change is allowed and the pull request says so. From 1.0 on, a breaking change waits for a major version, and each release is compared with the previous one for breaking changes.

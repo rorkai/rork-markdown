@@ -29,12 +29,15 @@ cp "$archive" "$work/home/Library/Caches/org.swift.swiftpm/artifacts/${url//[^A-
 cp -R ios/Checks/ReleaseCheck "$work/app"
 sed -i '' "s/version = 0\.0\.0;/version = $version;/" "$work/app/ReleaseCheck.xcodeproj/project.pbxproj"
 
-for platform in 'iOS' 'iOS Simulator'; do
-  env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="${TMPDIR:-/tmp}" \
-    DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}" HOME="$work/home" CFFIXED_USER_HOME="$work/home" \
-    xcodebuild build -quiet -project "$work/app/ReleaseCheck.xcodeproj" -scheme RorkMarkdownReleaseCheck \
-    -configuration Release -destination "generic/platform=$platform" -derivedDataPath "$work/xcode" \
-    CODE_SIGNING_ALLOWED=NO
+apps=(RorkMarkdownReleaseCheck RorkMarkdownScrollViewReleaseCheck)
+for app in "${apps[@]}"; do
+  for platform in 'iOS' 'iOS Simulator'; do
+    env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="${TMPDIR:-/tmp}" \
+      DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}" HOME="$work/home" CFFIXED_USER_HOME="$work/home" \
+      xcodebuild build -quiet -project "$work/app/ReleaseCheck.xcodeproj" -scheme "$app" \
+      -configuration Release -destination "generic/platform=$platform" -derivedDataPath "$work/xcode" \
+      CODE_SIGNING_ALLOWED=NO
+  done
 done
 
 packages=$work/xcode/SourcePackages
@@ -43,16 +46,17 @@ for file in LICENSE NOTICE; do
   cmp "$file" "$packages/artifacts/rork-markdown/CRorkMarkdown/CRorkMarkdown.xcframework/$file"
 done
 
-app=com.example.RorkMarkdownReleaseCheck
 xcrun simctl bootstatus "$simulator" -b
-xcrun simctl uninstall "$simulator" "$app"
-xcrun simctl install "$simulator" "$work/xcode/Build/Products/Release-iphonesimulator/RorkMarkdownReleaseCheck.app"
-xcrun simctl launch --console-pty "$simulator" "$app" > "$work/launch.txt"
-labels=$(cat "$(xcrun simctl get_app_container "$simulator" "$app" data)/tmp/release-check.txt")
-if ! grep -qx 't equals p dot n' <<< "$labels"; then
-  printf 'The app did not show the formula of its text. VoiceOver would read:\n%s\n' "$labels" >&2
-  cat "$work/launch.txt" >&2
-  exit 1
-fi
-xcrun simctl uninstall "$simulator" "$app"
-echo "An empty app builds with $version for a device and the simulator, shows Markdown text, and gets both license files."
+for app in "${apps[@]}"; do
+  xcrun simctl uninstall "$simulator" "com.example.$app"
+  xcrun simctl install "$simulator" "$work/xcode/Build/Products/Release-iphonesimulator/$app.app"
+  xcrun simctl launch --console-pty "$simulator" "com.example.$app" > "$work/$app.txt"
+  labels=$(cat "$(xcrun simctl get_app_container "$simulator" "com.example.$app" data)/tmp/release-check.txt")
+  if ! grep -qx 't equals p dot n' <<< "$labels"; then
+    printf '%s did not show the formula of its text. VoiceOver would read:\n%s\n' "$app" "$labels" >&2
+    cat "$work/$app.txt" >&2
+    exit 1
+  fi
+  xcrun simctl uninstall "$simulator" "com.example.$app"
+done
+echo "An empty app of each product builds with $version for a device and the simulator, shows Markdown text, and gets both license files."

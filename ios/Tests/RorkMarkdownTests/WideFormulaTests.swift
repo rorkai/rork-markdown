@@ -7,12 +7,11 @@ private let product = (0..<9).map { "(b_{\($0)} - y^{\($0)})" }.joined()
 
 /// The left and right edges of a wide formula before a scroll, in points from the left edge of its
 /// fragment.
-@MainActor
 private func extent(of formula: FormulaAttachment, in layout: any LayoutFragment) -> ClosedRange<
     CGFloat
 > {
-    layout.caretRect(at: formula.range.lowerBound)
-        .minX...layout.caretRect(at: formula.range.upperBound).minX
+    let frame = layout.frames(of: [formula.range])[0].reduce(CGRect.null) { $0.union($1) }
+    return frame.minX...frame.maxX
 }
 
 @MainActor
@@ -237,13 +236,13 @@ func wideMatrixKeepsItsRules() async throws {
         await document.layout.waitForLayout()
         let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 1_000)
         let card = try #require(document.layout.cards(in: area).first)
-        let layout = try #require(document.layout.allFragments().first?.layout)
-        let formula = try #require(layout.formulas.first?.range)
-        let whole = layout.selectionRects(in: formula).map(\.rect)
+        let text = document.layout.text(of: try #require(document.layout.allFragments().first))
+        let formula = try #require(text.layout.formulas.first?.range)
+        let whole = text.selectedAreas(in: formula).map(\.rect)
         #expect(card.content.lowerBound < (whole.first?.minX ?? 0) - 4)
         #expect(card.frame.minX == (background == nil ? card.content.lowerBound : 0))
         let start = formula.lowerBound..<(formula.lowerBound + 2)
-        #expect(layout.selectionRects(in: start).map(\.rect) == whole)
+        #expect(text.selectedAreas(in: start).map(\.rect) == whole)
     }
 }
 
@@ -262,10 +261,12 @@ func selectionPastAWideFormulaCoversIt() async throws {
         )
         document.update(text: text, isComplete: true)
         await document.layout.waitForLayout()
-        let layout = try #require(document.layout.allFragments().first?.layout, comment)
+        let fragment = try #require(document.layout.allFragments().first, comment)
+        let layout = fragment.layout
         let card = try #require(layout.formulaCards.first, comment)
         let start = try #require(layout.formulas.first, comment).range.lowerBound
-        let onCard = layout.selectionRects(in: start..<layout.textLength).map(\.rect).filter {
+        let text = document.layout.text(of: fragment)
+        let onCard = text.selectedAreas(in: start..<layout.textLength).map(\.rect).filter {
             $0.midY > card.frame.minY && $0.midY < card.frame.maxY
         }
         #expect((onCard.map(\.width).max() ?? 0) > LayoutSample.width, comment)

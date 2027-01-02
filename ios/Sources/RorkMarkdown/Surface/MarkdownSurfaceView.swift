@@ -133,15 +133,15 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// A scroll view that places the view itself turns this off before it adds the view, and calls
     /// ``updateAfterMove()`` in each of its layout passes instead.
-    var watchesScrollView = true
+    package var watchesScrollView = true
 
     /// The distance from the top edge of a scroll view that places the view itself to the text at the
     /// reader's place.
-    var placeInScrollView: CGFloat = 0
+    package var placeInScrollView: CGFloat = 0
 
     /// How much the reader sees above the visible part of a scroll view that places the view itself,
     /// which is more than 0 while an animation moves the content.
-    var shownHeightAbove: CGFloat = 0 {
+    package var shownHeightAbove: CGFloat = 0 {
         didSet {
             if shownHeightAbove != oldValue {
                 setNeedsLayout()
@@ -150,7 +150,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// How much the reader sees below that part.
-    var shownHeightBelow: CGFloat = 0 {
+    package var shownHeightBelow: CGFloat = 0 {
         didSet {
             if shownHeightBelow != oldValue {
                 setNeedsLayout()
@@ -312,7 +312,7 @@ package final class MarkdownSurfaceView: UIView {
     /// The selected text, from its start to its end.
     var selection: (start: DocumentTextPosition, end: DocumentTextPosition)? {
         didSet {
-            holdSelectedFragmentTexts()
+            holdSelectedTexts()
             layout?.selectedFragments = selection.map { ($0.start.fragment, $0.end.fragment) }
             if selection != nil {
                 let takesHold = Self.selectingView !== self
@@ -330,14 +330,14 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Whether a gesture of UIKit selects text.
-    var isInTextInteraction = false
+    package var isInTextInteraction = false
 
     /// Whether the view updates the handles of the selection at the next frame.
     var waitsToUpdateHandles = false
 
-    /// The texts of the fragments that hold the two ends of the selection, from the layout that the
-    /// selection last matched.
-    var selectedFragmentTexts: (start: FragmentText, end: FragmentText)?
+    /// What the core keeps for the selection, or `nil` without a selection and without a gesture that
+    /// selects text.
+    var selectedTexts: SelectedTexts?
 
     /// The part of the view that ``highlightedRects`` cover, or `.null` before there are any.
     ///
@@ -422,7 +422,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The color of the highlight that a scroll view gives the documents that it shows, or `nil` for the
     /// one that UIKit gives this view.
-    var selectionHighlightColor: UIColor?
+    package var selectionHighlightColor: UIColor?
 
     /// The rectangles of the selected text near the visible part of the view.
     var highlightedRects: [DocumentSelectionRect] = []
@@ -448,7 +448,7 @@ package final class MarkdownSurfaceView: UIView {
     /// blocks and parts of formulas that no longer have a card stay until the view shows another
     /// document or the document resets. A card that ``PlacedCard/lacksLines`` leaves its offset as
     /// it is, because its content can be too narrow for it.
-    var cardOffsets: [CardID: CGFloat] = [:]
+    package var cardOffsets: [CardID: CGFloat] = [:]
 
     /// The waits that end the check marks of copy buttons, by the ids of their blocks.
     var copyConfirmations: [UInt64: Task<Void, Never>] = [:]
@@ -840,7 +840,7 @@ package final class MarkdownSurfaceView: UIView {
     ///
     /// The tap on links and boxes and the gestures that scroll the content of cards then belong to that
     /// view.
-    weak var touchView: (any DocumentScrollView)? {
+    package weak var touchView: (any DocumentScrollView)? {
         didSet {
             guard touchView !== oldValue else {
                 return
@@ -853,7 +853,7 @@ package final class MarkdownSurfaceView: UIView {
     }
 
     /// Called after the content of a card scrolls sideways, which moves the selected text there.
-    var onCardScroll: (() -> Void)?
+    package var onCardScroll: (() -> Void)?
 
     /// Asks for a layout pass, which draws the tiles once the view has its new size and place.
     ///
@@ -906,7 +906,7 @@ package final class MarkdownSurfaceView: UIView {
             showsNewDocument = false
             if startsOver
                 || isUpdate && layout?.isComplete == false
-                    && !scrollAnchor.keepsPlaceInTurn(of: scrollView)
+                    && !scrollAnchor.staysWithGrowingText(in: scrollView)
             {
                 scrollAnchor.stopMovingWithText(of: self)
             }

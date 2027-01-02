@@ -1,4 +1,4 @@
-import UIKit
+package import UIKit
 
 /// The highlight of selected text, which lies between the background and the text.
 ///
@@ -54,7 +54,7 @@ extension UITextSelectionDisplayInteraction {
     /// The color that UIKit gives its own highlight, or `nil` until UIKit shows a selection.
     ///
     /// UIKit makes it from the tint color of the view, and it is opaque before.
-    var highlightColor: UIColor? {
+    package var highlightColor: UIColor? {
         highlightView.tintColor.flatMap { $0.cgColor.alpha < 1 ? $0 : nil }
     }
 
@@ -63,7 +63,7 @@ extension UITextSelectionDisplayInteraction {
     ///
     /// UIKit sets the opacity of its highlight again with each selection, but not a mask. With a view of
     /// the app in place of its highlight, it shows no menu (iOS 27.2 simulator, 2026-12-30).
-    func hideHighlight() {
+    package func hideHighlight() {
         if highlightView.layer.mask == nil {
             highlightView.layer.mask = CALayer()
         }

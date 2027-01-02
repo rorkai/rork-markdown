@@ -1,11 +1,12 @@
 import RorkMarkdown
+import RorkMarkdownScrollView
 import SwiftUI
 import UIKit
 
 /// One scroll view that places documents and SwiftUI views itself, some of them on a background.
 ///
-/// The library does not offer the view to apps yet. The launch arguments `-AppleTextDirection YES`
-/// and `-NSForceRightToLeftWritingDirection YES` show it from right to left with texts in Arabic.
+/// The launch arguments `-AppleTextDirection YES` and `-NSForceRightToLeftWritingDirection YES` show it
+/// from right to left with texts in Arabic.
 struct SectionList: UIViewControllerRepresentable {
     /// Returns the menu for selected text.
     let menu: (_ selection: MarkdownSelection, _ suggestedActions: [UIMenuElement]) -> UIMenu?
@@ -52,7 +53,6 @@ final class SectionListController: UIViewController {
         list.frame = view.bounds
         list.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         list.opensAtEnd = true
-        list.isSelectable = true
         list.configuration.codeHighlighter = DemoCodeHighlighter()
         list.taskHandler = { [weak self] _, task, item in
             if let note = self?.notes[item] {

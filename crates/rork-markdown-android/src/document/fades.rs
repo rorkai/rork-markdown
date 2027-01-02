@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::document::{
-    BlockPlace, FadeArea, Fades, FadingLines, FadingTexts, FragmentId, LaidOutText,
+    BlockPlace, FadeArea, Fades, FadingLines, FadingTexts, FragmentId, KeptTexts, LaidOutText,
 };
 
-use super::selection::{KeptTexts, SelectedTexts};
+use super::selection::SelectedTexts;
 use super::{Document, count, with_document};
 use crate::drawing::whole;
 use crate::jni::{NativeMethod, RawEnvironment, Reference};

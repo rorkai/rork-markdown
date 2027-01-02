@@ -370,36 +370,11 @@ package final class CoreBlockLayout: LayoutFragment {
         fragment.lines[index].start
     }
 
-    /// Returns the UTF-16 range of ``text`` on the lines whose ``heights(ofLine:)`` overlap a band
-    /// of heights.
-    ///
-    /// - Parameter heights: Distances in points from the top of the block.
-    /// - Returns: The range from the start of the first line in the band to the end of the last,
-    ///   or an empty range when no line overlaps the band. The last line of a paragraph holds the
-    ///   separator that ends it.
-    package func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int> {
-        textRange(onLinesIn: heights, of: onlyStack)
-    }
-
-    /// Returns the UTF-16 range of ``text`` on the lines of a stack that overlap a band of heights,
-    /// as ``textRange(onLinesIn:)`` does for a block.
-    func textRange(onLinesIn heights: Range<CGFloat>, of stack: LineStack) -> Range<Int> {
-        let band = lineIndices(in: heights, of: stack)
-        func start(ofLineOrEnd line: Int) -> Int {
-            line < stack.lines.upperBound ? self.start(ofLine: line) : stack.text.upperBound
-        }
-        return start(ofLineOrEnd: band.lowerBound)..<start(ofLineOrEnd: band.upperBound)
-    }
-
-    package func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool {
-        textRange(onLinesIn: heights).contains(offset)
-    }
-
     /// Returns the heights that the carets, the selection rectangles and the link frames of a line
     /// cover.
     ///
-    /// These are the heights that the line holds, as ``offset(closestTo:)`` describes, or the
-    /// line's box when the ink of other lines covers all of it.
+    /// These are the heights that the line holds, as ``heldLine(at:of:)`` describes, or the line's
+    /// box when the ink of other lines covers all of it.
     ///
     /// - Parameter line: An index in ``lines``.
     /// - Returns: Distances in points from the top of the block.
@@ -409,8 +384,8 @@ package final class CoreBlockLayout: LayoutFragment {
         return held.isEmpty ? box.minY..<max(box.minY, box.maxY) : held
     }
 
-    /// Returns the heights where a point finds a line, as ``offset(closestTo:)`` describes, which
-    /// are empty when the ink of other lines covers the line.
+    /// Returns the heights where a point finds a line, as ``heldLine(at:of:)`` describes, which are
+    /// empty when the ink of other lines covers the line.
     private func heldHeights(ofLine line: Int) -> Range<CGFloat> {
         let held = fragment.lines[line].held
         return held.start..<held.end
@@ -607,46 +582,6 @@ package final class CoreBlockLayout: LayoutFragment {
         return next > 0 ? next - 1 : nil
     }
 
-    /// Returns the index of the line that a height in a paragraph's display list falls on.
-    ///
-    /// - Parameters:
-    ///   - paragraph: The index in ``paragraphs`` of the paragraph that holds the display list.
-    ///   - y: A distance in points from the top of the display list.
-    /// - Returns: The last of the paragraph's lines whose box starts at or above `y`, its first
-    ///   line when `y` lies above them all, or `nil` when no line of the block comes from it.
-    private func lineIndex(paragraph: Int, coreY y: CGFloat) -> Int? {
-        let lines = lineIndices(ofParagraph: paragraph)
-        guard let first = lines.first else {
-            return nil
-        }
-        var low = first + 1
-        var high = lines.upperBound
-        while low < high {
-            let middle = (low + high) / 2
-            if CGFloat(coreLine(at: middle).top) <= y {
-                low = middle + 1
-            } else {
-                high = middle
-            }
-        }
-        return low - 1
-    }
-
-    /// Returns the indices of the lines of a paragraph.
-    private func lineIndices(ofParagraph paragraph: Int) -> Range<Int> {
-        let lines = fragment.lines
-        return lines.partitioningIndex {
-            $0.paragraph >= paragraph
-        }..<lines.partitioningIndex { $0.paragraph > paragraph }
-    }
-
-    /// Returns a line, or its first part, as the display list of its paragraph holds it.
-    private func coreLine(at index: Int) -> LineGroup.Line {
-        let line = fragment.lines[index]
-        let paragraph = paragraphs[Int(line.paragraph)]
-        return paragraph.displayList.lineGroups[Int(line.line_group)].line(at: Int(line.line))
-    }
-
     /// Returns the UTF-16 offset in ``text`` where the paragraph of a line starts.
     private func paragraphStart(ofLine index: Int) -> Int {
         paragraphs[Int(fragment.lines[index].paragraph)].start
@@ -656,19 +591,6 @@ package final class CoreBlockLayout: LayoutFragment {
     /// band of heights from the top of the block.
     private func lineIndices(in heights: Range<CGFloat>, of stack: LineStack) -> Range<Int> {
         stack.lines(holding: heights, held: self.heights(ofLine:))
-    }
-
-    /// Returns the band of a line in the coordinates of its paragraph's display list, as wide as
-    /// any line can reach.
-    private func coreBand(ofLine index: Int) -> CGRect {
-        let line = coreLine(at: index)
-        let reach: CGFloat = 1_000_000
-        return CGRect(
-            x: -reach,
-            y: CGFloat(line.top),
-            width: 2 * reach,
-            height: max(0, CGFloat(line.height))
-        )
     }
 
     /// Returns the grapheme clusters of a line, with offsets from the start of its paragraph and
@@ -1232,108 +1154,6 @@ package final class CoreBlockLayout: LayoutFragment {
         return context.convertToUserSpace(CGPoint(x: device.x, y: device.y.rounded())).y
     }
 
-    /// Returns the paragraph that holds the caret positions of a UTF-16 offset of ``text``, with
-    /// the offset in the paragraph's text.
-    ///
-    /// The offset after a paragraph's separator belongs to the next paragraph, and the end of the
-    /// text to the last paragraph.
-    private func paragraphPosition(of offset: Int) -> (paragraph: Int, offset: Int)? {
-        guard !paragraphs.isEmpty else {
-            return nil
-        }
-        let index = max(0, paragraphs.partitioningIndex { $0.start > offset } - 1)
-        return (index, min(offset, textLength) - paragraphs[index].start)
-    }
-
-    /// Returns the UTF-16 offset in ``text`` of the caret position nearest to a point.
-    ///
-    /// The point's height picks the line that holds it, or the nearest line. A line holds the
-    /// heights of its ink and the rest of its box. Where the ink of a line reaches into the box of
-    /// another line, the line whose ink it is holds those heights. Where the ink of two lines
-    /// overlaps by more than ``inkTolerance``, as that of box-drawing characters does, each line
-    /// holds its box there. The core then finds the caret on that line nearest the point's x, at a
-    /// height that lies above the next line of the paragraph where the boxes of the two lines
-    /// overlap.
-    ///
-    /// - Parameter point: A point in the block's coordinates.
-    /// - Returns: An offset from 0 to ``textLength``.
-    package func offset(closestTo point: CGPoint) -> Int {
-        guard let line = heldLine(at: point.y, of: onlyStack) else {
-            return 0
-        }
-        return offset(closestTo: point, foundOnLine: line)
-    }
-
-    /// Returns the offset of the caret position nearest to a point on the line that
-    /// ``heldLine(at:of:)`` finds for its height.
-    func offset(closestTo point: CGPoint, foundOnLine line: Int) -> Int {
-        let text = stack(ofLine: line).text
-        return coreOffset(closestTo: point.x, onLine: line)
-            ?? (point.y < lines[line].bounds.minY ? text.lowerBound : text.upperBound)
-    }
-
-    /// Returns the offset whose caret lies nearest a horizontal place on a line.
-    ///
-    /// The core finds the caret as ``offset(closestTo:)`` does, on the line itself, so a move by
-    /// lines counts every line whatever ink reaches into it. The offset's caret lies on the line,
-    /// as ``offset(_:keptOnLine:startingAt:)`` keeps it, unless the line starts inside a
-    /// character and holds nothing after it. The offset is then the character's end, whose caret
-    /// lies at the start of the next line unless the text ends there.
-    ///
-    /// - Parameters:
-    ///   - x: A distance in points from the left of the block.
-    ///   - line: An index in ``lines``.
-    /// - Returns: An offset from 0 to ``textLength``.
-    package func offset(closestTo x: CGFloat, onLine line: Int) -> Int {
-        guard lines.indices.contains(line) else {
-            return line < 0 ? 0 : textLength
-        }
-        let start = start(ofLine: line)
-        return offset(
-            coreOffset(closestTo: x, onLine: line) ?? start,
-            keptOnLine: line,
-            startingAt: start
-        )
-    }
-
-    /// Returns the character under a point, or the one nearest to it on the line that holds the
-    /// point.
-    ///
-    /// The point's height picks the line as ``offset(closestTo:)`` describes. Of the characters
-    /// on that line, the point finds the one whose selection spans its x. A point inside a run
-    /// that goes against the direction of its paragraph thus finds the letter under it, which an
-    /// offset's caret alone cannot tell, because an offset where the direction changes has a
-    /// caret at each end of the run. A point beside the line's text finds the nearer of the two
-    /// characters around the caret nearest to it.
-    ///
-    /// - Parameter point: A point in the block's coordinates.
-    /// - Returns: The offsets of the character, or `nil` if ``text`` is empty.
-    package func characterRange(at point: CGPoint) -> Range<Int>? {
-        characterRange(at: point, in: onlyStack)
-    }
-
-    /// Returns the character on the lines of a stack that is under a point or nearest to it, as
-    /// ``characterRange(at:)`` finds it, or `nil` if the stack has no text.
-    func characterRange(at point: CGPoint, in stack: LineStack) -> Range<Int>? {
-        guard !stack.text.isEmpty, let index = heldLine(at: point.y, of: stack) else {
-            return nil
-        }
-        let textStart = paragraphStart(ofLine: index)
-        let clusters = visibleClusters(ofLine: index)
-        if let spanning = clusters.first(where: { $0.extent.contains(point.x) }) {
-            return characterRange(containing: textStart + spanning.textRange.lowerBound)
-        }
-        func distance(to range: Range<Int>) -> CGFloat {
-            clusters.covered(by: (range.lowerBound - textStart)..<(range.upperBound - textStart))
-                .map { max(0, $0.extent.lowerBound - point.x, point.x - $0.extent.upperBound) }
-                .min() ?? .infinity
-        }
-        let caret = offset(closestTo: point.x, onLine: index)
-        return [caret, caret - 1].filter(stack.text.contains)
-            .map { characterRange(containing: $0) }
-            .min { distance(to: $0) < distance(to: $1) }
-    }
-
     /// Returns the grapheme clusters of a line without the character that ends it, unless that belongs
     /// to a formula.
     private func visibleClusters(ofLine index: Int) -> [CoreDisplayList.GraphemeEdges] {
@@ -1376,14 +1196,19 @@ package final class CoreBlockLayout: LayoutFragment {
             }
     }
 
-    /// Returns the card on the line that a height finds, as ``offset(closestTo:)`` describes, or
-    /// `nil` when that line has none.
+    /// Returns the card on the line that a height finds, as ``heldLine(at:of:)`` describes, or `nil`
+    /// when that line has none.
     package func formulaCard(at y: CGFloat) -> FormulaCard? {
         formulaCards.isEmpty ? nil : heldLine(at: y, of: onlyStack).flatMap(formulaCard(onLine:))
     }
 
-    /// Returns the index of the line of a stack that holds a height, as ``offset(closestTo:)``
-    /// describes, or `nil` without lines.
+    /// Returns the index of the line of a stack that holds a height, or of the nearest line, or `nil`
+    /// without lines.
+    ///
+    /// A line holds the heights of its ink and the rest of its box. Where the ink of a line reaches
+    /// into the box of another line, the line whose ink it is holds those heights. Where the ink of
+    /// two lines overlaps by more than ``inkTolerance``, as that of box-drawing characters does, each
+    /// line holds its box there.
     func heldLine(at y: CGFloat, of stack: LineStack) -> Int? {
         guard let first = stack.lines.first, let last = stack.lines.last else {
             return nil
@@ -1395,137 +1220,6 @@ package final class CoreBlockLayout: LayoutFragment {
         }
         let nearest = min(max(y, lines[first].bounds.minY), lines[last].bounds.maxY - 0.5)
         return min(stack.lines.partitioningIndex { lines[$0].bounds.maxY > nearest }, last)
-    }
-
-    /// Returns the offset whose caret the core puts nearest a horizontal place on a line, or
-    /// `nil` if the core finds none.
-    ///
-    /// The core finds the edges of a formula that it typesets. An offset that it finds inside the
-    /// source of another formula moves to the formula's nearer end, which the offsets tell for a
-    /// formula that wraps.
-    private func coreOffset(closestTo x: CGFloat, onLine index: Int) -> Int? {
-        let paragraphIndex = fragment.lines[index].paragraph
-        let paragraph = paragraphs[Int(paragraphIndex)]
-        let line = coreLine(at: index)
-        let coreTop = CGFloat(line.top)
-        var coreBottom = coreTop + CGFloat(line.height)
-        if index + 1 < lines.count, fragment.lines[index + 1].paragraph == paragraphIndex {
-            coreBottom = min(coreBottom, CGFloat(coreLine(at: index + 1).top))
-        }
-        let coreY = (coreTop + max(coreTop, coreBottom)) / 2
-        let point = CGPoint(x: x - fragment.lines[index].x_offset, y: coreY)
-        guard let position = try? paragraph.displayList.closestPosition(to: point) else {
-            return nil
-        }
-        let text = stack(ofLine: index).text
-        let offset = min(
-            max(text.lowerBound, paragraph.start + position.offset),
-            text.upperBound
-        )
-        guard let formula = formulas(in: offset..<(offset + 1)).first?.range,
-            formula.lowerBound < offset
-        else {
-            return offset
-        }
-        let isNearStart: Bool
-        if lineIndices(holding: formula) == index...index,
-            case let extents = horizontalExtents(
-                of: formula,
-                onLine: index,
-                characters: self.text as NSString
-            ),
-            let left = extents.first?.lowerBound, let right = extents.last?.upperBound
-        {
-            let start = caretRect(at: formula.lowerBound).minX
-            isNearStart = (x - left < right - x) == (start - left < right - start)
-        } else {
-            isNearStart = offset - formula.lowerBound < formula.upperBound - offset
-        }
-        return isNearStart ? formula.lowerBound : formula.upperBound
-    }
-
-    /// Returns the caret at a UTF-16 offset of ``text``, as tall as the heights that
-    /// ``heights(ofLine:)`` gives for the line that holds it.
-    ///
-    /// The offset's caret comes from the core, at the start edge of the text after the offset, on
-    /// the last line that starts at or before the offset.
-    ///
-    /// - Parameter offset: An offset from 0 to ``textLength``.
-    /// - Returns: A rectangle 2 points wide in the block's coordinates.
-    package func caretRect(at offset: Int) -> CGRect {
-        guard let position = paragraphPosition(of: max(0, offset)),
-            let caret = try? paragraphs[position.paragraph].displayList.caretRect(
-                for: CoreDisplayList.TextPosition(offset: position.offset)
-            ),
-            let index = line(containing: min(max(0, offset), textLength))
-        else {
-            let line = lines.last?.bounds ?? .zero
-            return CGRect(x: line.maxX, y: line.minY, width: 2, height: line.height)
-        }
-        let heights = heights(ofLine: index)
-        return CGRect(
-            x: caret.minX + fragment.lines[index].x_offset,
-            y: heights.lowerBound,
-            width: 2,
-            height: heights.upperBound - heights.lowerBound
-        )
-    }
-
-    /// Returns the rectangles that a selection of a range of ``text`` covers on the lines whose
-    /// ``heights(ofLine:)`` overlap a band of heights.
-    ///
-    /// The work grows with the lines in the band, not with the range. Each rectangle is one that
-    /// ``selectionRects(in:)`` returns for the whole range, in the same order.
-    ///
-    /// - Parameters:
-    ///   - range: UTF-16 offsets of ``text``.
-    ///   - heights: Distances in points from the top of the block.
-    /// - Returns: The rectangles in the block's coordinates, with whether their paragraphs run
-    ///   right to left.
-    package func selectionRects(
-        in range: Range<Int>,
-        onLinesIn heights: Range<CGFloat>
-    ) -> [FragmentSelectionRect] {
-        selectionRects(in: range, onLinesIn: heights, of: onlyStack)
-    }
-
-    /// Returns the rectangles that a selection of a range of ``text`` covers on the lines of a
-    /// stack whose ``heights(ofLine:)`` overlap a band of heights.
-    ///
-    /// - Parameters:
-    ///   - range: UTF-16 offsets of ``text`` that lie on the lines of the stack.
-    ///   - heights: Distances in points from the top of the block, or `nil` for all lines.
-    ///   - stack: One of ``stacks``.
-    /// - Returns: The rectangles, where one that runs to the end of a line stops at the right edge
-    ///   of the stack's ``LineStack/columns``.
-    func selectionRects(
-        in range: Range<Int>,
-        onLinesIn heights: Range<CGFloat>?,
-        of stack: LineStack
-    ) -> [FragmentSelectionRect] {
-        let kept = heights.map { lineIndices(in: $0, of: stack) } ?? stack.lines
-        return selectionRects(in: range, onLines: kept, of: stack)
-    }
-
-    /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as the
-    /// heights that ``heights(ofLine:)`` gives for their lines.
-    ///
-    /// A selection that holds a paragraph's separator runs on to the end of the paragraph's last
-    /// line. A rectangle that runs to the end of a line stops at ``contentWidth``.
-    ///
-    /// The rectangles come line by line from the top. On a line they come from left to right,
-    /// apart from the rectangles that hold the start and the end of the range. The first
-    /// rectangle holds the start and the last one holds the end, so that the selection's handles
-    /// sit at its ends where text of both directions shares a line.
-    ///
-    /// A line of ``formulaCards`` has one rectangle that scrolls with its card. The indent beside
-    /// the card has a rectangle of its own, which comes first and stays in place.
-    ///
-    /// - Parameter range: UTF-16 offsets of ``text``.
-    /// - Returns: One rectangle for each part of a line that the range covers, in the block's
-    ///   coordinates, with whether its paragraph runs right to left.
-    package func selectionRects(in range: Range<Int>) -> [FragmentSelectionRect] {
-        selectionRects(in: range, onLinesIn: nil, of: onlyStack)
     }
 
     /// Returns the rectangles that each of some ranges of ``text`` covers.
@@ -1545,248 +1239,6 @@ package final class CoreBlockLayout: LayoutFragment {
             lineIndices(holding: range).map { indices in
                 indices.flatMap { frames(of: range, onLine: $0, characters: characters) }
             } ?? []
-        }
-    }
-
-    /// Returns the rectangles that a selection of a range of ``text`` covers on some of the lines
-    /// of a stack.
-    private func selectionRects(
-        in range: Range<Int>,
-        onLines kept: Range<Int>,
-        of stack: LineStack
-    ) -> [FragmentSelectionRect] {
-        let range = range.clamped(to: stack.text)
-        guard !range.isEmpty, !kept.isEmpty else {
-            return []
-        }
-        var rects: [FragmentSelectionRect] = []
-        let first = max(
-            Int(fragment.lines[kept.lowerBound].paragraph),
-            paragraphs.partitioningIndex { $0.start > range.lowerBound } - 1
-        )
-        let last = min(
-            Int(fragment.lines[kept.upperBound - 1].paragraph),
-            paragraphs.partitioningIndex { $0.start >= range.upperBound } - 1
-        )
-        for index in first..<max(first, last + 1) {
-            let paragraph = paragraphs[index]
-            let localStart = max(range.lowerBound, paragraph.start) - paragraph.start
-            let localEnd =
-                min(range.upperBound, paragraph.start + paragraph.length) - paragraph.start
-            let local = localStart..<max(localStart, localEnd)
-            let lines = lineIndices(ofParagraph: index)
-            let shown = lines.clamped(to: kept)
-            guard !local.isEmpty, !shown.isEmpty else {
-                continue
-            }
-            let visible = coreBand(ofLine: shown.lowerBound).union(
-                coreBand(ofLine: shown.upperBound - 1)
-            )
-            guard
-                var parts = try? paragraph.displayList.selectionRects(
-                    for: local,
-                    in: visible,
-                    expectedLineCount: min(shown.count, local.count)
-                )
-            else {
-                continue
-            }
-            if range.lowerBound < paragraph.start, shown.lowerBound == lines.lowerBound {
-                coverIndent(beforeLine: lines.lowerBound, of: stack, in: &parts)
-            }
-            if range.lowerBound >= paragraph.start,
-                let start = parts.firstIndex(where: \.containsStart)
-            {
-                parts.insert(parts.remove(at: start), at: 0)
-            }
-            if range.upperBound <= paragraph.start + paragraph.length,
-                let end = parts.lastIndex(where: \.containsEnd)
-            {
-                parts.append(parts.remove(at: end))
-            }
-            var lastCard: FormulaCard?
-            for part in parts {
-                guard
-                    let line = lineIndex(paragraph: index, coreY: part.rect.midY),
-                    shown.contains(line)
-                else {
-                    continue
-                }
-                if let card = formulaCard(onLine: line) {
-                    if card != lastCard {
-                        rects += selectionRects(in: range, on: card)
-                    }
-                    lastCard = card
-                    continue
-                }
-                let heights = heights(ofLine: line)
-                let shift = fragment.lines[line].x_offset
-                let left = part.rect.minX + shift
-                let right = min(part.rect.maxX + shift, stack.columns.upperBound)
-                rects.append(
-                    FragmentSelectionRect(
-                        rect: CGRect(
-                            x: left,
-                            y: heights.lowerBound,
-                            width: max(0, right - left),
-                            height: heights.upperBound - heights.lowerBound
-                        ),
-                        isRightToLeft: fragment.lines[line].is_right_to_left
-                    )
-                )
-            }
-        }
-        return rects
-    }
-
-    /// Returns the rectangles that a selection of a range of ``text`` covers on the line of a card.
-    ///
-    /// The rectangle on the card runs to its content's edges where the selection goes on past the
-    /// line. If the selection started above the line, a rectangle before it covers the indent
-    /// between the edge of the width and the card, as on any other line.
-    private func selectionRects(
-        in range: Range<Int>,
-        on card: FormulaCard
-    ) -> [FragmentSelectionRect] {
-        let formulas = formulas(in: range).map(\.range)
-        let lower = min(range.lowerBound, formulas.first?.lowerBound ?? range.lowerBound)
-        let upper = max(range.upperBound, formulas.last?.upperBound ?? range.upperBound)
-        let range = lower..<upper
-        let line = start(ofLine: card.line)..<start(ofLineOrEnd: card.line + 1)
-        let isRightToLeft = fragment.lines[card.line].is_right_to_left
-        let startsAbove = range.lowerBound < line.lowerBound
-        let endsBelow = range.upperBound >= line.upperBound && card.line + 1 < lines.count
-        let extents = horizontalExtents(
-            of: range.clamped(to: line),
-            onLine: card.line,
-            characters: text as NSString
-        )
-        let first = extents.first?.lowerBound
-        let last = extents.map(\.upperBound).max()
-        let left: CGFloat
-        let right: CGFloat
-        if isRightToLeft {
-            right = startsAbove ? card.content.upperBound : last ?? card.content.lowerBound
-            left = endsBelow ? card.content.lowerBound : first ?? right
-        } else {
-            left = startsAbove ? card.content.lowerBound : first ?? card.content.upperBound
-            right = endsBelow ? card.content.upperBound : last ?? left
-        }
-        let heights = heights(ofLine: card.line)
-        func rect(from minX: CGFloat, to maxX: CGFloat) -> CGRect {
-            CGRect(
-                x: minX,
-                y: heights.lowerBound,
-                width: max(0, maxX - minX),
-                height: heights.upperBound - heights.lowerBound
-            )
-        }
-        var rects = [
-            FragmentSelectionRect(
-                rect: rect(from: left, to: right),
-                isRightToLeft: isRightToLeft,
-                formulaCard: card
-            )
-        ]
-        let indent =
-            isRightToLeft
-            ? rect(from: card.frame.maxX, to: contentWidth) : rect(from: 0, to: card.frame.minX)
-        if startsAbove, indent.width > 0 {
-            rects.insert(FragmentSelectionRect(rect: indent, isRightToLeft: isRightToLeft), at: 0)
-        }
-        return rects
-    }
-
-    /// Runs the selection of a paragraph's first line over the indent before the line, from the
-    /// line's start to the edge of the width, for a selection that started in an earlier paragraph.
-    ///
-    /// The core covers that indent before each later line of a paragraph, but it lays out each
-    /// paragraph on its own and cannot tell that the selection started before the paragraph. A
-    /// selection in a `UITextView` covers it before the first line too. As in the core, the
-    /// rectangle at the line's start grows when its text runs in the paragraph's direction, and a
-    /// rectangle of its own covers the indent otherwise.
-    ///
-    /// - Parameters:
-    ///   - index: The index in ``lines`` of the paragraph's first line.
-    ///   - stack: The stack that holds the line.
-    ///   - parts: The rectangles of the paragraph's selection from its display list, line by line
-    ///     and from left to right on each line.
-    private func coverIndent(
-        beforeLine index: Int,
-        of stack: LineStack,
-        in parts: inout [CoreDisplayList.SelectionRect]
-    ) {
-        let line = fragment.lines[index]
-        let edges =
-            (stack.columns.lowerBound - line.x_offset)...(stack.columns.upperBound - line.x_offset)
-        let count = parts.prefix {
-            lineIndex(paragraph: Int(line.paragraph), coreY: $0.rect.midY) == index
-        }.count
-        guard count > 0 else {
-            return
-        }
-        let groups = paragraphs[Int(line.paragraph)].displayList.lineGroups
-        let coreLines = line.parts.map { groups[$0.group].line(at: $0.line) }
-        let tolerance: CGFloat = 0.001
-        if line.is_right_to_left {
-            let start = max(
-                coreLines.map { CGFloat($0.right) }.max() ?? 0,
-                parts[..<count].map(\.rect.maxX).max() ?? 0
-            )
-            guard start < edges.upperBound else {
-                return
-            }
-            let last = parts[count - 1]
-            if last.writingDirection == .rightToLeft, last.rect.maxX >= start - tolerance {
-                parts[count - 1].rect.size.width = edges.upperBound - last.rect.minX
-            } else {
-                parts.insert(
-                    CoreDisplayList.SelectionRect(
-                        rect: CGRect(
-                            x: start,
-                            y: last.rect.minY,
-                            width: edges.upperBound - start,
-                            height: last.rect.height
-                        ),
-                        writingDirection: .rightToLeft,
-                        containsStart: false,
-                        containsEnd: false
-                    ),
-                    at: count
-                )
-            }
-        } else {
-            let start = min(
-                coreLines.map { CGFloat($0.left) }.min() ?? 0,
-                parts[..<count].map(\.rect.minX).min() ?? 0
-            )
-            guard start > edges.lowerBound else {
-                return
-            }
-            let first = parts[0]
-            if first.writingDirection == .leftToRight, first.rect.minX <= start + tolerance {
-                parts[0].rect = CGRect(
-                    x: edges.lowerBound,
-                    y: first.rect.minY,
-                    width: first.rect.maxX - edges.lowerBound,
-                    height: first.rect.height
-                )
-            } else {
-                parts.insert(
-                    CoreDisplayList.SelectionRect(
-                        rect: CGRect(
-                            x: edges.lowerBound,
-                            y: first.rect.minY,
-                            width: start - edges.lowerBound,
-                            height: first.rect.height
-                        ),
-                        writingDirection: .leftToRight,
-                        containsStart: false,
-                        containsEnd: false
-                    ),
-                    at: 0
-                )
-            }
         }
     }
 

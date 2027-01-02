@@ -10,6 +10,7 @@
 		F8671AA512CCD51F7109E820 /* TestDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48997FBBA5F561D1FC0DD7ED /* TestDocument.swift */; };
 		794ADC66B2E84F6CFAAE83E5 /* StreamedDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10728C89973B5B0B5FF5E541 /* StreamedDocument.swift */; };
 		2D2BA4CCA7C0C98F6381125F /* RorkMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 5C0E7A3D91B24F6688D1A2C4 /* RorkMarkdown */; };
+		2D2BA4CAA7C0C98F6381125F /* RorkMarkdownScrollView in Frameworks */ = {isa = PBXBuildFile; productRef = 5C0E7A3491B24F6688D1A2C4 /* RorkMarkdownScrollView */; };
 		60AE210EDDEB966FBCABCEE5 /* DocumentAppends.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD1CA1C298504D6198642A96 /* DocumentAppends.swift */; };
 		570892877D78CEB1ADB8C873 /* documents in Resources */ = {isa = PBXBuildFile; fileRef = E8051DCC54B11AB49EC86BDB /* documents */; };
 		3B1D07C95E6A4F2280C4D9E1 /* short-documents in Resources */ = {isa = PBXBuildFile; fileRef = 6F42A8D31C7B4E9095D0B7A6 /* short-documents */; };
@@ -38,6 +39,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2D2BA4CCA7C0C98F6381125F /* RorkMarkdown in Frameworks */,
+				2D2BA4CAA7C0C98F6381125F /* RorkMarkdownScrollView in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -105,6 +107,7 @@
 			name = RorkMarkdownBenchmark;
 			packageProductDependencies = (
 				5C0E7A3D91B24F6688D1A2C4 /* RorkMarkdown */,
+				5C0E7A3491B24F6688D1A2C4 /* RorkMarkdownScrollView */,
 			);
 			productName = RorkMarkdownBenchmark;
 			productReference = 9350BE5B086C785F374826E7 /* RorkMarkdownBenchmark.app */;
@@ -286,6 +289,10 @@
 		5C0E7A3D91B24F6688D1A2C4 /* RorkMarkdown */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RorkMarkdown;
+		};
+		5C0E7A3491B24F6688D1A2C4 /* RorkMarkdownScrollView */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RorkMarkdownScrollView;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

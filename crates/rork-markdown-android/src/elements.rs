@@ -11,8 +11,8 @@ use rork_markdown_layout::block_text::{self, Bounds, CodeColor, ImageRequest, Me
 use rork_markdown_layout::code_highlights::colors_of_element;
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
-    CardInsets, CodeViewKind, DocumentStyle, ElementRequest, FragmentMetrics, TouchTargets,
-    Touchable,
+    CardInsets, CodeViewKind, DocumentStyle, ElementRequest, FragmentMetrics, HeldSelection,
+    TouchTargets, Touchable,
 };
 use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
@@ -53,7 +53,10 @@ pub struct Fragment {
     /// What the text gave up of its style, so that a selection finds the same text again.
     pub simplification: Simplification,
     /// Where the lines of the element start, which takes 16 bytes for each line.
-    line_starts: Box<[LineStart]>,
+    ///
+    /// Each layout makes its own, so they also tell the lines that a selection keeps from those of
+    /// another layout.
+    line_starts: Arc<[LineStart]>,
     /// The links and the boxes of tasks, for the touches on them.
     targets: TouchTargets,
 }
@@ -101,6 +104,8 @@ pub struct Elements {
     /// The elements that were laid out last, or `None` for a document whose new text does not fade
     /// in.
     recent: Option<RecentElements>,
+    /// The selection, which keeps the lines of the elements with its ends.
+    selection: Option<HeldSelection<[LineStart]>>,
     /// Whether the app draws some code with views of its own.
     has_code_views: bool,
     stop: Stop,
@@ -189,6 +194,7 @@ impl Elements {
             code_colors: CodeColors::default(),
             element_colors: Vec::new(),
             recent: None,
+            selection: None,
             has_code_views: false,
             stop: Stop::Never,
         })
@@ -312,6 +318,22 @@ impl Elements {
         let mut recent = self.recent.iter().flatten();
         let (_, laid_out) = recent.find(|(recent, _)| Arc::ptr_eq(recent, element))?;
         Some(Arc::clone(laid_out))
+    }
+
+    /// Lets a selection keep the lines of the elements that hold its ends, or ends that with `None`.
+    pub fn set_selection(&mut self, selection: Option<HeldSelection<[LineStart]>>) {
+        self.selection = selection;
+    }
+
+    /// Returns the selection that keeps lines.
+    pub const fn selection(&self) -> Option<&HeldSelection<[LineStart]>> {
+        self.selection.as_ref()
+    }
+
+    /// Returns the lines of a fragment that holds an end of the selection, or `None` when no layout
+    /// left them.
+    pub fn selected_lines(&self, fragment: &Fragment) -> Option<Arc<LaidOutElement>> {
+        self.selection.as_ref()?.of(&fragment.line_starts)
     }
 
     fn add_recent(&mut self, element: &Arc<TextElement>, laid_out: Arc<LaidOutElement>) {
@@ -542,7 +564,7 @@ impl ElementHost for Elements {
         let mut drawing = Drawing::default();
         let mut formulas = Box::default();
         let mut images = Box::default();
-        let mut line_starts = Box::default();
+        let mut line_starts = Arc::default();
         let mut targets = TouchTargets::default();
         let mut simplification = Simplification::None;
         let is_code =
@@ -584,8 +606,14 @@ impl ElementHost for Elements {
             line_starts = layout.fragment.line_starts().collect();
             targets = TouchTargets::from_layout(text, layout);
             drop(groups);
-            if self.keeps_recent() {
-                self.add_recent(element.element, Arc::new(laid_out));
+            let selection = self.selection.as_ref();
+            let selection = selection.filter(|selection| selection.has_end_in(element.id()));
+            if selection.is_some() || self.keeps_recent() {
+                let laid_out = Arc::new(laid_out);
+                if let Some(selection) = selection {
+                    selection.keep(element.id(), &line_starts, &laid_out);
+                }
+                self.add_recent(element.element, laid_out);
             }
         }
         let insets = &element.block.card_insets;

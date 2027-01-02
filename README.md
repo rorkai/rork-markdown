@@ -87,10 +87,10 @@ Renders text, tables, code and math as they arrive. Runs on iOS today. Android i
 
 ## Installation
 
-You need iOS 26 and Xcode 26 or later. Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `RorkMarkdown` product.
+You need iOS 26 and Xcode 26 or later. Add the package in `Package.swift`, or by its URL in Xcode, and depend on the `RorkMarkdown` product. To show many texts in one scroll view with one selection, also depend on `RorkMarkdownScrollView`. It has `MarkdownScroll` for SwiftUI and `MarkdownScrollView` for UIKit.
 
 ```swift
-.package(url: "https://github.com/rorkai/rork-markdown", exact: "0.1.0-beta.27"),
+.package(url: "https://github.com/rorkai/rork-markdown", exact: "0.1.0-beta.28"),
 ```
 
 The API can still change before 0.1.0, so pin the exact version.
@@ -136,6 +136,7 @@ The [documentation](https://rorkai.github.io/rork-markdown/) describes the newes
 - [Showing a Conversation](https://rorkai.github.io/rork-markdown/documentation/rorkmarkdown/showingaconversation/) shows how a chat in SwiftUI opens at its latest message and stays at its end.
 - [Showing Markdown in UIKit](https://rorkai.github.io/rork-markdown/documentation/rorkmarkdown/showingmarkdowninuikit/) puts a `MarkdownView` into the cells of a list, without SwiftUI.
 - [Showing a Conversation in a Collection View](https://rorkai.github.io/rork-markdown/documentation/rorkmarkdown/showingaconversationinacollectionview/) does the same for a chat in UIKit, and for a table view.
+- [Showing Documents in One Scroll View](https://rorkai.github.io/rork-markdown/documentation/rorkmarkdownscrollview/showingdocumentsinonescrollview/) lets people select from one document into the next, and mixes the documents with views of your app.
 - [Showing Math](https://rorkai.github.io/rork-markdown/documentation/rorkmarkdown/showingmath/) lists the delimiters and the TeX commands that the view reads.
 - [Showing Images](https://rorkai.github.io/rork-markdown/documentation/rorkmarkdown/showingimages/) explains how your app loads the pictures and gives them their size.
 - [Drawing Code Blocks with Your Own Views](https://rorkai.github.io/rork-markdown/documentation/rorkmarkdown/drawingcodeblockswithyourownviews/) explains how to show a chart or a diagram in place of a code block.

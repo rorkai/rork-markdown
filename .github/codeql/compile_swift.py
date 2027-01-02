@@ -50,6 +50,7 @@ def library():
     resources = temporary / "Resources.swift"
     resources.write_text("import Foundation\nextension Bundle { static let module = Bundle.main }\n")
     ios_module_in_parts("RorkMarkdown", resources, *sources("ios/Sources/RorkMarkdown"))
+    ios_module_in_parts("RorkMarkdownScrollView", *sources("ios/Sources/RorkMarkdownScrollView"))
 
 
 def tests():

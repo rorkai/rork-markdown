@@ -38,8 +38,9 @@ func textStaysInPlaceWhenTheTenthItemStreamsIn() async throws {
     func places() async -> [CGRect] {
         await document.layout.waitForLayout()
         return document.layout.allFragments().flatMap { fragment in
-            (0..<fragment.layout.textLength).map {
-                fragment.layout.caretRect(at: $0).offsetBy(dx: 0, dy: fragment.top)
+            let text = document.layout.text(of: fragment)
+            return (0..<fragment.layout.textLength).map {
+                text.caretRect(at: $0).offsetBy(dx: 0, dy: fragment.top)
             }
         }
     }

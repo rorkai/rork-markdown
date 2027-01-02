@@ -277,6 +277,16 @@ impl<'a> BlockRequest<'a> {
 }
 
 impl ElementRequest<'_> {
+    /// Returns the id of the fragment that shows the element.
+    #[must_use]
+    pub const fn id(&self) -> FragmentId {
+        FragmentId {
+            block: self.block.block,
+            version: self.block.version,
+            element: self.index,
+        }
+    }
+
     /// Returns the room for the images in the cells of a row.
     ///
     /// The header row gives the number of columns, because another row can have fewer cells. A row

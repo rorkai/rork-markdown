@@ -25,6 +25,7 @@ use rork_markdown_layout::style::{
 use rork_markdown_layout::typesetter::{TabAlignment, TabStop};
 
 use super::fragment::pointer;
+use super::host::ImageBox;
 use super::{
     RMD_NO_INDEX, RMD_TAB_ALIGNMENT_LEFT, RMD_TAB_ALIGNMENT_NATURAL, RmdCellText, RmdFontState,
     RmdFormulaFonts, RmdParagraphStyle, RmdStyledParagraphs, RmdTabStop, RmdTextAttachment,
@@ -829,9 +830,9 @@ impl TextFunctions {
 pub(super) struct TextCallbacks<'a> {
     pub(super) state: &'a FontState,
     pub(super) functions: TextFunctions,
-    /// The records of the images that have boxes, in increasing order, or `None` to ask the host
-    /// about each image.
-    pub(super) shown_images: Option<Arc<[usize]>>,
+    /// The boxes of images by the records of the images, in increasing order, or `None` to ask the
+    /// host about each image.
+    pub(super) shown_images: Option<Arc<[(usize, ImageBox)]>>,
 }
 
 impl<'a> TextCallbacks<'a> {
@@ -887,12 +888,12 @@ impl Host for TextCallbacks<'_> {
         is_found.then(|| FormulaFonts::from(&fonts))
     }
 
-    /// Asks the host, unless the text shows boxes that it had before. Their size makes no difference
-    /// then, because nothing lays the text out again.
+    /// Asks the host, unless the text shows boxes that it had before.
     fn image_size(&mut self, image: &ImageRequest) -> Option<(f64, f64)> {
         if let Some(shown) = &self.shown_images {
-            let has_box = shown.binary_search(&image.record).is_ok();
-            return has_box.then_some((1.0, 1.0));
+            let image = shown.binary_search_by_key(&image.record, |(record, _)| *record);
+            let (width, height) = shown[image.ok()?].1;
+            return Some((width.into(), height.into()));
         }
         let callback = self.functions.image_size?;
         let record = u32::try_from(image.record).ok()?;

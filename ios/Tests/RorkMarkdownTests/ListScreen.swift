@@ -2,6 +2,7 @@ import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 extension MarkdownScrollView {
     /// The heights of the items from top to bottom.

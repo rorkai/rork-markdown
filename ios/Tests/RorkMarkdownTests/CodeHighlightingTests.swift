@@ -251,6 +251,9 @@ private func redText(of layout: CoreBlockLayout) -> String {
     let offsets = layout.glyphRuns(lines: layout.lines.indices)
         .filter { $0.color == UIColor(Color(uiColor: .systemRed)) }
         .flatMap(\.positions)
-        .compactMap { layout.characterRange(at: CGPoint(x: $0.x + 1, y: $0.y))?.lowerBound }
+        .compactMap { place in
+            layout.characters(in: (place.x + 1)...(place.x + 1), onLineAt: place.y)
+                .first?.textRange.lowerBound
+        }
     return String(decoding: offsets.map { characters[$0] }, as: UTF16.self)
 }
