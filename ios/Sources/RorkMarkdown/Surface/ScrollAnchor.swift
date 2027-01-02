@@ -288,7 +288,16 @@ final class ScrollAnchor {
 
     /// Whether the views scroll to the end when the content of a table view changes its height.
     private var followsContentHeight: Bool {
-        followsOtherContent || scrollsAfterContentGrows
+        followsOtherContent || scrollsAfterContentGrows || awaitsRowHeight
+    }
+
+    /// Whether the reader follows the end while a row is about to take another height.
+    ///
+    /// The views can have scrolled to the end before that. SwiftUI measures a document before it has its lines,
+    /// for example, and the row takes the rest of the height two layout passes after the document. No document
+    /// changes then.
+    private var awaitsRowHeight: Bool {
+        followsEnd && views.allObjects.contains { $0.awaitsRowHeight }
     }
 
     /// Where the first visible cell of a table view was at some moment.
@@ -3000,7 +3009,7 @@ final class ScrollAnchor {
                     returnToPlace()
                 }
                 scrollsAfterContentGrows = false
-            } else if followsOtherContent {
+            } else if followsOtherContent || awaitsRowHeight {
                 followOtherContent(in: scrollView, growth: growth)
             }
         }

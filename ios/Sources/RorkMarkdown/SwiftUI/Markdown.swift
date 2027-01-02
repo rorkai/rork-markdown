@@ -266,6 +266,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         else {
             return nil
         }
+        uiView.noteHeightForSwiftUI(height, atWidth: width)
         return CGSize(
             width: width,
             height: uiView.heightForHost(height, scale: context.environment.displayScale)

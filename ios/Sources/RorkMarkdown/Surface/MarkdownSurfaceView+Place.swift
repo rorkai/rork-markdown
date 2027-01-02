@@ -561,6 +561,7 @@ extension MarkdownSurfaceView {
     ///
     /// A view that rests has its anchor there already, and it shows nothing.
     func readerTookHold() {
+        rowHeightCheck.awaitsHeight = false
         guard !isResting else {
             return
         }

@@ -460,6 +460,35 @@ func readerFollowsTheRowAtTheEndThatTakesItsHeightLater() async throws {
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
+/// The row has a height from before the text had its lines.
+///
+/// It takes the exact one after the last scroll of the text, for example in a turn on a busy main actor. A tap can
+/// also open a section in the row, so the reader stays in place after one.
+@MainActor
+@Test(
+    "A reader stays at the end of a table view whose row takes another height without a new text",
+    arguments: [false, true]
+)
+func readerStaysAtTheEndAsARowTakesItsExactHeight(isTapped: Bool) async throws {
+    let table = try await TableWithDocumentInARow(
+        text: paragraphs(30),
+        documentFillsScreen: true
+    )
+    table.resizeRowOfDocument(missing: 100)
+    table.view.contentOffset.y = table.end
+    await Task {}.value
+    let end = table.end
+    table.awaitHeightOfRow()
+    if isTapped {
+        table.view.tap()
+    }
+    table.resizeRowOfDocument(missing: 0)
+    await Task {}.value
+
+    try #require(table.end == end + 100)
+    #expect(abs(table.view.contentOffset.y - (isTapped ? end : table.end)) < 1)
+}
+
 @MainActor
 @Test("A reader whom shorter content takes to the end of a table view stays there")
 func readerStaysAtTheEndOfATableViewThatScrollsByItself() async throws {
@@ -790,6 +819,13 @@ private final class StillTableView: UITableView {
 
     override var isDecelerating: Bool { isBouncing }
 
+    /// Starts a touch that lands in the table view and has ended already when the views ask for it.
+    func tap() {
+        for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
+            recognizer.touchesBegan([], with: UIEvent())
+        }
+    }
+
     /// The size of the content, which is `dynamic` so that observers also see a size that a test sets.
     override dynamic var contentSize: CGSize {
         get { super.contentSize }
@@ -910,6 +946,17 @@ private final class TableWithDocumentInARow: NSObject, UITableViewDataSource, UI
     func resizeDocument() {
         resizeDocumentView()
         resize(row: 1, to: documents[1].layout.height)
+    }
+
+    /// Gives the row of the document a height that misses some points of its layout, but leaves its view as it is.
+    func resizeRowOfDocument(missing: CGFloat) {
+        resize(row: 1, to: documents[1].layout.height - missing)
+    }
+
+    /// Lets the view of the document wait for another height of its row, as it does after it has asked its cell
+    /// for that.
+    func awaitHeightOfRow() {
+        surfaces[1]?.rowHeightCheck.awaitsHeight = true
     }
 
     /// Gives the view of a document the height of its layout, but not its row.
