@@ -906,7 +906,7 @@ package final class MarkdownSurfaceView: UIView {
             showsNewDocument = false
             if startsOver
                 || isUpdate && layout?.isComplete == false
-                    && !scrollAnchor.keepsPlaceInTurn(of: scrollView)
+                    && !scrollAnchor.staysWithGrowingText(in: scrollView)
             {
                 scrollAnchor.stopMovingWithText(of: self)
             }
