@@ -145,6 +145,85 @@ func pageLeavesTheReaderInPlaceWhileATableViewMovesItsRows() async throws {
     #expect(abs(list.distanceFromTop(ofRow: 15) - distance) < 1)
 }
 
+/// The app adds a finished question, which moves nobody, and then an answer that grows.
+///
+/// UIKit estimates the rows again for each new one and does not report every move of the offset for that.
+@MainActor
+@Test(
+    "A reader follows a growing text in a new row below another new row of a table view",
+    arguments: [(CellKind.markdownView, true, 40), (.document, false, 200)]
+)
+func readerFollowsATextBelowAQuestionInATableView(
+    cells: CellKind,
+    hasShortRows: Bool,
+    barHeight: CGFloat
+) async throws {
+    let list = try await ListOfDocuments(
+        kind: .tableView,
+        barHeight: barHeight,
+        cells: cells,
+        hasCellPerRow: true,
+        hasShortRows: hasShortRows,
+        steps: 3
+    )
+    await list.addRows([MarkdownDocument("A question")])
+    for _ in 0..<4 {
+        await list.settle()
+    }
+    try #require(list.end - list.view.contentOffset.y > 1)
+    await list.addGrowingAnswer()
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+/// The app adds a finished question, and UIKit measures rows above the screen before the answer comes.
+///
+/// UIKit does so once the app is idle, which the test runner never is. The test therefore calls the private method
+/// of `UITableView` for it, `_prefetchCellAtGlobalRow:aboveVisibleRange:` (iOS 26.5 and 27.2 simulators,
+/// 2027-01-02). One of the rows is taller than its estimate and one is shorter.
+@MainActor
+@Test(
+    "A reader follows a growing text after a table view has measured rows above the screen",
+    .enabled(
+        if: UITableView.methodThatMeasuresRowsAhead != nil,
+        "This version of UIKit has no _prefetchCellAtGlobalRow:aboveVisibleRange:"
+    )
+)
+func readerFollowsATextAfterATableViewMeasuredRowsAbove() async throws {
+    let list = try await ListOfDocuments(kind: .tableView, barHeight: 120, cells: .document)
+    await list.addRows([MarkdownDocument("A question")])
+    let distance = list.distanceFromTop(ofRow: 15)
+    var growth: [CGFloat] = []
+    for distance in 1...3 {
+        growth.append(try await list.measureRowAboveScreen(distance: distance))
+    }
+    try #require(growth.contains { $0 > 1 } && growth.contains { $0 < -1 })
+    #expect(abs(list.distanceFromTop(ofRow: 15) - distance) < 1)
+    #expect(!list.view.isScrollAnimating)
+
+    await list.addGrowingAnswer()
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
+/// The app scrolls up before the answer comes, or in the same moment.
+@MainActor
+@Test(
+    "An answer below a question leaves the reader where the app has scrolled up to in a table view",
+    arguments: [false, true]
+)
+func answerLeavesTheReaderWhereTheAppScrolledUpTo(scrollsWithAnswer: Bool) async throws {
+    let list = try await ListOfDocuments(kind: .tableView, barHeight: 200, cells: .document)
+    await list.addRows([MarkdownDocument("A question")])
+    let scrollUp = { (view: UIScrollView) in view.contentOffset.y -= 150 }
+    if !scrollsWithAnswer {
+        scrollUp(list.view)
+        await list.settle()
+    }
+    await list.addGrowingAnswer(scroll: scrollsWithAnswer ? scrollUp : { _ in })
+
+    #expect(list.end - list.view.contentOffset.y > 100)
+}
+
 /// A chat that opens at its top has no cells at its end yet, so the reader has not seen the earlier end even if the
 /// rows come after the jump.
 ///
@@ -586,6 +665,16 @@ private func paragraphs(_ count: Int) -> String {
     return (0..<count).map { "Paragraph \($0). " + sentences }.joined(separator: "\n\n")
 }
 
+extension UITableView {
+    /// The private method that measures one row off the screen, or `nil` if this version of UIKit has none.
+    fileprivate nonisolated static var methodThatMeasuresRowsAhead: Method? {
+        class_getInstanceMethod(
+            self,
+            NSSelectorFromString("_prefetchCellAtGlobalRow:aboveVisibleRange:")
+        )
+    }
+}
+
 /// The class of a list with rows that size themselves.
 enum ListKind: CaseIterable {
     case collectionView
@@ -762,6 +851,39 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         }
         scroll(view)
         await settle()
+    }
+
+    /// Lets a table view measure a row above the screen, as UIKit does when the app is idle.
+    ///
+    /// - Parameter distance: The number of rows from the first one on the screen up to the measured one.
+    /// - Returns: The height that the content gains.
+    /// - Throws: An error if UIKit has no method for it or no row is on the screen.
+    func measureRowAboveScreen(distance: Int) async throws -> CGFloat {
+        typealias Measure = @convention(c) (UITableView, Selector, Int, Bool) -> Void
+        let table = try #require(view as? UITableView)
+        let first = try #require(table.indexPathsForVisibleRows?.first).row
+        let method = try #require(UITableView.methodThatMeasuresRowsAhead)
+        let measure = unsafeBitCast(method_getImplementation(method), to: Measure.self)
+        let height = table.contentSize.height
+        measure(table, method_getName(method), first - distance, true)
+        let growth = table.contentSize.height - height
+        await settle()
+        return growth
+    }
+
+    /// Adds a row with a text that is still being written, and lets it grow by several paragraphs.
+    ///
+    /// The app can scroll in the same moment as it adds the row.
+    func addGrowingAnswer(scroll: (UIScrollView) -> Void = { _ in }) async {
+        let answer = MarkdownDocument("The gauge", isComplete: false)
+        await addRows([answer], scroll: scroll)
+        for visit in 0..<6 {
+            answer.append(" was clean at visit \(visit).\n\nIt")
+            await settle()
+        }
+        for _ in 0..<4 {
+            await settle()
+        }
     }
 
     /// Removes the last row of a collection view in an update of its own.
