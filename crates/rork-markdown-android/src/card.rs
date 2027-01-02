@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use crate::document::count;
 use crate::drawing::{Frame, whole};
 use crate::formula::FormulaPart;
 
@@ -47,6 +48,9 @@ pub struct Card {
     pub offsets: Range<f64>,
     /// Whether some lines of the content have no layout yet, which can be longer than the others.
     pub lacks_lines: bool,
+    /// The columns of a table that scrolls, as [`adjusted_offset`](crate::table::adjusted_offset)
+    /// reads them, or nothing.
+    pub columns: Vec<u8>,
 }
 
 impl Card {
@@ -70,8 +74,10 @@ impl Card {
         for distance in [left, top, right, bottom].into_iter().chain(radii) {
             bytes.extend(whole(distance).to_be_bytes());
         }
-        for number in [whole(start), whole(end), self.lacks_lines.into()] {
+        let size = count(self.columns.len());
+        for number in [whole(start), whole(end), self.lacks_lines.into(), size] {
             bytes.extend(number.to_be_bytes());
         }
+        bytes.extend(&self.columns);
     }
 }

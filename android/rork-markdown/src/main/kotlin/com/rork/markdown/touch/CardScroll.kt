@@ -60,8 +60,11 @@ internal class CardScroll(private val view: MarkdownView) :
     /** Maps the screen to the view as it lay when the finger landed, because it can move under it. */
     private val fromScreen = Matrix()
 
-    /** Where the dragged card is, with the part of a pixel that it cannot show. */
-    private var position = 0f
+    /** The part of a pixel that the finger moved the card by and that it cannot show. */
+    private var rest = 0f
+
+    /** How far the fling had scrolled the card in the latest frame. */
+    private var flung = 0
 
     /** Whether a card ever moved, before which the view needs neither a stretch nor a scroll bar. */
     var hasMoved = false
@@ -116,7 +119,8 @@ internal class CardScroll(private val view: MarkdownView) :
     fun continueFling() {
         if (!scroller.computeScrollOffset()) return
         val card = card() ?: return stop()
-        val place = scroller.currX
+        val place = view.offset(card) + scroller.currX - flung
+        flung = scroller.currX
         val range = view.offsets(card)
         moveTo(card, place.coerceIn(range))
         if (place !in range) {
@@ -174,7 +178,7 @@ internal class CardScroll(private val view: MarkdownView) :
         ) {
             isDragging = true
             if (!canScroll(card, distanceX)) offerTouch()
-            position = view.offset(card).toFloat()
+            rest = 0f
             drag(card, distanceX.sign * max(abs(distanceX) - touchSlop, 0f))
         } else {
             stop()
@@ -190,10 +194,8 @@ internal class CardScroll(private val view: MarkdownView) :
     ): Boolean {
         val card = card()?.takeIf { isDragging } ?: return false
         if (!canScroll(card, -velocityX)) return false
-        val range = view.offsets(card)
-        val (first, last) = range.first to range.last
-        val beyond = card.frame.width().roundToInt() / 2
-        scroller.fling(view.offset(card), 0, -velocityX.roundToInt(), 0, first, last, 0, 0, beyond, 0)
+        flung = 0
+        scroller.fling(0, 0, -velocityX.roundToInt(), 0, -FAR, FAR, 0, 0)
         view.postInvalidateOnAnimation()
         return true
     }
@@ -248,12 +250,14 @@ internal class CardScroll(private val view: MarkdownView) :
     private fun drag(card: Card, distance: Float) {
         val range = view.offsets(card)
         val (first, last) = range.first.toFloat() to range.last.toFloat()
+        val position = view.offset(card) + rest
         val target = position + stretch.undo(card, distance)
         val next = target.coerceIn(first, last)
         if (next != position) keepTouch()
-        position = next
         if (target != next && canStretch()) stretch.pull(card, target - next)
-        moveTo(card, position.roundToInt())
+        val offset = next.roundToInt()
+        rest = next - offset
+        moveTo(card, offset)
     }
 
     private fun moveTo(card: Card, offset: Int) {
@@ -276,5 +280,8 @@ internal class CardScroll(private val view: MarkdownView) :
 
     private companion object {
         val LAST_ACTIONS = setOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)
+
+        /** A distance in pixels that no fling covers, because the card ends it at its own ends. */
+        const val FAR = 1_000_000_000
     }
 }

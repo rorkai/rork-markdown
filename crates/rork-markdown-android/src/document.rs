@@ -607,6 +607,8 @@ impl Document {
     ///   5. The radius of its lower corners and that of its upper ones.
     ///   6. The smallest and the largest distance that its content can move to the left.
     ///   7. Whether it lacks lines that can be longer, which is 0 or 1.
+    ///   8. The number of bytes that describe the columns of a table that scrolls, and these bytes.
+    ///      They are for [`adjusted_offset`](table::adjusted_offset) alone.
     /// - Then comes the number of drawings. A fragment has one for its text and one more for each of
     ///   its wide formulas in these heights. These numbers follow for each drawing.
     ///   1. The serial number of the fragment.
@@ -830,6 +832,7 @@ impl Shown {
             top_radius: if header.is_some() { 0.0 } else { radius },
             offsets: 0.0..(reach.right - outside.right).max(0.0).ceil(),
             lacks_lines: reach.fragment_count < part.place.element_count,
+            columns: Vec::new(),
         }
     }
 
@@ -1019,7 +1022,7 @@ fn all_parts(content: &DocumentContent) -> DocumentContentChange {
 }
 
 /// Returns a number of things, or the largest one that fits.
-fn count(things: usize) -> i32 {
+pub fn count(things: usize) -> i32 {
     things.try_into().unwrap_or(i32::MAX)
 }
 

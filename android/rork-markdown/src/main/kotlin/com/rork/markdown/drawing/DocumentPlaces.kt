@@ -2,8 +2,10 @@ package com.rork.markdown.drawing
 
 import android.graphics.Path
 import android.graphics.RectF
+import com.rork.markdown.core.CoreLibrary
 import java.nio.ByteBuffer
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Where the fragments in some heights of a document lie, and what it draws behind them.
@@ -21,6 +23,7 @@ internal class DocumentPlaces(bytes: ByteArray) {
      *   starts at zero, where the first column or the start of the lines shows.
      * @property lacksLines Whether some lines of the content have no layout yet, which can be longer
      *   than the others.
+     * @property columns The columns of a table that scrolls, which only the core reads, or nothing.
      */
     class Card(
         val id: Id,
@@ -29,6 +32,7 @@ internal class DocumentPlaces(bytes: ByteArray) {
         topRadius: Float,
         val offsets: IntRange,
         val lacksLines: Boolean,
+        val columns: ByteArray,
     ) {
         /**
          * The outline of the [frame], which only drawing needs. A view asks for the cards more than
@@ -81,7 +85,15 @@ internal class DocumentPlaces(bytes: ByteArray) {
     init {
         cards = List(rest.getInt()) {
             val id = Card.Id(rest.getLong(), rest.getInt(), rest.getInt())
-            Card(id, frame(), length(), length(), offsets(), lacksLines = rest.getInt() != 0)
+            Card(
+                id,
+                frame(),
+                length(),
+                length(),
+                offsets(),
+                lacksLines = rest.getInt() != 0,
+                columns = ByteArray(rest.getInt()).also(rest::get),
+            )
         }
         fragments = List(rest.getInt()) {
             val id = Fragment.Id(rest.getLong(), rest.getInt())
@@ -99,18 +111,29 @@ internal class DocumentPlaces(bytes: ByteArray) {
 
 /** How far the reader scrolled the cards of a document sideways, in pixels. */
 internal class CardOffsets {
-    private val offsets = HashMap<DocumentPlaces.Card.Id, Int>()
+    /** An offset, with the columns of the table and the width of its card at that offset. */
+    private class Place(val offset: Int, val columns: ByteArray, val width: Int) {
+        fun hasColumnsOf(card: DocumentPlaces.Card): Boolean =
+            width == card.frame.width().roundToInt() && columns.contentEquals(card.columns)
+    }
+
+    private val places = HashMap<DocumentPlaces.Card.Id, Place>()
 
     /**
      * Returns the offset of a card, which its content allows at its present width.
+     *
+     * When the columns of a table changed their widths, the offset changes so that the text stays
+     * where the reader sees it. So the card has to come from the latest places of the document,
+     * because one from before would change the offset back.
      *
      * A card with all its lines stays at this offset from then on. A larger one from a narrower view
      * would otherwise come back once the card lacks some of its lines.
      */
     operator fun get(card: DocumentPlaces.Card): Int {
-        val chosen = offsets[card.id] ?: return 0
-        val offset = chosen.coerceIn(range(card))
-        if (!card.lacksLines) offsets[card.id] = offset
+        val place = places[card.id] ?: return 0
+        val offset = adjusted(place, card).coerceIn(range(card))
+        val isSame = offset == place.offset && place.hasColumnsOf(card)
+        if (!card.lacksLines && !isSame) set(card, offset)
         return offset
     }
 
@@ -122,13 +145,19 @@ internal class CardOffsets {
      */
     fun range(card: DocumentPlaces.Card): IntRange {
         val (first, last) = card.offsets.first to card.offsets.last
-        return if (card.lacksLines) first..max(last, offsets[card.id] ?: 0) else card.offsets
+        return if (card.lacksLines) first..max(last, places[card.id]?.offset ?: 0) else card.offsets
     }
 
     operator fun set(card: DocumentPlaces.Card, offset: Int) {
-        offsets[card.id] = offset
+        places[card.id] = Place(offset, card.columns, card.frame.width().roundToInt())
+    }
+
+    private fun adjusted(place: Place, card: DocumentPlaces.Card): Int {
+        if (place.hasColumnsOf(card)) return place.offset
+        val (offset, width) = place.offset to place.width
+        return CoreLibrary.tableAdjustedOffset(offset, width, place.columns, card.columns)
     }
 
     /** Puts every card back to its start, for a text whose cards can have the ids of these. */
-    fun clear() = offsets.clear()
+    fun clear() = places.clear()
 }
