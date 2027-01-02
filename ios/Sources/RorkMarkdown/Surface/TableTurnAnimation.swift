@@ -1,4 +1,4 @@
-import UIKit
+package import UIKit
 
 extension UIScrollView {
     /// Whether UIKit animates the scroll view to another width, as it does when the phone turns.
@@ -184,7 +184,7 @@ private struct VerticalMove {
 
 extension CALayer {
     /// Returns the additive animations of a property that the layer runs.
-    func additiveAnimations(of keyPath: String) -> [CABasicAnimation] {
+    package func additiveAnimations(of keyPath: String) -> [CABasicAnimation] {
         (animationKeys() ?? []).compactMap { additiveAnimation(of: keyPath, forKey: $0) }
     }
 

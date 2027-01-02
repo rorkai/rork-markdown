@@ -256,7 +256,7 @@ package final class DocumentLayout {
     /// Code blocks, tables, thematic breaks, blocks with a background and views of the app do. So
     /// does text that still has the layout of another width, and text without a layout that is
     /// estimated at more than a line.
-    var extent: ClosedRange<CGFloat>? {
+    package var extent: ClosedRange<CGFloat>? {
         let empty = RmdDocumentExtent(left: 0, right: 0, fills_width: true)
         let extent = core.read(empty) { rmd_document_layout_extent($0, $1) }
         return extent.fills_width ? nil : extent.left...extent.right
@@ -439,7 +439,7 @@ package final class DocumentLayout {
     private(set) var core: CoreDocumentLayout
 
     /// Returns what a call finds that needs the document in the core and changes nothing there.
-    func withCore<Result>(_ body: (OpaquePointer?) -> Result) -> Result {
+    package func withCore<Result>(_ body: (OpaquePointer?) -> Result) -> Result {
         core.withPointer(body)
     }
 

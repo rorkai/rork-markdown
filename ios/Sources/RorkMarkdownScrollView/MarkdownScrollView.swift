@@ -1,3 +1,4 @@
+package import RorkMarkdown
 package import UIKit
 
 /// A scroll view that shows documents and views of the app one below the other.
@@ -286,13 +287,13 @@ package final class MarkdownScrollView: UIScrollView {
         UIAccessibility.post(notification: .layoutChanged, argument: $0)
     }
 
-    private(set) var textInteraction: UITextInteraction?
+    package private(set) var textInteraction: UITextInteraction?
     private var handleDrag: HandleDrag?
     private(set) var textTouch: TextTouch?
     private(set) lazy var editMenu = UIEditMenuInteraction(delegate: self)
 
     /// Whether a gesture of UIKit selects text, which keeps the new range to itself until it ends.
-    var isInTextInteraction = false
+    package var isInTextInteraction = false
 
     /// The object that UIKit tells when the selection changes.
     package weak var inputDelegate: (any UITextInputDelegate)?
@@ -748,7 +749,7 @@ package final class MarkdownScrollView: UIScrollView {
         )
     }
 
-    func giveUp(_ document: MarkdownDocument) {
+    package func giveUp(_ document: MarkdownDocument) {
         let earlierElements = itemsWithElements
         let read = itemThatVoiceOverReads
         for (number, item) in items where item.content.document === document {
@@ -2332,11 +2333,11 @@ extension MarkdownScrollView.Section {
 
 extension MarkdownScrollView: IdleWork {
     /// Whether an item near the screen waits for its view or its lines.
-    var isWaiting: Bool {
+    package var isWaiting: Bool {
         window != nil && viewport.width > 0 && layout.nextItem(within: bounds.height) != nil
     }
 
-    func doNextPiece() {
+    package func doNextPiece() {
         guard let place = layout.nextItem(within: bounds.height) else {
             return
         }

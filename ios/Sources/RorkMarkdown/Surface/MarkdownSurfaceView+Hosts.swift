@@ -466,13 +466,13 @@ extension MarkdownSurfaceView {
 }
 
 extension MarkdownSurfaceView: IdleWork {
-    var isWaiting: Bool {
+    package var isWaiting: Bool {
         (hasWaitingBlocks || hasWaitingImages) && window != nil && layout != nil
     }
 
     /// Whether the nearest waiting block is on screen and no view on screen has taken a step in
     /// this turn.
-    var isUrgent: Bool {
+    package var isUrgent: Bool {
         guard isWaiting, !idleQueue.hasStepOnScreenInTurn else {
             return false
         }
@@ -490,7 +490,7 @@ extension MarkdownSurfaceView: IdleWork {
     /// The view takes no step while the views wait for the environment that
     /// ``setRendererEnvironment(_:)`` set last, so that no view is measured in the environment that it
     /// is about to lose.
-    func doNextPiece() {
+    package func doNextPiece() {
         guard !hasEnvironmentToShow else {
             return
         }

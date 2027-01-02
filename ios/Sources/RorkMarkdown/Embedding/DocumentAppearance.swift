@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 package struct DocumentAppearance {
     /// The fonts, colors and spacing, which documents with equal themes share.
-    let style: SharedLayoutStyle
+    package let style: SharedLayoutStyle
 
     /// The highlighter that colors code blocks, or `nil` for code in one color.
     var codeHighlighter: CodeHighlighter?

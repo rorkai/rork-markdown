@@ -1,4 +1,5 @@
-import UIKit
+package import RorkMarkdown
+package import UIKit
 
 /// The selection over all items, with its highlight and its copy.
 ///
@@ -325,7 +326,7 @@ extension MarkdownScrollView {
         }
     }
 
-    func touchedText(at point: CGPoint) -> TouchedText? {
+    package func touchedText(at point: CGPoint) -> TouchedText? {
         item(nearestTo: point).flatMap { place in
             layoutOfDocument(place.id)?.touchedText(
                 at: local(point, in: place),
@@ -335,7 +336,7 @@ extension MarkdownScrollView {
         }
     }
 
-    func point(on text: TouchedText) -> CGPoint? {
+    package func point(on text: TouchedText) -> CGPoint? {
         guard let place = layout.place(of: text.item),
             let point = layoutOfDocument(text.item)?.point(on: text, keeping: selectedTexts)
         else {

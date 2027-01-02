@@ -2,7 +2,8 @@ import SwiftUI
 import Testing
 import UIKit
 
-@testable @_spi(TextEngine) import RorkMarkdown
+@_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 /// The tests are part of a suite that runs one test at a time, because the others there would see a
 /// text field with the focus in any window.

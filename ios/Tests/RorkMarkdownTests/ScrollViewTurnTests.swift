@@ -3,6 +3,7 @@ import Testing
 import UIKit
 
 @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 /// What a reader sees while a ``MarkdownScrollView`` takes another size in an animation.
 @MainActor

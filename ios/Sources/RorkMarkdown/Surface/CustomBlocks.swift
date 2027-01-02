@@ -78,9 +78,9 @@ struct CustomBlock {
 
 /// Runs work on the main actor at the start of the next frame.
 @MainActor
-final class NextFrame: NSObject {
+package final class NextFrame: NSObject {
     /// The schedule that every document shares unless a test passes its own.
-    static let main = NextFrame()
+    package static let main = NextFrame()
 
     private var link: CADisplayLink?
     private var actions: [@MainActor (CFTimeInterval) -> Void] = []
@@ -91,7 +91,7 @@ final class NextFrame: NSObject {
     }
 
     /// Runs an action with the time of the next frame that the display shows.
-    func schedule(_ action: @escaping @MainActor (CFTimeInterval) -> Void) {
+    package func schedule(_ action: @escaping @MainActor (CFTimeInterval) -> Void) {
         actions.append(action)
         guard link == nil else {
             return

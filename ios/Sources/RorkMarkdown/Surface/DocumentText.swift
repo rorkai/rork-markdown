@@ -81,7 +81,7 @@ package struct DocumentSelectionRect: Equatable, Sendable {
 ///
 /// A view asks for them in every frame that lays it out, and most of these frames change nothing in
 /// the document.
-struct KnownSelectionRects {
+package struct KnownSelectionRects {
     /// What the rectangles depend on besides the text of the fragments.
     fileprivate struct Question: Equatable {
         let start: DocumentTextPosition?
@@ -103,6 +103,8 @@ struct KnownSelectionRects {
 
     fileprivate var question: Question?
     fileprivate var rects: [DocumentSelectionRect] = []
+
+    package init() {}
 }
 
 extension DocumentLayout {
@@ -366,7 +368,7 @@ extension DocumentLayout {
     ///
     /// Every scroll and every tap starts with a finger that lands, so this searches for no character.
     /// ``point(on:keeping:)`` does, once the text changed.
-    func touchedText(
+    package func touchedText(
         at point: CGPoint,
         scrolledBy offsets: [CardID: CGFloat],
         item: UInt64 = 0
@@ -386,7 +388,7 @@ extension DocumentLayout {
     /// - Returns: A point in points from the top-left corner of the document, or `nil` for text of
     ///   another document and once this one changed the text before the character or removed its
     ///   block.
-    func point(on text: TouchedText, keeping texts: SelectedTexts? = nil) -> CGPoint? {
+    package func point(on text: TouchedText, keeping texts: SelectedTexts? = nil) -> CGPoint? {
         text.document === self ? core.point(on: text, keeping: texts) : nil
     }
 
@@ -728,7 +730,7 @@ extension DocumentLayout {
 
     /// Returns the rectangles of ``selectionRects(from:to:in:scrolledBy:keeping:)``, which are the known
     /// ones while nothing that they depend on changed.
-    func selectionRects(
+    package func selectionRects(
         from start: DocumentTextPosition?,
         to end: DocumentTextPosition?,
         in area: CGRect,
@@ -758,7 +760,7 @@ extension DocumentLayout {
 
     /// Returns whether an area has other fragments than it had in the latest call of
     /// ``selectionRects(from:to:in:scrolledBy:keeping:known:)`` with some known rectangles.
-    func hasOtherFragments(than known: KnownSelectionRects, in area: CGRect) -> Bool {
+    package func hasOtherFragments(than known: KnownSelectionRects, in area: CGRect) -> Bool {
         let places = fragments(drawingIn: area).map(KnownSelectionRects.FragmentPlace.init)
         return places != known.question?.places
     }

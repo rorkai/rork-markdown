@@ -1,5 +1,6 @@
 import Foundation
 @_spi(TextEngine) import RorkMarkdown
+import RorkMarkdownScrollView
 import SwiftUI
 import UIKit
 

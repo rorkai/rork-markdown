@@ -317,7 +317,7 @@ extension UIEvent {
     ///
     /// UIKit opens one for the secondary button of a pointer, and for every click and touch while the
     /// Control key is down (iPadOS 27.2, 2027-01-01).
-    var isSecondaryClick: Bool {
+    package var isSecondaryClick: Bool {
         type == .touches && (buttonMask.contains(.secondary) || modifierFlags.contains(.control))
     }
 }

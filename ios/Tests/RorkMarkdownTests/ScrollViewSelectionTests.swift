@@ -3,6 +3,7 @@ import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 extension ListScreen {
     /// Shows documents and views of the app, where a text that starts with `@` is that of a view.

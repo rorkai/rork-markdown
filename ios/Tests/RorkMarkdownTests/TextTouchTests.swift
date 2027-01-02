@@ -2,6 +2,7 @@ import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 /// A finger at a place in a window.
 final class Finger: UITouch {

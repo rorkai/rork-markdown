@@ -178,7 +178,7 @@ extension MarkdownView.Configuration {
     }
 
     /// Returns whether the other configuration is this one or an unchanged copy of it.
-    func isSame(as other: Self) -> Bool {
+    package func isSame(as other: Self) -> Bool {
         appearances === other.appearances
     }
 

@@ -3,6 +3,7 @@ import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 @MainActor
 @Suite("Links, tasks and the menu in a scroll view of its own")

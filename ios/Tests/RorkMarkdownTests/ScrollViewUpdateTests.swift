@@ -2,6 +2,7 @@ import Testing
 import UIKit
 
 @_spi(TextEngine) @testable import RorkMarkdown
+@testable import RorkMarkdownScrollView
 
 @MainActor
 @Suite("Updates of a scroll view of its own")

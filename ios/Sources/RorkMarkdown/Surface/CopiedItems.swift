@@ -28,7 +28,7 @@ package final class CopiedItems: Sendable {
     /// Keeps two calls on ``copy`` apart.
     private let lock = Mutex(())
 
-    init() {
+    package init() {
         var copy: OpaquePointer?
         _ = rmd_copied_items_create(&copy)
         self.copy = copy
@@ -46,7 +46,7 @@ package final class CopiedItems: Sendable {
     ///   - end: The end of the part, or `nil` if the selection goes on in the item below.
     ///   - document: The document.
     @MainActor
-    func append(
+    package func append(
         from start: DocumentTextPosition?,
         to end: DocumentTextPosition?,
         of document: DocumentLayout
@@ -58,7 +58,7 @@ package final class CopiedItems: Sendable {
     }
 
     /// Adds the text that the app gave for its view.
-    func append(_ text: String) {
+    package func append(_ text: String) {
         var text = text
         text.withUTF8 { text in
             lock.withLock { _ in
@@ -131,7 +131,7 @@ extension CopiedItems {
 
     /// Puts the copy on the general pasteboard, which stays as it is when the copy has no text.
     @MainActor
-    func putOnPasteboard() {
+    package func putOnPasteboard() {
         if let itemProvider {
             UIPasteboard.general.setItemProviders(
                 [itemProvider],
