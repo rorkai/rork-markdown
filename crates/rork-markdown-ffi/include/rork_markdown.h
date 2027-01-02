@@ -1952,22 +1952,48 @@ typedef struct {
 typedef bool (*RmdFormulaFontsCallback)(void *context, uint32_t font, RmdFormulaFonts *out_fonts);
 
 /**
+ * The room that an image has in its text.
+ */
+typedef struct {
+  /**
+   * The width in points of the lines of the image's paragraph, or the largest width of the box of
+   * an image in a table cell.
+   */
+  double maximum_width;
+  /**
+   * The height in points of a line of letters around the image.
+   */
+  double line_height;
+  /**
+   * Whether the image is in a table cell. The lengths below are 0 elsewhere.
+   */
+  bool is_in_cell;
+  /**
+   * The size in points of the letters of the table.
+   */
+  double cell_point_size;
+  /**
+   * The width in points of an equal part of the document for the text of each column, but at least
+   * 8 times the size of the letters.
+   */
+  double cell_column_share;
+} RmdImageRoom;
+
+/**
  * Gives the size of the box that takes the place of an image.
  *
- * `image` is the index of the image's record in the element. The lines of its paragraph are
- * `maximum_width` points wide, and a line of letters around it is `line_height` points high.
- * `out_width` and `out_height` point to numbers of the core that are 0. The callback writes there
- * the size in points and returns true, or returns false to show the alternative text of the image.
- * A size that is not positive and finite counts as false. The core asks at most once for each
- * image, in the order of the text. It does not ask for one whose address has not arrived, for one
- * in the alternative text of another image, or for one that is nested so deep that the core shows
- * only the text there. It holds no lock while the callback runs. The outputs are valid only during
- * the call.
+ * `image` is the index of the image's record in the element, and `room` is the room that the image
+ * has. `out_width` and `out_height` point to numbers of the core that are 0. The callback writes
+ * there the size in points and returns true, or returns false to show the alternative text of the
+ * image. A size that is not positive and finite counts as false. The core asks at most once for
+ * each image, in the order of the text. It does not ask for one whose address has not arrived, for
+ * one in the alternative text of another image, or for one that is nested so deep that the core
+ * shows only the text there. It holds no lock while the callback runs. The room and the outputs are
+ * valid only during the call.
  */
 typedef bool (*RmdImageSizeCallback)(void *context,
                                      uint32_t image,
-                                     double maximum_width,
-                                     double line_height,
+                                     const RmdImageRoom *room,
                                      double *out_width,
                                      double *out_height);
 
@@ -3335,18 +3361,16 @@ typedef struct {
  * Gives the size of the box of an image in an element that has only an estimated height.
  *
  * `element` stays valid until the callback returns, and `image` is the index of the record of the
- * image in it. The lines of the paragraph are `maximum_width` points wide, and a line of letters is
- * `line_height` points high. `text_size` is that of the style of the block. `out_width` and
- * `out_height` point to numbers that are 0. The callback writes there the size in points and
- * returns true, or returns false when the image shows its alternative text. A size that is not
- * positive and finite counts as false. The core asks only for images that share their lines with no
- * text.
+ * image in it. `room` is the room that the image has, which is valid only during the call.
+ * `text_size` is that of the style of the block. `out_width` and `out_height` point to numbers that
+ * are 0. The callback writes there the size in points and returns true, or returns false when the
+ * image shows its alternative text. A size that is not positive and finite counts as false. The
+ * core asks only for images that share their lines with no text.
  */
 typedef bool (*RmdEstimatedImageSizeCallback)(void *context,
                                               const RmdTextElement *element,
                                               size_t image,
-                                              double maximum_width,
-                                              double line_height,
+                                              const RmdImageRoom *room,
                                               uint32_t text_size,
                                               double *out_width,
                                               double *out_height);
@@ -7409,18 +7433,28 @@ RmdStatus rmd_document_layout_update_heights_off_screen(const RmdDocumentLayout 
                                                         RmdDocumentLayoutChange *out_change);
 
 /**
- * Lays out the blocks with images again, after the host gives images other sizes.
+ * Lays out the blocks with images again, after the host starts or stops to give images boxes or
+ * gives them other sizes.
+ *
+ * `shows_images` tells whether the host gives any image a box. It does not at first, and the cells
+ * of tables then show the alternative texts of their images. `source` points to the `length` UTF-8
+ * bytes of the address whose images changed, and a null pointer stands for all images.
  *
  * The blocks keep the boxes that they show until a job lays them out. The elements that are not
  * laid out get new estimated heights at once.
  *
- * The call returns the same statuses as `rmd_document_layout_apply`.
+ * The call returns the same statuses as `rmd_document_layout_apply`, and `RMD_INVALID_ARGUMENT` for
+ * an address that is not UTF-8.
  *
  * # Safety
  *
- * As for `rmd_document_layout_apply`.
+ * As for `rmd_document_layout_apply`. `source` is null or points to `length` readable bytes that
+ * stay unchanged during the call.
  */
 RmdStatus rmd_document_layout_images_changed(const RmdDocumentLayout *layout,
+                                             bool shows_images,
+                                             const uint8_t *source,
+                                             size_t length,
                                              RmdDocumentLayoutChange *out_change);
 
 /**
@@ -9052,9 +9086,8 @@ RmdStatus rmd_layout_fragment_free(RmdLayoutFragment **fragment);
  * Gives the box of an image whose size the app does not know.
  *
  * `source` points to the `length` UTF-8 bytes of the address of the image. `is_alone` tells whether
- * the image shares its line with no text. The line is `maximum_width` points wide, and a line of
- * letters around the image is `line_height` points high. `sizes` is null when the document knows no
- * size yet.
+ * the image shares its line with no text, and `room` is the room that the text has for it. `sizes`
+ * is null when the document knows no size yet.
  *
  * Until the size of the picture is known, an image that is alone gets a box in the shape 3:2, as
  * wide as its line but at most 480 points wide and 320 points high. One between words gets a square
@@ -9062,16 +9095,24 @@ RmdStatus rmd_layout_fragment_free(RmdLayoutFragment **fragment);
  * is then at most as wide as its line and at most twice as high as that, and one between words at
  * most as high as the letters. A smaller picture shows at its own size.
  *
+ * The box of an image in a table cell never depends on the width of its column, which makes room for
+ * it. There an image that is alone gets a square of 20 points, or as high as the letters if they are
+ * higher, until the size of the picture is known. The picture then shows at its own size up to 16
+ * times the size of the letters in width and 40 points in height, or as high as the letters if they
+ * are higher. A larger one is instead at most as wide as an equal part of the document for each
+ * column and twice as high as that, if that shows it larger.
+ *
  * On `RMD_OK`, `*out_width` and `*out_height` hold the size of the box in points. The call returns
- * `RMD_INVALID_ARGUMENT` when an output is null, when `source` is null although `length` is not 0,
- * when the bytes are not UTF-8 and when a number is not finite and larger than 0. Any other status
- * than `RMD_OK` leaves both at 0.
+ * `RMD_INVALID_ARGUMENT` when `room` or an output is null, when `source` is null although `length` is
+ * not 0, when the bytes are not UTF-8 and when a length of the room is not finite and larger than 0.
+ * Any other status than `RMD_OK` leaves both at 0.
  *
  * # Safety
  *
  * `sizes` is null or from `rmd_image_sizes_with_picture` or `rmd_image_sizes_in_document`, and
  * nothing frees it during the call. `source` points to `length` readable bytes that stay unchanged
- * during the call, unless `length` is 0. `out_width` and `out_height` are null or point to aligned
+ * during the call, unless `length` is 0. `room` is null or points to a room that stays unchanged
+ * during the call, and the core keeps no pointer to it. `out_width` and `out_height` are null or point to aligned
  * storage for a number, which may be uninitialized. The two do not overlap, and nothing else uses
  * them during the call.
  */
@@ -9079,10 +9120,37 @@ RmdStatus rmd_image_sizes_box(const RmdImageSizes *sizes,
                               const uint8_t *source,
                               size_t length,
                               bool is_alone,
-                              double maximum_width,
-                              double line_height,
+                              const RmdImageRoom *room,
                               double *out_width,
                               double *out_height);
+
+/**
+ * Gives the images of an element that share their lines with no text.
+ *
+ * `rmd_image_sizes_box` and the app need to know that about an image. A `<br>` ends a line in a
+ * table cell, and the marker of a list item is no text. An image whose address has not arrived is
+ * not among them.
+ *
+ * The call writes the indices of their records to `out_records` in ascending order, at most
+ * `capacity` of them, and sets `*out_count` to the number of such images, which can exceed
+ * `capacity`. A caller whose array was too small calls again with a larger one. `out_records` may be
+ * null when `capacity` is 0.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when `element` or `out_count` is null and when
+ * `out_records` is null with a nonzero capacity. It may run on any thread. A panic leaves
+ * `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * `element` is null or an element of this library that nothing frees during the call. `out_records`
+ * points to `capacity` writable `uint32_t` values unless `capacity` is 0, and they may be
+ * uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+ * uninitialized. The outputs do not overlap, and nothing else uses them during the call.
+ */
+RmdStatus rmd_text_element_images_without_text(const RmdTextElement *element,
+                                               uint32_t *out_records,
+                                               size_t capacity,
+                                               size_t *out_count);
 
 /**
  * Adds the size of the picture at an address to what a document knows.

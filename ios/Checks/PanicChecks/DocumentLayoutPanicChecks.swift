@@ -3,7 +3,8 @@ import CRorkMarkdown
 /// Panics in the exports that lay out a whole document.
 extension PanicChecks {
     static func documentLayoutChecks() -> [PanicCheck] {
-        documentCalls.map { poisoningCall($0) } + [recentLayoutsAdd(), textElementCopy()]
+        documentCalls.map { poisoningCall($0) }
+            + [recentLayoutsAdd(), textElementCopy(), imagesWithoutText()]
             + objects.flatMap { [creation(of: $0), release(of: $0)] }
             + [droppedLayoutsReleaseNext(), droppedLayoutsFree(), fadesForget()]
             + [imageSizesBox(), imageSizesInDocument()]
@@ -81,7 +82,9 @@ extension PanicChecks {
             change("update_heights_off_screen") {
                 rmd_document_layout_update_heights_off_screen($0.layout, $1)
             },
-            change("images_changed") { rmd_document_layout_images_changed($0.layout, $1) },
+            change("images_changed") {
+                rmd_document_layout_images_changed($0.layout, true, nil, 0, $1)
+            },
             change("layout_visible") { document, change in
                 var options = RmdVisibleAreaOptions()
                 return rmd_document_layout_layout_visible(document.layout, 0, 700, &options, change)
@@ -633,13 +636,16 @@ extension PanicChecks {
     private static func imageSizesBox() -> PanicCheck {
         var check = Expectations(export: "rmd_image_sizes_box")
         var (width, height) = (9.0, 9.0)
+        var room = RmdImageRoom()
+        room.maximum_width = 300
+        room.line_height = 20
         let status = panicking(in: check.export) {
-            rmd_image_sizes_box(nil, nil, 0, true, 300, 20, &width, &height)
+            rmd_image_sizes_box(nil, nil, 0, true, &room, &width, &height)
         }
         check.expect(status, RMD_PANIC)
         check.expect(width == 0 && height == 0, "left a size in its outputs")
         check.expect(
-            rmd_image_sizes_box(nil, nil, 0, true, 300, 20, &width, &height) == RMD_OK
+            rmd_image_sizes_box(nil, nil, 0, true, &room, &width, &height) == RMD_OK
                 && width == 300 && height == 200,
             "failed once the panic was over"
         )
@@ -678,6 +684,25 @@ extension PanicChecks {
         check.expect(copy == nil, "left an element in its output")
         check.expect(rmd_text_element_copy(element, &copy) == RMD_OK, "failed after the panic")
         _ = rmd_text_element_free(&copy)
+        _ = rmd_text_element_free(&element)
+        return check.result
+    }
+
+    private static func imagesWithoutText() -> PanicCheck {
+        var check = Expectations(export: "rmd_text_element_images_without_text")
+        let document = DocumentSample()
+        var element: OpaquePointer?
+        var count = 9
+        _ = rmd_document_layout_element(document.layout, document.block, 0, &element)
+        let status = panicking(in: check.export) {
+            rmd_text_element_images_without_text(element, nil, 0, &count)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(count == 0, "left a number in its output")
+        check.expect(
+            rmd_text_element_images_without_text(element, nil, 0, &count) == RMD_OK,
+            "failed after the panic"
+        )
         _ = rmd_text_element_free(&element)
         return check.result
     }

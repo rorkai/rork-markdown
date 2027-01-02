@@ -144,7 +144,6 @@ of renderer to pick.
 - HTML shows as its tags. Only a `<br>` in a table cell starts a new line.
 - Footnotes are not read. A mark such as `[^1]` shows as text, or as a link if its note is only an
   address.
-- An image in a table cell always shows its alternative text.
 - Once a document nests about 60 quotes or 30 lists in one another, the rest of it shows as plain
   text.
 - A document of 40 KB or more that opens at once has an estimated height until its layout is done.

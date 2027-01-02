@@ -198,7 +198,8 @@ impl Room {
 impl CellRoom {
     /// Returns an equal part of the width of the text for each column, which is not too narrow for
     /// a picture.
-    fn width_of_column(&self) -> f64 {
+    #[must_use]
+    pub fn width_of_column(&self) -> f64 {
         self.column_share.max(LEAST_CELL_SHARE * self.point_size)
     }
 

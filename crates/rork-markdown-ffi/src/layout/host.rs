@@ -26,9 +26,9 @@ use super::document_style::RmdDocumentStyle;
 use super::fragment::OwnedParagraph;
 use super::{
     Callbacks, RmdAttributedText, RmdBulletBoundsCallback, RmdCodeColor, RmdFontState,
-    RmdFormulaFontsCallback, RmdFragmentLine, RmdImageSizeCallback, RmdLayoutFragment,
-    RmdLayoutStyle, RmdReleaseCallback, RmdSizedFontCallback, RmdSpan, RmdSplitsLigatureCallback,
-    RmdStyleFontCallback, values,
+    RmdFormulaFontsCallback, RmdFragmentLine, RmdImageRoom, RmdImageSizeCallback,
+    RmdLayoutFragment, RmdLayoutStyle, RmdReleaseCallback, RmdSizedFontCallback, RmdSpan,
+    RmdSplitsLigatureCallback, RmdStyleFontCallback, values,
 };
 use crate::content::RmdTextElement;
 use crate::table::RmdTableMeasures;
@@ -215,19 +215,17 @@ pub struct RmdLayoutCallbacks {
 /// Gives the size of the box of an image in an element that has only an estimated height.
 ///
 /// `element` stays valid until the callback returns, and `image` is the index of the record of the
-/// image in it. The lines of the paragraph are `maximum_width` points wide, and a line of letters is
-/// `line_height` points high. `text_size` is that of the style of the block. `out_width` and
-/// `out_height` point to numbers that are 0. The callback writes there the size in points and
-/// returns true, or returns false when the image shows its alternative text. A size that is not
-/// positive and finite counts as false. The core asks only for images that share their lines with no
-/// text.
+/// image in it. `room` is the room that the image has, which is valid only during the call.
+/// `text_size` is that of the style of the block. `out_width` and `out_height` point to numbers that
+/// are 0. The callback writes there the size in points and returns true, or returns false when the
+/// image shows its alternative text. A size that is not positive and finite counts as false. The
+/// core asks only for images that share their lines with no text.
 pub type RmdEstimatedImageSizeCallback = Option<
     unsafe extern "C" fn(
         context: *mut c_void,
         element: *const RmdTextElement,
         image: usize,
-        maximum_width: f64,
-        line_height: f64,
+        room: *const RmdImageRoom,
         text_size: u32,
         out_width: *mut f64,
         out_height: *mut f64,
@@ -477,13 +475,21 @@ impl DocumentFunctions {
     }
 }
 
+/// What the app draws in a document itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct DrawnByApp {
+    /// Whether views of the app show any code blocks.
+    pub(super) code: bool,
+    /// Whether the host gives images boxes, also in the cells of tables.
+    pub(super) images: bool,
+}
+
 /// The host behind its callbacks, for one call that lays out or for one run of a job.
 pub(super) struct Platform<'a> {
     functions: LayoutFunctions,
     /// The callbacks of a document, or `None` for a job.
     document: Option<DocumentFunctions>,
-    /// Whether views of the app show any code blocks.
-    has_code_views: bool,
+    drawn_by_app: DrawnByApp,
     /// The styles of the document, or that of the job.
     styles: &'a [RmdDocumentStyle],
     /// Whether `should_continue` returned false.
@@ -505,11 +511,15 @@ pub(super) struct Platform<'a> {
 
 impl<'a> Platform<'a> {
     /// Returns the host of a job.
-    pub(super) fn of_job(functions: LayoutFunctions, styles: &'a [RmdDocumentStyle]) -> Self {
+    pub(super) fn of_job(
+        functions: LayoutFunctions,
+        styles: &'a [RmdDocumentStyle],
+        drawn_by_app: DrawnByApp,
+    ) -> Self {
         Self {
             functions,
             document: None,
-            has_code_views: false,
+            drawn_by_app,
             styles,
             has_stopped: false,
             layout: Callbacks {
@@ -536,12 +546,11 @@ impl<'a> Platform<'a> {
     pub(super) fn of_document(
         functions: DocumentFunctions,
         styles: &'a [RmdDocumentStyle],
-        has_code_views: bool,
+        drawn_by_app: DrawnByApp,
     ) -> Self {
         Self {
             document: Some(functions),
-            has_code_views,
-            ..Self::of_job(functions.layout, styles)
+            ..Self::of_job(functions.layout, styles, drawn_by_app)
         }
     }
 
@@ -652,7 +661,7 @@ impl ElementHost for Platform<'_> {
     }
 
     fn shows_images_in_cells(&self) -> bool {
-        false
+        self.drawn_by_app.images
     }
 
     fn row_metrics(&self, row: &ElementRequest<'_>, table: &TableMeasures) -> RowMetrics {
@@ -742,17 +751,17 @@ impl ElementHost for Platform<'_> {
     ) -> Option<(f64, f64)> {
         let callback = self.document?.estimated_image_size?;
         let element = RmdTextElement::from(element);
+        let room = RmdImageRoom::new(image);
         let (mut width, mut height) = (0.0, 0.0);
         // SAFETY: The caller of `rmd_document_layout_create` guarantees that the callback keeps the
-        // promises of its type with its context until the document is freed. The element and the
-        // outputs are valid until the callback returns.
+        // promises of its type with its context until the document is freed. The element, the room
+        // and the outputs are valid until the callback returns.
         let has_size = unsafe {
             callback(
                 self.functions.context,
                 &raw const element,
                 image.record,
-                image.maximum_width,
-                image.line_height,
+                &raw const room,
                 text_size,
                 &raw mut width,
                 &raw mut height,
@@ -762,11 +771,14 @@ impl ElementHost for Platform<'_> {
     }
 
     fn has_code_views(&self) -> bool {
-        self.has_code_views
+        self.drawn_by_app.code
     }
 
     fn code_view(&mut self, language: Option<&str>) -> Option<CodeViewKind> {
-        let callback = self.document?.code_view.filter(|_| self.has_code_views)?;
+        let callback = self
+            .document?
+            .code_view
+            .filter(|_| self.drawn_by_app.code)?;
         let bytes = language.map_or(ptr::null(), str::as_ptr);
         // SAFETY: As in `image_size`. The language is readable until the callback returns.
         let kind = unsafe { callback(self.functions.context, bytes, language.map_or(0, str::len)) };

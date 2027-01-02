@@ -55,7 +55,7 @@ pub use block_text::{
     RMD_LINE_HEIGHT_NATURAL, RMD_LIST_MARKER_CIRCLE, RMD_LIST_MARKER_COMPLETED_TASK,
     RMD_LIST_MARKER_DISC, RMD_LIST_MARKER_SQUARE, RMD_LIST_MARKER_TASK, RmdAttributedText,
     RmdAttributedTextContents, RmdAttributedTextOptions, RmdBulletBoundsCallback, RmdCodeColor,
-    RmdFontTraits, RmdFormulaDelimiters, RmdFormulaFontsCallback, RmdGlyphBounds,
+    RmdFontTraits, RmdFormulaDelimiters, RmdFormulaFontsCallback, RmdGlyphBounds, RmdImageRoom,
     RmdImageSizeCallback, RmdLayoutStyle, RmdLayoutStyleValues, RmdLineHeightRule,
     RmdListItemStart, RmdListMarker, RmdListMarkerKind, RmdListStyle, RmdPadding, RmdQuote,
     RmdQuoteStyle, RmdQuotedText, RmdStyleFontCallback, RmdTextHeading, RmdTextLink, RmdTextRange,
@@ -167,7 +167,7 @@ pub use host::{
 };
 pub use image_sizes::{
     RmdImageSizes, rmd_image_sizes_box, rmd_image_sizes_free, rmd_image_sizes_in_document,
-    rmd_image_sizes_with_picture,
+    rmd_image_sizes_with_picture, rmd_text_element_images_without_text,
 };
 pub use job::{RmdLayoutJob, rmd_layout_job_free, rmd_layout_job_run};
 

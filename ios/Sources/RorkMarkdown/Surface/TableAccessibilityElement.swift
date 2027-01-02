@@ -341,14 +341,25 @@ package class TablePartElement: CardContentAccessibilityElement {
         return surface.areas(of: frames, in: row.fragment)
     }
 
-    /// The rectangles of the link, or of the whole cell if its text is not one link.
+    /// The rectangles of the link, of the images in the cell outside of links, or of the whole cell
+    /// if it has neither.
     ///
-    /// A cell that is a link is as wide as its column, and its menu opens only on the link's text.
+    /// A cell that is a link is as wide as its column, and its menu opens only on the link's text. A
+    /// double tap of VoiceOver on a cell with an image touches the view that the app draws for it.
     override var touchAreas: [Area] {
-        guard let surface, let row, let link else {
+        guard let surface, let row else {
             return areas
         }
-        return surface.areas(of: link.frames, in: row.fragment)
+        let frames = link?.frames ?? images(in: row.layout).map(\.frame)
+        return frames.isEmpty ? areas : surface.areas(of: frames, in: row.fragment)
+    }
+
+    /// Returns the images of the cell that are in no link.
+    private func images(in layout: TableRowLayout) -> [ImageAttachment] {
+        let links = layout.links(ofColumn: part.column).map(\.range)
+        return layout.images.within(layout.textRange(ofColumn: part.column)).filter { image in
+            !links.contains { $0.contains(image.offset) }
+        }
     }
 
     package override var accessibilityLabel: String? {
@@ -374,25 +385,34 @@ package class TablePartElement: CardContentAccessibilityElement {
         set {}
     }
 
+    /// The traits of a link or of text, and those of an image for a part that holds nothing else.
     package override var accessibilityTraits: UIAccessibilityTraits {
-        get { link == nil ? .staticText : .link }
+        get {
+            let isImage = words.map { $0.text.holdsOnlyImages($0.range) } ?? false
+            if link == nil {
+                return isImage ? .image : .staticText
+            }
+            return isImage ? [.link, .image] : .link
+        }
         set {}
     }
 
     /// Scrolls the table sideways to the element, which VoiceOver can reach although the table
     /// hides it.
     ///
+    /// A cell that is wider than the screen shows the link or the images that a double tap touches.
+    ///
     /// The scroll posts no notification, because VoiceOver finds the new frame of the element on
     /// its own. After a `layoutChanged` notification with the element, VoiceOver moved back to it
     /// once the reader had scrolled the table and then the document, and the table scrolled back
     /// (iOS 27.0.1, 2026-12-23).
     package override func accessibilityElementDidBecomeFocused() {
-        let areas = areas
         guard let surface, let card = areas.first?.card else {
             return
         }
-        let frame = areas.reduce(CGRect.null) { $0.union($1.rect) }
-        surface.scroll(card, toShow: frame)
+        for areas in [areas, touchAreas] {
+            surface.scroll(card, toShow: areas.reduce(CGRect.null) { $0.union($1.rect) })
+        }
     }
 
     package override func accessibilityActivate() -> Bool {

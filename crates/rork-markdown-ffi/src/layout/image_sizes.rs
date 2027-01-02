@@ -7,8 +7,10 @@ use std::sync::Arc;
 use rork_markdown_layout::block_text::ImageRequest;
 use rork_markdown_layout::images::{Image, ImageSizes};
 
+use super::block_text::RmdImageRoom;
 use super::document::{RmdDocumentLayout, write};
-use super::values;
+use super::{outputs, values, write as write_all};
+use crate::content::RmdTextElement;
 use crate::{Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus};
 use crate::{clear, guarded, panic_if_selected};
 
@@ -32,9 +34,8 @@ pub struct RmdImageSizes {
 /// Gives the box of an image whose size the app does not know.
 ///
 /// `source` points to the `length` UTF-8 bytes of the address of the image. `is_alone` tells whether
-/// the image shares its line with no text. The line is `maximum_width` points wide, and a line of
-/// letters around the image is `line_height` points high. `sizes` is null when the document knows no
-/// size yet.
+/// the image shares its line with no text, and `room` is the room that the text has for it. `sizes`
+/// is null when the document knows no size yet.
 ///
 /// Until the size of the picture is known, an image that is alone gets a box in the shape 3:2, as
 /// wide as its line but at most 480 points wide and 320 points high. One between words gets a square
@@ -42,16 +43,24 @@ pub struct RmdImageSizes {
 /// is then at most as wide as its line and at most twice as high as that, and one between words at
 /// most as high as the letters. A smaller picture shows at its own size.
 ///
+/// The box of an image in a table cell never depends on the width of its column, which makes room for
+/// it. There an image that is alone gets a square of 20 points, or as high as the letters if they are
+/// higher, until the size of the picture is known. The picture then shows at its own size up to 16
+/// times the size of the letters in width and 40 points in height, or as high as the letters if they
+/// are higher. A larger one is instead at most as wide as an equal part of the document for each
+/// column and twice as high as that, if that shows it larger.
+///
 /// On `RMD_OK`, `*out_width` and `*out_height` hold the size of the box in points. The call returns
-/// `RMD_INVALID_ARGUMENT` when an output is null, when `source` is null although `length` is not 0,
-/// when the bytes are not UTF-8 and when a number is not finite and larger than 0. Any other status
-/// than `RMD_OK` leaves both at 0.
+/// `RMD_INVALID_ARGUMENT` when `room` or an output is null, when `source` is null although `length` is
+/// not 0, when the bytes are not UTF-8 and when a length of the room is not finite and larger than 0.
+/// Any other status than `RMD_OK` leaves both at 0.
 ///
 /// # Safety
 ///
 /// `sizes` is null or from `rmd_image_sizes_with_picture` or `rmd_image_sizes_in_document`, and
 /// nothing frees it during the call. `source` points to `length` readable bytes that stay unchanged
-/// during the call, unless `length` is 0. `out_width` and `out_height` are null or point to aligned
+/// during the call, unless `length` is 0. `room` is null or points to a room that stays unchanged
+/// during the call, and the core keeps no pointer to it. `out_width` and `out_height` are null or point to aligned
 /// storage for a number, which may be uninitialized. The two do not overlap, and nothing else uses
 /// them during the call.
 #[unsafe(no_mangle)]
@@ -60,8 +69,7 @@ pub unsafe extern "C" fn rmd_image_sizes_box(
     source: *const u8,
     length: usize,
     is_alone: bool,
-    maximum_width: f64,
-    line_height: f64,
+    room: Option<&RmdImageRoom>,
     out_width: Option<&mut MaybeUninit<f64>>,
     out_height: Option<&mut MaybeUninit<f64>>,
 ) -> RmdStatus {
@@ -69,18 +77,22 @@ pub unsafe extern "C" fn rmd_image_sizes_box(
         let outputs = clear(out_width, 0.0).zip(clear(out_height, 0.0));
         // SAFETY: The caller guarantees that `source` points to `length` readable bytes.
         let source = unsafe { address(source, length) };
-        let (Some((out_width, out_height)), Some(source)) = (outputs, source) else {
+        let (Some((out_width, out_height)), Some(source), Some(room)) = (outputs, source, room)
+        else {
             return RMD_INVALID_ARGUMENT;
         };
-        if ![maximum_width, line_height].into_iter().all(is_length) {
+        let cell = room.cell();
+        let is_cell =
+            cell.is_none_or(|cell| is_length(cell.point_size) && is_length(cell.column_share));
+        if !is_length(room.maximum_width) || !is_length(room.line_height) || !is_cell {
             return RMD_INVALID_ARGUMENT;
         }
         panic_if_selected(Function::ImageSizesBox);
         let request = ImageRequest {
             record: 0,
-            maximum_width,
-            line_height,
-            cell: None,
+            maximum_width: room.maximum_width,
+            line_height: room.line_height,
+            cell,
         };
         let nothing = ImageSizes::default();
         let sizes = sizes.map_or(&nothing, |sizes| &sizes.sizes);
@@ -88,6 +100,55 @@ pub unsafe extern "C" fn rmd_image_sizes_box(
             return RMD_INVALID_ARGUMENT;
         };
         (*out_width, *out_height) = (image.width, image.height);
+        RMD_OK
+    })
+}
+
+/// Gives the images of an element that share their lines with no text.
+///
+/// `rmd_image_sizes_box` and the app need to know that about an image. A `<br>` ends a line in a
+/// table cell, and the marker of a list item is no text. An image whose address has not arrived is
+/// not among them.
+///
+/// The call writes the indices of their records to `out_records` in ascending order, at most
+/// `capacity` of them, and sets `*out_count` to the number of such images, which can exceed
+/// `capacity`. A caller whose array was too small calls again with a larger one. `out_records` may be
+/// null when `capacity` is 0.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when `element` or `out_count` is null and when
+/// `out_records` is null with a nonzero capacity. It may run on any thread. A panic leaves
+/// `*out_count` at 0.
+///
+/// # Safety
+///
+/// `element` is null or an element of this library that nothing frees during the call. `out_records`
+/// points to `capacity` writable `uint32_t` values unless `capacity` is 0, and they may be
+/// uninitialized. `out_count` is null or points to aligned storage for a `size_t`, which may be
+/// uninitialized. The outputs do not overlap, and nothing else uses them during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_text_element_images_without_text(
+    element: Option<&RmdTextElement>,
+    out_records: *mut u32,
+    capacity: usize,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_count = clear(out_count, 0);
+        // SAFETY: The caller guarantees that `out_records` points to `capacity` writable values that
+        // nothing else uses during the call, unless `capacity` is 0, and `outputs` checks the null
+        // pointer.
+        let out_records = unsafe { outputs(out_records, capacity) };
+        let (Some(element), Some(out_records), Some(out_count)) = (element, out_records, out_count)
+        else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::TextElementImagesWithoutText);
+        let images = Image::all_in(element.element()).into_iter();
+        let records: Vec<u32> = images
+            .filter(|image| image.is_alone)
+            .filter_map(|image| u32::try_from(image.record).ok())
+            .collect();
+        *out_count = write_all(records.into_iter(), out_records);
         RMD_OK
     })
 }
@@ -216,7 +277,7 @@ pub unsafe extern "C" fn rmd_image_sizes_free(sizes: Option<&mut *mut RmdImageSi
 ///
 /// `source` points to `length` readable bytes that stay unchanged during the call, unless `length`
 /// is 0.
-unsafe fn address<'a>(source: *const u8, length: usize) -> Option<&'a str> {
+pub(super) unsafe fn address<'a>(source: *const u8, length: usize) -> Option<&'a str> {
     // SAFETY: The caller guarantees that `source` points to `length` readable bytes.
     let bytes = unsafe { values(source, length) }?;
     str::from_utf8(bytes).ok()

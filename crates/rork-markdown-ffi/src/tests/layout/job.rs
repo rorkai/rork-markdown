@@ -5,7 +5,7 @@ use std::cell::Cell;
 use super::block_text::{
     VALUES, bounds_of_bullet, contents as text_contents, create_style, find_font, free,
 };
-use super::document::{EVERY_HEIGHT, TestDocument};
+use super::document::{EVERY_HEIGHT, TestDocument, output};
 use super::fragment::contents as fragment_contents;
 use super::*;
 
@@ -163,8 +163,7 @@ unsafe extern "C" fn find_the_font(
 unsafe extern "C" fn size_of_image(
     _: *mut c_void,
     _image: u32,
-    _maximum_width: f64,
-    _line_height: f64,
+    _room: *const RmdImageRoom,
     out_width: *mut f64,
     out_height: *mut f64,
 ) -> bool {
@@ -309,6 +308,43 @@ fn an_image_shows_its_alternative_text_once_the_host_draws_no_images() {
     let (length, height) = image(true);
     assert!(length == 1 && height >= 20.0, "{length} {height}");
     assert_eq!(image(false), (2, 10.0));
+}
+
+#[test]
+fn the_cells_of_a_table_show_images_once_the_host_gives_them_boxes() {
+    let mut document = TestDocument::new("|a|\n|-|\n|![abc](d)|\n|![abc](e)|\n");
+    let images_changed = |document: &TestDocument, shows_images, source: Option<&[u8]>| {
+        let bytes = source.map_or(ptr::null(), <[u8]>::as_ptr);
+        let length = source.map_or(0, <[u8]>::len);
+        // SAFETY: The document is valid, and the address is readable.
+        output(|change| unsafe {
+            rmd_document_layout_images_changed(document.get(), shows_images, bytes, length, change)
+        })
+        .0
+    };
+    let lengths = |document: &mut TestDocument| {
+        let job = document.take_job(false);
+        if !job.is_null() {
+            document.run(job);
+        }
+        let made = mem::take(&mut document.host().requests);
+        let rows = document.made().into_iter();
+        let lengths: Vec<_> = rows
+            .map(|row| text_contents(row.text).1.text_length)
+            .collect();
+        (made.len(), lengths)
+    };
+    assert_eq!(lengths(&mut document).1, [1, 3, 3]);
+    assert_eq!(images_changed(&document, true, None), RMD_OK);
+    assert_eq!(lengths(&mut document).1, [1, 1, 1]);
+    assert_eq!(images_changed(&document, true, Some(b"f")), RMD_OK);
+    assert_eq!(lengths(&mut document), (0, vec![1, 1, 1]));
+    assert_eq!(
+        images_changed(&document, true, Some(&[0xFF])),
+        RMD_INVALID_ARGUMENT
+    );
+    assert_eq!(images_changed(&document, false, None), RMD_OK);
+    assert_eq!(lengths(&mut document).1, [1, 3, 3]);
 }
 
 #[test]

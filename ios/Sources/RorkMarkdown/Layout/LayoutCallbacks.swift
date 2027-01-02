@@ -49,10 +49,8 @@ final class LayoutCallbacks: TextRequests {
     /// The block that the core last asked about in this call or this job.
     private var block: Block?
 
-    /// The images of the paragraph whose height the core estimates, with the positions of its
-    /// records.
-    private var estimatedParagraph:
-        (element: TextElement, records: Range<Int>, images: ParagraphImages)?
+    /// The images of the element whose height the core estimates.
+    private var estimated: (element: TextElement, images: ElementImages)?
 
     /// The number of bytes that every element so far has kept, as ``LaidOutElement`` counts them.
     private(set) var byteCount = 0
@@ -88,7 +86,7 @@ final class LayoutCallbacks: TextRequests {
     /// text, fonts and renderers before it.
     func endCall() {
         block = nil
-        estimatedParagraph = nil
+        estimated = nil
         if state != nil {
             finish()
             colors = []
@@ -166,7 +164,7 @@ final class LayoutCallbacks: TextRequests {
             documentImageRenderer == nil
             ? nil : request.element.flatMap(TextElement.init(copying:))
         start(
-            element?.records,
+            element,
             state: fonts,
             style: style,
             simplification: simplification,
@@ -268,8 +266,8 @@ final class LayoutCallbacks: TextRequests {
             try? CoreAttributedText(
                 taking: text,
                 colors: isRow && keepsStyle ? block.style.colors : colors,
-                images: isRow ? [] : images,
-                renderer: isRow ? nil : imageRenderer
+                element: element,
+                renderer: keepsStyle ? documentImageRenderer : nil
             )
         }
         guard let text, let fragment, columns?.widths.isEmpty != true,
@@ -296,8 +294,7 @@ final class LayoutCallbacks: TextRequests {
     private func estimatedSize(
         ofImageAt record: Int,
         in element: OpaquePointer,
-        maximumWidth: CGFloat,
-        lineHeight: CGFloat,
+        room: RmdImageRoom,
         textSize: UInt32
     ) -> CGSize? {
         guard let documentImageRenderer, let element = TextElement(copying: element),
@@ -306,8 +303,7 @@ final class LayoutCallbacks: TextRequests {
             return nil
         }
         let context = MarkdownImageContext(
-            maximumWidth: maximumWidth,
-            lineHeight: lineHeight,
+            room,
             dynamicTypeSize: DynamicTypeSize.allCases[Int(textSize)]
         )
         return documentImageRenderer.size(of: image, in: context, with: documentImageSizes)
@@ -315,18 +311,13 @@ final class LayoutCallbacks: TextRequests {
 
     /// Returns the image whose record is at a position in an element without a layout.
     ///
-    /// The core asks for the images in the order of the text, so each paragraph is read once.
+    /// The core asks for all images of an element in a row, so each element is read once.
     private func estimatedImage(at record: Int, in element: TextElement) -> MarkdownImage? {
-        if let paragraph = estimatedParagraph, paragraph.records.contains(record),
-            paragraph.element.contents.records == element.contents.records
-        {
-            return paragraph.images[record]
+        if let estimated, estimated.element.contents.records == element.contents.records {
+            return estimated.images[record]
         }
-        let records = element.records
-        let start =
-            records[..<record].lastIndex { $0.kind == .paragraph || $0.kind == .heading } ?? 0
-        let images = ParagraphImages(under: start, in: records)
-        estimatedParagraph = (element, start..<start + Int(records[start].size), images)
+        let images = ElementImages(of: element)
+        estimated = (element, images)
         return images[record]
     }
 }
@@ -411,17 +402,15 @@ extension LayoutCallbacks {
         context,
         element,
         image,
-        maximumWidth,
-        lineHeight,
+        room,
         textSize,
         width,
         height in
-        guard let callbacks = context.map(callbacks), let element, let width, let height,
+        guard let callbacks = context.map(callbacks), let element, let room, let width, let height,
             let size = callbacks.estimatedSize(
                 ofImageAt: image,
                 in: element,
-                maximumWidth: maximumWidth,
-                lineHeight: lineHeight,
+                room: room.pointee,
                 textSize: textSize
             )
         else {

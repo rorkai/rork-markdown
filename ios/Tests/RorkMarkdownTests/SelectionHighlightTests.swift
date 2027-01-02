@@ -90,6 +90,25 @@ func highlightOfAnImageLiesAboveIt() async throws {
 }
 
 @MainActor
+@Test("The highlight of a picture in a table lies above its view")
+func highlightOfAPictureInATable() async throws {
+    let screen = try await SelectedSurface(
+        text: "| A | B |\n| - | - |\n| ![a](a.png) | Words |",
+        images: ImageRenderer(BoxRenderer())
+    )
+    let card = try #require(screen.surface.cards.first)
+    let view = try #require(screen.surface.imageHosts.values.first).view
+    let image = view.convert(view.bounds, to: card.contentView)
+    let highlight = try #require(card.highlight)
+    let shown = try #require(highlight.upperLayer.path)
+    #expect(shown.boundingBox.insetBy(dx: -1, dy: -1).contains(image))
+    #expect(highlight.layer.path?.contains(CGPoint(x: image.midX, y: image.midY)) == false)
+    let container = try #require(view.superview)
+    #expect(highlight.upperLayer.zPosition > container.layer.zPosition)
+    #expect(container.layer.zPosition > 0)
+}
+
+@MainActor
 @Test("The highlight lies above an opaque background of the text, also on a card")
 func highlightLiesAboveAnOpaqueBackground() async throws {
     var style = TextSize.standard.style

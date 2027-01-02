@@ -532,7 +532,7 @@ package final class CoreBlockLayout: LayoutFragment {
                     continue
                 }
                 let frame = CGRect(
-                    x: CGFloat(inlineBox.left),
+                    x: CGFloat(inlineBox.left) + fragment.lines[index].x_offset,
                     y: lines[index].baseline - CGFloat(inlineBox.height),
                     width: CGFloat(inlineBox.right - inlineBox.left),
                     height: CGFloat(inlineBox.height + inlineBox.depth)

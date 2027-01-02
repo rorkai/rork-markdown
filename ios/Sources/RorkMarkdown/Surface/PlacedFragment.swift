@@ -106,14 +106,18 @@ package struct PlacedImage {
     /// The renderer that gave the box its size.
     package let renderer: ImageRenderer
 
-    /// The box in points from the top-left corner of the document.
+    /// The box in points from the top-left corner of the document, while no card is scrolled.
     package let frame: CGRect
 
-    init(_ attachment: ImageAttachment, fragmentTop: CGFloat) {
+    /// The card of the table that holds the image, or `nil` for an image outside tables.
+    package let card: CardID?
+
+    init(_ attachment: ImageAttachment, fragmentTop: CGFloat, card: CardID? = nil) {
         id = attachment.identity
         image = attachment.image
         renderer = attachment.renderer
         frame = attachment.frame.offsetBy(dx: 0, dy: fragmentTop)
+        self.card = card
     }
 }
 

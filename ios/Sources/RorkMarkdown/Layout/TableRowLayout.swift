@@ -46,6 +46,7 @@ package final class TableRowLayout: LayoutFragment {
     package var textLength: Int { block.textLength }
     package var lines: LineFragments { block.lines }
     package var formulas: [FormulaAttachment] { block.formulas }
+    package var images: [ImageAttachment] { block.images }
     package var verticalInkExtent: ClosedRange<CGFloat>? { 0...height }
     package var advance: CGFloat { height }
     package var contentWidth: CGFloat { columns.extent.upperBound }

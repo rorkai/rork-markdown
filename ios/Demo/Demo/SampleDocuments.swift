@@ -360,8 +360,26 @@ enum SampleDocuments {
 
         | Stop | Walking time |
         | --- | --- |
-        | ![Bridge](demo:water.waves?1x1) | 40 min |
+        | Bridge ![bridge](demo:water.waves?1x1) | 40 min |
         | Hut | 1 h 10 min |
+
+        ## The paths
+
+        | Path | State | Signs | Water | Hut |
+        | --- | --- | --- | --- | --- |
+        | Ridge | ![open](demo:badge?open) | ![2 signs missing](demo:badge?2%20signs%20missing) | \
+        ![3 springs](demo:badge?3%20springs) | ![open on weekends](demo:badge?open%20on%20weekends) |
+        | Stream | ![closed](demo:badge?closed) | ![new signs](demo:badge?new%20signs) | \
+        ![1 spring](demo:badge?1%20spring) | \
+        [![closed until May](demo:badge?closed%20until%20May)](https://example.com/hut) |
+        | Lake ![ice](demo:snowflake?1x1) | ![open](demo:badge?open) | \
+        ![all signs](demo:badge?all%20signs) | none | none |
+
+        | In the morning | In the evening |
+        | --- | --- |
+        | ![The summit at sunrise](demo:sunrise.fill?later=1080x2340) | \
+        ![The summit at sunset](demo:sunset.fill?later=1080x2340) |
+        | The view at six | The view at nine |
 
         Take a jacket ![jacket](demo:wind?1x1) even in July.
         """

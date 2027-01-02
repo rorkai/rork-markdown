@@ -7,13 +7,17 @@ import SwiftUI
 /// The address of a picture names a symbol and a size, as in `demo:mountain.2.fill?300x200`. An
 /// address without a size gets a notice in place of a picture, and an image between words is as
 /// high as its line. With `later=` before the size, the app learns the size only from the picture
-/// that arrives. A tap opens a picture on its own, or the link that the picture is in. VoiceOver
-/// finds that link in the text, so the picture is hidden from it.
+/// that arrives. An address such as `demo:badge?open` names a badge with that word. A tap opens a
+/// picture on its own, or the link that the picture is in. VoiceOver finds that link in the text, so
+/// the picture is hidden from it.
 struct DemoImageRenderer: MarkdownImageRenderer {
     nonisolated func size(
         of image: MarkdownImage,
         in context: MarkdownImageContext
     ) -> MarkdownImageSize {
+        guard DemoBadge(address: image.source) == nil else {
+            return .unknown
+        }
         guard image.isAlone else {
             return .fixed(CGSize(width: context.lineHeight, height: context.lineHeight))
         }
@@ -27,7 +31,10 @@ struct DemoImageRenderer: MarkdownImageRenderer {
     }
 
     func makeBody(image: MarkdownImage) -> some View {
-        if let picture = DemoPicture(address: image.source) {
+        if let badge = DemoBadge(address: image.source) {
+            BadgeView(word: badge.word)
+                .accessibilityLabel(image.alternativeText)
+        } else if let picture = DemoPicture(address: image.source) {
             if image.isAlone, image.linkDestination != nil {
                 PictureView(picture: picture)
                     .accessibilityElement()
@@ -75,6 +82,54 @@ struct DemoPicture {
         }
         symbol = url.path()
         size = CGSize(width: sides[0], height: sides[1])
+    }
+}
+
+/// A word on a color that an address of the demo names, such as the state of a build.
+struct DemoBadge {
+    let word: String
+
+    init?(address: String) {
+        guard let components = URLComponents(string: address), components.scheme == "demo",
+            components.path == "badge", let word = components.query
+        else {
+            return nil
+        }
+        self.word = word
+    }
+
+}
+
+/// A badge that takes a moment to load, in the same size at every text size.
+private struct BadgeView: View {
+    let word: String
+
+    @State private var isLoaded = false
+    @State private var size: CGSize?
+
+    private var color: Color {
+        let sum = word.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        return Color(hue: Double(sum % 36) / 36, saturation: 0.75, brightness: 0.55)
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(isLoaded ? AnyShapeStyle(color) : AnyShapeStyle(.fill.tertiary))
+            .overlay {
+                Text(word)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .fixedSize()
+                    .frame(height: 20)
+                    .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
+                    .opacity(isLoaded ? 1 : 0)
+            }
+            .markdownImageSize(isLoaded ? size : nil)
+            .task {
+                try? await Task.sleep(for: .milliseconds(500))
+                isLoaded = !Task.isCancelled
+            }
     }
 }
 

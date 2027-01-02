@@ -33,8 +33,9 @@ use rork_markdown_layout::element_layout::ElementLayouts;
 
 use super::document_style::RmdDocumentStyle;
 use super::host::{
-    DocumentFunctions, Drawn, Fragment, OwnedContext, Platform, RmdDocumentCallbacks,
+    DocumentFunctions, Drawn, DrawnByApp, Fragment, OwnedContext, Platform, RmdDocumentCallbacks,
 };
+use super::image_sizes::address;
 use super::job::RmdLayoutJob;
 use crate::content::RmdDocumentUpdate;
 use crate::{
@@ -103,7 +104,7 @@ struct State {
     functions: DocumentFunctions,
     /// The styles that the document or any of its blocks has.
     styles: Vec<RmdDocumentStyle>,
-    has_code_views: bool,
+    drawn_by_app: DrawnByApp,
     /// What the host has not taken yet, from the earliest to the latest.
     events: Vec<CodeEvent>,
     /// The latest selection with an end in the document, or `None` once the document noticed that it
@@ -118,7 +119,7 @@ impl std::fmt::Debug for State {
             .debug_struct("State")
             .field("layout", &self.layout)
             .field("styles", &self.styles)
-            .field("has_code_views", &self.has_code_views)
+            .field("drawn_by_app", &self.drawn_by_app)
             .field("events", &self.events)
             .field("selection", &self.selection)
             .finish_non_exhaustive()
@@ -329,7 +330,7 @@ pub unsafe extern "C" fn rmd_document_layout_create(
             layout: DocumentLayout::new(width, Arc::clone(style.style())),
             functions,
             styles: vec![style],
-            has_code_views: false,
+            drawn_by_app: DrawnByApp::default(),
             events: Vec::new(),
             selection: None,
             context,
@@ -610,27 +611,51 @@ pub unsafe extern "C" fn rmd_document_layout_update_heights_off_screen(
     )
 }
 
-/// Lays out the blocks with images again, after the host gives images other sizes.
+/// Lays out the blocks with images again, after the host starts or stops to give images boxes or
+/// gives them other sizes.
+///
+/// `shows_images` tells whether the host gives any image a box. It does not at first, and the cells
+/// of tables then show the alternative texts of their images. `source` points to the `length` UTF-8
+/// bytes of the address whose images changed, and a null pointer stands for all images.
 ///
 /// The blocks keep the boxes that they show until a job lays them out. The elements that are not
 /// laid out get new estimated heights at once.
 ///
-/// The call returns the same statuses as `rmd_document_layout_apply`.
+/// The call returns the same statuses as `rmd_document_layout_apply`, and `RMD_INVALID_ARGUMENT` for
+/// an address that is not UTF-8.
 ///
 /// # Safety
 ///
-/// As for `rmd_document_layout_apply`.
+/// As for `rmd_document_layout_apply`. `source` is null or points to `length` readable bytes that
+/// stay unchanged during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rmd_document_layout_images_changed(
     layout: Option<&RmdDocumentLayout>,
+    shows_images: bool,
+    source: *const u8,
+    length: usize,
     out_change: Option<&mut MaybeUninit<RmdDocumentLayoutChange>>,
 ) -> RmdStatus {
-    change(
-        Function::DocumentLayoutImagesChanged,
-        layout,
-        out_change,
-        |layout, platform| layout.images_changed(None, platform),
-    )
+    guarded(RMD_PANIC, || {
+        let out_change = clear(out_change, RmdDocumentLayoutChange::from(NO_CHANGE));
+        let (Some(layout), Some(out_change)) = (layout, out_change) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        let source = if source.is_null() {
+            None
+        } else {
+            // SAFETY: The caller guarantees that `source` points to `length` readable bytes.
+            let Some(source) = (unsafe { address(source, length) }) else {
+                return RMD_INVALID_ARGUMENT;
+            };
+            Some(source)
+        };
+        let change = layout.change(Function::DocumentLayoutImagesChanged, |state| {
+            state.drawn_by_app.images = shows_images;
+            state.with_platform(|layout, platform| layout.images_changed(source, platform))
+        });
+        write_change(change, out_change)
+    })
 }
 
 /// Sets what a view shows of the document. The call moves nothing and lays out nothing.
@@ -928,7 +953,14 @@ pub unsafe extern "C" fn rmd_document_layout_take_job(
             let style = Arc::clone(&job.blocks().first()?.style);
             let style = RmdDocumentStyle::find(&state.styles, &style)?.clone();
             let selection = state.selection.clone();
-            Some(RmdLayoutJob::new(job, style, is_first_screen, selection))
+            let drawn_by_app = state.drawn_by_app;
+            Some(RmdLayoutJob::new(
+                job,
+                style,
+                is_first_screen,
+                drawn_by_app,
+                selection,
+            ))
         });
         match job {
             Ok(job) => {
@@ -1418,7 +1450,7 @@ fn byte_count<'a>(fragments: impl Iterator<Item = &'a Fragment>) -> usize {
 
 impl State {
     fn platform(&self) -> Platform<'_> {
-        Platform::of_document(self.functions, &self.styles, self.has_code_views)
+        Platform::of_document(self.functions, &self.styles, self.drawn_by_app)
     }
 
     /// Runs work that changes the layout and asks the host.
@@ -1426,7 +1458,7 @@ impl State {
         &mut self,
         work: impl FnOnce(&mut DocumentLayout<Fragment>, &mut ElementLayouts<'_, Platform<'_>>) -> T,
     ) -> T {
-        let mut platform = Platform::of_document(self.functions, &self.styles, self.has_code_views)
+        let mut platform = Platform::of_document(self.functions, &self.styles, self.drawn_by_app)
             .with_selection(self.selection.clone());
         work(&mut self.layout, &mut ElementLayouts::new(&mut platform))
     }

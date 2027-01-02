@@ -369,8 +369,20 @@ package final class DocumentLayout {
             return
         }
         callbacks.documentImageRenderer = renderer
-        report(core.change { rmd_document_layout_images_changed($0, $1) })
+        updateImages()
         endChange()
+    }
+
+    /// Lets the blocks with images wait for another layout.
+    ///
+    /// - Parameter source: The address in UTF-8 whose images changed, or `nil` for all images.
+    private func updateImages(at source: [UInt8]? = nil) {
+        let showsImages = imageRenderer != nil
+        let length = source?.count ?? 0
+        let change = core.change {
+            rmd_document_layout_images_changed($0, showsImages, source, length, $1)
+        }
+        report(change)
     }
 
     /// The sizes that the views of the images told for their pictures.
@@ -405,6 +417,12 @@ package final class DocumentLayout {
     }
 
     /// Gives the images new boxes in a layout job if a view told a size that changes any.
+    ///
+    /// While the columns of a table stay, each picture lays out only the rows from the first to the
+    /// last one that holds its address. Only the views near the screen tell sizes, so a long table
+    /// brings no more addresses at once than a short one. In a table of 1,000 rows, 35 pictures that
+    /// arrived together took a fifth of the instructions that one layout of all images took, and the
+    /// main thread as long (iOS 27.2 simulator, 2027-01-02).
     package func takePictureSizes() {
         guard pictureSizes.known !== callbacks.documentImageSizes,
             !putsAside({ $0.takePictureSizes() })
@@ -412,7 +430,9 @@ package final class DocumentLayout {
             return
         }
         callbacks.documentImageSizes = pictureSizes.known
-        report(core.change { rmd_document_layout_images_changed($0, $1) })
+        for source in pictureSizes.takeChangedSources() {
+            updateImages(at: source)
+        }
         endChange()
     }
 
@@ -1015,12 +1035,18 @@ package final class DocumentLayout {
         core.fragments(in: rect.minY...rect.maxY, draws: true)
     }
 
-    /// Returns the images whose boxes overlap an area of the document, from top to bottom.
+    /// Returns the images whose boxes overlap the heights of an area of the document, from top to
+    /// bottom.
+    ///
+    /// Those of a table count wherever its card is scrolled, so that the app can load them and the
+    /// columns get their widths before the reader scrolls there.
     ///
     /// An image that shows its alternative text has no box.
     package func images(in rect: CGRect) -> [PlacedImage] {
         fragments(in: rect).flatMap { fragment in
-            fragment.layout.images.lazy.map { PlacedImage($0, fragmentTop: fragment.top) }.filter {
+            fragment.layout.images.lazy.map {
+                PlacedImage($0, fragmentTop: fragment.top, card: fragment.card)
+            }.filter {
                 $0.frame.maxY > rect.minY && $0.frame.minY < rect.maxY
             }
         }
@@ -2120,6 +2146,9 @@ package final class DocumentLayout {
         }
         let hasViews = !codeBlockRenderers.isEmpty
         core.change { rmd_document_layout_code_views_changed($0, hasViews, $1) }
+        if imageRenderer != nil {
+            core.change { rmd_document_layout_images_changed($0, true, nil, 0, $1) }
+        }
         notifyChange(0)
         reportHeightChange()
         onFailure?()
