@@ -294,7 +294,14 @@ struct MarkdownScrollTests {
                 }
             }
         }
-        #expect(list.layout.isAnimating)
+        #expect(
+            list.layout.isAnimating,
+            """
+            \(screen.model.transactions) \(String(describing: list.frame(ofItem: 40))) \
+            \(UIView.areAnimationsEnabled) \(UIAccessibility.isReduceMotionEnabled) \
+            \(list.contentOffset) \(list.contentSize)
+            """
+        )
         screen.frames.showAll()
         #expect(try abs(top() - place) < 1)
         #expect(screen.restBelow > 1)
@@ -543,6 +550,7 @@ private final class NotesScreen: ScrollScreen {
         var height: CGFloat = 20
         var direction = LayoutDirection.leftToRight
         @ObservationIgnored var latestName = ""
+        @ObservationIgnored var transactions: [String] = []
 
         init(_ notes: [Note], _ position: ScrollPosition) {
             self.notes = notes
@@ -596,6 +604,11 @@ private struct NotesView: View {
         .environment(\.markdownAllowsTextSelection, model.isSelectable)
         .environment(\.noteName, model.name)
         .environment(\.layoutDirection, model.direction)
+        .transaction { transaction in
+            let hasAnimation = transaction.animation != nil
+            let anchor = String(describing: transaction.markdownScrollAnchor)
+            model.transactions.append("\(hasAnimation) \(transaction.disablesAnimations) \(anchor)")
+        }
     }
 }
 
