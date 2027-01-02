@@ -1,10 +1,6 @@
 package com.rork.markdown
 
-import android.app.Activity
-import android.app.Instrumentation.ActivityMonitor
-import android.app.Instrumentation.ActivityResult
 import android.content.ClipboardManager
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
@@ -105,18 +101,7 @@ internal class LinkMenuTest {
     @Test
     fun theEntriesOpenCopyAndShareTheAddress() {
         val view = viewInWindow("[Two](notes/today.md)")
-        val shared = mutableListOf<Intent>()
-        val monitor =
-            object : ActivityMonitor() {
-                override fun onStartActivity(intent: Intent): ActivityResult? {
-                    if (intent.action != Intent.ACTION_CHOOSER) return null
-                    shared += intent
-                    return ActivityResult(Activity.RESULT_OK, null)
-                }
-            }
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        instrumentation.addMonitor(monitor)
-        try {
+        val shared = passedOn {
             TestScreen(view).use { screen ->
                 val link = screen.onScreen(view::link)
                 for (entry in LINK_ENTRIES) {
@@ -129,12 +114,8 @@ internal class LinkMenuTest {
                 val clipboard = view.context.getSystemService(ClipboardManager::class.java)
                 assertEquals("notes/today.md", clipboard.primaryClip?.getItemAt(0)?.text)
             }
-        } finally {
-            instrumentation.removeMonitor(monitor)
         }
-        @Suppress("DEPRECATION")
-        val sent = shared.single().getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-        assertEquals("notes/today.md", sent?.getStringExtra(Intent.EXTRA_TEXT))
+        assertEquals("notes/today.md", shared.single().sharedText)
     }
 
     /** The tests of the core and of iOS read the same addresses. */

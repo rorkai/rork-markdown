@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">Αντιγραφή συνδέσμου</string>
     <string name="markdown_link">Σύνδεσμος</string>
     <string name="markdown_open_link">Άνοιγμα συνδέσμου</string>
+    <string name="markdown_share">Κοινοποίηση</string>
     <string name="markdown_share_link">Κοινοποίηση…</string>
     <string name="markdown_text_too_long_to_copy">Αυτό το κείμενο είναι πολύ μεγάλο για αντιγραφή.</string>
 </resources>

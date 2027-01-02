@@ -26,11 +26,13 @@ import com.rork.markdown.core.CoreLibrary
 import com.rork.markdown.drawing.DocumentPlaces
 import com.rork.markdown.frames.bringIntoSight
 import com.rork.markdown.selection.CopyFormat
+import com.rork.markdown.selection.LONGEST_SHARED_TEXT
 import com.rork.markdown.selection.SelectionUnit
 import com.rork.markdown.selection.copyText
 import com.rork.markdown.selection.frameOnScreen
 import com.rork.markdown.touch.LinkPress
 import com.rork.markdown.touch.TextTaps
+import com.rork.markdown.touch.shareText
 import kotlin.math.max
 
 /**
@@ -331,6 +333,7 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
                 step(number, action, arguments, isForward = false)
             android.R.id.accessibilityActionShowOnScreen -> show(number)
             R.id.markdown_copy -> copy(number)
+            android.R.id.shareText -> share(number)
             else -> runAction(action, number)
         }
     }
@@ -529,6 +532,10 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
         if (stop.canCopy && canSelect) {
             val label = view.context.getString(android.R.string.copy)
             addAction(AccessibilityAction(R.id.markdown_copy, label))
+            if (stop.words.length <= LONGEST_SHARED_TEXT) {
+                val share = view.context.getString(R.string.markdown_share)
+                addAction(AccessibilityAction(android.R.id.shareText, share))
+            }
             for ((id, title) in actionIds.ids.zip(actionIds.titles)) {
                 addAction(AccessibilityAction(id, title))
             }
@@ -778,6 +785,13 @@ internal class TextNodes(private val view: MarkdownView, private val taps: TextT
     private fun copy(number: Int): Boolean {
         val text = copied(number, CopyFormat.PLAIN_TEXT) ?: return false
         return view.context.copyText(text, copied(number, CopyFormat.HTML))
+    }
+
+    private fun share(number: Int): Boolean {
+        val text = copied(number, CopyFormat.PLAIN_TEXT) ?: return false
+        if (text.length > LONGEST_SHARED_TEXT) return false
+        view.context.shareText(text)
+        return true
     }
 
     /** Runs an action of the app with the text of a stop, as if the reader had selected it. */

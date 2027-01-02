@@ -38,7 +38,9 @@ import com.rork.markdown.accessibility.FormulaToken.Kind
 import com.rork.markdown.brightView
 import com.rork.markdown.longText
 import com.rork.markdown.onMainThread
+import com.rork.markdown.passedOn
 import com.rork.markdown.selection.placeFromScreen
+import com.rork.markdown.sharedText
 import com.rork.markdown.withWorkers
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -306,10 +308,14 @@ internal class TextNodesTest {
                 assertTrue(stop.performAction(R.id.markdown_copy))
                 val copy = screen.onScreen { clipboard.primaryClip?.getItemAt(0)?.text.toString() }
                 assertEquals(text, copy)
+                val shared = passedOn { assertTrue(stop.performAction(android.R.id.shareText)) }
+                assertEquals(text, shared.single().sharedText)
             }
             screen.onScreen { view.isTextSelectable = false }
             screen.waitUntil { !screen.stops()[0].canCopy }
-            assertFalse(stops[0].performAction(R.id.markdown_copy))
+            for (action in listOf(R.id.markdown_copy, android.R.id.shareText)) {
+                assertFalse(stops[0].performAction(action))
+            }
         }
     }
 

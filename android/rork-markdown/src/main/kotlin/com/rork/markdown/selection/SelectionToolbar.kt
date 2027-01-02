@@ -6,6 +6,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import com.rork.markdown.MarkdownSelectionAction
+import com.rork.markdown.R
 
 /**
  * The floating toolbar beside a selection.
@@ -24,6 +25,9 @@ internal class SelectionToolbar(private val view: View, private val selection: S
          */
         val hasTextToCopy: Boolean
 
+        /** Whether the text can go to another app, for which it can be too long. */
+        val canShare: Boolean
+
         /** The entries that the app adds. */
         val actions: List<MarkdownSelectionAction>
 
@@ -34,6 +38,8 @@ internal class SelectionToolbar(private val view: View, private val selection: S
         fun frame(frame: Rect)
 
         fun copy()
+
+        fun share()
 
         fun selectAll()
 
@@ -92,7 +98,9 @@ internal class SelectionToolbar(private val view: View, private val selection: S
 
     private inner class Actions(private val custom: ActionMode.Callback?) : ActionMode.Callback2() {
         private var items: SelectionActionItems? = null
-        private var hidesCopy = false
+
+        /** The commands that the toolbar hides, which are not those that the app hid. */
+        private val hidden = HashSet<Int>()
 
         override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
             mode.title = null
@@ -100,9 +108,14 @@ internal class SelectionToolbar(private val view: View, private val selection: S
             mode.titleOptionalHint = true
             menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy)
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-            menu.add(Menu.NONE, android.R.id.selectAll, 1, android.R.string.selectAll)
+            menu.add(Menu.NONE, android.R.id.shareText, 1, R.string.markdown_share)
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-            items = SelectionActionItems(menu).apply { follow(selection.actions) }
+            menu.add(Menu.NONE, android.R.id.selectAll, 2, android.R.string.selectAll)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            items =
+                SelectionActionItems(menu, view.context.actionsOfOtherApps()).apply {
+                    follow(selection.actions, selection.canShare)
+                }
             return custom?.onCreateActionMode(mode, menu) ?: true
         }
 
@@ -113,24 +126,26 @@ internal class SelectionToolbar(private val view: View, private val selection: S
             val canSelectMore = !heldEverything || !hasText
             val offersOther = all != null && all.isVisible != canSelectMore
             all?.isVisible = canSelectMore
-            val offersCopy = offerCopy(menu, hasText)
+            val canShare = selection.canShare
+            val offersCopy = offer(android.R.id.copy, hasText, menu)
+            val offersShare = offer(android.R.id.shareText, canShare, menu)
             val actions = if (hasText) selection.actions else emptyList()
-            val hasNewTitles = items?.follow(actions) == true
-            val hasChanged = offersOther || offersCopy || hasNewTitles
+            val hasNewTitles = items?.follow(actions, canShare) == true
+            val hasChanged = offersOther || offersCopy || offersShare || hasNewTitles
             return (custom?.onPrepareActionMode(mode, menu) ?: false) || hasChanged
         }
 
         /**
-         * Shows Copy for a selection with text, and returns whether that changed.
+         * Shows or hides a command, and returns whether that changed.
          *
-         * It shows Copy only where it hid it before, because the app can have hidden it too.
+         * It shows a command only where it hid it before, because the app can have hidden it too.
          */
-        private fun offerCopy(menu: Menu, hasText: Boolean): Boolean {
-            if (hidesCopy != hasText) return false
-            val copy = menu.findItem(android.R.id.copy) ?: return false
-            if (copy.isVisible == hasText) return false
-            hidesCopy = !hasText
-            copy.isVisible = hasText
+        private fun offer(id: Int, isOffered: Boolean, menu: Menu): Boolean {
+            if (id in hidden != isOffered) return false
+            val item = menu.findItem(id) ?: return false
+            if (item.isVisible == isOffered) return false
+            if (isOffered) hidden -= id else hidden += id
+            item.isVisible = isOffered
             return true
         }
 
@@ -138,11 +153,9 @@ internal class SelectionToolbar(private val view: View, private val selection: S
             if (custom?.onActionItemClicked(mode, item) == true) return true
             when (item.itemId) {
                 android.R.id.copy -> selection.copy()
+                android.R.id.shareText -> selection.share()
                 android.R.id.selectAll -> selection.selectAll()
-                else -> {
-                    val index = items?.indexOf(item) ?: return false
-                    selection.run(selection.actions.getOrNull(index) ?: return false)
-                }
+                else -> selection.run(items?.action(item, selection.actions) ?: return false)
             }
             return true
         }
