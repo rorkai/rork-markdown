@@ -265,14 +265,16 @@ final class ScrollAnchor {
         /// Whether the last row has been on screen.
         var hasShownLastRow = false
 
-        /// The document in the last row, or `nil` if it shows none.
+        /// A document in the last row, or `nil` if it shows none.
         weak var lastDocument: DocumentLayout?
 
         var isOver = false
     }
 
-    /// The opening of the list, which is over once a document grows, the reader takes hold or the app changes
-    /// the rows.
+    /// The opening of the list, which is over once a document grows or the reader takes hold.
+    ///
+    /// It is also over once the app adds or removes rows or replaces the last one. If it replaces a row above, a
+    /// reader at the end stays there, and the last row stays where it is on screen.
     private var opening = Opening()
 
     /// The wait of a reader who stays where they are until a document grows, and follows the end then.
@@ -337,12 +339,15 @@ final class ScrollAnchor {
         guard !opening.isOver, let cell = scrollView.cellOfLastRow else {
             return
         }
-        let document = views.allObjects.first { $0.enclosingCell === cell }?.layout
+        let documents = views.allObjects.filter { $0.enclosingCell === cell }.compactMap(\.layout)
         if opening.hasShownLastRow {
-            opening.isOver = document !== opening.lastDocument
+            opening.isOver =
+                documents.isEmpty
+                ? opening.lastDocument != nil
+                : !documents.contains { $0 === opening.lastDocument }
         } else {
             opening.hasShownLastRow = true
-            opening.lastDocument = document
+            opening.lastDocument = documents.first
         }
     }
 

@@ -462,8 +462,8 @@ func readerFollowsTheRowAtTheEndThatTakesItsHeightLater() async throws {
 
 /// The row has a height from before the text had its lines.
 ///
-/// It takes the exact one after the last scroll of the text, for example in a turn on a busy main actor. A tap can
-/// also open a section in the row, so the reader stays in place after one.
+/// It takes the exact one after the last scroll of the text, as when the app opens the table at its end. Once the
+/// reader has touched it, they stay in place, because a tap can also open a section in the row.
 @MainActor
 @Test(
     "A reader stays at the end of a table view whose row takes another height without a new text",
@@ -478,10 +478,11 @@ func readerStaysAtTheEndAsARowTakesItsExactHeight(isTapped: Bool) async throws {
     table.view.contentOffset.y = table.end
     await Task {}.value
     let end = table.end
-    table.awaitHeightOfRow()
     if isTapped {
         table.view.tap()
+        await Task {}.value
     }
+    table.awaitHeightOfRow()
     table.resizeRowOfDocument(missing: 0)
     await Task {}.value
 

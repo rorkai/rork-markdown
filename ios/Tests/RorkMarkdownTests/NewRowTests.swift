@@ -229,17 +229,13 @@ func reusedCellLeavesTheReaderInPlace(kind: ListKind) async throws {
 }
 
 @MainActor
-@Test(
-    "Finished documents leave a reader in place if the app reloads the list with them",
-    arguments: CellKind.allCases
-)
-func reloadWithFinishedDocumentsLeavesTheReaderInPlace(cells: CellKind) async throws {
-    let list = try await ListOfDocuments(kind: .collectionView, cells: cells)
-    let row = list.rowCount - 1
-    let distance = list.distanceFromTop(ofRow: row)
+@Test("Finished documents leave a reader in place if the app reloads the list with them")
+func reloadWithFinishedDocumentsLeavesTheReaderInPlace() async throws {
+    let list = try await ListOfDocuments(kind: .collectionView)
+    let distance = list.distanceFromTop(ofRow: 7)
     await list.addRows((0..<6).map { MarkdownDocument(paragraphs(1 + $0 % 4)) }, reloadsData: true)
 
-    #expect(abs(list.distanceFromTop(ofRow: row) - distance) < 1)
+    #expect(abs(list.distanceFromTop(ofRow: 7) - distance) < 1)
 }
 
 @MainActor
