@@ -264,6 +264,10 @@ struct MarkdownScrollTests {
         #expect(abs(opened.restBelow) < 1)
         let placed = try NotesScreen(notes, position: ScrollPosition(id: 10))
         #expect(placed.list.frame(ofItem: 10)?.minY == placed.list.contentOffset.y)
+        let loaded = try NotesScreen([], position: ScrollPosition(id: 10))
+        loaded.change { $0.notes = notes }
+        #expect(loaded.list.contentOffset.y > 0)
+        #expect(loaded.list.frame(ofItem: 10)?.minY == loaded.list.contentOffset.y)
     }
 
     @Test("Rows open in an animation of the app and are there at once without one")
@@ -445,6 +449,34 @@ struct MarkdownScrollTests {
         screen.window.layoutIfNeeded()
         screen.frames.showAll()
         #expect(try abs(#require(list.frame(ofItem: 30)).minY - list.contentOffset.y - place) < 1)
+    }
+
+    @Test("The anchor of the newest update wins over one whose text is not ready")
+    func newestAnchorWins() async throws {
+        let screen = try ListScreen([])
+        let list = screen.list
+        func show(hasBody: Bool, isLong: Bool, anchor: AnyHashable? = nil) {
+            let text = "Title" + (isLong ? "\n\n" + ListScreen.text(0) : "")
+            let item = MarkdownScrollView.Section(id: "text") {
+                MarkdownScrollView.Item(id: "text", markdown: text)
+            }
+            let rows = Self.rows(0..<60, bodyBelow: hasBody ? 22 : nil)
+            let sections = Array(rows[..<22]) + [item] + Array(rows[22...])
+            list.apply(sections, animatingDifferences: false, anchor: anchor)
+            screen.window.layoutIfNeeded()
+        }
+        show(hasBody: true, isLong: false)
+        list.contentOffset.y = 400
+        screen.window.layoutIfNeeded()
+        show(hasBody: true, isLong: true, anchor: 21)
+        let place = try #require(list.frame(ofItem: 24)).minY - list.contentOffset.y
+        show(hasBody: false, isLong: true, anchor: 24)
+        for document in list.order.compactMap({ list.items[$0]?.content.document }) {
+            await document.storage?.layout.waitForLayout()
+        }
+        screen.window.layoutIfNeeded()
+        #expect(try #require(list.frame(ofItem: "text")).height > 100)
+        #expect(try abs(#require(list.frame(ofItem: 24)).minY - list.contentOffset.y - place) < 1)
     }
 
     /// Returns titles of 20 points, one of them with a body of 200 points below it.

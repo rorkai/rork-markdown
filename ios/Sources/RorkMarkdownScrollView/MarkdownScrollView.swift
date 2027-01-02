@@ -632,6 +632,9 @@ public final class MarkdownScrollView: UIScrollView {
                 follower.handle(.rowOpened)
             }
         }
+        if let anchor {
+            textAnchors = textAnchors.mapValues { _ in anchor }
+        }
         for text in update.texts {
             textAnchors[text.item] = text.document.isComplete ? anchor : nil
         }
@@ -930,13 +933,13 @@ public final class MarkdownScrollView: UIScrollView {
         guard abs(distance) > 0.5 / pixelScale else {
             return
         }
-        let above = contentOffset.y + viewport.topInset
-        let below = layout.distanceToEnd(from: contentOffset.y).height
-        moveContent(by: max(min(distance, below), -above))
+        let above = max(0, contentOffset.y + viewport.topInset)
+        let below = max(0, layout.distanceToEnd(from: contentOffset.y).height)
+        moveContent(by: max(-above, min(distance, below)))
     }
 
-    /// Gives the views of the app their new heights at once, and makes the new views on the screen and up
-    /// to a screen below it.
+    /// Gives the views of the app their new heights at once, and makes the new views from the top of the
+    /// screen up to a screen below the anchor.
     ///
     /// The anchor stays where the reader sees it, also below a row that gets lower. Only the real heights
     /// tell whether the end stays on the screen.
@@ -961,12 +964,15 @@ public final class MarkdownScrollView: UIScrollView {
         }
         setSizes(sizes, anchor: anchor.item, animating: Set(sizes.map(\.id).filter(movesHeight)))
         forgetItemsWithKnownHeights()
-        var height: CGFloat = 0
-        for number in order[first...] where height < bounds.height {
+        for number in order[first...] {
+            let end = layout.place(of: anchor.item)?.frame.maxY ?? 0
+            guard let place = layout.place(of: number), place.frame.minY < end + bounds.height
+            else {
+                return
+            }
             if newItems.contains(number), case .view = items[number]?.content, needsView(number) {
                 showView(of: number)
             }
-            height += layout.place(of: number)?.frame.height ?? 0
         }
     }
 

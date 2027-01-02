@@ -335,9 +335,13 @@ private final class LatestUpdate {
         return control
     }
 
-    /// Goes to the position that the app set since the latest update.
+    /// Goes to the position that the app set since the latest update, or to an item as soon as the view has
+    /// it.
     func scroll(_ view: MarkdownScrollView, isAnimated: Bool) {
         guard let position = position?.wrappedValue, position != latestPosition else {
+            return
+        }
+        if let id = position.viewID, view.frame(ofItem: AnyHashable(id)) == nil {
             return
         }
         latestPosition = position
@@ -357,11 +361,12 @@ private final class LatestUpdate {
     ///
     /// Until then, it stays the one that the view went to last, and an update does not go there again.
     private func forgetPosition() {
-        let earlierPosition = latestPosition
-        let earlierCount = positionCount
+        let earlierPosition = position?.wrappedValue ?? ScrollPosition()
         guard earlierPosition != ScrollPosition() else {
             return
         }
+        latestPosition = earlierPosition
+        let earlierCount = positionCount
         Task {
             guard positionCount == earlierCount else {
                 return
