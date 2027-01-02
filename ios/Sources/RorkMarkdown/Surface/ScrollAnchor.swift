@@ -257,6 +257,26 @@ final class ScrollAnchor {
     /// of the content. The reader still follows the end then.
     private var rowsAtEnd: RowsAtEnd?
 
+    /// The time in which a list opens at its end and its rows still take their heights.
+    private struct Opening {
+        /// The number of rows when the app first scrolled to the end, or `nil` before that.
+        var rowCount: Int?
+
+        /// Whether the last row has been on screen.
+        var hasShownLastRow = false
+
+        /// A document in the last row, or `nil` if it shows none.
+        weak var lastDocument: DocumentLayout?
+
+        var isOver = false
+    }
+
+    /// The opening of the list, which is over once a document grows or the reader takes hold.
+    ///
+    /// It is also over once the app adds or removes rows or replaces the last one. If it replaces a row above, a
+    /// reader at the end stays there, and the last row stays where it is on screen.
+    private var opening = Opening()
+
     /// The wait of a reader who stays where they are until a document grows, and follows the end then.
     private struct Wait {
         /// The documents that were there when the wait began.
@@ -292,7 +312,43 @@ final class ScrollAnchor {
 
     /// Whether the views scroll to the end when the content of a table view changes its height.
     private var followsContentHeight: Bool {
-        followsOtherContent || scrollsAfterContentGrows
+        followsOtherContent || scrollsAfterContentGrows || awaitsRowHeight
+    }
+
+    /// Whether the list opens at its end while a row is about to take another height.
+    ///
+    /// The views can have scrolled to the end before that. SwiftUI measures a document before it has its lines,
+    /// for example, and the row takes the rest of the height two layout passes after the document. No document
+    /// changes then.
+    private var awaitsRowHeight: Bool {
+        followsEnd && !opening.isOver && views.allObjects.contains { $0.awaitsRowHeight }
+    }
+
+    /// Notes the rows with which a list opens at its end, and ends the opening once it has others.
+    ///
+    /// A new row with a finished document does not take the reader along, and neither does its height. After
+    /// `reloadData`, all cells take their heights again, so a late height does not tell whose it is.
+    private func noteOpening(of scrollView: UIScrollView) {
+        guard !opening.isOver, followsEnd || opening.rowCount != nil, scrollView.isListOrTable
+        else {
+            return
+        }
+        let rowCount = scrollView.numberOfRows
+        opening.isOver = followsOtherContent || rowCount != opening.rowCount ?? rowCount
+        opening.rowCount = rowCount
+        guard !opening.isOver, let cell = scrollView.cellOfLastRow else {
+            return
+        }
+        let documents = views.allObjects.filter { $0.enclosingCell === cell }.compactMap(\.layout)
+        if opening.hasShownLastRow {
+            opening.isOver =
+                documents.isEmpty
+                ? opening.lastDocument != nil
+                : !documents.contains { $0 === opening.lastDocument }
+        } else {
+            opening.hasShownLastRow = true
+            opening.lastDocument = documents.first
+        }
     }
 
     /// Where the first visible cell of a table view was at some moment.
@@ -991,6 +1047,7 @@ final class ScrollAnchor {
         isAboveEndAfterTouch = false
         movedToEndInBounce = false
         followsOtherContent = false
+        opening.isOver = true
         rowsBeforeEstimates = nil
         pendingLayout = nil
         takeUnobservedScroll(in: scrollView)
@@ -2869,6 +2926,9 @@ final class ScrollAnchor {
         lookForPlaceInRow(of: scrollView)
         watchAnimatedScroll(of: scrollView)
         guard !isPrior else {
+            if heightBeforeResize == nil {
+                noteOpening(of: scrollView)
+            }
             if leavesEndToHost, followsEnd {
                 noteEnd(of: scrollView)
             }
@@ -2898,6 +2958,7 @@ final class ScrollAnchor {
             return
         }
         takeNewTop(of: scrollView)
+        noteOpening(of: scrollView)
         waitForLaterDocument(in: scrollView)
         if takesNextChange {
             takePlaceAtNextFrame(in: scrollView)
@@ -3006,7 +3067,7 @@ final class ScrollAnchor {
                     returnToPlace()
                 }
                 scrollsAfterContentGrows = false
-            } else if followsOtherContent {
+            } else if followsOtherContent || awaitsRowHeight {
                 followOtherContent(in: scrollView, growth: growth)
             }
         }
@@ -4243,6 +4304,7 @@ final class ScrollAnchor {
         wait =
             followsEnd && !followsOtherContent && Self.showsWholeContent(scrollView)
             ? Wait(views: views) : nil
+        noteOpening(of: scrollView)
         if followsEnd {
             rowsAtEnd = noteRowsAtEnd(of: scrollView, count: scrollView.numberOfRows)
         } else if rowsAtEnd?.count != scrollView.numberOfRows {

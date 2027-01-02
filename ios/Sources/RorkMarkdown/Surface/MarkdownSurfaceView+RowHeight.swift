@@ -40,6 +40,17 @@ extension MarkdownSurfaceView {
         /// New text starts the count over, even if the document ends at the same height.
         var requests = 0
 
+        /// Whether the row takes another height of the document until the next frame.
+        ///
+        /// It does after the view has asked the cell, and after SwiftUI has measured the document at a new height.
+        var awaitsHeight = false
+
+        /// The number of times that the view has begun to await a height.
+        var awaitedHeights = 0
+
+        /// The height at which SwiftUI has measured the view last, and the document that it had then.
+        var heightForSwiftUI: (document: ObjectIdentifier, height: CGFloat)?
+
         /// The height of the document at the latest check or request.
         var latestHeight: CGFloat?
 
@@ -58,6 +69,42 @@ extension MarkdownSurfaceView {
         ///
         /// A list that takes the heights of its rows can still ignore a request or two.
         var isIgnored: Bool { ignoredRequests > 2 }
+    }
+
+    /// Whether the row is about to take another height without a new change of the document.
+    ///
+    /// It is `false` if the list keeps ignoring the view, and in a cell that the list keeps for another row.
+    var awaitsRowHeight: Bool {
+        rowHeightCheck.awaitsHeight && !rowHeightCheck.isIgnored && enclosingCell?.isHidden == false
+            && (!isInCellWithoutRow || isInHeaderOrFooter)
+    }
+
+    /// Notes the height at which SwiftUI has measured the view, because its row takes that height next.
+    ///
+    /// The first height counts too. SwiftUI can have sized the row with another view for the same content, before
+    /// the document had its lines. A height at another width than the one of the document does not count, because
+    /// SwiftUI also tries widths that it does not use.
+    func noteHeightForSwiftUI(_ height: CGFloat, atWidth width: CGFloat) {
+        guard let layout, layout.width == width, !listKeepsRowHeights else {
+            return
+        }
+        let measured = (ObjectIdentifier(layout), height)
+        if rowHeightCheck.heightForSwiftUI.map({ $0 != measured }) ?? true {
+            awaitHeightUntilNextFrame()
+        }
+        rowHeightCheck.heightForSwiftUI = measured
+    }
+
+    /// Notes that the row takes another height until the next frame.
+    private func awaitHeightUntilNextFrame() {
+        rowHeightCheck.awaitsHeight = true
+        rowHeightCheck.awaitedHeights += 1
+        let count = rowHeightCheck.awaitedHeights
+        NextFrame.main.schedule { [weak self] in
+            if self?.rowHeightCheck.awaitedHeights == count {
+                self?.rowHeightCheck.awaitsHeight = false
+            }
+        }
     }
 
     /// Compares the height of the row with the height that the content needs at the next frame, and
@@ -181,6 +228,7 @@ extension MarkdownSurfaceView {
         let cellAround = Self.measuredCell
         Self.measuredCell = cell
         defer { Self.measuredCell = cellAround }
+        awaitHeightUntilNextFrame()
         let isAnimated = UIView.areAnimationsEnabled && UIView.inheritedAnimationDuration > 0
         guard !isAnimated, !rowHeightCheck.isIgnored, !isReaderAboveEndInTurn else {
             cell.invalidateIntrinsicContentSize()

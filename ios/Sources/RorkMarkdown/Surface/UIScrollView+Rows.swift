@@ -52,6 +52,17 @@ extension UIScrollView {
             ?? (self as? UITableView)?.cellForRow(at: indexPath)
     }
 
+    /// The cell that the scroll view holds for its last row, or `nil` if it holds none.
+    ///
+    /// It comes from the subviews, because a table view can lay out its rows when it looks for the cell of one.
+    var cellOfLastRow: UIView? {
+        let section = (0..<numberOfRowSections).last { rowCount(ofSection: $0) > 0 }
+        let indexPath = section.map { IndexPath(item: rowCount(ofSection: $0) - 1, section: $0) }
+        return indexPath.flatMap { last in
+            cellsOfRows.first { !$0.isHidden && indexPathOfRow(in: $0) == last }
+        }
+    }
+
     /// Returns the index path of the row that a cell shows, or `nil` if it shows none.
     func indexPathOfRow(in cell: UIView) -> IndexPath? {
         if let list = self as? UICollectionView, let cell = cell as? UICollectionViewCell {
