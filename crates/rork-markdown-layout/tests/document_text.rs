@@ -351,6 +351,90 @@ fn a_press_at_the_edge_of_a_card_finds_a_word_that_shows() -> Result {
     Ok(())
 }
 
+/// Each letter and each space is 5 points wide. The card shows the text from the first space on, or 1
+/// point of the letter before it when the reader scrolled 1 point less.
+#[test]
+fn a_touch_finds_the_closest_character_that_shows_for_a_word_that_a_card_hides() -> Result {
+    let shown_for = |markdown, scrolled, word: Range<u32>, x| -> Result<_> {
+        let layout = lay_out(markdown, true, None)?;
+        let first = caret(&layout, 0, 0)?.position;
+        let mut card = card(CardContent::Block(first.fragment.block), scrolled);
+        card.columns = 10.0..40.0;
+        let cards = [card];
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &cards, &mut kept);
+        let at = |offset| TextPosition { offset, ..first };
+        let shown = text.shown_character(x, 5.0, &(at(word.start)..at(word.end)));
+        Ok(shown.map(|shown| shown.start.offset..shown.end.offset))
+    };
+    let code = "```\naaa bbb ccc ddd\n```";
+    assert_eq!(shown_for(code, 5.0, 0..3, 11.0)?, Some(4..5));
+    assert_eq!(shown_for(code, 5.0, 0..3, 9.0)?, Some(4..5));
+    assert_eq!(shown_for(code, 5.0, 0..3, 90.0)?, Some(8..9));
+    assert_eq!(shown_for(code, 5.0, 4..7, 9.0)?, None);
+    assert_eq!(shown_for(code, 5.0, 2..8, 11.0)?, None);
+    assert_eq!(
+        shown_for("```\naaa   bbb\n```", 5.0, 0..3, 11.0)?,
+        Some(6..7)
+    );
+    assert_eq!(shown_for(code, 4.0, 0..3, 10.5)?, None);
+    assert_eq!(shown_for(code, 4.0, 0..3, 9.0)?, Some(4..5));
+    Ok(())
+}
+
+/// The formula of the first text lies between the offsets 3 and 8, and that of the last one between 0
+/// and 3. Only text that is laid out counts.
+#[test]
+fn a_formula_is_a_word_of_its_own_in_the_words_of_the_platform() -> Result {
+    let layout = lay_out("a ($x+y$) b\n\ncc\n\n$z$ d", true, None)?;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    let at = |(element, offset)| -> Result<TextPosition> {
+        Ok(caret(&layout, element, offset)?.position)
+    };
+    let mut word = |place, is_forward, start, end| -> Result<_> {
+        let end_at = |end: Option<(usize, u32)>| end.map(at).transpose();
+        let word = TextSelection {
+            start: end_at(start)?,
+            end: end_at(end)?,
+        };
+        let found = text.word_beside_formulas(at(place)?, is_forward, &word);
+        let found = found.ok_or("no place")?;
+        Ok([found.start, found.end].map(|end| end.map(|end| numbered(&layout, end))))
+    };
+    for (place, is_forward, start, end, found) in [
+        ((0, 2), true, (0, 2), (0, 5), [(0, 2), (0, 3)]),
+        ((0, 3), true, (0, 4), (0, 5), [(0, 3), (0, 8)]),
+        ((0, 5), false, (0, 4), (0, 5), [(0, 3), (0, 8)]),
+        ((0, 3), false, (0, 2), (0, 3), [(0, 2), (0, 3)]),
+        ((0, 8), false, (0, 8), (0, 8), [(0, 3), (0, 8)]),
+        ((0, 8), true, (0, 6), (0, 9), [(0, 8), (0, 9)]),
+        ((0, 0), true, (0, 0), (0, 1), [(0, 0), (0, 1)]),
+        ((0, 9), true, (0, 9), (2, 2), [(0, 9), (2, 0)]),
+        ((1, 0), false, (0, 6), (1, 0), [(0, 8), (1, 0)]),
+    ] {
+        let found_word = word(place, is_forward, Some(start), Some(end))?;
+        assert_eq!(found_word, found.map(Some), "{place:?} {is_forward}");
+    }
+    let next = word((1, 2), true, Some((1, 2)), None)?;
+    assert_eq!(next, [Some((1, 2)), Some((2, 0))]);
+    let last = word((2, 5), true, Some((2, 5)), None)?;
+    assert_eq!(last, [Some((2, 5)), None]);
+
+    let mut document = WrittenDocument::new(None)?;
+    document.push("aa", false);
+    document.add("\n\n$z$", false);
+    let mut kept = KeptText(&document.layout);
+    let mut text = DocumentText::new(&document.layout, &[], &mut kept);
+    let end = caret(&document.layout, 0, 2)?.position;
+    let rest = TextSelection {
+        start: Some(end),
+        end: None,
+    };
+    assert_eq!(text.word_beside_formulas(end, true, &rest), Some(rest));
+    Ok(())
+}
+
 /// Each letter is 5 points wide, and the card shows 30 points of a table. A point in the space around
 /// the hidden letters of a cell finds the letters that show, and one in an empty cell stays there. So
 /// does one beside hidden letters when the card shows none at all.

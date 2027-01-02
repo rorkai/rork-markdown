@@ -273,10 +273,7 @@ impl<'a, T> DocumentText<'a, T> {
         let mut touched = None;
         if !point.is_beside {
             let range = unit_at(point.x)?;
-            let ends =
-                [range.start, range.end.saturating_sub(1)].map(|at| units.character_with(at));
-            let mut parts = ends.into_iter().flatten().chain([range.clone()]);
-            if parts.any(|part| point.can_mean(&geometry, &part)) {
+            if point.can_mean_unit(&geometry, &units, &range) {
                 return Some(positions(place.id, &range));
             }
             touched = Some(range);
@@ -310,6 +307,163 @@ impl<'a, T> DocumentText<'a, T> {
         let start = first.checked_sub(1).map_or(0, |last| text.runs[last].end);
         let end = text.runs[index + after - 1].end;
         Some(positions(position.fragment, &(start..end)))
+    }
+
+    /// Returns the character that a touch means when a card hides the word that was found for it.
+    ///
+    /// A host that finds the words with the text engine of its platform asks this after a touch, and
+    /// then takes the word of that character. It is the closest one on the line that shows, apart from
+    /// white space.
+    ///
+    /// The result is `None` when enough of `word` shows for the touch to mean it, and where no card
+    /// shows text on the line.
+    pub fn shown_character(
+        &mut self,
+        x: f64,
+        y: f64,
+        word: &Range<TextPosition>,
+    ) -> Option<Range<TextPosition>> {
+        let place = self.closest_fragment(x, y)?;
+        let element = self.texts.laid_out(place.id)?;
+        let geometry = self.geometry(place.id, &element);
+        let y = y - place.top;
+        let point = self.point_on_card(place.id, &geometry, x, y)?;
+        let offset = |end: TextPosition, outside| {
+            let is_inside = end.fragment == place.id;
+            if is_inside { end.offset } else { outside }
+        };
+        let word = offset(word.start, 0)..offset(word.end, length(&element.text));
+        let units = TextUnits::new(&element.text, None);
+        if point.can_mean_unit(&geometry, &units, &word) {
+            return None;
+        }
+        let edges = point.closest_shown(&geometry, |character| {
+            !is_white_space(&element.text, character)
+        })?;
+        let character = geometry.character_at(f64::midpoint(edges.start, edges.end), y)?;
+        Some(positions(place.id, &character))
+    }
+
+    /// Returns a word that the text engine of the platform found, with each formula as a word of its
+    /// own.
+    ///
+    /// The engine reads the source of a formula like other text. It finds words inside a formula and
+    /// takes the signs beside one together with its first letters.
+    ///
+    /// `word` is the word around `position`, or the text that a move to the edge of a word passes. An
+    /// end that is `None` stands for a move that finds no further word. The move then still stops at a
+    /// formula in the rest of the text that is laid out, which is the text that the engine reads.
+    ///
+    /// The result is the formula that holds the place, or that starts there for a question forward and
+    /// ends there for a question backward. Otherwise, it is `word` up to the closest formula on each
+    /// side. It is `None` when the document no longer has the place.
+    pub fn word_beside_formulas(
+        &mut self,
+        position: TextPosition,
+        is_forward: bool,
+        word: &TextSelection,
+    ) -> Option<TextSelection> {
+        if !self.document.has_text_element(position.fragment) {
+            return None;
+        }
+        let held = if is_forward {
+            Some(position.offset)
+        } else {
+            position.offset.checked_sub(1)
+        };
+        let text = self.text_with_formulas(position.fragment);
+        let formula = text
+            .zip(held)
+            .and_then(|(text, offset)| formula_with(&text, offset));
+        if let Some(formula) = formula {
+            return Some(positions(position.fragment, &formula).into());
+        }
+        let here = Some(position);
+        let mut word = *word;
+        if word.start != here {
+            word.start = self
+                .formula_edge(position, word.start, false)
+                .or(word.start);
+        }
+        if word.end != here {
+            word.end = self.formula_edge(position, word.end, true).or(word.end);
+        }
+        Some(word)
+    }
+
+    /// Returns the edge of the first formula that a move from a place outside the formulas comes to, or
+    /// `None` when it comes to `limit` or to the end of the text that is laid out before that.
+    fn formula_edge(
+        &mut self,
+        from: TextPosition,
+        limit: Option<TextPosition>,
+        is_forward: bool,
+    ) -> Option<TextPosition> {
+        let mut fragment = from.fragment;
+        let mut offset = Some(from.offset);
+        loop {
+            if let Some(text) = self.text_with_formulas(fragment) {
+                let offset = offset.unwrap_or(if is_forward { 0 } else { length(&text) });
+                let edge = if is_forward {
+                    let mut edges = text.formulas.iter().map(|formula| formula.range.start);
+                    edges.find(|&start| start >= offset)
+                } else {
+                    let mut edges = text.formulas.iter().map(|formula| formula.range.end);
+                    edges.rfind(|&end| end <= offset)
+                };
+                if let Some(offset) = edge {
+                    let limit = limit.filter(|limit| limit.fragment == fragment);
+                    let is_past = limit.is_some_and(|limit| {
+                        if is_forward {
+                            offset > limit.offset
+                        } else {
+                            offset < limit.offset
+                        }
+                    });
+                    return (!is_past).then_some(TextPosition { fragment, offset });
+                }
+            }
+            if limit.is_some_and(|limit| limit.fragment == fragment) {
+                return None;
+            }
+            let next = if is_forward {
+                self.document.fragment_below(Some(fragment))
+            } else {
+                self.document.fragment_above(Some(fragment))
+            };
+            fragment = next?.id;
+            offset = None;
+        }
+    }
+
+    /// Returns the text of an element with a formula, or `None` for any other element.
+    ///
+    /// Most text has no formula, and the text of a long paragraph takes a while to build.
+    fn text_with_formulas(&mut self, fragment: FragmentId) -> Option<Arc<BlockText>> {
+        let element = self.document.element(fragment)?;
+        let is_formula = |kind| matches!(kind, RecordKind::Math | RecordKind::InlineMath);
+        let mut kinds = element.records.iter().map(|record| record.kind);
+        kinds.any(is_formula).then(|| self.texts.text(fragment))?
+    }
+
+    /// Returns the text on the line of a caret without the character that ends the line, or `None`
+    /// when the element of the caret has no lines.
+    pub fn line_at(&mut self, caret: Caret) -> Option<Range<TextPosition>> {
+        let fragment = caret.position.fragment;
+        let element = self.texts.laid_out(fragment)?;
+        let geometry = self.geometry(fragment, &element);
+        let line = geometry.line_range(geometry.line_of(position(caret))?)?;
+        Some(positions(fragment, &line))
+    }
+
+    /// Returns the paragraph around a place without the line feed that ends it, or the text of the
+    /// table cell around it, as [`TextUnits`] finds them.
+    ///
+    /// The result is `None` when the document no longer has the place.
+    pub fn paragraph_at(&mut self, position: TextPosition) -> Option<Range<TextPosition>> {
+        let text = self.texts.text(position.fragment)?;
+        let paragraph = TextUnits::new(&text, None).paragraph_at(position.offset);
+        Some(positions(position.fragment, &paragraph))
     }
 
     /// Returns the word that the character after a place belongs to, or else the word that ends at
@@ -645,17 +799,15 @@ impl<'a, T> DocumentText<'a, T> {
     fn moved(&mut self, from: Caret, unit: TextUnit, is_forward: bool) -> Option<Caret> {
         let TextPosition { fragment, offset } = from.position;
         if unit == TextUnit::Line {
-            let element = self.texts.laid_out(fragment)?;
-            let geometry = self.geometry(fragment, &element);
-            let line = geometry.line_range(geometry.line_of(position(from))?)?;
+            let line = self.line_at(from)?;
             let place = if is_forward {
                 Position {
-                    offset: line.end,
+                    offset: line.end.offset,
                     affinity: Affinity::Upstream,
                 }
             } else {
                 Position {
-                    offset: line.start,
+                    offset: line.start.offset,
                     affinity: Affinity::Downstream,
                 }
             };
@@ -1127,13 +1279,28 @@ impl CardPoint {
         character.is_some_and(|character| !self.can_mean(geometry, &character))
     }
 
-    /// Returns whether a point on the card can mean a range of the text, which it cannot where the card
-    /// hides the text.
+    /// Returns whether a point on the card can mean a unit of the text, of which the card can show only
+    /// the first or the last character.
+    fn can_mean_unit(
+        &self,
+        geometry: &ElementGeometry<'_>,
+        units: &TextUnits<'_>,
+        unit: &Range<u32>,
+    ) -> bool {
+        let ends = [unit.start, unit.end.saturating_sub(1)].map(|at| units.character_with(at));
+        let mut parts = ends.into_iter().flatten().chain([unit.clone()]);
+        parts.any(|part| self.can_mean(geometry, &part))
+    }
+
+    /// Returns whether a point can mean a range of the text.
+    ///
+    /// On the card, it can where any of the range shows below it. A point beside the card means only text
+    /// that shows enough for [`shown_part`](Self::shown_part).
     fn can_mean(&self, geometry: &ElementGeometry<'_>, range: &Range<u32>) -> bool {
         let areas = geometry.selection_areas(range, &(f64::NEG_INFINITY..f64::INFINITY));
         areas.iter().any(|area| {
             let edges = area.frame.left..area.frame.right;
-            let is_at_point = edges.start <= self.x && self.x <= edges.end;
+            let is_at_point = !self.is_beside && edges.start <= self.x && self.x <= edges.end;
             let shown = self.cut(&edges);
             (is_at_point && shown.end - shown.start > TOLERANCE)
                 || self.shown_part(&edges).is_some()
@@ -1192,6 +1359,12 @@ fn stop(
         (_, true) => Some(units.character_with(offset)?.end),
         (_, false) => Some(units.character_with(offset.checked_sub(1)?)?.start),
     }
+}
+
+/// Returns the formula that holds the code unit at `offset`.
+fn formula_with(text: &BlockText, offset: u32) -> Option<Range<u32>> {
+    let mut formulas = text.formulas.iter().map(|formula| &formula.range);
+    formulas.find(|range| range.contains(&offset)).cloned()
 }
 
 pub(super) fn length(text: &BlockText) -> u32 {
