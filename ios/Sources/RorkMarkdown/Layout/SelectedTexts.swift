@@ -185,6 +185,45 @@ extension CoreDocumentLayout {
         return DocumentCaret(moved)
     }
 
+    /// Returns what a selection covers between two heights of the document, also where a card hides it.
+    ///
+    /// An end that is `nil` lies in another document, and the selection covers all text on that side.
+    /// `card` of an area is its index in `cards`, or their number for text on none of them.
+    func selectedAreas(
+        from start: DocumentTextPosition?,
+        to end: DocumentTextPosition?,
+        in heights: Range<CGFloat>,
+        cards: [RmdTouchCard],
+        keeping texts: SelectedTexts?
+    ) -> [RmdSelectedArea] {
+        var selection = RmdDocumentSelection(from: start, to: end)
+        var capacity = 256
+        while true {
+            var total = 0
+            let areas = [RmdSelectedArea](unsafeUninitializedCapacity: capacity) { buffer, count in
+                total = ask(0) {
+                    rmd_document_layout_selected_areas(
+                        $0,
+                        texts?.texts,
+                        &selection,
+                        heights.lowerBound,
+                        heights.upperBound,
+                        cards,
+                        cards.count,
+                        buffer.baseAddress,
+                        capacity,
+                        $1
+                    )
+                }
+                count = min(total, capacity)
+            }
+            guard total > capacity else {
+                return areas
+            }
+            capacity = total
+        }
+    }
+
     /// Returns a range that holds each character and each formula that it touches as a whole, or `nil`
     /// when the document no longer has one of its ends.
     func wholeCharacters(

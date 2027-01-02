@@ -173,7 +173,7 @@ func openFormulaEndsOnItsLine() async throws {
     let text = layouts[0].text(of: try #require(layouts[0].allFragments().first))
     let layout = text.layout
     let formula = try #require(layout.formulas.first?.range)
-    let frame = try #require(layout.selectionRects(in: formula).first?.rect)
+    let frame = try #require(layout.frames(of: [formula])[0].first)
     for place in [0.2, 0.8] {
         let point = CGPoint(x: frame.minX + place * frame.width, y: frame.midY)
         #expect(text.characterRange(at: point) == formula)
@@ -218,7 +218,7 @@ func tapFindsTheNearerEndOfAFormula() async throws {
         let layout = text.layout
         #expect(layout.formulas.first?.showsSource == showsSource)
         let formula = try #require(layout.formulas.first?.range)
-        let frame = layout.selectionRects(in: formula).reduce(CGRect.null) { $0.union($1.rect) }
+        let frame = layout.frames(of: [formula])[0].reduce(CGRect.null) { $0.union($1) }
         for (place, end) in [(start, formula.lowerBound), (1 - start, formula.upperBound)] {
             let point = CGPoint(x: frame.minX + place * frame.width, y: frame.midY)
             #expect(text.offset(closestTo: point) == end)

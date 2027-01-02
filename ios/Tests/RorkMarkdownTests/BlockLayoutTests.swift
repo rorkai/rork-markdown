@@ -358,7 +358,7 @@ private func leadingEdges(of layout: CoreBlockLayout, isRightToLeft: Bool) -> [C
     var edges: [CGFloat] = []
     for parts in paragraphs {
         for (index, part) in parts.enumerated() {
-            let rects = layout.selectionRects(in: part).map(\.rect)
+            let rects = layout.frames(of: [part])[0]
             guard let first = rects.first else {
                 continue
             }
@@ -366,7 +366,7 @@ private func leadingEdges(of layout: CoreBlockLayout, isRightToLeft: Bool) -> [C
             if index == parts.count - 1 {
                 starts = [first]
                 let characters = part.lazy.compactMap {
-                    layout.selectionRects(in: $0..<$0 + 1).first?.rect
+                    layout.frames(of: [$0..<$0 + 1])[0].first
                 }
                 if let wrapped = characters.first(where: { $0.minY > first.minY }) {
                     starts.append(wrapped)
