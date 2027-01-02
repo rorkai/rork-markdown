@@ -186,7 +186,7 @@ func pageInTheSameTurnAsAJumpTakesTheReaderAlong(
 @MainActor
 @Test(
     "A finished document leaves a reader in place at the end of a list that has lost its last row",
-    arguments: [CellKind.markdownView, .document],
+    arguments: CellKind.allCases,
     [false, true]
 )
 func documentLeavesTheReaderInPlaceAfterARemovedRow(
@@ -205,6 +205,24 @@ func documentLeavesTheReaderInPlaceAfterARemovedRow(
     await list.addRows([MarkdownDocument(paragraphs(6))], laysOutLater: true)
 
     #expect(abs(list.distanceFromTop(ofRow: row) - distance) < 1)
+}
+
+/// The cell of the new row still shows the text of a row that left the screen on the way.
+@MainActor
+@Test(
+    "A reused cell leaves a reader at the end in place when it gets the text of another message",
+    arguments: ListKind.allCases
+)
+func reusedCellLeavesTheReaderInPlace(kind: ListKind) async throws {
+    let list = try await ListOfDocuments(kind: kind, cells: .text)
+    list.view.contentOffset.y = 0
+    await list.settle()
+    await list.scrollToEnd(steps: 8)
+    let distance = list.distanceFromTop(ofRow: 15)
+    await list.addRows([MarkdownDocument(paragraphs(12))])
+
+    try #require(list.rowsInReusedCells.contains(16))
+    #expect(abs(list.distanceFromTop(ofRow: 15) - distance) < 1)
 }
 
 @MainActor
@@ -701,6 +719,9 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         try #require(end > height && abs(view.contentOffset.y - end) < 1)
     }
 
+    /// The rows that got a cell with the content of another document, in the lists with SwiftUI cells.
+    private(set) var rowsInReusedCells: Set<Int> = []
+
     /// The number of rows.
     var rowCount: Int {
         documents.count
@@ -880,6 +901,9 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         if let cell = cell as? TableCell {
             show(documents[indexPath.row], in: cell.markdownView)
         } else {
+            if cell.contentConfiguration != nil {
+                rowsInReusedCells.insert(indexPath.row)
+            }
             cell.contentConfiguration = content(for: documents[indexPath.row])
         }
         willReturnCell()
@@ -902,6 +926,9 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         if let cell = cell as? ListCell {
             show(documents[indexPath.item], in: cell.markdownView)
         } else if let cell = cell as? UICollectionViewListCell {
+            if cell.contentConfiguration != nil {
+                rowsInReusedCells.insert(indexPath.item)
+            }
             cell.contentConfiguration = content(for: documents[indexPath.item])
         }
         return cell
