@@ -28,6 +28,9 @@ public struct MarkdownScrollAdjustment: Equatable, Sendable {
     /// also follow the end when the app adds other content below a document that has changed, such as a
     /// row of buttons, until the reader touches the scroll view.
     ///
+    /// A scroll view opens at its top, even if its text is still growing. A reader follows the end once the
+    /// scroll view reaches it, or once a text grows while all of the content fits on the screen.
+    ///
     /// In a `UITableView`, the Markdown views only follow the end, once the reader or your app has
     /// scrolled to it. A scroll view with too little content to scroll therefore stays at its top
     /// as a document grows past the bottom edge. When the table view takes a new width, for example

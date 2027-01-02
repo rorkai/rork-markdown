@@ -86,6 +86,16 @@ If you apply that snapshot in `viewDidLoad()`, scroll in the first `viewIsAppear
 scroll in `viewDidLoad()` comes too early, and the chat then opens far above its end (iOS 26.5 and
 27.2 simulators, 2026-12-24).
 
+If you scroll to a row instead, call `layoutIfNeeded()` first as well.
+
+```swift
+collectionView.layoutIfNeeded()
+collectionView.scrollToItem(at: latestMessage, at: .bottom, animated: false)
+```
+
+Without that call, the collection view has no rows yet and the scroll does nothing. The chat then
+opens at its first message, as a list of labels does (iOS 26.5 and 27.2 simulators, 2027-01-01).
+
 The Markdown views then keep the chat at its end while the rows take their heights and while a reply
 grows. If your app adds messages in the same moment, add them before this scroll, and the chat goes
 to the end of those messages. Scroll to the end again when the reader sends a message. An animated

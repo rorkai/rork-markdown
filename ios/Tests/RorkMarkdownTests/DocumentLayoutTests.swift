@@ -2758,15 +2758,18 @@ func firstChangeAfterAViewJoinsAnEmptyScrollViewKeepsTheOffset() throws {
 }
 
 @MainActor
-@Test("A reader at the top stays there when the document fits the scroll view for a moment")
-func readerAtTheTopStaysWhenTheDocumentFitsForAMoment() async throws {
+@Test(
+    "A reader at the top or below it stays there when the document fits the scroll view for a moment",
+    arguments: [0, 40] as [CGFloat]
+)
+func readerStaysWhenTheDocumentFitsForAMoment(place: CGFloat) async throws {
     let jobs = HeldJobs()
     let (layout, tall) = rowsAndCode(rows: 18, jobs: jobs)
     let host = try ScrolledDocument(layout)
     host.attach()
     host.resize()
     host.scroll(to: host.end - 20)
-    host.scroll(to: 0)
+    host.scroll(to: place)
     layout.setStyle(tall)
     host.resize()
     try #require(host.scrollView.contentSize.height <= host.scrollView.bounds.height)
@@ -2774,9 +2777,9 @@ func readerAtTheTopStaysWhenTheDocumentFitsForAMoment() async throws {
     jobs.startNext()
     await layout.waitForLayout()
     host.resize()
-    try #require(host.end > 0)
+    try #require(host.end > place)
 
-    #expect(host.scrollView.contentOffset.y == 0)
+    #expect(host.scrollView.contentOffset.y == place)
 }
 
 extension SelectionTests {
@@ -3137,13 +3140,27 @@ func readerOfTheFirstLineOfAClearedDocumentFollowsTheNextDocument() throws {
 
 @MainActor
 @Test(
-    "A reader at the end of an empty document follows the text that a parse off the main actor brings"
+    "A reader of an empty document follows the text of a parse only if another text has grown",
+    arguments: [true, false]
 )
-func readerAtTheEndOfAnEmptyDocumentFollowsTheTextOfAParse() throws {
+func readerOfAnEmptyDocumentFollowsTheTextOfAParse(hasGrowingText: Bool) async throws {
     let layout = makePendingLayout(TestDocument([]), jobs: HeldJobs())
     let host = try ScrolledDocument(layout)
     host.attach()
+    let next = DocumentStorage(width: layout.width, style: TextSize.standard.style)
+    next.update(text: "First\n\n", isComplete: false)
+    await next.layout.waitForLayout()
+    let view = MarkdownSurfaceView(frame: CGRect(x: 0, y: 0, width: layout.width, height: 1))
+    view.keepsVisibleContentInPlace = true
+    view.layout = next.layout
+    host.viewBelow = view
+    host.scrollView.addSubview(view)
     host.resize()
+    if hasGrowingText {
+        next.append("Second\n\n")
+        await next.layout.waitForLayout()
+        host.resize()
+    }
     let rows = TestList(items: (0..<60).map { (nil, [.paragraph([.text("Row \($0)")])]) })
     let document = TestDocument([.list(rows)])
     layout.waitForBlocks(of: String(repeating: "Row\n\n", count: 60))
@@ -3151,7 +3168,7 @@ func readerAtTheEndOfAnEmptyDocumentFollowsTheTextOfAParse() throws {
     host.resize()
 
     #expect(host.end > 0)
-    #expect(host.scrollView.contentOffset.y == host.end)
+    #expect(host.scrollView.contentOffset.y == (hasGrowingText ? host.end : 0))
 }
 
 /// Lays out a document as a view does when it scrolls up from a laid-out fragment, and returns the
