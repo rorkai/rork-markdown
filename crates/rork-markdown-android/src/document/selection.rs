@@ -9,9 +9,8 @@ use std::sync::Arc;
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::document::{
     CardContent, CopiedText, DocumentText, HeldSelection, KeptTexts, LaidOutText, PlacedCard,
-    TextPosition, TextSelection, TextUnit,
+    SelectedArea, TextPosition, TextSelection, TextUnit,
 };
-use rork_markdown_layout::element_geometry::SelectionArea;
 
 use super::{Document, Shown, with_document};
 use crate::card::CardId;
@@ -307,17 +306,15 @@ impl Document {
             let is_shown = columns.is_none_or(|columns| {
                 (columns.start - TOLERANCE..=columns.end + TOLERANCE).contains(&frame.left)
             });
-            let holds = |area: &&SelectionArea| {
+            let holds = |area: &&SelectedArea| {
                 if is_end {
                     area.contains_end
                 } else {
                     area.contains_start
                 }
             };
-            let area = areas.iter().find(holds).map(|area| area.frame);
-            let is_left = area.map_or(!is_end, |area| {
-                (frame.left - area.left).abs() < (area.right - frame.left).abs()
-            });
+            let area = areas.iter().find(holds);
+            let is_left = area.map_or(!is_end, |area| area.is_right_to_left == is_end);
             let numbers = [
                 i32::from(is_shown && is_laid_out),
                 whole(frame.left),

@@ -1656,9 +1656,21 @@ package final class DocumentLayout {
         to bottom: CGFloat,
         scrolledBy offsets: [CardID: CGFloat]
     ) -> [RmdTouchCard] {
+        placedTouchCards(from: top, to: bottom, scrolledBy: offsets).map(\.card)
+    }
+
+    /// Returns what ``touchCards(from:to:scrolledBy:)`` returns, with the name of each card and the edges
+    /// of its content.
+    ///
+    /// The views of renderers have no name.
+    func placedTouchCards(
+        from top: CGFloat,
+        to bottom: CGFloat,
+        scrolledBy offsets: [CardID: CGFloat]
+    ) -> [(id: CardID?, content: Range<CGFloat>, card: RmdTouchCard)] {
         let place = CGRect(x: 0, y: top, width: 0, height: bottom.nextUp - top)
         let blocks = cards(in: place).filter { $0.kind != .formulaPiece }.map { card in
-            RmdTouchCard(
+            let touched = RmdTouchCard(
                 block: card.id.block,
                 frame: card.frame,
                 columns: card.kind.columns(
@@ -1667,24 +1679,28 @@ package final class DocumentLayout {
                 ),
                 offset: offset(of: card.id, in: offsets)
             )
+            return (id: CardID?(card.id), content: card.content, card: touched)
         }
         let formulas = fragments(drawingIn: place).flatMap { fragment in
             fragment.layout.formulaCards.map { formula in
                 let id = CardID(block: fragment.id.block, formulaPiece: formula.id)
-                return RmdTouchCard(
+                let touched = RmdTouchCard(
                     formula,
                     in: fragment,
                     offset: offset(of: id, in: offsets)
                 )
+                return (id: CardID?(id), content: formula.content, card: touched)
             }
         }
         let views = customBlocks(in: place).map { block in
-            RmdTouchCard(
+            let columns = block.frame.minX..<block.frame.maxX
+            let touched = RmdTouchCard(
                 block: block.id,
                 frame: block.frame,
-                columns: block.frame.minX..<block.frame.maxX,
+                columns: columns,
                 offset: 0
             )
+            return (id: CardID?.none, content: columns, card: touched)
         }
         return blocks + formulas + views
     }

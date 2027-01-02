@@ -47,11 +47,11 @@ impl LaidOutText for SelectedTexts<'_> {
         let place = self.layout.fragment(id)?;
         let shown = place.fragment.value.as_ref()?;
         let element = self.layout.element(id)?;
+        let known = self.lines.and_then(|lines| lines.of(shown.drawn()));
+        if known.is_some() {
+            return known;
+        }
         self.kept.element(place.serial, || {
-            let known = self.lines.and_then(|lines| lines.of(shown.drawn()));
-            if known.is_some() {
-                return known;
-            }
             self.platform
                 .keep_images_of(Some(&**shown.drawn()), element);
             let mut lines = LineHost(&mut self.platform);

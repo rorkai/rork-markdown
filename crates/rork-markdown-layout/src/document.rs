@@ -161,7 +161,9 @@ pub use resize::KeptFragments;
 pub use selection_lines::{HeldSelection, SelectionLines};
 pub use style::{BlockValues, DocumentStyle};
 pub(crate) use text::TextVersion;
-pub use text::{Caret, DocumentText, LaidOutText, TextPosition, TextSelection, TextUnit};
+pub use text::{
+    Caret, DocumentText, LaidOutText, SelectedArea, TextPosition, TextSelection, TextUnit,
+};
 pub use touch::{
     CardContent, Frame, PlacedCard, TaskBox, TaskReach, TouchTargets, Touchable, TouchedLink,
     TouchedTaskBox,

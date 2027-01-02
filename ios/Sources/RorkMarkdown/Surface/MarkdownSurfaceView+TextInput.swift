@@ -294,13 +294,7 @@ extension MarkdownSurfaceView: TouchedTextView, UITextInteractionDelegate {
         if isInTextInteraction {
             showHighlight(rects)
         }
-        return rects.enumerated().map { index, part in
-            SurfaceSelectionRect(
-                part,
-                containsStart: index == 0,
-                containsEnd: index == rects.count - 1
-            )
-        }
+        return rects.map(SurfaceSelectionRect.init)
     }
 
     /// Returns the position nearest to a point, which is still on the text that a finger landed on.
@@ -641,13 +635,9 @@ final class SurfaceTextRange: UITextRange {
 /// A rectangle that a selection covers in a ``MarkdownSurfaceView``.
 final class SurfaceSelectionRect: UITextSelectionRect {
     private let part: DocumentSelectionRect
-    private let isStart: Bool
-    private let isEnd: Bool
 
-    init(_ part: DocumentSelectionRect, containsStart: Bool, containsEnd: Bool) {
+    init(_ part: DocumentSelectionRect) {
         self.part = part
-        isStart = containsStart
-        isEnd = containsEnd
     }
 
     override var rect: CGRect {
@@ -659,11 +649,11 @@ final class SurfaceSelectionRect: UITextSelectionRect {
     }
 
     override var containsStart: Bool {
-        isStart
+        part.containsStart
     }
 
     override var containsEnd: Bool {
-        isEnd
+        part.containsEnd
     }
 
     override var isVertical: Bool {
