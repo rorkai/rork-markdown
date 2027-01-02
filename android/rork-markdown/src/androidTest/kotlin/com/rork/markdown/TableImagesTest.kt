@@ -48,6 +48,36 @@ internal class TableImagesTest {
         }
     }
 
+    /** The text decides how many columns a table has, and each picture takes memory of the app. */
+    @Test
+    fun aPictureFarBesideTheCardLoadsOnceTheTableScrollsThere() {
+        for (word in listOf("Word", "كلمة")) {
+            loader.loads.clear()
+            val cells = (0 until 40).joinToString(" | ") { "![$word]($it)" }
+            val names = (0 until 40).joinToString(" | ") { word }
+            val view = viewInWindow("| $names |\n|${" - |".repeat(40)}\n| $cells |")
+            TestScreen(view).use { screen ->
+                screen.rest()
+                val (offsets, width) =
+                    screen.onScreen { view.cards.single().let { it.offsets to it.frame.width() } }
+                val end = if (offsets.last > 0) offsets.last else offsets.first
+                for (offset in listOf(0, end / 2, 0)) {
+                    screen.frame { view.scroll(view.cards.single(), offset) }
+                    screen.rest()
+                    val near = screen.onScreen {
+                        val card = view.cards.single().frame
+                        val left = card.left + offset - width / 2
+                        val right = card.right + offset + width / 2
+                        view.boxes().filter { it.frame.right > left && it.frame.left < right }
+                    }
+                    assertTrue(near.size in 3..20, "${near.size}")
+                    val open = screen.onScreen { loader.open.toSet() }
+                    assertEquals(near.map { it.image.source }.toSet(), open, "$word at $offset")
+                }
+            }
+        }
+    }
+
     @Test
     fun aTapFindsThePictureWhereTheTableShowsIt() {
         val view = viewInWindow()

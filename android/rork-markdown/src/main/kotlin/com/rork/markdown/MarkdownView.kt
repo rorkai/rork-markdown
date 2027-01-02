@@ -1050,7 +1050,7 @@ public class MarkdownView @JvmOverloads constructor(
         core.startJob()
         if (drawsText) {
             if (isHardwareAccelerated) contentFades.follow(core)
-            documentImages.follow(core, windowHeights())
+            documentImages.follow(core, windowHeights(), document.cardOffsets)
         }
         if (this.document === document) textSelection.follow(drawnHeights())
         keyboardFocus.followFrame()
