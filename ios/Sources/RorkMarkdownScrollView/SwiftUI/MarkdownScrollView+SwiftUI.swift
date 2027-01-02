@@ -140,7 +140,7 @@ nonisolated private struct ItemContent<Content: View>: RemovableContent {
 /// The content of a hosting view that can go away while the view stays.
 protocol RemovableContent: View {
     /// A view that shows nothing.
-    static var none: Self { get }
+    nonisolated static var none: Self { get }
 }
 
 extension RemovableContent {
