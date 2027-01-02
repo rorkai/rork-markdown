@@ -173,6 +173,10 @@ final class ScrollAnchor {
 
         /// Whether the latest move went past the end, and not by the growth of rows above the reader.
         var wentPastEnd: Bool
+
+        /// Whether the latest move took back a scroll of the views, as UIKit can do before the content gets
+        /// less height.
+        var undoesScroll: Bool
     }
 
     /// The place before the latest move of a collection view's offset, or `nil` if the reader made
@@ -2622,9 +2626,11 @@ final class ScrollAnchor {
                 among: changedRows(in: list),
                 in: list
             )
+        let undoesScroll = list.contentOffset.y == offsetBeforeMove
         if var earlier = anchorBeforeMove, !followsEnd || earlier.followsEnd {
             earlier.distance += distance
             earlier.wentPastEnd = wentPastEnd
+            earlier.undoesScroll = undoesScroll
             return earlier
         }
         stopMovingWithTextOfOtherView(in: scrollView)
@@ -2648,7 +2654,8 @@ final class ScrollAnchor {
             placeInRow: placeInRow,
             rowsAtEnd: rowsAtEnd,
             wait: wait,
-            wentPastEnd: wentPastEnd
+            wentPastEnd: wentPastEnd,
+            undoesScroll: undoesScroll
         )
     }
 
@@ -2983,6 +2990,8 @@ final class ScrollAnchor {
                 }
             } else if earlier.wentPastEnd, isScrollToEndUnfinished {
                 take(from: list)
+            } else if latestGrowthInTurn == 0, earlier.undoesScroll {
+                anchorBeforeMove = earlier
             }
         }
         recognizedGrowth = 0

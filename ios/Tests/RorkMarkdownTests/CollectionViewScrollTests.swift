@@ -1084,9 +1084,13 @@ func readerFollowsAListThatPutsItsOffsetBackAgain() async throws {
     }
 }
 
+/// UIKit can report the height of the content again in between, as a change that changes nothing.
 @MainActor
-@Test("A reader stays at the end when a list undoes a scroll by a height that its content loses")
-func readerStaysAtTheEndOfAListThatUndoesAScroll() async throws {
+@Test(
+    "A reader stays at the end when a list undoes a scroll by a height that its content loses",
+    arguments: [false, true]
+)
+func readerStaysAtTheEndOfAListThatUndoesAScroll(reportsHeightAgain: Bool) async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd()
     let offset = list.view.contentOffset.y
@@ -1095,10 +1099,34 @@ func readerStaysAtTheEndOfAListThatUndoesAScroll() async throws {
     try #require(growth > 0)
 
     list.view.contentOffset.y = offset
+    if reportsHeightAgain {
+        list.reportHeightAgain()
+    }
     list.grow([3: -growth])
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
     await list.stream(titled(10))
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+/// The scroll of the app and the move of UIKit for the rows are then two moves, although the content kept its
+/// height in between.
+@MainActor
+@Test(
+    "A text stays in place when rows above grow after the app has scrolled up from the end",
+    arguments: [[0: 300], [1: 150, 2: 30]]
+)
+func textStaysInPlaceWhenRowsGrowAfterAScrollOfTheApp(growth: [Int: CGFloat]) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 300
+    list.reportHeightAgain()
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+    list.grow(growth)
+    await list.stream(titled(41))
+
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
 
 @MainActor
@@ -2690,6 +2718,12 @@ private final class ListWithRowsAroundADocument {
     /// The largest content offset at which the collection view rests.
     var end: CGFloat {
         view.contentSize.height - view.bounds.height
+    }
+
+    /// Gives the content the height that it has, which UIKit reports as a change.
+    func reportHeightAgain() {
+        let size = view.contentSize
+        view.contentSize = size
     }
 
     /// Scrolls to the end once the document shows, so that its view sees the reader get there.
