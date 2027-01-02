@@ -3888,8 +3888,9 @@ final class ScrollAnchor {
     /// - Returns: The end of the content if the reader follows the end and has no finger on the
     ///   scroll view, or as far past it as the offset is while UIKit bounces it back. Otherwise the
     ///   place moved by `shift`, which stops at the top and at the end of the content and where the
-    ///   row with the text of the place would leave the screen. If the reader drags the scroll view or it
-    ///   decelerates, it stops only where the scroll view would be farther past the end than the reader took it.
+    ///   row with the text of the place would leave the screen. It stops nowhere if the reader drags
+    ///   the scroll view or it decelerates. Only in a turn, the scroll view then goes no farther past the end
+    ///   than the reader took it.
     func target(
         in scrollView: UIScrollView,
         shift: CGFloat,
@@ -3902,7 +3903,8 @@ final class ScrollAnchor {
             return scrollView.isDecelerating ? end + bounce : end
         }
         if scrollView.isTracking || scrollView.isDecelerating {
-            return min(offset + shift, max(scrollView.contentOffset.y, end + distancePastEnd))
+            let farthest = max(scrollView.contentOffset.y, end + distancePastEnd)
+            return isInTurn ? min(offset + shift, farthest) : offset + shift
         }
         let offset = offsetWithRowOnScreen(in: scrollView, closestTo: offset + shift)
         return max(-scrollView.adjustedContentInset.top, min(offset, end))
