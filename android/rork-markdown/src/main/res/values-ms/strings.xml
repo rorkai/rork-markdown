@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">Salin Pautan</string>
     <string name="markdown_link">Pautan</string>
     <string name="markdown_open_link">Buka Pautan</string>
+    <string name="markdown_share">Kongsi</string>
     <string name="markdown_share_link">Kongsi…</string>
     <string name="markdown_text_too_long_to_copy">Teks ini terlalu panjang untuk disalin.</string>
 </resources>

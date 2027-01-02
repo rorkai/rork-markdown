@@ -39,16 +39,16 @@ internal fun Context.openLink(address: Uri) {
 }
 
 /**
- * Lets the reader pick an app that gets the address of a link as text, or does nothing for an address
+ * Lets the reader pick an app that gets a text, such as the address of a link, or does nothing for one
  * that is too long for Android to pass on.
  */
-internal fun Context.shareLink(destination: String) {
-    val intent =
-        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, destination)
+internal fun Context.shareText(text: String) {
+    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     start(Intent.createChooser(intent, null))
 }
 
-private fun Context.start(intent: Intent) {
+/** Starts an activity of another app, or does nothing if Android refuses it. */
+internal fun Context.start(intent: Intent) {
     if (activity() == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         startActivity(intent)

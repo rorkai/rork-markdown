@@ -23,7 +23,7 @@ use gestures::{Handle, caret, joined};
 pub(super) use texts::SelectedTexts;
 
 /// Returns the functions that `CoreLibrary` declares for the selection in a document.
-pub fn functions() -> [NativeMethod; 8] {
+pub fn functions() -> [NativeMethod; 9] {
     [
         NativeMethod::new(c"documentSelect", c"(JFFI[B)Z", select as *const _),
         NativeMethod::new(c"documentDragSelection", c"(JFF[B)V", drag as *const _),
@@ -35,6 +35,7 @@ pub fn functions() -> [NativeMethod; 8] {
             c"(J)Z",
             has_text_to_copy as *const _,
         ),
+        NativeMethod::new(c"documentCopyFits", c"(JI)Z", copy_fits as *const _),
         NativeMethod::new(c"documentSelectionAreas", c"(JII[B)[B", areas as *const _),
         NativeMethod::new(c"documentSelectedText", c"(JI)[B", copy as *const _),
     ]
@@ -257,6 +258,17 @@ impl Document {
             text.has_text_to_copy(&selection)
         });
         has_text.unwrap_or_default()
+    }
+
+    /// Returns whether a copy of the selection has at most `length` UTF-16 code units of plain text.
+    fn copy_fits(&mut self, length: usize) -> bool {
+        let Some(selection) = self.selection() else {
+            return true;
+        };
+        let fits = self.ask(&ScrolledCards(Vec::new()), None, |text| {
+            text.copy_fits(&selection, length)
+        });
+        fits.unwrap_or(true)
     }
 
     fn copied(&mut self) -> Option<CopiedText> {
@@ -497,6 +509,22 @@ pub(super) unsafe extern "system" fn has_text_to_copy(
     unsafe {
         call(environment, |_| {
             with_document(document, |document| Ok(document.has_text_to_copy()))
+        })
+    }
+}
+
+/// Returns what [`Document::copy_fits`] describes.
+pub(super) unsafe extern "system" fn copy_fits(
+    environment: *mut RawEnvironment,
+    _library: Reference,
+    document: i64,
+    length: i32,
+) -> bool {
+    // SAFETY: As in `select`.
+    unsafe {
+        call(environment, |_| {
+            let length = length.try_into().unwrap_or_default();
+            with_document(document, |document| Ok(document.copy_fits(length)))
         })
     }
 }

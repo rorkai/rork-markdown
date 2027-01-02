@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">העתקת הקישור</string>
     <string name="markdown_link">קישור</string>
     <string name="markdown_open_link">פתיחת הקישור</string>
+    <string name="markdown_share">שיתוף</string>
     <string name="markdown_share_link">שיתוף…</string>
     <string name="markdown_text_too_long_to_copy">הטקסט הזה ארוך מדי להעתקה.</string>
 </resources>

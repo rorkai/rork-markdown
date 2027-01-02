@@ -378,6 +378,30 @@ fn a_copy_without_a_character_is_empty_in_every_form() -> Result {
     Ok(())
 }
 
+/// The plain text has what the source does not, such as an empty line between two blocks. The party
+/// popper takes two code units.
+#[test]
+fn a_copy_fits_in_the_length_of_its_plain_text() -> Result {
+    for markdown in [
+        "One 🎉",
+        "One\n\n- [x] two\n\n| a | b |\n| - | - |\n| c | $x^2$ |",
+        "```\n```\n\n1. One\n\n       code\n\n---\n\nTwo\n\n```\n```",
+        "| | a |\n| - | - |\n| | |\n\nOne\\\ntwo",
+        "---",
+    ] {
+        let layout = lay_out(markdown, true, None)?;
+        let mut kept = KeptText(&layout);
+        let mut text = DocumentText::new(&layout, &[], &mut kept);
+        let whole = text.whole_text().ok_or("no text")?.into();
+        let length = text.copied(&whole).plain_text().encode_utf16().count();
+        assert!(text.copy_fits(&whole, length), "{markdown:?}");
+        if let Some(shorter) = length.checked_sub(1) {
+            assert!(!text.copy_fits(&whole, shorter), "{markdown:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Copies whole documents and the texts of views, where a text that starts with `@` is a view.
 fn copied_together(items: &[&str]) -> Result<CopiedItems> {
     let mut copied = CopiedItems::new();

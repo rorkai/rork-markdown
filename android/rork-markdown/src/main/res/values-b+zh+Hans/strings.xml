@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">拷贝链接</string>
     <string name="markdown_link">链接</string>
     <string name="markdown_open_link">打开链接</string>
+    <string name="markdown_share">共享</string>
     <string name="markdown_share_link">共享…</string>
     <string name="markdown_text_too_long_to_copy">此文本过长，无法复制。</string>
 </resources>

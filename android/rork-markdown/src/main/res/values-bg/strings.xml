@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">Копирай връзка</string>
     <string name="markdown_link">Връзка</string>
     <string name="markdown_open_link">Отвори връзка</string>
+    <string name="markdown_share">Сподели</string>
     <string name="markdown_share_link">Сподели…</string>
     <string name="markdown_text_too_long_to_copy">Този текст е твърде дълъг за копиране.</string>
 </resources>

@@ -198,3 +198,20 @@ The text decides which addresses it has, and your app may show text that it did 
 ## React to taps
 
 A tap on a link opens it, and a long press selects text. The page of [MarkdownView][com.rork.markdown.MarkdownView] describes the listeners for links, images and the boxes of tasks, and how an app adds entries to the menu of selected text.
+
+## Let other apps take selected text
+
+The menu of selected text has "Copy", "Share" and "Select all", as that of a `TextView`. Below the entries of your app, it lists the apps on the phone that take selected text, such as a translator. Nothing leaves your app before the reader chooses an entry.
+
+Since Android 11, an app sees most of these apps only if its manifest asks for them. The library does not ask in its own manifest, because that would let every app with the library find out which of them a reader has. Add this element to the manifest of your app.
+
+```xml
+<queries>
+    <intent>
+        <action android:name="android.intent.action.PROCESS_TEXT" />
+        <data android:mimeType="text/plain" />
+    </intent>
+</queries>
+```
+
+Android limits how much one app can pass on to another. A selection of more than 100,000 characters can still be copied, but its menu leaves out "Share" and the other apps.

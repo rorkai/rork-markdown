@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">Copia l’enllaç</string>
     <string name="markdown_link">Enllaç</string>
     <string name="markdown_open_link">Obre l’enllaç</string>
+    <string name="markdown_share">Comparteix</string>
     <string name="markdown_share_link">Comparteix…</string>
     <string name="markdown_text_too_long_to_copy">Aquest text és massa llarg per copiar-lo.</string>
 </resources>

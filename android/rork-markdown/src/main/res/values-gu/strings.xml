@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">લિંક કૉપિ કરો</string>
     <string name="markdown_link">લિંક</string>
     <string name="markdown_open_link">લિંક ખોલો</string>
+    <string name="markdown_share">શેર કરો</string>
     <string name="markdown_share_link">શેર કરો…</string>
     <string name="markdown_text_too_long_to_copy">આ ટેક્સ્ટ કૉપિ કરવા માટે ખૂબ લાંબી છે.</string>
 </resources>

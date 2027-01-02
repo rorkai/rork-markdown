@@ -5,6 +5,7 @@
     <string name="markdown_copy_link">Zkopírovat odkaz</string>
     <string name="markdown_link">Odkaz</string>
     <string name="markdown_open_link">Otevřít odkaz</string>
+    <string name="markdown_share">Sdílet</string>
     <string name="markdown_share_link">Sdílet…</string>
     <string name="markdown_text_too_long_to_copy">Tento text je příliš dlouhý na zkopírování.</string>
 </resources>
