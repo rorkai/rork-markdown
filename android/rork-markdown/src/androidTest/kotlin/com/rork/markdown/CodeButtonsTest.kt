@@ -12,6 +12,7 @@ import android.view.PointerIcon
 import android.view.View
 import android.view.WindowInsets
 import com.rork.markdown.drawing.CodeRows
+import com.rork.markdown.touch.Clock
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,22 +27,25 @@ internal class CodeButtonsTest {
     @Test
     fun aTapOnTheButtonCopiesTheCodeAndShowsACheckMarkForAWhile() {
         lateinit var view: MarkdownView
-        onMainThread { view = viewOf("Text\n\n> ```js\n> a\n>\n>   b\n> ```\n") }
+        val clock = TestClock()
+        onMainThread {
+            view = viewOf("Text\n\n> ```js\n> a\n>\n>   b\n> ```\n")
+            view.textTaps.codeButtons.clock = clock
+        }
         TestScreen(view).use { screen ->
             val row = screen.onScreen { view.row() }
             fun symbol() = screen.pictureOf(view).pixelsIn(view.frame(row.symbol))
             screen.waitForFocus()
             val before = symbol()
-            screen.onScreen { view.tapOn(row) }
+            screen.onScreen {
+                view.tapOn(row)
+                clock.now += LONGEST_FADE
+            }
             screen.rest()
             assertEquals("a\n\n  b", screen.onScreen { view.copiedText() })
-            val copied = symbol()
-            assertNotEquals(before, copied)
-            val limit = SystemClock.uptimeMillis() + LONGEST_WAIT
-            while (symbol() == copied) {
-                check(SystemClock.uptimeMillis() < limit) { "The check mark never goes." }
-                screen.idleFrame()
-            }
+            assertNotEquals(before, symbol())
+            screen.frame { clock.runNext() }
+            screen.onScreen { clock.now += LONGEST_FADE }
             screen.rest()
             assertEquals(before, symbol())
 
@@ -54,10 +58,12 @@ internal class CodeButtonsTest {
     @Test
     fun aCheckMarkMovesWithItsCodeAndGoesWithItsText() = onMainThread {
         val view = viewOf("```js\na")
+        val clock = TestClock()
+        view.textTaps.codeButtons.clock = clock
         fun symbol(row: CodeRows.Row) = view.picture().pixelsIn(view.frame(row.symbol))
         val before = symbol(view.row())
         view.tapOn(view.row())
-        SystemClock.sleep(200)
+        clock.now += LONGEST_FADE
         val copied = symbol(view.row())
         assertNotEquals(before, copied)
         view.document!!.append("b\nc")
@@ -290,5 +296,25 @@ internal class CodeButtonsTest {
     }
 }
 
-/** How long in milliseconds a test waits for a check mark to go, which a reader can lengthen. */
-private const val LONGEST_WAIT = 30_000L
+/** A clock that stands still until a test moves it, on the main thread. */
+private class TestClock : Clock {
+    override var now = 0L
+
+    /** The work that waits, each with its time. */
+    private val waiting = mutableListOf<Pair<Long, () -> Unit>>()
+
+    override fun runAfter(milliseconds: Long, work: () -> Unit) {
+        waiting += now + milliseconds to work
+    }
+
+    /** Moves to the time of the work that comes next, and runs it. */
+    fun runNext() {
+        val next = waiting.minBy { it.first }
+        waiting -= next
+        now = next.first
+        next.second()
+    }
+}
+
+/** A time in milliseconds after which one symbol is certain to have become the other. */
+private const val LONGEST_FADE = 1_000L
