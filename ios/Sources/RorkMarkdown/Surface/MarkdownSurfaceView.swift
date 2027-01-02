@@ -69,6 +69,7 @@ package final class MarkdownSurfaceView: UIView {
             scrollAnchor?.stopMovingWithText(of: self)
             positionAtAnchor = nil
             heightAfterLatestPass = nil
+            rowHeightCheck = RowHeightCheck()
             shownResets = layout?.resets ?? 0
             shownUpdateCount = layout?.updateCount ?? 0
             touchedLink = nil
@@ -201,7 +202,7 @@ package final class MarkdownSurfaceView: UIView {
 
     /// The height of the document after the latest layout pass, or `nil` before the first pass
     /// since the view came on screen or got another document.
-    private var heightAfterLatestPass: CGFloat?
+    private(set) var heightAfterLatestPass: CGFloat?
 
     /// The check of the height of the view's row.
     var rowHeightCheck = RowHeightCheck()
@@ -209,12 +210,12 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the next frame runs ``checkRowHeight()``.
     var isRowHeightCheckScheduled = false
 
-    /// The cell that a view measures to compare the height of its row, or `nil` between the
-    /// comparisons.
+    /// The cell that a view measures to compare the height of its row or asks to measure itself, or
+    /// `nil` at any other time.
     ///
-    /// A cell can lay out its Markdown views while it measures its content, for example at another
-    /// width. The heights that the documents have in between start no check. A view that keeps such
-    /// a height starts one in its next layout pass.
+    /// A cell can lay out its Markdown views meanwhile, for example at another width. The heights that
+    /// the documents have in between start no check and no request. A view that keeps such a height
+    /// starts a check in its next layout pass.
     static weak var measuredCell: UIView?
 
     /// The distance that the content at the anchor has moved since the view last called
@@ -686,6 +687,7 @@ package final class MarkdownSurfaceView: UIView {
             takeDocument()
             setParentOfHostingControllers(pageController)
             heightAfterLatestPass = nil
+            rowHeightCheck = RowHeightCheck()
         }
         observeScrollView()
         removeFades()
@@ -757,7 +759,7 @@ package final class MarkdownSurfaceView: UIView {
         let height = intrinsicContentSize.height
         if Self.measuredCell == nil || Self.measuredCell !== enclosingCell {
             if heightAfterLatestPass == nil {
-                rowHeightCheck = RowHeightCheck(isPending: true)
+                rowHeightCheck.isPending = true
             }
             if height != heightBeforePass || height != heightAfterLatestPass ?? height {
                 rowHeightCheck.isPending = true
@@ -895,11 +897,11 @@ package final class MarkdownSurfaceView: UIView {
                 in: scrollView,
                 startsOver: startsOver && !scrollAnchor.movesWithTextOfOtherView(than: self),
                 hasSelection: hasSelection(in: scrollView),
+                document: layout,
                 isUpdate: isUpdate,
                 replacesText: replacesText,
                 showsOpenDocument: showsOpenDocument,
-                replacesDocumentInRow: replacesDocumentInRow,
-                waitsForRow: isInCellWithoutRow && !isInHeaderOrFooter
+                replacesDocumentInRow: replacesDocumentInRow
             )
             showsNewDocument = false
             if startsOver
@@ -990,6 +992,7 @@ package final class MarkdownSurfaceView: UIView {
         hasChangeToShow = false
         let shift = unreportedAnchorShift
         unreportedAnchorShift = 0
+        giveRowItsHeightAtOnce()
         invalidateIntrinsicContentSize()
         if selection != nil {
             updateSelectionDisplay()

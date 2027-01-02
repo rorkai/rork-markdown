@@ -1256,6 +1256,52 @@ func lineStaysIfAListMeasuresARowAfterTheOneBelowIt(rowsBeforeView: Int) async t
     #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
 
+/// With an open keyboard, a list in landscape shows only a few lines.
+///
+/// The row of the line can then leave the screen as it gets shorter, and the document above it takes the new
+/// width first. The app can add a row below the line in the same update.
+@MainActor
+@Test(
+    "A line stays in place if rows come above it just before its row leaves the screen in a turn",
+    arguments: [[], [150]] as [[CGFloat]]
+)
+func lineStaysIfRowsComeAboveItBeforeItsRowLeavesTheScreen(rowsBelow: [CGFloat]) async throws {
+    let heightAtNextWidth = await heightOfLongParagraphs(6, atWidth: 480)
+    let list = try await ListWithRowsAroundADocument()
+    await list.showTheStartOfTheTextInAShortList()
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.startTurn(toWidth: 300)
+    list.resizeDocument()
+    list.addRows(above: [500, 700], below: rowsBelow, movingOffsetBy: 1_200)
+    try #require(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+    let growth = heightAtNextWidth - list.heightOfDocument
+    try #require(growth < -list.view.bounds.height)
+    list.view.frame.size.width = 480
+    list.grow([list.rowOfDocument: growth], andMoveOffsetBy: growth)
+    list.setWidth(480)
+    list.resizeDocument()
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+}
+
+@MainActor
+@Test("A scroll by the app counts in a turn if it is as long as new rows above and below the line")
+func scrollByTheHeightOfAllNewRowsCountsInATurn() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.showTheStartOfTheTextInAShortList()
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.startTurn(toWidth: 300)
+    list.resizeDocument()
+    list.addRows(above: [500, 700], below: [150], movingOffsetBy: 1_350)
+    let offset = list.view.contentOffset.y
+    list.setWidth(299)
+    #expect(list.view.contentOffset.y == offset)
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance + 150) < 1)
+}
+
 @MainActor
 @Test("A scroll by the app counts in a turn if it is as long as an earlier move for a row")
 func scrollAsLongAsAnEarlierMoveForARowCountsInATurn() async throws {
@@ -1995,6 +2041,22 @@ func readerStaysAtTheEndWhenAListEstimatesARow(turns: Bool) async throws {
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
+/// The content already has its new height when the list puts the row back, so that height does not tell the move
+/// from a scroll.
+@MainActor
+@Test("A reader at the end stays there when a list takes two heights and puts its last row back")
+func readerStaysAtTheEndWhenAListPutsItsLastRowBack() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(16))
+    list.scrollToEnd()
+    await list.stream(titled(17))
+    await list.layoutDocument { $0.update(text: titled(18), isComplete: false) }
+    list.putsLastRowBack = true
+    list.takeLateHeights(growthBelow: 40)
+    try #require(list.undoneMoves == 1)
+    #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
 /// The second update comes one frame after the first, and the list puts its rows back one frame later.
 @MainActor
 @Test("A reader at the end stays there when a list estimates a row again in the next frame")
@@ -2241,6 +2303,15 @@ private func longParagraphs(_ count: Int) -> String {
     return (0..<count).map { "Day \($0). \(sentence)" }.joined(separator: "\n\n")
 }
 
+/// Returns the height of a document with the text of ``longParagraphs(_:)``.
+@MainActor
+private func heightOfLongParagraphs(_ count: Int, atWidth width: CGFloat) async -> CGFloat {
+    let document = DocumentStorage(width: width, style: TextSize.standard.style)
+    document.update(text: longParagraphs(count), isComplete: false)
+    await document.layout.waitForLayout()
+    return document.layout.height
+}
+
 /// Returns text with a title and a number of short paragraphs.
 private func titled(_ count: Int) -> String {
     "# Title\n\n" + (0..<count).map { "Paragraph \($0)" }.joined(separator: "\n\n")
@@ -2477,7 +2548,11 @@ private final class ListWithRowsAroundADocument {
     /// that of a SwiftUI `List` can.
     var putsOffsetBack = false
 
-    /// How often the collection view has undone its own move.
+    /// Whether the collection view moves its offset by the growth of the last row too, and then puts that row back
+    /// where it was on screen, as it can while another row is replaced.
+    var putsLastRowBack = false
+
+    /// How often the collection view has undone its own move, or a part of it.
     private(set) var undoneMoves = 0
     private var offsetToRestore: CGFloat?
     private var contentSizeObservation: NSKeyValueObservation?
@@ -2510,7 +2585,7 @@ private final class ListWithRowsAroundADocument {
             if row == 2 {
                 surface.frame = cell.contentView.bounds
                 cell.contentView.addSubview(surface)
-            } else if row == 3, hasDocumentBelow {
+            } else if row == 3 && hasDocumentBelow || row == 100 {
                 surfaceBelow.frame = cell.contentView.bounds
                 surfaceBelow.frame.size.height = documentBelow.layout.height
                 cell.contentView.addSubview(surfaceBelow)
@@ -2547,7 +2622,7 @@ private final class ListWithRowsAroundADocument {
     private func undoMove() {
         let cell = view.cellForItem(at: IndexPath(item: 2, section: 0))
         guard let offset = offsetToRestore, view.contentOffset.y > offset,
-            cell?.frame.height != layout.heights[2]
+            cell?.frame != view.layoutAttributesForItem(at: IndexPath(item: 2, section: 0))?.frame
         else {
             return
         }
@@ -2584,6 +2659,11 @@ private final class ListWithRowsAroundADocument {
     /// The distance of a row from the top of the screen.
     func distanceFromTop(ofRow row: Int) -> CGFloat {
         layout.top(ofRow: row) - view.contentOffset.y
+    }
+
+    /// The row with the document, which is 2 until rows come above it.
+    var rowOfDocument: Int {
+        source.indexPath(for: 2)?.item ?? 2
     }
 
     /// The height of the view of the document.
@@ -2724,6 +2804,9 @@ private final class ListWithRowsAroundADocument {
             layout.heights[row] += points
         }
         offsetToRestore = putsOffsetBack ? view.contentOffset.y : nil
+        if putsLastRowBack {
+            offsetToRestore = view.contentOffset.y + distance - (growth[3] ?? 0)
+        }
         layout.invalidateLayout(with: context)
         window.layoutIfNeeded()
     }
@@ -2754,6 +2837,31 @@ private final class ListWithRowsAroundADocument {
             layout.heights[row] += growth
             layout.invalidateLayout(with: context)
         }
+    }
+
+    /// Gives the list as little height as it has in landscape with an open keyboard, and scrolls until the long
+    /// text of the document begins just below the top.
+    ///
+    /// The document then finishes every later layout in the layout pass of its view.
+    func showTheStartOfTheTextInAShortList() async {
+        await stream(longParagraphs(6))
+        grow([0: -190, 1: -390])
+        view.contentInset.top = 80
+        setSize(CGSize(width: 320, height: 182))
+        scrollToEnd(of: 1, showing: 17)
+        layoutSynchronously()
+    }
+
+    /// Adds rows with the given heights above and below the others, and moves the offset in the same update.
+    ///
+    /// The last row above shows the other document. A layout that keeps the rows on screen in place moves the
+    /// offset by the heights of all rows above.
+    func addRows(above: [CGFloat], below: [CGFloat], movingOffsetBy distance: CGFloat) {
+        var snapshot = source.snapshot()
+        snapshot.insertItems(Array(101 - above.count...100), beforeItem: 0)
+        snapshot.appendItems(Array(101..<101 + below.count))
+        layout.nextRows = (above + layout.heights + below, distance)
+        source.apply(snapshot, animatingDifferences: false)
     }
 
     /// Gives the cells the frames of their rows.
@@ -3010,7 +3118,8 @@ private final class ListWithRowsAroundADocument {
         for (row, points) in growth {
             view.cellForItem(at: IndexPath(item: row, section: 0))?.bounds.size.height += points
         }
-        grow(growth, andMoveOffsetBy: growth[2] ?? 0)
+        let distance = (growth[2] ?? 0) + (putsLastRowBack ? growthBelow : 0)
+        grow(growth, andMoveOffsetBy: distance)
         resizeDocumentView()
         window.layoutIfNeeded()
     }
@@ -3148,7 +3257,8 @@ private final class ListWithRowsAroundADocument {
 
     /// Gives the row of the document the height of its layout and of the other content.
     func resizeDocumentRow() {
-        grow([2: document.layout.height + heightAroundDocument - layout.heights[2]])
+        let row = rowOfDocument
+        grow([row: document.layout.height + heightAroundDocument - layout.heights[row]])
         surface.frame.origin.y = topOfDocument
         surface.setNeedsLayout()
         window.layoutIfNeeded()
@@ -3312,6 +3422,31 @@ private final class RowLayout: UICollectionViewLayout {
 
     /// Whether every new size of the collection view asks for another layout pass.
     var isInvalidatedByNewSize = false
+
+    /// The heights of all rows once the collection view has the rows that the app adds, and the distance by
+    /// which the offset moves then.
+    var nextRows: (heights: [CGFloat], distance: CGFloat)?
+
+    /// The distance by which the offset moves in the current update of the collection view.
+    private var distanceInUpdate: CGFloat = 0
+
+    override func prepare() {
+        super.prepare()
+        if let nextRows, collectionView?.numberOfItems(inSection: 0) == nextRows.heights.count {
+            heights = nextRows.heights
+            distanceInUpdate = nextRows.distance
+            self.nextRows = nil
+        }
+    }
+
+    override func targetContentOffset(forProposedContentOffset offset: CGPoint) -> CGPoint {
+        CGPoint(x: offset.x, y: offset.y + distanceInUpdate)
+    }
+
+    override func finalizeCollectionViewUpdates() {
+        super.finalizeCollectionViewUpdates()
+        distanceInUpdate = 0
+    }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
         isInvalidatedByNewSize && newBounds.size != collectionView?.bounds.size
