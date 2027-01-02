@@ -363,6 +363,54 @@ struct MarkdownScrollTests {
         #expect(try abs(top() - place) < 1)
     }
 
+    @Test(
+        "The anchor stays where the reader sees it while the row above it closes",
+        arguments: [false, true],
+        [false, true]
+    )
+    func anchorStaysBelowARowThatCloses(hasTexts: Bool, isAnimated: Bool) async throws {
+        let screen = try ListScreen([])
+        let list = screen.list
+        var tops: [CGFloat] = []
+        func show(open: Int, anchor: AnyHashable? = nil) async throws {
+            let sections = (0..<60).map { (id: Int) in
+                MarkdownScrollView.Section(id: id) {
+                    if hasTexts {
+                        let text = id == open ? "Title\n\n" + ListScreen.text(id) : "Title"
+                        MarkdownScrollView.Item(id: id, markdown: text)
+                    } else {
+                        MarkdownScrollView.Item(id: id) {
+                            Color.teal.frame(height: id == open ? 200 : 20)
+                        }
+                    }
+                }
+            }
+            list.apply(sections, animatingDifferences: isAnimated, anchor: anchor)
+            for document in list.order.compactMap({ list.items[$0]?.content.document }) {
+                await document.storage?.layout.waitForLayout()
+            }
+            screen.window.layoutIfNeeded()
+            let number = try #require(list.order.dropFirst(32).first)
+            for _ in 0..<600 {
+                let place = try #require(list.layout.place(of: number))
+                tops.append(place.shownFrame.minY - list.contentOffset.y)
+                guard screen.frames.isWaiting else {
+                    return
+                }
+                screen.frames.show()
+            }
+        }
+        try await show(open: 30)
+        list.contentOffset.y = try #require(list.frame(ofItem: 29)).minY
+        screen.window.layoutIfNeeded()
+        let place = try #require(list.frame(ofItem: 32)).minY - list.contentOffset.y
+        tops = []
+        try await show(open: 32, anchor: 32)
+        #expect(tops.allSatisfy { abs($0 - place) < 1 })
+        #expect(tops.count > (isAnimated && !hasTexts ? 10 : 0))
+        #expect(try #require(list.frame(ofItem: 32)).height > 100)
+    }
+
     @Test("The texts and the views take the environment of the view around them")
     func environmentReachesItems() throws {
         let screen = try NotesScreen([Note(0, "One")])

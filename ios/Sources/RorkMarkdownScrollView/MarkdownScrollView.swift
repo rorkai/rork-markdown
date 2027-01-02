@@ -165,7 +165,7 @@ public final class MarkdownScrollView: UIScrollView {
     /// warning, in place of stopping the app.
     package var leavesOutRepeats = false
 
-    /// The ids that a warning has named already.
+    /// The ids that came twice in the latest sections, which a warning has named.
     private var reportedIDs: Set<AnyHashable> = []
 
     /// Called when the reader or the app scrolls, and not when the view moves the content by itself.
@@ -320,8 +320,9 @@ public final class MarkdownScrollView: UIScrollView {
     /// measured, and the items below then go on to it.
     private var itemsWithOtherContent: Set<UInt64> = []
 
-    /// The items whose texts open like rows once their longer texts are read.
-    private var openingTexts: Set<UInt64> = []
+    /// The items that stay where the reader sees them once the new texts of other items have their heights,
+    /// by the numbers of those.
+    private var textAnchors: [UInt64: UInt64] = [:]
 
     /// The new items whose views fade in, for a reader who turned animations off.
     private var fadingItems: Set<UInt64> = []
@@ -615,7 +616,7 @@ public final class MarkdownScrollView: UIScrollView {
         noteVersions()
         noteElements(after: earlierElements, read: read)
         if let anchorNumber {
-            measureViews(from: anchorNumber, among: update.newItems)
+            measureViews(keeping: anchorNumber, among: update.newItems)
         }
         if hadSelection {
             inputDelegate?.selectionWillChange(self)
@@ -630,7 +631,9 @@ public final class MarkdownScrollView: UIScrollView {
             if end > max(1, earlierEnd + 1) {
                 follower.handle(.rowOpened)
             }
-            noteOpeningTexts(among: update.texts, from: anchorNumber)
+            for text in update.texts where text.document.isComplete {
+                textAnchors[text.item] = anchorNumber
+            }
         }
         for text in update.texts {
             text.document.update(text: text.text, isComplete: text.isComplete)
@@ -688,6 +691,13 @@ public final class MarkdownScrollView: UIScrollView {
         {
             return sections
         }
+        var repeatedIDs: Set<AnyHashable> = []
+        defer { reportedIDs = repeatedIDs }
+        func report(_ id: AnyHashable, _ problem: String) {
+            if repeatedIDs.insert(id).inserted, !reportedIDs.contains(id) {
+                logRepeat(of: id, problem)
+            }
+        }
         var knownSections: Set<AnyHashable> = []
         var knownItems: Set<AnyHashable> = []
         var knownDocuments: Set<ObjectIdentifier> = []
@@ -714,13 +724,10 @@ public final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Logs a warning about an id, once for each.
+    /// Logs a warning about an id.
     ///
     /// An id can hold data of a person, so only a debugger shows it.
-    private func report(_ id: AnyHashable, _ problem: String) {
-        guard reportedIDs.insert(id).inserted else {
-            return
-        }
+    private func logRepeat(of id: AnyHashable, _ problem: String) {
         let name = String(reflecting: id.base)
         Logger(subsystem: "RorkMarkdown", category: "MarkdownScroll")
             .warning("\(problem, privacy: .public): \(name). Only the first one shows.")
@@ -903,43 +910,35 @@ public final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Notes which texts from an item on open like rows, because the reader asked for all of a text that
-    /// was short.
+    /// Gives the views of the app their new heights at once, and makes the new views below an item, as far
+    /// as a screen reaches.
     ///
-    /// A text that still grows does not. Its next words show as at any other time.
-    private func noteOpeningTexts(among texts: [NewText], from anchor: UInt64) {
-        let top = layout.place(of: anchor)?.frame.minY ?? 0
-        for text in texts where text.document.isComplete && text.isLonger {
-            if let place = layout.place(of: text.item), place.frame.minY >= top {
-                openingTexts.insert(text.item)
-            }
-        }
-    }
-
-    /// Gives the views of the app from an item on their heights at once, as far as a screen reaches.
-    ///
-    /// Only their real heights tell whether the end stays on the screen. A view that gets higher opens
-    /// like a row, and a reader at the end does not follow it.
-    private func measureViews(from anchor: UInt64, among newItems: Set<UInt64>) {
+    /// The item stays where the reader sees it, also below a row that gets lower. Only the real heights tell
+    /// whether the end stays on the screen.
+    private func measureViews(keeping anchor: UInt64, among newItems: Set<UInt64>) {
         guard viewport.width > 0, let first = index(of: anchor) else {
             return
         }
-        var heightOfAll: CGFloat = 0
-        for number in order[first...] {
-            guard heightOfAll < bounds.height, let place = layout.place(of: number) else {
-                return
-            }
-            let isView = items[number]?.content.document == nil
-            if let view = contentViews[number] {
-                let height = view.measure(at: place.frame.width)
-                if inPixels(height) > place.frame.height {
-                    follower.handle(.rowOpened)
+        var sizes: [(id: UInt64, size: CoreCollectionLayout.Size)] = []
+        for (number, view) in contentViews where !closingItems.contains(number) {
+            if let place = layout.place(of: number) {
+                let height = inPixels(view.measure(at: place.frame.width))
+                if height != place.frame.height {
+                    sizes.append((number, .init(height: height, change: .moved(0))))
                 }
-                setHeight(ofViewIn: number, to: height, isSeen: true)
-            } else if isView, newItems.contains(number), needsView(number) {
+            }
+        }
+        if !layout.isAnimating {
+            _ = secondsSinceLastFrame()
+        }
+        setSizes(sizes, anchor: anchor, animating: Set(sizes.map(\.id).filter(movesHeight)))
+        forgetItemsWithKnownHeights()
+        var height: CGFloat = 0
+        for number in order[first...] where height < bounds.height {
+            if newItems.contains(number), case .view = items[number]?.content, needsView(number) {
                 showView(of: number)
             }
-            heightOfAll += layout.place(of: number)?.frame.height ?? 0
+            height += layout.place(of: number)?.frame.height ?? 0
         }
     }
 
@@ -1005,7 +1004,7 @@ public final class MarkdownScrollView: UIScrollView {
         putAwayDocumentView(of: number)
         documentsWithoutLines.remove(number)
         lostDocuments.remove(number)
-        openingTexts.remove(number)
+        textAnchors[number] = nil
         knownSelectionRects[number] = nil
         layout.setNeedsLayout(false, of: number)
         newDocuments.remove(number)
@@ -1049,16 +1048,11 @@ public final class MarkdownScrollView: UIScrollView {
     }
 
     /// Another text of an item that keeps its document.
-    @MainActor
     private struct NewText {
         let item: UInt64
         let document: MarkdownDocument
         let text: String
         let isComplete: Bool
-
-        var isLonger: Bool {
-            text.utf8.count > document.text.utf8.count
-        }
     }
 
     /// Takes the sections with their items and tells what changed.
@@ -1394,6 +1388,7 @@ public final class MarkdownScrollView: UIScrollView {
         updateViewport()
         noteScroll()
         endAppScroll()
+        textAnchors = [:]
         if isDecelerating || isScrollAnimating {
             super.setContentOffset(contentOffset, animated: false)
         }
@@ -1443,6 +1438,15 @@ public final class MarkdownScrollView: UIScrollView {
         if !closingItems.contains(number) {
             noteVersion(of: document, number)
         }
+        let anchor = textAnchors[number].flatMap { anchor in
+            isVisible(layout.place(of: anchor)?.shownFrame) ? anchor : nil
+        }
+        if !document.isHeightEstimated {
+            textAnchors[number] = nil
+        }
+        if anchor != nil {
+            follower.handle(.rowOpened)
+        }
         if collectedShifts != nil {
             collectedShifts?[number, default: 0] += shift
             return
@@ -1451,6 +1455,7 @@ public final class MarkdownScrollView: UIScrollView {
         setSize(
             size(of: document, number, after: .moved(shift)),
             of: number,
+            anchor: anchor,
             isAnimated: hasOtherContent
         )
         forgetItemsWithKnownHeights()
@@ -1481,6 +1486,7 @@ public final class MarkdownScrollView: UIScrollView {
     /// Gives items their sizes, some of them over some frames if they are on the screen.
     private func setSizes(
         _ sizes: [(id: UInt64, size: CoreCollectionLayout.Size)],
+        anchor: UInt64? = nil,
         animating numbers: Set<UInt64>
     ) {
         let moving = Set(
@@ -1488,9 +1494,10 @@ public final class MarkdownScrollView: UIScrollView {
                 numbers.contains($0) && showsOrWillShow($0)
             }
         )
-        follow(layout.setSizes(sizes.filter { !moving.contains($0.id) }))
+        follow(layout.setSizes(sizes.filter { !moving.contains($0.id) }, anchor: anchor))
         if !moving.isEmpty {
-            follow(layout.setSizes(sizes.filter { moving.contains($0.id) }, isAnimated: true))
+            let movingSizes = sizes.filter { moving.contains($0.id) }
+            follow(layout.setSizes(movingSizes, anchor: anchor, isAnimated: true))
             itemsWithOtherContent.formUnion(moving)
         }
     }
@@ -1735,12 +1742,7 @@ public final class MarkdownScrollView: UIScrollView {
         let hasFirstText = !known.isComplete && known.isEmpty && !version.isEmpty
         let endsOrOpensAgain = known.isComplete != version.isComplete
         let hasUpdate = version.updates > known.updates || hasFirstText || endsOrOpensAgain
-        guard hasUpdate || hasOtherText && !isRead else {
-            return
-        }
-        if openingTexts.remove(number) != nil {
-            follower.handle(.rowOpened)
-        } else {
+        if hasUpdate || hasOtherText && !isRead {
             follower.handle(document.isComplete ? .textFinished : .textGrew)
         }
     }
