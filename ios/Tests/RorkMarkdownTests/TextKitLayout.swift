@@ -165,20 +165,17 @@ final class TextKitLayout {
 
     /// Returns the rectangles that a selection of a range of UTF-16 offsets covers, each as tall as
     /// its line and no wider than ``contentWidth``.
-    func selectionRects(in range: Range<Int>) -> [FragmentSelectionRect] {
+    func selectionRects(in range: Range<Int>) -> [CGRect] {
         segments(of: range, type: .selection).compactMap { segment in
             guard let index = lineIndex(around: segment.midY) else {
                 return nil
             }
             let line = lines[index].bounds
-            return FragmentSelectionRect(
-                rect: CGRect(
-                    x: segment.minX,
-                    y: line.minY,
-                    width: max(0, min(segment.maxX, contentWidth) - segment.minX),
-                    height: line.height
-                ),
-                isRightToLeft: lineStarts[index].isRightToLeft
+            return CGRect(
+                x: segment.minX,
+                y: line.minY,
+                width: max(0, min(segment.maxX, contentWidth) - segment.minX),
+                height: line.height
             )
         }
     }

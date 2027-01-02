@@ -1,6 +1,6 @@
 //! The exports that find the places in the text of a document for a selection.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::mem::MaybeUninit;
 use std::ops::Range;
@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::document::{
-    Caret, DocumentText, KeptTexts, LaidOutText, PlacedCard, TextPosition, TextSelection, TextUnit,
-    TouchedText,
+    Caret, DocumentText, HeldSelection, KeptTexts, LaidOutText, PlacedCard, SelectionLines,
+    TextPosition, TextSelection, TextUnit, TouchedText,
 };
 use rork_markdown_layout::geometry::Affinity;
 
@@ -19,7 +19,7 @@ use super::super::host::{Drawn, Fragment};
 use super::texts::SelectedTexts;
 use super::touch::{RmdFrame, RmdTouchCard};
 use super::{RmdDocumentLayout, write};
-use crate::layout::values;
+use crate::layout::{outputs, values};
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RMD_RECURSIVE_CALL, RmdStatus, clear,
     guarded, panic_if_selected,
@@ -41,18 +41,22 @@ pub struct RmdCaret {
 /// What a selection keeps of the texts that it lies in.
 ///
 /// A document keeps no lines, so it lays an element out again when a finger asks for a place there.
-/// The results stay here for the next question. They are those of at most 128 elements, of any
-/// number of documents. The texts of the elements with the two ends stay here too, because a change
-/// of the text before an end ends the selection.
+/// The results stay here for the next question. They are those of at most 128 elements, and of fewer
+/// long ones, of any number of documents. The texts of the elements with the two ends stay here too,
+/// because a change of the text before an end ends the selection. So do the lines of these elements
+/// from the latest job, so that text that still arrives there needs no second layout.
 ///
 /// A view creates one with `rmd_selected_texts_create` when a selection starts and frees it with
-/// `rmd_selected_texts_free` when the selection ends. One thread at a time can use it, with the
-/// documents that it is passed along with. The host never reads its fields.
+/// `rmd_selected_texts_free` when the selection ends, also while a job of a document runs. One thread
+/// at a time can use it, with the documents that it is passed along with. The host never reads its
+/// fields.
 #[derive(Debug, Default)]
 pub struct RmdSelectedTexts {
     kept: RefCell<KeptTexts>,
     /// The texts that held the start and the end of the selection when it was held last.
     ends: RefCell<[Option<Arc<BlockText>>; 2]>,
+    /// The lines of the elements that hold the ends, once the selection was held.
+    lines: OnceCell<Arc<SelectionLines<Drawn>>>,
 }
 
 /// Creates the texts of a selection, which hold nothing yet.
@@ -189,6 +193,7 @@ pub unsafe extern "C" fn rmd_document_layout_touched_point(
                 layout: &state.layout,
                 platform: state.platform(),
                 kept: &mut kept,
+                lines: texts.lines.get().map(Arc::as_ref),
             };
             let mut document = DocumentText::new(&state.layout, &[], &mut texts);
             Ok(document.touched_point(&mut touched, |touched| {
@@ -446,6 +451,105 @@ fn next_character(
     })
 }
 
+/// The part of a selection on one line of a document, in one direction.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RmdSelectedArea {
+    /// The area that the reader sees, in points from the top left corner of the document.
+    ///
+    /// An area that its card hides has no width and lies at the closest edge of the card.
+    pub frame: RmdFrame,
+    /// Where the area lies before its card scrolls, with the parts that the card hides. Without a
+    /// card, it is the same as `frame`.
+    ///
+    /// On a card, it can reach far past the content on a side where the selection goes on outside the
+    /// line. The highlight then ends where the content does.
+    pub uncut: RmdFrame,
+    /// The index of its card among those of the call, or the number of these cards for text on none
+    /// of them.
+    pub card: usize,
+    /// Whether the text of the area runs from right to left.
+    ///
+    /// A selection that starts in such text starts at the right edge of the area, and one that ends
+    /// there ends at the left edge. In other text it is the other way round.
+    pub is_right_to_left: bool,
+    /// Whether the selection starts in the area, at a place that the reader sees.
+    pub contains_start: bool,
+    /// Whether the selection ends in the area, at a place that the reader sees.
+    pub contains_end: bool,
+}
+
+/// Finds what a selection covers in some heights of a document.
+///
+/// The areas come element by element from top to bottom, and those of a table row cell by cell. Each
+/// one is as high as what its line holds, so the space between two elements has none. An area on a
+/// card ends at the edges of the card. Those that the card hides come too, so that a highlight in the
+/// content of the card needs no other call while the reader scrolls the card. An end of the selection
+/// that the reader does not see, or that lies in text without lines, is in no area. A selection whose
+/// start or end lies in another document covers all text up to that side.
+///
+/// `start` and `end` are heights in points from the top of the document, and `cards` holds the cards
+/// between them. `texts` holds the texts of the selection, or is null to keep nothing for the next
+/// question.
+///
+/// The call writes up to `capacity` areas to `out_areas` and sets `*out_count` to the number of areas
+/// that there are, which can exceed `capacity`. A caller whose array was too small calls again with a
+/// larger one. `out_areas` may be null when `capacity` is 0. There is no area when the document no
+/// longer has an end that lies inside it.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` for null `layout`, `selection` or `out_count`, for a null
+/// array with a nonzero count or capacity, and when a height is not a number. The other statuses are
+/// those of `rmd_document_layout_caret_at`, and each of them leaves `*out_count` at 0.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_caret_at`. `selection` is null or points to a readable selection.
+/// `out_areas` points to `capacity` writable areas unless `capacity` is 0, and they may be
+/// uninitialized. Nothing else uses the arguments during the call, and the outputs do not overlap
+/// them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_selected_areas(
+    layout: Option<&RmdDocumentLayout>,
+    texts: Option<&RmdSelectedTexts>,
+    selection: Option<&RmdDocumentSelection>,
+    start: f64,
+    end: f64,
+    cards: *const RmdTouchCard,
+    card_count: usize,
+    out_areas: *mut RmdSelectedArea,
+    capacity: usize,
+    out_count: Option<&mut MaybeUninit<usize>>,
+) -> RmdStatus {
+    // SAFETY: The caller guarantees that `cards` points to `card_count` readable cards, unless the
+    // count is 0.
+    let cards = unsafe { values(cards, card_count) };
+    // SAFETY: The caller guarantees that `out_areas` points to `capacity` writable values that
+    // nothing else uses during the call, unless `capacity` is 0.
+    let mut out_areas = unsafe { outputs(out_areas, capacity) };
+    let is_valid = selection.is_some() && out_areas.is_some() && !start.is_nan() && !end.is_nan();
+    ask(
+        Function::DocumentLayoutSelectedAreas,
+        layout.filter(|_| is_valid),
+        texts,
+        cards,
+        out_count,
+        |document| {
+            let areas = document.selection_areas_with_hidden(&selection?.into(), start..end);
+            for (out, area) in out_areas.as_mut()?.iter_mut().zip(&areas) {
+                out.write(RmdSelectedArea {
+                    frame: area.frame.into(),
+                    uncut: area.uncut.into(),
+                    card: area.card.unwrap_or(card_count),
+                    is_right_to_left: area.is_right_to_left,
+                    contains_start: area.contains_start,
+                    contains_end: area.contains_end,
+                });
+            }
+            Some(areas.len())
+        },
+    )
+}
+
 /// Moves the ends of a selection to the edges of the characters and the formulas that hold them.
 ///
 /// A selection without text stays without text. `*out_selection` has the ends of `selection`, or none
@@ -478,7 +582,7 @@ pub unsafe extern "C" fn rmd_document_layout_whole_characters(
 }
 
 /// Remembers the texts of the elements that hold the ends of a selection, for
-/// `rmd_document_layout_kept_selection`.
+/// `rmd_document_layout_kept_selection`, and keeps the lines of their next layouts.
 ///
 /// An end outside the document leaves what `texts` holds for that end. A selection that goes over
 /// several documents therefore holds its start with one call and its end with another.
@@ -514,6 +618,7 @@ pub unsafe extern "C" fn rmd_document_layout_hold_selection(
             }
             Ok(())
         });
+        let held = held.and_then(|()| layout.hold_lines(function, texts, &selection));
         write(held, &mut ())
     })
 }
@@ -625,6 +730,25 @@ fn ask<T: Default>(
 }
 
 impl RmdDocumentLayout {
+    /// Lets the texts of a selection keep the lines of the elements with its ends in the document.
+    fn hold_lines(
+        &self,
+        function: Function,
+        texts: &RmdSelectedTexts,
+        selection: &TextSelection,
+    ) -> Result<(), RmdStatus> {
+        let elements = [selection.start, selection.end].map(|end| Some(end?.fragment));
+        if elements == [None; 2] {
+            return Ok(());
+        }
+        let document = ptr::from_ref(self).addr();
+        let lines = texts.lines.get_or_init(Arc::default);
+        lines.hold(document, elements);
+        self.change(function, |state| {
+            state.selection = Some(HeldSelection::new(document, lines));
+        })
+    }
+
     /// Runs work with the texts of the document, and keeps them with those of the selection.
     fn with_texts<T>(
         &self,
@@ -641,6 +765,7 @@ impl RmdDocumentLayout {
                 layout: &state.layout,
                 platform: state.platform(),
                 kept: &mut kept,
+                lines: texts.lines.get().map(Arc::as_ref),
             })
         })?
     }

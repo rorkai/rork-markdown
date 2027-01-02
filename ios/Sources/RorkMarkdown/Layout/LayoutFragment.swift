@@ -63,31 +63,6 @@ package struct LinkArea: Equatable, Sendable {
     package var frames: [CGRect]
 }
 
-/// A rectangle that a selection covers on a line of a fragment.
-package struct FragmentSelectionRect {
-    /// The rectangle in the fragment's coordinates.
-    package var rect: CGRect
-
-    /// Whether the paragraph of the rectangle runs right to left.
-    package var isRightToLeft: Bool
-
-    /// The card that the rectangle scrolls with, or `nil` for a rectangle outside the fragment's
-    /// ``LayoutFragment/formulaCards``.
-    package var formulaCard: FormulaCard?
-
-    /// Creates a rectangle.
-    ///
-    /// - Parameters:
-    ///   - rect: The rectangle in the fragment's coordinates.
-    ///   - isRightToLeft: Whether the paragraph of the rectangle runs right to left.
-    ///   - formulaCard: The card that the rectangle scrolls with.
-    package init(rect: CGRect, isRightToLeft: Bool, formulaCard: FormulaCard? = nil) {
-        self.rect = rect
-        self.isRightToLeft = isRightToLeft
-        self.formulaCard = formulaCard
-    }
-}
-
 /// The laid-out text of one element of a block, which a document stacks and a view draws, selects
 /// and reads to VoiceOver.
 ///
@@ -234,46 +209,12 @@ package protocol LayoutFragment: AnyObject {
     ///   index apart from lines whose boxes overlap, as after a lone U+2028.
     func heights(ofLine line: Int) -> Range<CGFloat>
 
-    /// Returns whether the ``heights(ofLine:)`` of the line that holds a character overlap a band of
-    /// heights.
-    ///
-    /// - Parameters:
-    ///   - offset: The offset of the character in ``text``.
-    ///   - heights: Distances in points from the top of the fragment.
-    /// - Returns: `false` also when `offset` is outside ``text``.
-    func holdsCharacter(at offset: Int, onLinesIn heights: Range<CGFloat>) -> Bool
-
     /// Returns the rectangles that each of some ranges of ``text`` covers.
     ///
     /// - Parameter ranges: UTF-16 offsets of ``text``.
     /// - Returns: The rectangles of each range, line by line from the top, in the fragment's
     ///   coordinates.
     func frames(of ranges: [Range<Int>]) -> [[CGRect]]
-
-    /// Returns the rectangles that a selection of a range of ``text`` covers on the lines whose
-    /// ``heights(ofLine:)`` overlap a band of heights.
-    ///
-    /// Each rectangle is one that ``selectionRects(in:)`` returns for the whole range.
-    ///
-    /// - Parameters:
-    ///   - range: The offsets of the selection.
-    ///   - heights: Distances in points from the top of the fragment.
-    /// - Returns: The rectangles in the order of the text, with whether their paragraphs run right
-    ///   to left.
-    func selectionRects(
-        in range: Range<Int>,
-        onLinesIn heights: Range<CGFloat>
-    ) -> [FragmentSelectionRect]
-
-    /// Returns the rectangles that a selection of a range of ``text`` covers, as tall as the
-    /// heights that ``heights(ofLine:)`` gives for their lines.
-    ///
-    /// A rectangle that runs to the end of a line stops at ``contentWidth``.
-    ///
-    /// - Parameter range: The offsets of the selection.
-    /// - Returns: One rectangle for each part of a line that the range covers, in the order of the
-    ///   text, with whether its paragraph runs right to left.
-    func selectionRects(in range: Range<Int>) -> [FragmentSelectionRect]
 
     /// Returns the character of ``text`` that holds an offset.
     ///
@@ -395,11 +336,6 @@ extension LayoutFragment {
     /// - Returns: The card, or `nil` when the line has none.
     package func formulaCard(onLine line: Int) -> FormulaCard? {
         formulaCards.card(onLine: line)
-    }
-
-    /// Returns the rectangles that a selection of each range alone covers.
-    package func frames(of ranges: [Range<Int>]) -> [[CGRect]] {
-        ranges.map { selectionRects(in: $0).map(\.rect) }
     }
 
     /// Returns the part of ``text`` in a range as a reader copies it.

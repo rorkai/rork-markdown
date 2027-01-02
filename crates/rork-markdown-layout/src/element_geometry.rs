@@ -29,7 +29,10 @@ pub struct SelectionArea {
     pub line: usize,
     /// The area, as high as what the line holds.
     pub frame: Frame,
-    /// Whether the paragraph of the line runs from right to left.
+    /// Whether the text of the area runs from right to left, which can differ from its paragraph.
+    ///
+    /// A selection that starts in such text starts at the right edge of the area, and one that ends
+    /// there ends at the left edge.
     pub is_right_to_left: bool,
     /// Whether the area holds the start of the selected range.
     pub contains_start: bool,
@@ -550,7 +553,7 @@ impl<'a> ElementGeometry<'a> {
                         right: right.max(left),
                         bottom,
                     },
-                    is_right_to_left: lines[found.line].is_right_to_left,
+                    is_right_to_left: found.direction == WritingDirection::RightToLeft,
                     contains_start: found.contains_start && part.start == range.start,
                     contains_end: found.contains_end && part.end == range.end,
                 }

@@ -162,7 +162,7 @@ pub struct ParagraphLayout {
 }
 
 /// The layout of the text of an element or of a table cell.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ElementLayout {
     /// The paragraphs in the order of the text.
     pub paragraphs: Vec<ParagraphLayout>,

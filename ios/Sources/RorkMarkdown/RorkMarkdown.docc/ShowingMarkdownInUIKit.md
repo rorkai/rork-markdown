@@ -88,6 +88,34 @@ In a table view, override
 `systemLayoutSizeFitting(_:withHorizontalFittingPriority:verticalFittingPriority:)` of the cell and
 set the width there in the same way.
 
+### Open a page at its end
+
+A page that shows its text in a `UIScrollView` opens at its top. To open it at its end, scroll there in
+the first `viewIsAppearing(_:)`. Give the view its width before the scroll, because without one it has
+no height and the page seems to fit on the screen.
+
+```swift
+override func viewIsAppearing(_ animated: Bool) {
+    super.viewIsAppearing(animated)
+    guard !hasAppeared else {
+        return
+    }
+    hasAppeared = true
+    markdownView.preferredMaxLayoutWidth = view.bounds.width - 32
+    scrollView.layoutIfNeeded()
+    let end = CGRect(x: 0, y: scrollView.contentSize.height - 1, width: 1, height: 1)
+    scrollView.scrollRectToVisible(end, animated: false)
+    markdownView.preferredMaxLayoutWidth = 0
+}
+```
+
+The `0` at the end lets the view take the width of the page again, because the page would otherwise be
+too tall after the phone turns. In this example, the margins of the view are 16 points on each side. If
+the page has several Markdown views, give each of them its width.
+
+The reader then follows the end as the text grows. On a page whose text still fits on the screen, they
+follow it without a scroll of yours once the text grows.
+
 ### Know when the first height is an estimate
 
 A short text has its exact height at once. The views that appear in the same frame can together
