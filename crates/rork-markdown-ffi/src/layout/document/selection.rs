@@ -41,10 +41,10 @@ pub struct RmdCaret {
 /// What a selection keeps of the texts that it lies in.
 ///
 /// A document keeps no lines, so it lays an element out again when a finger asks for a place there.
-/// The results stay here for the next question. They are those of at most 128 elements, of any
-/// number of documents. The texts of the elements with the two ends stay here too, because a change
-/// of the text before an end ends the selection. So do the lines of these elements from the latest
-/// job, so that text that still arrives there needs no second layout.
+/// The results stay here for the next question. They are those of at most 128 elements, and of fewer
+/// long ones, of any number of documents. The texts of the elements with the two ends stay here too,
+/// because a change of the text before an end ends the selection. So do the lines of these elements
+/// from the latest job, so that text that still arrives there needs no second layout.
 ///
 /// A view creates one with `rmd_selected_texts_create` when a selection starts and frees it with
 /// `rmd_selected_texts_free` when the selection ends, also while a job of a document runs. One thread

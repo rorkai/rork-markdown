@@ -9,8 +9,8 @@ use std::ops::Range;
 use std::path::Path;
 
 use rork_markdown_layout::document::{
-    CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, LineHost, PlacedCard,
-    TextPosition, TextSelection, TextUnit,
+    CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, KeptTexts, LaidOutText,
+    LineHost, PlacedCard, TextPosition, TextSelection, TextUnit,
 };
 use rork_markdown_layout::element_geometry::SelectionArea;
 use rork_markdown_layout::element_layout::ElementLayouts;
@@ -448,6 +448,23 @@ fn a_point_on_the_card_of_some_code_means_no_text_above_it() -> Result {
     };
     assert_eq!(block_at(top + 1.0), Some(code.id));
     assert_ne!(block_at(top - 1.0), Some(code.id));
+    Ok(())
+}
+
+/// A reader who selects a long document and scrolls through it asks for each of its elements once.
+#[test]
+fn a_selection_keeps_fewer_elements_when_they_are_long() -> Result {
+    for (length, count) in [(10, 128), (1_000, 100), (30_000, 8)] {
+        let layout = lay_out(&"a".repeat(length), true, None)?;
+        let id = caret(&layout, 0, 0)?.position.fragment;
+        let element = KeptText(&layout).laid_out(id);
+        let mut kept = KeptTexts::default();
+        for serial in 0..200 {
+            kept.element(serial, || element.clone());
+        }
+        let known = (0..200).filter(|&serial| kept.element(serial, || None).is_some());
+        assert_eq!(known.count(), count, "{length}");
+    }
     Ok(())
 }
 
