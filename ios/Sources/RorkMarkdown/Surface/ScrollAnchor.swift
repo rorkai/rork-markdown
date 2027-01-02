@@ -2139,6 +2139,15 @@ final class ScrollAnchor {
             && (viewWithText != nil || placeInRow != nil)
     }
 
+    /// Returns whether the place stays with the text of a document that gets more text.
+    ///
+    /// At any other time, it becomes an offset when a streaming document grows. In the layout pass in which a list
+    /// takes a new width, that offset can hold the new height of a row above twice. The position of the text already
+    /// counts it, and the view in that row scrolls by it as well. The text corrects that in its own layout pass.
+    func staysWithGrowingText(in scrollView: UIScrollView) -> Bool {
+        isSettlingAtNewWidth || keepsPlaceInTurn(of: scrollView)
+    }
+
     /// Returns whether the offset of a scroll view with a stack has moved because the phone turns, and not
     /// because the reader or the app has scrolled.
     ///

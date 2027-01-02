@@ -1372,6 +1372,30 @@ func lineBelowABarStaysIfTheDocumentGetsTextBetweenTwoWidths() async throws {
     #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
 
+/// The document above gets taller at the smaller width, as in a turn to portrait, and shorter at the larger one.
+@MainActor
+@Test(
+    "A line stays in place if its document gets text right after the one above took a new width",
+    arguments: [240, 360] as [CGFloat]
+)
+func lineStaysIfItsDocumentGetsTextAsTheListTakesANewWidth(width: CGFloat) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.view.contentInset.top = 80
+    await list.stream(longParagraphs(20))
+    await list.addDocumentAbove(longParagraphs(6))
+    list.scrollToEnd(of: 2, showing: 60)
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.layoutSynchronously()
+    list.takeWidth(width) {
+        list.updateDocument(longParagraphs(21))
+    }
+    list.layoutCells()
+    await list.change { _ in }
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+}
+
 /// Some layouts set the size of the content in every pass, also if it is the same.
 @MainActor
 @Test("An app can glide to the end in steps of less than a point")
@@ -2850,6 +2874,44 @@ private final class ListWithRowsAroundADocument {
         setSize(CGSize(width: 320, height: 182))
         scrollToEnd(of: 1, showing: 17)
         layoutSynchronously()
+    }
+
+    /// Adds a row with another document right above the row of the document.
+    func addDocumentAbove(_ text: String) async {
+        documentBelow.layout.synchronousBudget = .seconds(10)
+        documentBelow.update(text: text, isComplete: true)
+        await documentBelow.layout.waitForLayout()
+        var snapshot = source.snapshot()
+        snapshot.insertItems([100], beforeItem: 2)
+        layout.nextRows = (layout.heights, 0)
+        layout.nextRows?.heights.insert(documentBelow.layout.height, at: 2)
+        await source.apply(snapshot, animatingDifferences: false)
+        window.layoutIfNeeded()
+    }
+
+    /// Gives the collection view another width as UIKit does for cells that size themselves.
+    ///
+    /// The cells measure their documents and take their new heights and places first. The document above then gets
+    /// its layout pass, and the one of the reader after it.
+    ///
+    /// - Parameters:
+    ///   - width: The new width.
+    ///   - change: Runs between the layout passes of the two documents.
+    func takeWidth(_ width: CGFloat, beforeDocument change: () -> Void) {
+        let row = rowOfDocument
+        let heightAbove = surfaceBelow.height(forProposedWidth: width) ?? 0
+        let height = surface.height(forProposedWidth: width) ?? 0
+        let growth = [
+            row - 1: heightAbove - layout.heights[row - 1],
+            row: height - layout.heights[row],
+        ]
+        view.frame.size.width = width
+        grow(growth, andMoveOffsetBy: growth.values.reduce(0, +))
+        surfaceBelow.frame.size = CGSize(width: width, height: heightAbove)
+        surfaceBelow.layoutIfNeeded()
+        change()
+        surface.frame.size = CGSize(width: width, height: height)
+        surface.layoutIfNeeded()
     }
 
     /// Adds rows with the given heights above and below the others, and moves the offset in the same update.
