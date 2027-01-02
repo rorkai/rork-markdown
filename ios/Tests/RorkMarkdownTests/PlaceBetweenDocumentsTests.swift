@@ -2,7 +2,7 @@ import SwiftUI
 import Testing
 import UIKit
 
-@testable import RorkMarkdown
+@testable @_spi(TextEngine) import RorkMarkdown
 
 /// The tests that turn a list whose reader is in a row with documents, but not in one of them.
 ///
@@ -249,19 +249,21 @@ private struct MessageWithSteps: View {
     let parts: [Part]
     let name: String
 
-    /// The end of each text.
-    let ending: String
+    /// The documents of the texts that are as wide as the message, by their places in the message.
+    let documents: [Int: MarkdownDocument]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(parts.indices, id: \.self) { index in
                 switch parts[index] {
-                case .text(let paragraphs):
-                    Markdown(text(paragraphs, name: "part \(index)"))
+                case .text:
+                    if let document = documents[index] {
+                        Markdown(document)
+                    }
                 case .texts(let first, let second):
                     HStack {
-                        Markdown(text(first, name: "left of part \(index)"))
-                        Markdown(text(second, name: "right of part \(index)"))
+                        Markdown(Self.text(first, name: "\(name), left of part \(index)"))
+                        Markdown(Self.text(second, name: "\(name), right of part \(index)"))
                     }
                 case .steps(let height):
                     Steps(height: height, area: 0)
@@ -273,27 +275,17 @@ private struct MessageWithSteps: View {
         .dynamicTypeSize(.large)
     }
 
-    /// The texts that are as wide as the message.
-    var texts: [String] {
-        parts.enumerated().compactMap { index, part in
-            guard case .text(let paragraphs) = part else {
-                return nil
-            }
-            return text(paragraphs, name: "part \(index)")
-        }
-    }
-
-    private func text(_ paragraphs: Int, name: String) -> String {
+    /// Returns a text with a number of paragraphs, each of which begins with the name.
+    static func text(_ paragraphs: Int, name: String) -> String {
         let sentences = String(repeating: "The gauge was clean at the visit. ", count: 9)
-        return (0..<paragraphs).map { "\(self.name), \(name), paragraph \($0). " + sentences }
-            .joined(separator: "\n\n") + ending
+        return (0..<paragraphs).map { "\(name), paragraph \($0). " + sentences }
+            .joined(separator: "\n\n")
     }
 }
 
 /// A list on a screen of 320 by 640 points whose third row is a message with steps, between short texts.
 @MainActor
 private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionViewDataSource {
-    private static var count = 0
     private static let row = 2
     private var rowCount = 12
 
@@ -302,14 +294,11 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
     private let window: UIWindow
     private var hasMessage = true
 
-    /// Line breaks that do not show and make the texts of each list different, because only one view takes
-    /// the layout that is prepared for a text.
-    private let ending: String
+    /// The documents of each row, by their places in its message.
+    private var documents: [[Int: MarkdownDocument]] = []
 
     init(_ parts: [MessageWithSteps.Part], kind: ListKind = .collectionView) async throws {
         self.parts = parts
-        Self.count += 1
-        ending = String(repeating: "\n", count: Self.count)
         window = try makeWindow()
         let frame = CGRect(x: 0, y: 0, width: 320, height: 640)
         switch kind {
@@ -333,25 +322,34 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
             list.register(ListCell.self, forCellWithReuseIdentifier: "row")
             list.dataSource = self
         }
-        await prepareTexts()
+        await prepareDocuments()
         window.addSubview(view)
         window.isHidden = false
         await settle()
     }
 
-    /// Lays the texts out for the tall screen, so that each row has its exact height as soon as it appears.
-    private func prepareTexts() async {
-        var environment = EnvironmentValues()
-        environment.dynamicTypeSize = .large
-        environment.legibilityWeight = .regular
+    /// Creates the documents and lays them out for the tall screen, so that each row has its exact height as soon
+    /// as it appears.
+    ///
+    /// The test runner has no app, so a collection view measures its rows again only twice in its life (iOS 26.5
+    /// and 27.2 simulators, 2026-12-26). A turn needs both, so no row may appear with an estimated height.
+    private func prepareDocuments() async {
         for row in 0..<rowCount {
-            for text in message(ofRow: row).texts {
-                await Markdown.prepareForDisplay(
-                    text,
-                    width: view.bounds.width,
-                    environment: environment
-                )
+            var documentsOfRow: [Int: MarkdownDocument] = [:]
+            for (index, part) in (row == Self.row ? parts : [.text(1)]).enumerated() {
+                if case .text(let paragraphs) = part {
+                    let name = "Row \(row), part \(index)"
+                    let text = MessageWithSteps.text(paragraphs, name: name)
+                    let document = MarkdownDocument(text)
+                    await document.prepareForDisplay(
+                        width: view.bounds.width,
+                        configuration: MarkdownView().configuration,
+                        compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)
+                    )
+                    documentsOfRow[index] = document
+                }
             }
+            documents.append(documentsOfRow)
         }
     }
 
@@ -359,7 +357,7 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
         MessageWithSteps(
             parts: row == Self.row && hasMessage ? parts : [.text(1)],
             name: "Row \(row)",
-            ending: ending
+            documents: documents[row]
         )
     }
 
@@ -452,6 +450,7 @@ private final class ListOfSteps: NSObject, UITableViewDataSource, UICollectionVi
     func removeMessage() {
         hasMessage = false
         rowCount -= 1
+        documents.remove(at: Self.row)
         let row = IndexPath(item: Self.row, section: 0)
         UIView.performWithoutAnimation {
             (view as? UITableView)?.deleteRows(at: [row], with: .none)
