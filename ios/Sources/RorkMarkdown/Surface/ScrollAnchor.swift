@@ -60,6 +60,9 @@ final class ScrollAnchor {
     /// second, because the host can undo the move and glide there itself.
     private var lastEnd: CGFloat = 0
 
+    /// How far the scroll view was past the end of its content when the reader or the app last scrolled it.
+    private var distancePastEnd: CGFloat = 0
+
     /// An offset at the end and the time at which the content changed there, if the host scrolls to the
     /// end and the scroll view has not been above it at a change since.
     private var earlierEnd: (offset: CGFloat, time: CFTimeInterval)?
@@ -3795,7 +3798,7 @@ final class ScrollAnchor {
     ///   scroll view, or as far past it as the offset is while UIKit bounces it back. Otherwise the
     ///   place moved by `shift`, which stops at the top and at the end of the content and where the
     ///   row with the text of the place would leave the screen. If the reader drags the scroll view or it
-    ///   decelerates, the place stops only where it would be farther past the end than it is now.
+    ///   decelerates, it stops only where the scroll view would be farther past the end than the reader took it.
     func target(
         in scrollView: UIScrollView,
         shift: CGFloat,
@@ -3807,9 +3810,7 @@ final class ScrollAnchor {
             return scrollView.isDecelerating ? end + max(0, offset - lastEnd) : end
         }
         if scrollView.isTracking || scrollView.isDecelerating {
-            let current = scrollView.contentOffset.y
-            let distancePastEnd = max(0, current - Self.end(of: scrollView, growth: 0))
-            return min(offset + shift, max(current, end + distancePastEnd))
+            return min(offset + shift, max(scrollView.contentOffset.y, end + distancePastEnd))
         }
         let offset = offsetWithRowOnScreen(in: scrollView, closestTo: offset + shift)
         return max(-scrollView.adjustedContentInset.top, min(offset, end))
@@ -4104,6 +4105,7 @@ final class ScrollAnchor {
         noteRowCount(of: scrollView)
         placeInRow = nil
         let end = Self.end(of: scrollView, growth: 0)
+        distancePastEnd = max(0, offset - end)
         let isMovedByReader = isTouched(scrollView) || scrollView.isDecelerating
         if !isMovedByReader || !scrollView.startsWidthAnimation {
             viewAtEarlierWidth = nil
