@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::document::{
-    CardContent, CopiedText, DocumentText, KeptTexts, LaidOutText, PlacedCard, TextPosition,
-    TextSelection, TextUnit,
+    CardContent, CopiedText, DocumentText, HeldSelection, KeptTexts, LaidOutText, PlacedCard,
+    TextPosition, TextSelection, TextUnit,
 };
 use rork_markdown_layout::element_geometry::SelectionArea;
 
@@ -46,6 +46,9 @@ const SCROLLED_CARD: usize = 20;
 
 /// How far in pixels a handle can lie past the edge of a card that shows it.
 const TOLERANCE: f64 = 0.5;
+
+/// The number of the document for its selection, which lies in no other one.
+const DOCUMENT: usize = 0;
 
 /// The text that the reader selected.
 pub(super) struct Selected {
@@ -164,6 +167,8 @@ impl Document {
         self.selected = None;
         if let Some(shown) = &mut self.shown {
             shown.kept = KeptTexts::default();
+            shown.selection_lines = None;
+            shown.elements.set_selection(None);
         }
     }
 
@@ -182,6 +187,13 @@ impl Document {
         let mut text = |place: TextPosition| texts.text(place.fragment);
         let earlier = text(range.start).zip(text(range.end));
         let has_text = range.start != range.end;
+        if earlier.is_some() {
+            let ends = [range.start, range.end].map(|end| Some(end.fragment));
+            let lines = shown.selection_lines.get_or_insert_default();
+            lines.hold(DOCUMENT, ends);
+            let selection = HeldSelection::new(DOCUMENT, lines);
+            shown.elements.set_selection(Some(selection));
+        }
         self.selected = earlier.map(|(start, end)| Selected {
             range,
             earlier: [start, end],

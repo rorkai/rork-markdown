@@ -12,7 +12,8 @@ use rork_markdown_core::RecordKind;
 use rork_markdown_layout::block_text::{Attachment, CodeColor, ImageRequest};
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
-    BlockRequest, CodeViewKind, ElementRequest, FragmentId, FragmentMetrics, TouchTargets,
+    BlockRequest, CodeViewKind, ElementRequest, FragmentMetrics, HeldSelection, SelectionLines,
+    TouchTargets,
 };
 use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
@@ -23,7 +24,6 @@ use rork_markdown_layout::table::TableMeasures;
 use super::block_text::{TextCallbacks, TextFunctions};
 use super::document_style::RmdDocumentStyle;
 use super::fragment::OwnedParagraph;
-use super::selection_lines::HeldSelection;
 use super::{
     Callbacks, RmdAttributedText, RmdBulletBoundsCallback, RmdCodeColor, RmdFontState,
     RmdFormulaFontsCallback, RmdFragmentLine, RmdImageSizeCallback, RmdLayoutFragment,
@@ -343,6 +343,13 @@ pub(super) struct Drawn {
     images: Option<Box<[(u32, ImageBox)]>>,
 }
 
+/// The host moves a job to another thread as a pointer, which hides from the compiler that both
+/// threads share the lines of a selection.
+const _: () = {
+    const fn is_shared_by_threads<T: Send + Sync>() {}
+    is_shared_by_threads::<SelectionLines<Drawn>>();
+};
+
 /// The width and the height of the box of an image.
 pub(super) type ImageBox = (f32, f32);
 
@@ -493,7 +500,7 @@ pub(super) struct Platform<'a> {
     /// The measures that the rows of a table lie in, in the form that the host reads.
     table: Option<RmdTableMeasures>,
     /// The selection with an end in the document, which keeps the lines of the element there.
-    selection: Option<HeldSelection>,
+    selection: Option<HeldSelection<Drawn>>,
 }
 
 impl<'a> Platform<'a> {
@@ -520,7 +527,7 @@ impl<'a> Platform<'a> {
     }
 
     /// Lets a selection keep the lines of the elements that hold its ends.
-    pub(super) fn with_selection(mut self, selection: Option<HeldSelection>) -> Self {
+    pub(super) fn with_selection(mut self, selection: Option<HeldSelection<Drawn>>) -> Self {
         self.selection = selection;
         self
     }
@@ -664,11 +671,7 @@ impl ElementHost for Platform<'_> {
         metrics: &FragmentMetrics,
     ) -> Fragment {
         let table = table.map_or(ptr::null(), |table| ptr::from_ref(self.table(table)));
-        let id = FragmentId {
-            block: element.block.block,
-            version: element.block.version,
-            element: element.index,
-        };
+        let id = element.id();
         let selection = self.selection.clone();
         let selection = selection.filter(|selection| selection.has_end_in(id));
         let selected = selection.and_then(|selection| Some((selection, laid_out.clone()?)));
@@ -720,7 +723,7 @@ impl ElementHost for Platform<'_> {
         };
         let drawn = Arc::new(drawn);
         if let Some((selection, lines)) = selected {
-            selection.keep(id, &drawn, lines);
+            selection.keep(id, &drawn, &Arc::new(lines));
         }
         Fragment(Arc::new(Object {
             pointer,

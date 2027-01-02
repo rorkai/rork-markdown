@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::document::{
-    DocumentLayout, FragmentId, KeptTexts, LaidOutText, LineHost, TextLook, TouchedText,
+    DocumentLayout, FragmentId, KeptTexts, LaidOutText, LineHost, SelectionLines, TextLook,
+    TouchedText,
 };
 use rork_markdown_layout::element_layout::{ElementLayouts, LaidOutElement, Simplification};
 
 use super::super::host::{Drawn, Fragment, Platform};
-use super::super::selection_lines::SelectionLines;
 
 /// The texts of a document for a copy, which needs no lines.
 pub(super) struct CopiedTexts<'a> {
@@ -39,7 +39,7 @@ pub(super) struct SelectedTexts<'a> {
     pub(super) platform: Platform<'a>,
     pub(super) kept: &'a mut KeptTexts,
     /// The lines that the latest layouts left for the selection.
-    pub(super) lines: Option<&'a SelectionLines>,
+    pub(super) lines: Option<&'a SelectionLines<Drawn>>,
 }
 
 impl LaidOutText for SelectedTexts<'_> {
