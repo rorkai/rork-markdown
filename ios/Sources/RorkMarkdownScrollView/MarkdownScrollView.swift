@@ -905,7 +905,7 @@ public final class MarkdownScrollView: UIScrollView {
             else {
                 continue
             }
-            if !view.show(configuration(environment)) {
+            if !view.show(configuration(number, environment)) {
                 putAwayContentView(of: number)
                 if isAnimated, showsOrWillShow(number) {
                     itemsWithOtherContent.insert(number)
@@ -2700,10 +2700,10 @@ public final class MarkdownScrollView: UIScrollView {
     /// applies sections for each configuration would never let this end.
     private func showView(_ configuration: Item.ViewConfiguration, of number: UInt64) {
         let earlierUpdates = updateCount
-        var view = newContentView(for: configuration(environment))
+        var view = newContentView(for: configuration(number, environment))
         if updateCount != earlierUpdates, case .view(let latest, _, _) = items[number]?.content {
             keepForOtherItems(view)
-            view = newContentView(for: latest(environment))
+            view = newContentView(for: latest(number, environment))
         }
         guard contentViews[number] == nil, case .view = items[number]?.content else {
             keepForOtherItems(view)

@@ -93,8 +93,8 @@ extension MarkdownScrollView.Item {
         margins: NSDirectionalEdgeInsets = .zero,
         @ViewBuilder content: @escaping () -> some View
     ) {
-        let configuration: ViewConfiguration = { environment in
-            ItemContent(id: id, environment: environment, content: content).configuration
+        let configuration: ViewConfiguration = { number, environment in
+            ItemContent(number: number, environment: environment, content: content).configuration
         }
         self.init(
             id: id,
@@ -108,20 +108,20 @@ extension MarkdownScrollView.Item {
 /// as a model of the app.
 ///
 /// The same hosting view shows the content of one item after another. Each begins with new state, because
-/// its identity is the id of its item.
+/// its identity is the number of its item.
 nonisolated private struct ItemContent<Content: View>: RemovableContent {
-    let id: AnyHashable?
+    let number: UInt64?
     let environment: EnvironmentValues?
     let content: (() -> Content)?
 
     static var none: Self {
-        Self(id: nil, environment: nil, content: nil)
+        Self(number: nil, environment: nil, content: nil)
     }
 
     @MainActor var body: some View {
         if let content {
             let content = content()
-                .id(id)
+                .id(number)
                 .frame(
                     maxWidth: .infinity,
                     minHeight: 0,

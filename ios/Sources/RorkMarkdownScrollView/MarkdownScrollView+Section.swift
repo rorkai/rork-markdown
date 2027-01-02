@@ -104,10 +104,10 @@ extension MarkdownScrollView {
             }
         }
 
-        /// Returns what makes the view of an item in an environment of SwiftUI, or in the one of the
-        /// system for `nil`.
+        /// Returns what makes the view of the item with a number in an environment of SwiftUI, or in the
+        /// one of the system for `nil`.
         typealias ViewConfiguration =
-            (_ environment: EnvironmentValues?) -> any UIContentConfiguration
+            (_ number: UInt64, _ environment: EnvironmentValues?) -> any UIContentConfiguration
 
         /// The id, which no other item of the view has, also not in another section.
         public var id: AnyHashable
@@ -176,7 +176,7 @@ extension MarkdownScrollView {
         ) {
             self.id = id
             self.margins = margins
-            content = .view({ _ in view }, estimatedHeight: estimatedHeight, text: text)
+            content = .view({ _, _ in view }, estimatedHeight: estimatedHeight, text: text)
         }
     }
 }

@@ -278,6 +278,26 @@ struct MarkdownScrollTests {
         #expect(isConfiguration ? views.count > 50 : views.count < 40)
     }
 
+    @Test("A view keeps its state while an item comes above it")
+    func stateStaysInAnUpdate() throws {
+        var starts: [Int: Int] = [:]
+        let screen = try ListScreen([])
+        func show(_ ids: [Int], start: Int) {
+            let items = ids.enumerated().map { index, id in
+                var item = MarkdownScrollView.Item(id: index) {
+                    StateView(id: start) { starts[id] = $0 }.frame(height: 100)
+                }
+                item.id = "note \(id)"
+                return item
+            }
+            screen.list.apply(items)
+            screen.window.layoutIfNeeded()
+        }
+        show([1, 2, 3], start: 0)
+        show([4, 1, 2, 3], start: 1)
+        #expect(starts == [1: 0, 2: 0, 3: 0, 4: 1])
+    }
+
     @Test("A view starts at the end or at its first position")
     func firstPosition() throws {
         let notes = (0..<30).map { Note($0, NotesScreen.text) }
