@@ -201,6 +201,35 @@ internal class EndTest {
         assertTrue(rows.isAtEnd, rows.name)
     }
 
+    /** A picture that loads gets higher, for example. */
+    @Test
+    fun aViewThatGetsHigherLeavesTheReaderAtTheStart() = forEachLayout(layouts = FROM_TOP) { rows ->
+        val text = rows.addText("A line")
+        rows.addSpace(100)
+        rows.replaceLast(height = 600)
+        rows.grow(text)
+        assertTrue(rows.isAtStart && !rows.isAtEnd, rows.name)
+    }
+
+    @Test
+    fun aLaterTextThatGrowsInAFullColumnIsFollowed() = forEachLayout(layouts = listOf(Layout.COLUMN)) { rows ->
+        rows.addText("A line")
+        rows.addSpace(600)
+        val later = rows.addText("A line")
+        assertTrue(rows.isAtStart && !rows.isAtEnd, rows.name)
+        rows.grow(later)
+        assertTrue(rows.isAtEnd, rows.name)
+    }
+
+    @Test
+    fun theFirstTextOfAnEmptyDocumentLeavesTheReaderAtTheStart() = forEachLayout(layouts = FROM_TOP) { rows ->
+        val text = rows.addText("")
+        screen.onScreen { text.append("Words\n\n".repeat(60)) }
+        rows.rest()
+        rows.grow(text)
+        assertTrue(rows.isAtStart && !rows.isAtEnd, rows.name)
+    }
+
     /** With keys, a list from its end keeps the row that was its first one, and the new one is below. */
     @Test
     fun aNewRowMovesTheReaderOnlyAfterATextGrew() = forEachLayout(layouts = WITH_KEYS) { rows ->
@@ -417,6 +446,11 @@ internal class EndTest {
 
         fun replaceFirst(height: Int) {
             screen.onScreen { rows[0] = height.dp }
+            showFrames()
+        }
+
+        fun replaceLast(height: Int) {
+            screen.onScreen { rows[rows.lastIndex] = height.dp }
             showFrames()
         }
 

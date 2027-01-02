@@ -68,6 +68,9 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     /** Whether a text grew since the last touch. */
     private var hasGrown = false
 
+    /** The wait of a reader who is at the end only because all content fits, or `null` for any other. */
+    private var wait: EndWait? = null
+
     /**
      * Whether a list that keeps its end by itself moves back for a text that grew there.
      *
@@ -88,6 +91,9 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     /** The times of the first and the latest frame that the window prepared. */
     private var firstTime = 0L
     private var preparedTime = 0L
+
+    /** The number of frames that the window prepared, because two of them can have the same time. */
+    private var frameCount = 0
 
     /** The time of the latest frame in which the content scrolled. */
     private var scrolledTime = 0L
@@ -125,6 +131,17 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     }
 
     /**
+     * Notes that a document got more text or ended, unless the reader waits for a later one.
+     *
+     * The app can also have scrolled just before, which shows only in the next frame.
+     */
+    fun noteGrowth(document: MarkdownDocument) {
+        val event = if (document.isFinished) ScrollEvent.TEXT_FINISHED else ScrollEvent.TEXT_GREW
+        val wait = wait
+        if (wait?.endsWith(document.reference) == false) wait.heldGrowth = event else handle(event)
+    }
+
+    /**
      * Notes what happened to a text in the scrolling view.
      *
      * Two fingers can be on two texts, and the last one to lift lets the content go.
@@ -134,9 +151,19 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         if (event == ScrollEvent.LET_GO && --touches > 0) return
         when (event) {
             ScrollEvent.TEXT_GREW,
-            ScrollEvent.TEXT_FINISHED -> hasGrown = true
-            ScrollEvent.TOUCHED,
-            ScrollEvent.DOCUMENT_REPLACED -> hasGrown = false
+            ScrollEvent.TEXT_FINISHED -> {
+                hasGrown = true
+                wait = null
+            }
+            ScrollEvent.TOUCHED -> {
+                hasGrown = false
+                wait = wait?.takeIf { it.endsOnlyWithLaterDocument }?.also { it.heldGrowth = null }
+                noteRoom()
+            }
+            ScrollEvent.DOCUMENT_REPLACED -> {
+                hasGrown = false
+                wait = null
+            }
             else -> {}
         }
         follower.handle(event)
@@ -146,6 +173,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     /** Forgets what the reader followed. */
     private fun forget() {
         hasGrown = false
+        wait = null
         follower.handle(ScrollEvent.DOCUMENT_REPLACED)
     }
 
@@ -189,6 +217,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
             if (preparedTime == 0L) firstTime = time
             showsNewRows = preparedTime != 0L
             preparedTime = time
+            frameCount++
             val wasSeen = texts.any { content.viewOf(it) != null }
             noteChanges(time)
             step(time * NANOSECONDS_PER_MILLISECOND, wasSeen)
@@ -267,7 +296,14 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         val time = AnimationUtils.currentAnimationTimeMillis()
         scrolledTime = time
         content.noteFling(distance, time)
-        follower.handle(ScrollEvent.FLUNG, distance)
+        noteScroll(ScrollEvent.FLUNG, distance)
+    }
+
+    /** Notes that the reader or the app scrolled, who no longer wait at the top then. */
+    private fun noteScroll(event: ScrollEvent, distance: Int) {
+        wait?.heldGrowth?.let(::handle)
+        wait = null
+        follower.handle(event, distance)
     }
 
     /** Notes that a layout moved the content of the scrolling view up by a distance. */
@@ -301,7 +337,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         if (distance != 0) {
             scrolledTime = time
             val isFling = content.isFling(distance, time, isTouched = touches > 0)
-            follower.handle(if (isFling) ScrollEvent.FLUNG else ScrollEvent.SCROLLED, distance)
+            noteScroll(if (isFling) ScrollEvent.FLUNG else ScrollEvent.SCROLLED, distance)
         } else if (!hasNewSize && content.changesInDrawing) {
             val read = readText()
             if (read != null && content.viewOf(read) == null) replaceReadText()
@@ -344,7 +380,7 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         content.findEnd()
         for (count in 1..MOST_STEPS) {
             val isKnown =
-                wasSeen || content.knowsEnd || content.distance == 0 || follower.followsEnd
+                wasSeen || !content.isList || content.distance == 0 || follower.followsEnd
             val isExact = content.isExact && isKnown
             val distance = follower.step(content.distance, isExact, height, seconds)
             if (distance == 0) break
@@ -369,14 +405,16 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         val distance = content.takeBack(time)
         if (distance == 0) return false
         scrolledTime = time
-        follower.handle(ScrollEvent.FLUNG, distance)
+        noteScroll(ScrollEvent.FLUNG, distance)
         return true
     }
 
     /** Notes where the content is, so that the next frame can tell whether it moved. */
     private fun notePlace() {
         isPlaceUnknown = false
+        wait?.heldGrowth = null
         content.notePlace()
+        noteRoom()
         texts.removeAll { content.viewOf(it) == null }
         for (text in texts) {
             val view = content.viewOf(text)!!
@@ -388,7 +426,8 @@ internal class EndScroller private constructor(private val content: ScrolledCont
     /**
      * Notes a text that the frame shows, which is new to the reader if its row is.
      *
-     * The content already went to its end in this frame, but not for this text.
+     * The content already went to its end in this frame, but not for this text. Only a list has rows. A
+     * new text elsewhere takes the reader along once it grows.
      */
     private fun note(text: MarkdownView) {
         val document = text.document ?: return
@@ -396,11 +435,34 @@ internal class EndScroller private constructor(private val content: ScrolledCont
         if (!content.holds(text)) return
         texts += ShownText(document.reference, content.topOf(text), text.height)
         documents += document.reference
-        val isNew = showsNewRows && document.reference !in earlierDocuments
+        wait?.note(document.reference, frameCount)
+        val isNew = content.isList && showsNewRows && document.reference !in earlierDocuments
         if (!isNew || document.isFinished) return
         handle(ScrollEvent.TEXT_GREW)
         step(stepTime)
         notePlace()
+    }
+
+    /**
+     * Lets a reader wait for a text to grow while all content fits on the screen.
+     *
+     * The end is where they are then, but they did not choose it. Once other content than a new row makes
+     * it all too tall, they wait for a later document.
+     */
+    private fun noteRoom() {
+        if (hasGrown) return
+        if (content.fits) {
+            val latest = wait?.takeUnless { it.endsOnlyWithLaterDocument }
+            wait = (latest ?: EndWait(documents, frameCount)).also { it.rowCount = content.rowCount }
+            return
+        }
+        val wait = wait ?: return
+        if (wait.endsOnlyWithLaterDocument) return
+        if (!content.canScrollDown || content.isList && wait.hasNewRow(content.rowCount)) {
+            this.wait = null
+        } else {
+            wait.endsOnlyWithLaterDocument = true
+        }
     }
 
     /**
