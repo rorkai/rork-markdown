@@ -33,9 +33,12 @@ final class ContentItemView: UIView {
 
     /// Whether another item can use the view once its own one does not need it anymore.
     ///
-    /// A view of SwiftUI keeps the `@State` of its content, which the other item would show. The cells of a
-    /// collection view begin with new state for each item (iOS 27.2, 2027-01-02).
+    /// A hosting view keeps the `@State` of its content, which the other item would show. UIKit ends that
+    /// state for a cell with a call of its own, which other views do not get (iOS 27.2, 2027-01-02).
     let fitsOtherItems: Bool
+
+    /// What the view shows between two items, or `nil` if it can keep the content of the first one.
+    private let configurationBetweenItems: (any UIContentConfiguration)?
 
     private lazy var highlight = UIView()
     private let content: any UIView & UIContentView
@@ -52,7 +55,9 @@ final class ContentItemView: UIView {
     /// Creates a view that shows a configuration.
     init(_ configuration: any UIContentConfiguration) {
         content = configuration.makeContentView()
-        fitsOtherItems = !(configuration is any StatefulConfiguration)
+        configurationBetweenItems = (configuration as? any ReusableConfiguration)?.withoutContent
+        fitsOtherItems =
+            configurationBetweenItems != nil || !(configuration is any StatefulConfiguration)
         super.init(frame: .zero)
         insetsLayoutMarginsFromSafeArea = false
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -86,6 +91,16 @@ final class ContentItemView: UIView {
     /// Returns whether the view can show a configuration, which it cannot for one of another type.
     func supports(_ configuration: any UIContentConfiguration) -> Bool {
         content.supports(configuration)
+    }
+
+    /// Hides the view until another item needs it.
+    func putAway() {
+        isHidden = true
+        highlightColor = nil
+        onHeightChange = nil
+        if let configurationBetweenItems {
+            content.configuration = configurationBetweenItems
+        }
     }
 
     /// Shows a configuration that the view supports, for another item.
@@ -182,6 +197,12 @@ final class ContentItemView: UIView {
 
 /// A configuration whose view keeps state of its own.
 private protocol StatefulConfiguration {}
+
+/// A configuration whose view keeps state of its own, but not from one item to another.
+protocol ReusableConfiguration {
+    /// A configuration for the same view that ends the state and the tasks of the content.
+    var withoutContent: any UIContentConfiguration { get }
+}
 
 extension UIHostingConfiguration: StatefulConfiguration {}
 

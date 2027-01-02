@@ -267,12 +267,15 @@ struct MarkdownScrollTests {
                 : MarkdownScrollView.Item(id: id) { view(id) }
         }
         list.apply(items)
+        var views: Set<UIView> = []
         for _ in 0..<12 {
             list.contentOffset.y += 500
             screen.window.layoutIfNeeded()
+            views.formUnion(list.subviews.filter { $0 is ContentItemView })
         }
         #expect(starts.count > 50)
         #expect(starts.filter { $0.key != $0.value }.isEmpty)
+        #expect(isConfiguration ? views.count > 50 : views.count < 40)
     }
 
     @Test("A view starts at the end or at its first position")

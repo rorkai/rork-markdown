@@ -94,22 +94,7 @@ extension MarkdownScrollView.Item {
         @ViewBuilder content: @escaping () -> some View
     ) {
         let configuration: ViewConfiguration = { environment in
-            UIHostingConfiguration {
-                let content = ItemContent(content: content)
-                    .frame(
-                        maxWidth: .infinity,
-                        minHeight: 0,
-                        maxHeight: .infinity,
-                        alignment: .topLeading
-                    )
-                if let environment {
-                    content.environment(\.self, environment)
-                } else {
-                    content
-                }
-            }
-            .margins(.all, 0)
-            .minSize(width: 0, height: 0)
+            ItemContent(id: id, environment: environment, content: content).configuration
         }
         self.init(
             id: id,
@@ -121,10 +106,55 @@ extension MarkdownScrollView.Item {
 
 /// Makes the content of an item in a body of its own, so that SwiftUI follows what the content reads, such
 /// as a model of the app.
-nonisolated private struct ItemContent<Content: View>: View {
-    let content: () -> Content
+///
+/// The same hosting view shows the content of one item after another. Each begins with new state, because
+/// its identity is the id of its item.
+nonisolated private struct ItemContent<Content: View>: RemovableContent {
+    let id: AnyHashable?
+    let environment: EnvironmentValues?
+    let content: (() -> Content)?
+
+    static var none: Self {
+        Self(id: nil, environment: nil, content: nil)
+    }
 
     @MainActor var body: some View {
-        content()
+        if let content {
+            let content = content()
+                .id(id)
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: 0,
+                    maxHeight: .infinity,
+                    alignment: .topLeading
+                )
+            if let environment {
+                content.environment(\.self, environment)
+            } else {
+                content
+            }
+        }
+    }
+}
+
+/// The content of a hosting view that can go away while the view stays.
+protocol RemovableContent: View {
+    /// A view that shows nothing.
+    static var none: Self { get }
+}
+
+extension RemovableContent {
+    /// A configuration that shows the content in the space that it gets.
+    nonisolated var configuration: UIHostingConfiguration<Self, EmptyView> {
+        UIHostingConfiguration { self }
+            .margins(.all, 0)
+            .minSize(width: 0, height: 0)
+    }
+}
+
+extension UIHostingConfiguration: ReusableConfiguration
+where Content: RemovableContent, Background == EmptyView {
+    var withoutContent: any UIContentConfiguration {
+        Content.none.configuration
     }
 }

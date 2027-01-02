@@ -15,7 +15,7 @@ public import UIKit
 /// scrollView.apply([
 ///     MarkdownScrollView.Section(id: "notes", items: [
 ///         .init(id: "milk", document: MarkdownDocument("- [ ] Milk")),
-///         .init(id: "photo", view: UIHostingConfiguration { PhotoView() }),
+///         .init(id: "photo") { PhotoView() },
 ///     ])
 /// ])
 /// ```
@@ -2804,9 +2804,7 @@ public final class MarkdownScrollView: UIScrollView {
             view.removeFromSuperview()
             return
         }
-        view.isHidden = true
-        view.highlightColor = nil
-        view.onHeightChange = nil
+        view.putAway()
         spareContentViews.append(view)
         if spareContentViews.count > Self.maximumSpareContentViews {
             spareContentViews.removeFirst().removeFromSuperview()

@@ -148,6 +148,8 @@ extension MarkdownScrollView {
         /// Creates an item that shows a view of your app.
         ///
         /// A `UIHostingConfiguration` shows a SwiftUI view.
+        /// ``init(id:estimatedHeight:text:margins:content:)`` takes the view itself, and its items scroll
+        /// with less work, because they share their hosting views.
         ///
         /// ```swift
         /// MarkdownScrollView.Item(id: "photo", view: UIHostingConfiguration { PhotoView(url) })
