@@ -43,6 +43,14 @@ public interface ScrolledLayout {
     @get:JvmSynthetic
     public val isDistanceExact: Boolean
 
+    /** Whether all of the content fits into the layout. */
+    @get:JvmSynthetic
+    public val fits: Boolean
+
+    /** The number of items in a list, or `null` in another layout. */
+    @get:JvmSynthetic
+    public val itemCount: Int?
+
     /** Whether the layout always lays out all of its content. */
     @get:JvmSynthetic
     public val isWhole: Boolean

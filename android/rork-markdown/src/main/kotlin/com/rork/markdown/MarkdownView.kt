@@ -818,8 +818,7 @@ public class MarkdownView @JvmOverloads constructor(
         val core = document.core
         if (core.updateCount != seenUpdateCount) {
             seenUpdateCount = core.updateCount
-            val isFinished = document.isFinished
-            tell(if (isFinished) ScrollEvent.TEXT_FINISHED else ScrollEvent.TEXT_GREW)
+            for (scroller in endScrollers()) scroller.noteGrowth(document)
         }
         if (!isAttachedToWindow) isMeasured = false
         if (!isAttachedToWindow || core.needsFirstLayout) requestLayout()

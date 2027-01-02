@@ -49,7 +49,7 @@ internal class EndScrollerTest {
     }
 
     @Test
-    fun withoutAnimationsANewRowShowsItsEndInItsFirstFrame() = forEachKind(Kind.entries, glides = false) { rows, screen ->
+    fun withoutAnimationsANewRowShowsItsEndInItsFirstFrame() = forEachKind(LISTS, glides = false) { rows, screen ->
         rows.addText("A line")
         rows.add(TestScreen.SCREEN_HEIGHT - 300)
         val text = screen.onScreen { MarkdownDocument("1\n\n2\n\n3\n\n4").withWorkers(workers) }
@@ -207,6 +207,7 @@ internal class EndScrollerTest {
         assertTrue(moves.drop(10).all { it == 0 }, "${rows.kind}: $moves")
     }
 
+    /** A page waits for a later text once other content fills it, and a list for any text after a new row. */
     @Test
     fun otherContentMovesTheReaderOnlyAfterATextGrew() = forEachKind(WITH_REVERSED) { rows, screen ->
         val text = rows.addText(numbers(1))
@@ -217,10 +218,65 @@ internal class EndScrollerTest {
         assertEquals(place, screen.onScreen { rows.topOf(text) }, "${rows.kind}")
 
         rows.grow(text, pieces = 1)
+        if (rows.kind == Kind.SCROLL_VIEW) {
+            val later = rows.addText(numbers(1))
+            assertEquals(place, screen.onScreen { rows.topOf(text) }, "${rows.kind}")
+            rows.grow(later, pieces = 1)
+        }
         assertTrue(rows.isAtEnd, "${rows.kind}")
         rows.add(100)
         rows.add(100)
         assertTrue(rows.isAtEnd, "${rows.kind}")
+    }
+
+    /** A picture that loads gets higher, for example. The wait begins again with a touch. */
+    @Test
+    fun aViewThatGetsHigherLeavesTheReaderAtTheTop() = forEachKind { rows, screen ->
+        rows.addText("A line")
+        val text = rows.addText(numbers(1))
+        rows.add(100)
+        screen.onScreen {
+            rows.touch(MotionEvent.ACTION_DOWN)
+            rows.touch(MotionEvent.ACTION_UP)
+        }
+        val place = screen.onScreen { rows.topOf(text) }
+        screen.frame { rows.shownViews.last().minimumHeight = TestScreen.SCREEN_HEIGHT }
+        screen.rest()
+        rows.grow(text, pieces = 1)
+        assertFalse(rows.isAtEnd, "${rows.kind}")
+        assertEquals(place, screen.onScreen { rows.topOf(text) }, "${rows.kind}")
+
+        screen.onScreen(rows::glideToEnd)
+        screen.rest()
+        assertTrue(rows.isAtEnd, "${rows.kind}")
+        rows.grow(text, pieces = 1)
+        assertTrue(rows.isAtEnd, "${rows.kind}")
+    }
+
+    @Test
+    fun aTextThatGrowsAsTheAppScrollsToTheEndIsFollowed() = forEachKind { rows, screen ->
+        rows.add(100)
+        val text = rows.addText("A line")
+        screen.frame { rows.shownViews.last().minimumHeight = TestScreen.SCREEN_HEIGHT - 50 }
+        screen.rest()
+        assertFalse(rows.isAtEnd, "${rows.kind}")
+        screen.frame {
+            rows.scrollBy(5_000)
+            text.append("\n\n" + numbers(1))
+        }
+        screen.onScreen { while (workers.runJob()) Unit }
+        screen.rest()
+        assertTrue(rows.isAtEnd, "${rows.kind}")
+    }
+
+    @Test
+    fun theFirstTextOfAnEmptyDocumentLeavesTheReaderAtTheTop() = forEachKind { rows, screen ->
+        val text = rows.addText("")
+        screen.frame { text.append((1..20).joinToString("\n\n", transform = ::numbers)) }
+        screen.rest()
+        rows.grow(text, pieces = 1)
+        assertFalse(rows.isAtEnd, "${rows.kind}")
+        assertEquals(0, screen.onScreen { rows.topOf(text) }, "${rows.kind}")
     }
 
     @Test
@@ -668,6 +724,9 @@ internal class EndScrollerTest {
     private companion object {
         /** The kinds that show their first row at first, and new text only below that. */
         val FROM_TOP = Kind.entries.filterNot(Kind::startsAtEnd)
+
+        /** The kinds that have rows. */
+        val LISTS = Kind.entries - Kind.SCROLL_VIEW
 
         /** The same with one kind of list from its end, because each kind takes a window of its own. */
         val WITH_REVERSED = FROM_TOP + Kind.REVERSED_RECYCLER_VIEW
