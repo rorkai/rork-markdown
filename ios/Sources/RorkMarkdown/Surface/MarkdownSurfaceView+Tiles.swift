@@ -511,9 +511,9 @@ extension MarkdownSurfaceView {
         for id in customHosts.keys {
             removeHost(of: id)
         }
-        for id in imageHosts.keys {
-            removeImageHost(of: id)
-        }
+        removeImageHosts()
+        imagesPutOff = []
+        imagesInSight = 0
     }
 
     private func recycle(_ tile: TileLayer) {

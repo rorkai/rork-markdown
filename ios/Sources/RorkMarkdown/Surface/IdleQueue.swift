@@ -106,6 +106,9 @@ package final class IdleQueue {
     /// in a turn that has no time left.
     private var stepOnScreenTurn: UInt64?
 
+    /// Limits the views of images that the surfaces make in layout passes and in the queue's turns.
+    let imageViewLimit = ImageViewLimit()
+
     /// Observers of the start and end of each main run loop turn.
     ///
     /// They observe only the main run loop, so their handlers run on the main actor.
@@ -142,6 +145,14 @@ package final class IdleQueue {
     var currentTurn: UInt64 {
         observeRunLoop()
         return turn
+    }
+
+    /// When the current frame at 120 Hz started, in seconds.
+    ///
+    /// The turns of one frame read the same time.
+    var currentFrame: CFTimeInterval {
+        observeRunLoop()
+        return frameStart
     }
 
     /// Whether work waits in the queue.

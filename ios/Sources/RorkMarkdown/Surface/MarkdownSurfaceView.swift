@@ -484,6 +484,16 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the view of an image near the visible area waits to be made.
     var hasWaitingImages = false
 
+    /// The images that the reader sees without a view since an earlier layout pass, by their
+    /// ``PlacedImage/id``, whose views wait for the ``idleQueue``.
+    var imagesPutOff: Set<UInt32> = []
+
+    /// How many images the reader saw in the latest layout pass, with or without a view.
+    var imagesInSight = 0
+
+    /// Whether an image has no view because the other surfaces leave no room in the ``ImageViewLimit``.
+    var waitsForImageRoom = false
+
     /// How long in seconds measuring live views may take in one layout pass once one of them is
     /// measured.
     ///
@@ -683,6 +693,7 @@ package final class MarkdownSurfaceView: UIView {
             document?.viewDidLeaveWindow(self)
             isInTextInteraction = false
             textTouch?.viewDidLeaveWindow()
+            idleQueue.imageViewLimit.giveRoom()
         } else {
             takeDocument()
             setParentOfHostingControllers(pageController)

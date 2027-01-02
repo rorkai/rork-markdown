@@ -829,7 +829,7 @@ func rendererViewMeasuresAtANewTextSize() async throws {
 
 /// A time in seconds that a test sets.
 @MainActor
-private final class TestTime {
+final class TestTime {
     var now = 0.0
 }
 

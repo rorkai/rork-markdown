@@ -196,14 +196,19 @@ that, return a smaller frame for it.
 ### Keep many images on a screen cheap
 
 Each picture is a SwiftUI view with a hosting controller of its own. The Markdown view makes the views
-on the screen in the frame that first shows them, and those near the screen one after another in spare
-time. Making and dropping the view of a small picture took a Mac about a millisecond (iOS 27.2
-simulator, 2027-01-02), so nobody notices a few of them on a screen.
+on the screen in the frame that first shows them, up to 40 in one frame. The others on the screen and
+those near it follow one after another in spare time. Making and dropping the view of a small picture
+took a Mac about a millisecond (iOS 27.2 simulator, 2027-01-02), so nobody notices a few of them on a
+screen.
 
 With dozens of them on a screen, such as in a long table of badges, a fast scroll can need several
 views in one frame, and that frame comes late. Keep the views of such pictures simple, for example an
 `Image` without a shadow, a blur or an animation. If your app shows documents that hold little else
 than badges, it can also return ``MarkdownImageSize/alternativeText`` for these addresses.
+
+A text can hold thousands of tiny images, so their views have a limit. All Markdown views on the
+screen together show at most 800 images at a time, and each of them at most the 400 nearest to what
+the reader sees. Another image keeps its empty frame until some of them leave the screen.
 
 ### Handle taps
 

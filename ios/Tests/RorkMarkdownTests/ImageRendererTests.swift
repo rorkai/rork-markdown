@@ -5,7 +5,7 @@ import UIKit
 
 /// Returns a document whose images a renderer draws, once it is laid out.
 @MainActor
-private func imageDocument(
+func imageDocument(
     _ text: String,
     renderer: some MarkdownImageRenderer
 ) async -> DocumentStorage {
