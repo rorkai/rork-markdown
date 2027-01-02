@@ -208,6 +208,8 @@ func documentLeavesTheReaderInPlaceAfterARemovedRow(
 }
 
 /// The cell of the new row still shows the text of a row that left the screen on the way.
+///
+/// A collection view that prefetches cells keeps those of such rows for a while, and the next row can get a new one.
 @MainActor
 @Test(
     "A reused cell leaves a reader at the end in place when it gets the text of another message",
@@ -215,6 +217,7 @@ func documentLeavesTheReaderInPlaceAfterARemovedRow(
 )
 func reusedCellLeavesTheReaderInPlace(kind: ListKind) async throws {
     let list = try await ListOfDocuments(kind: kind, cells: .text)
+    (list.view as? UICollectionView)?.isPrefetchingEnabled = false
     list.view.contentOffset.y = 0
     await list.settle()
     await list.scrollToEnd(steps: 8)
