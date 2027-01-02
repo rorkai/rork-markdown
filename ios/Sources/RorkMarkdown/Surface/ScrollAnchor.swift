@@ -3187,6 +3187,9 @@ final class ScrollAnchor {
     /// the text only after the content has changed its height. So whether they follow the end is
     /// known only once the main actor has finished. UIKit also does not report every move of the
     /// offset, so the place takes the offset as seen once the row turns out to be in place.
+    ///
+    /// The view of a new row appears only as the table view lays out its rows, so whether its text still grows
+    /// is known only after that. If no text grows, a reader above the end stays there and waits for one.
     private func returnToEndAfterLayout(of table: UITableView) {
         guard pendingLayout == nil, followsEnd, !isTouched(table), !table.isDecelerating else {
             return
@@ -3194,12 +3197,20 @@ final class ScrollAnchor {
         pendingLayout = PendingLayout(firstCells: [FirstCell(of: table)])
         Task { [weak table] in
             let isUnmoved = table.map { layoutRows(of: $0) } ?? false
+            let followsHeight = hasFollowedHeight
             pendingLayout = nil
             guard let table, isUnmoved else {
                 return
             }
             followsEnd = true
             observedOffset = table.contentOffset.y
+            guard followsHeight else {
+                offset = table.contentOffset.y
+                if offset < Self.end(of: table, growth: 0) - 1 {
+                    wait = wait ?? Wait(views: views)
+                }
+                return
+            }
             let hasSelection = views.allObjects.contains { $0.hasSelection(in: table) }
             scroll(table, by: 0, hasSelection: hasSelection)
             isPerformingLayoutAfterScroll = true
@@ -3208,8 +3219,8 @@ final class ScrollAnchor {
         }
     }
 
-    /// Lays out the rows of a table view whose content changed its height, and returns whether the
-    /// views follow its end and neither the reader nor the app has scrolled it since.
+    /// Lays out the rows of a table view whose content changed its height, and returns whether neither the
+    /// reader nor the app has scrolled it since.
     ///
     /// UIKit can undo a scroll by the app in this layout pass, which puts the first visible row back
     /// in its place. The offset has then changed since the row was out of place. If UIKit has moved
@@ -3218,7 +3229,7 @@ final class ScrollAnchor {
     /// The table view also lays out its rows if a document has started over meanwhile, because the
     /// next change of a document then takes the place from the offset that this pass leaves.
     private func layoutRows(of table: UITableView) -> Bool {
-        guard hasFollowedHeight, !table.isDecelerating else {
+        guard !table.isDecelerating else {
             return false
         }
         table.layoutIfNeeded()
@@ -3877,7 +3888,8 @@ final class ScrollAnchor {
     ///   - replacesText: Whether the document at the reader's place got another text. The cell of another
     ///     row can show another document, which does not count.
     ///   - showsOpenDocument: Whether the view shows a document for the first time that can still get more
-    ///     text.
+    ///     text. In a table view, UIKit can have moved the offset for its row already, so it also counts for a
+    ///     reader who was at the end before the row came.
     ///   - replacesDocumentInRow: Whether the view got the document in place of another one while its cell
     ///     showed a row of a collection view.
     func changeDidArrive(
@@ -3895,7 +3907,8 @@ final class ScrollAnchor {
             followsOtherContent || isUpdate && wait?.ends(withGrowthOf: document) ?? true
             || replacesText && followsEnd && scrollView.isListOrTable
             || showsOpenDocument && scrollView.isListOrTable
-                && (staysInPlace(in: scrollView) || followsEnd && replacesDocumentInRow)
+                && (staysInPlace(in: scrollView) || followsEnd && replacesDocumentInRow
+                    || pendingLayout != nil)
         if followsOtherContent {
             followsEnd = followsEnd || wait?.endsOnlyWithLaterDocument == true
             wait = nil
@@ -4111,14 +4124,27 @@ final class ScrollAnchor {
     ///
     /// A table view estimates all its rows again for a new one. The offset changes with the heights of the
     /// rows above, and the text stays where it is on screen.
+    ///
+    /// Once the app is idle, the table view also measures the rows above the screen. For each of them, it first
+    /// changes the size of the content, then the offset by the same height, and then it moves the rows. An app
+    /// can scroll by that height too, but then it gets to the end.
+    ///
+    /// If such a row is shorter than its estimate, the offset is past the end for a moment, and UIKit starts an
+    /// animated scroll back. That scroll would go on by the same height once more, so it ends here (iOS 26.5 and
+    /// 27.2 simulators, 2027-01-02).
     private func movedForNewRows(_ scrollView: UIScrollView) -> Bool {
+        let movesWithContent =
+            latestGrowthInTurn != 0
+            && abs(scrollView.contentOffset.y - offset - latestGrowthInTurn) < 1
+            && scrollView.contentOffset.y < Self.end(of: scrollView, growth: 0) - 1
         guard scrollView is UITableView, followsEnd, !isTouched(scrollView),
-            !scrollView.isDecelerating, hasNewRowsBelowText(in: scrollView)
+            !scrollView.isDecelerating, movesWithContent || hasNewRowsBelowText(in: scrollView)
         else {
             return false
         }
         offset = scrollView.contentOffset.y
         wait = wait ?? Wait(views: views)
+        endAnimationOfUIKit(in: scrollView)
         return true
     }
 
