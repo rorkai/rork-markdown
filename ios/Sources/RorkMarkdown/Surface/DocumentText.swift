@@ -29,46 +29,67 @@ package struct DocumentSelectionRect: Equatable, Sendable {
     /// The rectangle in points from the top-left corner of the document.
     package var rect: CGRect
 
-    /// Whether the paragraph of the rectangle runs right to left.
+    /// Whether the text in the rectangle runs right to left.
+    ///
+    /// A selection that starts in such text starts at the right edge of the rectangle, and one that
+    /// ends there ends at the left edge.
     package var isRightToLeft: Bool
 
     /// The card that the rectangle scrolls with, or `nil` for one outside of cards.
     package var card: CardID?
 
     /// The rectangle where the text lies before the card scrolls, with the part that the card cuts off.
+    ///
+    /// It ends at the edges of the content of the card.
     package var unscrolledRect: CGRect
+
+    /// Whether the selection starts at an edge of the rectangle.
+    package var containsStart: Bool
+
+    /// Whether the selection ends at an edge of the rectangle.
+    package var containsEnd: Bool
 
     /// Creates a rectangle, which lies outside of cards unless you name one.
     package init(
         rect: CGRect,
         isRightToLeft: Bool,
         card: CardID? = nil,
-        unscrolledRect: CGRect? = nil
+        unscrolledRect: CGRect? = nil,
+        containsStart: Bool = false,
+        containsEnd: Bool = false
     ) {
         self.rect = rect
         self.isRightToLeft = isRightToLeft
         self.card = card
         self.unscrolledRect = unscrolledRect ?? rect
+        self.containsStart = containsStart
+        self.containsEnd = containsEnd
+    }
+
+    /// Creates a rectangle of no width at the caret of an end that no highlight shows.
+    fileprivate init(endAt caret: CGRect, isStart: Bool) {
+        self.init(
+            rect: CGRect(x: caret.minX, y: caret.minY, width: 0, height: caret.height),
+            isRightToLeft: false,
+            containsStart: isStart,
+            containsEnd: !isStart
+        )
     }
 }
 
-/// The rectangles of a selection in the fragments of a document near the screen.
+/// The latest rectangles of a selection in a document near the screen.
 ///
-/// While text streams in or the reader scrolls, most of these fragments and the selected part of them
-/// stay the same from one call to the next.
+/// A view asks for them in every frame that lays it out, and most of these frames change nothing in
+/// the document.
 package struct KnownSelectionRects {
-    private struct Part {
-        let range: Range<Int>
-        let top: CGFloat
-        let rects: [DocumentSelectionRect]
+    /// What the rectangles depend on besides the text of the fragments.
+    fileprivate struct Question: Equatable {
+        let start: DocumentTextPosition?
+        let end: DocumentTextPosition?
+        let area: CGRect
+        let offsets: [CardID: CGFloat]
+        let places: [FragmentPlace]
     }
-
-    /// The rectangles of the call before this one, by the serial numbers of the fragments' layouts.
-    private var earlier: [UInt64: Part] = [:]
-    private var latest: [UInt64: Part] = [:]
-
-    /// The fragments near the screen in the latest call, by their serial numbers, with their places.
-    fileprivate var places: [FragmentPlace] = []
 
     fileprivate struct FragmentPlace: Equatable {
         let serial: UInt64
@@ -80,52 +101,10 @@ package struct KnownSelectionRects {
         }
     }
 
-    /// Whether another call follows, which makes the rectangles of whole fragments worth finding.
-    private let isKept: Bool
+    fileprivate var question: Question?
+    fileprivate var rects: [DocumentSelectionRect] = []
 
-    package init(isKept: Bool = true) {
-        self.isKept = isKept
-    }
-
-    /// How far the cards were scrolled in the latest call.
-    private var offsets: [CardID: CGFloat] = [:]
-
-    /// Forgets the fragments that the latest call left out, or all of them after a card scrolled.
-    fileprivate mutating func startCall(
-        with fragments: [PlacedFragment],
-        scrolledBy offsets: [CardID: CGFloat]
-    ) {
-        places = fragments.map(FragmentPlace.init)
-        earlier = offsets == self.offsets ? latest : [:]
-        latest = [:]
-        self.offsets = offsets
-    }
-
-    /// Returns the rectangles that a selection of a range covers in a fragment that lies in the area
-    /// with all of its lines, or `nil` if the fragment or its place changed since the latest call.
-    fileprivate mutating func rects(
-        in range: Range<Int>,
-        of fragment: PlacedFragment
-    ) -> [DocumentSelectionRect]? {
-        guard let known = earlier[fragment.serial], known.range == range, known.top == fragment.top
-        else {
-            return nil
-        }
-        latest[fragment.serial] = known
-        return known.rects
-    }
-
-    /// Remembers the rectangles that a selection of a range covers in a fragment that lies in the area
-    /// with all of its lines.
-    fileprivate mutating func keep(
-        _ rects: [DocumentSelectionRect],
-        in range: Range<Int>,
-        of fragment: PlacedFragment
-    ) {
-        if isKept {
-            latest[fragment.serial] = Part(range: range, top: fragment.top, rects: rects)
-        }
-    }
+    package init() {}
 }
 
 extension DocumentLayout {
@@ -666,182 +645,124 @@ extension DocumentLayout {
 
     /// Returns the rectangles that a selection from one position to another covers.
     ///
-    /// A rectangle on a card stays inside the card. The part that the content is scrolled past is
-    /// cut off, down to no width at the card's edge.
-    ///
-    /// - Parameters:
-    ///   - start: The start of the selection.
-    ///   - end: The end of the selection.
-    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
-    ///     distance is negative, by its id.
-    /// - Returns: The rectangles in the order of the text, or none if `end` does not come after
-    ///   `start`.
+    /// The result is that of ``selectionRects(from:to:in:scrolledBy:keeping:)`` for an area that holds
+    /// all of the selection.
     package func selectionRects(
         from start: DocumentTextPosition,
         to end: DocumentTextPosition,
         scrolledBy offsets: [CardID: CGFloat] = [:]
     ) -> [DocumentSelectionRect] {
-        var rects: [DocumentSelectionRect] = []
-        forEachFragment(from: start, to: end) { fragment, range, _ in
-            append(
-                fragment.layout.selectionRects(in: range),
-                of: fragment,
-                scrolledBy: offsets,
-                to: &rects
-            )
-            return true
+        guard let first = fragment(start.fragment), let last = fragment(end.fragment) else {
+            return []
         }
-        return rects
+        let top = first.verticalExtent.lowerBound
+        let bottom = max(top, last.verticalExtent.upperBound)
+        let area = CGRect(x: 0, y: top, width: width, height: bottom - top)
+        return selectionRects(from: start, to: end, in: area, scrolledBy: offsets)
     }
 
-    /// Returns the rectangles that a selection from one position to another covers on the lines
-    /// whose ``LayoutFragment/heights(ofLine:)`` overlap an area of the document, with the
+    /// Returns the rectangles that a selection covers on the lines in an area of the document, with the
     /// selection's ends.
     ///
-    /// The work grows with the lines in the area, not with the selection, so a view can show a
-    /// long selection near its visible part at the cost of that part. Each rectangle in the area
-    /// is one that ``selectionRects(from:to:scrolledBy:)`` returns, so a rectangle on a card stays
-    /// inside the card.
+    /// The work grows with the lines in the area and not with the selection, so a view can show a long
+    /// selection near its visible part at the cost of that part. A rectangle on a card stays inside the
+    /// card, and it has no width when the card hides its text.
     ///
-    /// UIKit puts the handles of a selection at its first and last rectangles. When the area
-    /// leaves out an end of the selection, a rectangle of no width at the caret of that end stands
-    /// first or last in its place, so that the handle stays at the end and no highlight shows
-    /// there.
+    /// UIKit puts the handles at the rectangles that hold the ends. When no rectangle shows an end, one
+    /// of no width at the caret of that end stands first or last in the array, so that the handle stays
+    /// at the end and no highlight shows there.
     ///
     /// - Parameters:
-    ///   - start: The start of the selection.
-    ///   - end: The end of the selection.
+    ///   - start: The start of the selection, or `nil` for one that starts above the document.
+    ///   - end: The end of the selection, or `nil` for one that ends below the document.
     ///   - area: The part of the document in points from its top-left corner.
     ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
     ///     distance is negative, by its id.
     ///   - texts: The texts of the selection, which keep what the core lays out again.
-    /// - Returns: The rectangles in the order of the text, or an empty array when `end` does not
-    ///   come after `start` or the document no longer holds them.
+    /// - Returns: The rectangles from top to bottom, or an empty array when `end` does not come after
+    ///   `start` or the document no longer holds them.
     package func selectionRects(
-        from start: DocumentTextPosition,
-        to end: DocumentTextPosition,
+        from start: DocumentTextPosition?,
+        to end: DocumentTextPosition?,
         in area: CGRect,
         scrolledBy offsets: [CardID: CGFloat] = [:],
         keeping texts: SelectedTexts? = nil
     ) -> [DocumentSelectionRect] {
-        var known = KnownSelectionRects(isKept: false)
-        return selectionRects(
+        if let start, let end, compare(start, end) != .orderedAscending {
+            return []
+        }
+        let cards = placedTouchCards(from: area.minY, to: area.maxY, scrolledBy: offsets)
+        var rects = core.selectedAreas(
             from: start,
             to: end,
-            in: area,
-            scrolledBy: offsets,
-            keeping: texts,
-            known: &known
-        )
+            in: area.minY..<max(area.minY, area.maxY),
+            cards: cards.map(\.card),
+            keeping: texts
+        ).map { area in
+            let card = area.card < cards.count ? cards[area.card] : nil
+            var uncut = CGRect(area.uncut)
+            if let content = card?.content {
+                let left = max(uncut.minX, content.lowerBound)
+                uncut.size.width = max(0, min(uncut.maxX, content.upperBound) - left)
+                uncut.origin.x = left
+            }
+            return DocumentSelectionRect(
+                rect: CGRect(area.frame),
+                isRightToLeft: area.is_right_to_left,
+                card: card?.id,
+                unscrolledRect: uncut,
+                containsStart: area.contains_start,
+                containsEnd: area.contains_end
+            )
+        }
+        if let start, !rects.contains(where: \.containsStart),
+            let caret = caretRect(at: start, scrolledBy: offsets, keeping: texts)
+        {
+            rects.insert(DocumentSelectionRect(endAt: caret, isStart: true), at: 0)
+        }
+        if let end, !rects.contains(where: \.containsEnd),
+            let caret = caretRect(at: end, isUpstream: true, scrolledBy: offsets, keeping: texts)
+        {
+            rects.append(DocumentSelectionRect(endAt: caret, isStart: false))
+        }
+        return rects
     }
 
-    /// Returns the rectangles of ``selectionRects(from:to:in:scrolledBy:keeping:)``, and finds only
-    /// those of fragments that changed since an earlier call with the same known ones.
+    /// Returns the rectangles of ``selectionRects(from:to:in:scrolledBy:keeping:)``, which are the known
+    /// ones while nothing that they depend on changed.
     package func selectionRects(
-        from start: DocumentTextPosition,
-        to end: DocumentTextPosition,
+        from start: DocumentTextPosition?,
+        to end: DocumentTextPosition?,
         in area: CGRect,
         scrolledBy offsets: [CardID: CGFloat],
         keeping texts: SelectedTexts?,
         known: inout KnownSelectionRects
     ) -> [DocumentSelectionRect] {
-        guard compare(start, end) == .orderedAscending, let first = resolve(start),
-            let last = resolve(end)
-        else {
-            return []
-        }
-        var rects: [DocumentSelectionRect] = []
-        var holdsStart = false
-        var holdsEnd = false
-        let fragments = fragments(drawingIn: area)
-        known.startCall(with: fragments, scrolledBy: offsets)
-        let from = fragments.partitioningIndex {
-            compare($0.id, first.fragment.id) != .orderedAscending
-        }
-        let through = fragments.partitioningIndex {
-            compare($0.id, last.fragment.id) == .orderedDescending
-        }
-        for fragment in fragments[from..<max(from, through)] {
-            let lower = fragment.id == first.fragment.id ? first.offset : 0
-            let upper =
-                fragment.id == last.fragment.id
-                ? max(lower, last.offset) : fragment.layout.textLength
-            if let part = known.rects(in: lower..<upper, of: fragment) {
-                rects += part
-                holdsStart = holdsStart || fragment.id == first.fragment.id && !part.isEmpty
-                holdsEnd = holdsEnd || fragment.id == last.fragment.id && !part.isEmpty
-                continue
-            }
-            let band = (area.minY - fragment.top)..<(area.maxY - fragment.top)
-            let parts = fragment.layout.selectionRects(in: lower..<upper, onLinesIn: band)
-            if !parts.isEmpty {
-                if fragment.id == first.fragment.id {
-                    holdsStart = fragment.layout.holdsCharacter(at: lower, onLinesIn: band)
-                }
-                if fragment.id == last.fragment.id {
-                    holdsEnd = fragment.layout.holdsCharacter(at: upper - 1, onLinesIn: band)
-                }
-            }
-            let count = rects.count
-            append(parts, of: fragment, scrolledBy: offsets, to: &rects)
-            if band.lowerBound <= 0, band.upperBound >= fragment.layout.height {
-                known.keep(Array(rects[count...]), in: lower..<upper, of: fragment)
-            }
-        }
-        if !holdsStart,
-            let caret = caretRect(at: start, scrolledBy: offsets, keeping: texts)
-        {
-            rects.insert(endRect(at: caret, isRightToLeft: isRightToLeft(at: start)), at: 0)
-        }
-        if !holdsEnd,
-            let caret = caretRect(
-                at: end,
-                isUpstream: true,
+        let question = KnownSelectionRects.Question(
+            start: start,
+            end: end,
+            area: area,
+            offsets: offsets,
+            places: fragments(drawingIn: area).map(KnownSelectionRects.FragmentPlace.init)
+        )
+        if question != known.question {
+            known.question = question
+            known.rects = selectionRects(
+                from: start,
+                to: end,
+                in: area,
                 scrolledBy: offsets,
                 keeping: texts
             )
-        {
-            rects.append(endRect(at: caret, isRightToLeft: isRightToLeft(at: end)))
         }
-        return rects
+        return known.rects
     }
 
     /// Returns whether an area has other fragments than it had in the latest call of
     /// ``selectionRects(from:to:in:scrolledBy:keeping:known:)`` with some known rectangles.
     package func hasOtherFragments(than known: KnownSelectionRects, in area: CGRect) -> Bool {
-        fragments(drawingIn: area).map(KnownSelectionRects.FragmentPlace.init) != known.places
-    }
-
-    /// Returns a selection rectangle of no width at a caret, which marks an end of a selection
-    /// without a highlight.
-    private func endRect(at caret: CGRect, isRightToLeft: Bool) -> DocumentSelectionRect {
-        DocumentSelectionRect(
-            rect: CGRect(x: caret.minX, y: caret.minY, width: 0, height: caret.height),
-            isRightToLeft: isRightToLeft
-        )
-    }
-
-    /// Appends selection rectangles in a fragment's coordinates to rectangles in the document's.
-    private func append(
-        _ parts: [FragmentSelectionRect],
-        of fragment: PlacedFragment,
-        scrolledBy offsets: [CardID: CGFloat],
-        to rects: inout [DocumentSelectionRect]
-    ) {
-        let cardOfFragment = parts.isEmpty ? nil : card(of: fragment, formulaCard: nil)
-        for part in parts {
-            let cardOfFormula = part.formulaCard.flatMap { card(of: fragment, formulaCard: $0) }
-            let interior = cardOfFormula ?? cardOfFragment
-            let rect = part.rect.offsetBy(dx: 0, dy: fragment.top)
-            rects.append(
-                DocumentSelectionRect(
-                    rect: visibleRect(rect, on: interior, scrolledBy: offsets),
-                    isRightToLeft: part.isRightToLeft,
-                    card: interior?.id,
-                    unscrolledRect: rect
-                )
-            )
-        }
+        let places = fragments(drawingIn: area).map(KnownSelectionRects.FragmentPlace.init)
+        return places != known.question?.places
     }
 
     /// Returns the horizontal content offset in points of a card, or 0 without a card.

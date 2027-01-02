@@ -222,7 +222,7 @@ func linkIsFoundUnderItsMarks() async throws {
     )
     let fragments = allFragments(of: documentLayout)
     try #require(fragments.count == 2)
-    let letter = try #require(fragments[1].layout.selectionRects(in: 0..<9).first).rect
+    let letter = try #require(fragments[1].layout.frames(of: [0..<9]).joined().first)
     let top = try ink(of: fragments[1]).lowerBound
     let point = CGPoint(x: letter.midX, y: top + 3)
     #expect(documentLayout.link(at: point)?.destination == "https://example.com")
@@ -266,7 +266,7 @@ func characterUnderRisingMarksIsInTheirParagraph() async throws {
     )
     let fragments = allFragments(of: documentLayout)
     try #require(fragments.count == 2)
-    let letter = try #require(fragments[1].layout.selectionRects(in: 0..<25).first).rect
+    let letter = try #require(fragments[1].layout.frames(of: [0..<25]).joined().first)
     let upperBox = fragments[0].top + fragments[0].layout.height
     let top = try ink(of: fragments[1]).lowerBound
     try #require(top < upperBox)
@@ -456,7 +456,7 @@ func unlinkedMarksOpenNoLinkAbove() async throws {
     )
     let fragments = allFragments(of: documentLayout)
     try #require(fragments.count == 2)
-    let letter = try #require(fragments[1].layout.selectionRects(in: 0..<9).first).rect
+    let letter = try #require(fragments[1].layout.frames(of: [0..<9]).joined().first)
     let upperBox = fragments[0].top + fragments[0].layout.height
     let top = try ink(of: fragments[1]).lowerBound
     try #require(top < upperBox)
@@ -652,7 +652,7 @@ func caretOnAWrappedHebrewLineStandsAtItsLetter() async throws {
     var checked = 0
     for index in layout.text.indices where !layout.text[index].isWhitespace {
         let offset = index.utf16Offset(in: layout.text)
-        let letter = try #require(layout.selectionRects(in: offset..<(offset + 1)).first).rect
+        let letter = try #require(layout.frames(of: [offset..<(offset + 1)]).joined().first)
         let caret = text.caretRect(at: offset)
         #expect(caret.minY == letter.minY && abs(caret.minX - letter.maxX) <= 0.5, "\(offset)")
         checked += 1
@@ -987,8 +987,9 @@ func pointsFindTheLetterUnderThemAcrossDirections() async throws {
     let documentLayout = await makeLayout("a \u{05D1}\u{05D2} c")
     let fragment = try #require(allFragments(of: documentLayout).first)
     for offset in [2, 3] {
-        let rect = try #require(fragment.layout.selectionRects(in: offset..<(offset + 1)).first)
-            .rect
+        let rect = try #require(
+            fragment.layout.frames(of: [offset..<(offset + 1)]).joined().first
+        )
         for fraction: CGFloat in [0.2, 0.8] {
             let point = CGPoint(x: rect.minX + rect.width * fraction, y: fragment.top + rect.midY)
             let character = try #require(documentLayout.character(at: point))
@@ -1022,7 +1023,7 @@ func linkUnderSinkingMarksWinsOverTheLinkBelow() async throws {
     let ink = try #require(canvas.inkBounds).offsetBy(dx: 0, dy: top)
     let box = layout.lines[0].bounds
     try #require(ink.maxY > box.maxY + 4)
-    let letter = try #require(layout.selectionRects(in: 0..<9).first).rect
+    let letter = try #require(layout.frames(of: [0..<9]).joined().first)
     let point = CGPoint(x: letter.midX, y: fragment.top + (box.maxY + ink.maxY) / 2)
     #expect(documentLayout.link(at: point)?.destination == "https://example.com/upper")
 }
@@ -1151,7 +1152,7 @@ func linkInsideALigatureSplitsIt() async throws {
                 .reduce(0) { $0 + $1.glyphs.count }
         )
         let frame = try #require(layout.links.first?.frames.first)
-        let letters = try #require(layout.selectionRects(in: layout.links[0].range).first).rect
+        let letters = try #require(layout.frames(of: [layout.links[0].range]).joined().first)
         #expect(abs(frame.minX - letters.minX) < 0.01 && abs(frame.maxX - letters.maxX) < 0.01)
     }
     #expect(glyphCounts == [1, 1])
@@ -1187,7 +1188,7 @@ func letterThatWrapsBesideALinkStaysPlain() async throws {
         document.update(text: "f[faff](https://example.com)f", isComplete: true)
         await document.layout.waitForLayout()
         let layout = try #require(document.layout.allFragments().first).layout
-        let letter = try #require(layout.selectionRects(in: 5..<6).first).rect
+        let letter = try #require(layout.frames(of: [5..<6]).joined().first)
         let frames = try #require(layout.links.first).frames
         let center = CGPoint(x: letter.midX, y: letter.midY)
         #expect(!frames.contains { $0.contains(center) }, "\(width)")
@@ -1204,7 +1205,7 @@ func letterAfterALinkInsideALigatureStaysPlain() async throws {
     await document.layout.waitForLayout()
     let layout = try #require(document.layout.allFragments().first).layout
     let link = try #require(layout.links.first)
-    let letter = try #require(layout.selectionRects(in: link.range).first).rect
+    let letter = try #require(layout.frames(of: [link.range]).joined().first)
     let frame = try #require(link.frames.first)
     #expect(abs(frame.minX - letter.minX) < 0.01 && abs(frame.maxX - letter.maxX) < 0.01)
     let glyphs = layout.glyphRuns(lines: 0..<1).reduce(0) { $0 + $1.glyphs.count }
@@ -1293,7 +1294,7 @@ func linksInsideOneLigatureKeepTheirParts() async throws {
     let fragment = try #require(allFragments(of: documentLayout).first)
     let layout = try #require(fragment.layout as? CoreBlockLayout)
     func destination(at offset: Int) throws -> String? {
-        let rect = try #require(layout.selectionRects(in: offset..<(offset + 1)).first?.rect)
+        let rect = try #require(layout.frames(of: [offset..<(offset + 1)]).joined().first)
         return documentLayout.link(at: CGPoint(x: rect.midX, y: rect.midY + fragment.top))?
             .destination
     }

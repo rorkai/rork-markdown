@@ -117,19 +117,18 @@ func rowPlacesOffsetsInColumns() throws {
                 #expect(found.midY == caret.midY, "\(offset) in \(row.text)")
             }
         }
-        for rect in row.selectionRects(in: 0..<row.textLength).map(\.rect) {
-            #expect(rect.minX >= 0 && rect.maxX <= columns.extent.upperBound)
-        }
-        let cells = row.selectionRects(in: 0..<row.textLength).map(\.rect)
+        let cells = text.selectedAreas(in: 0..<row.textLength).map(\.rect)
+        #expect(cells.allSatisfy { $0.minX >= 0 && $0.maxX <= columns.extent.upperBound })
         for (index, end) in ends.enumerated() {
             let edge = columns.textEdge(ofColumn: index + 1) - TableSample.padding.left
-            let before = row.selectionRects(in: 0..<end).map(\.rect)
+            let before = text.selectedAreas(in: 0..<end).map(\.rect)
             #expect(before.allSatisfy { $0.maxX <= edge })
             #expect(cells.starts(with: before))
         }
     }
 }
 
+@MainActor
 @Test(
     "A selection that goes on after a line reaches the side of its column"
 )
@@ -139,9 +138,8 @@ func selectionsFillTheirColumn() throws {
         let sample = TableSample(
             "| \(sentence) | \(hebrew) |\n|\(alignment)|\(alignment)|"
         )
-        let (columns, rows) = try sample.layouts()
-        let row = rows[0]
-        let rects = row.selectionRects(in: 0..<row.textLength)
+        let (columns, rows) = try sample.texts()
+        let rects = rows[0].selectedAreas(in: 0..<rows[0].layout.textLength)
         for (column, runsRightToLeft) in [false, true].enumerated() {
             let left = columns.textEdge(ofColumn: column)
             let right = left + columns.widths[column]
@@ -156,6 +154,7 @@ func selectionsFillTheirColumn() throws {
     }
 }
 
+@MainActor
 @Test(
     "A selection that goes on after a line break in a short cell fills the column"
 )
@@ -164,8 +163,8 @@ func selectionsFillTheirColumnAfterLineBreaks() throws {
         let sample = TableSample(
             "| Heading | Heading |\n|\(alignment)|\(alignment)|\n| i<br>word | ו<br>שלום |"
         )
-        let (columns, rows) = try sample.layouts()
-        let rects = rows[1].selectionRects(in: 0..<rows[1].textLength).map(\.rect)
+        let (columns, rows) = try sample.texts()
+        let rects = rows[1].selectedAreas(in: 0..<rows[1].layout.textLength).map(\.rect)
         try #require(rects.count == 4)
         let right = columns.textEdge(ofColumn: 0) + columns.widths[0]
         #expect(abs(rects[0].maxX - right) < 0.01, "\(alignment)")
@@ -173,17 +172,18 @@ func selectionsFillTheirColumnAfterLineBreaks() throws {
     }
 }
 
+@MainActor
 @Test(
     "A selection that ends where a line wraps ends at the text"
 )
 func selectionsEndWhereALineWraps() throws {
     let sample = TableSample("| i Extraordinary |\n|---|", width: 130)
-    let (columns, rows) = try sample.layouts()
-    try #require(rows[0].start(ofLine: 1) == 2)
+    let (columns, rows) = try sample.texts()
+    try #require(rows[0].layout.start(ofLine: 1) == 2)
     let middle = columns.textEdge(ofColumn: 0) + columns.widths[0] / 2
-    let wrapped = rows[0].selectionRects(in: 0..<2).map(\.rect)
+    let wrapped = rows[0].selectedAreas(in: 0..<2).map(\.rect)
     #expect(wrapped.count == 1 && wrapped[0].maxX < middle)
-    let longer = rows[0].selectionRects(in: 0..<3).map(\.rect)
+    let longer = rows[0].selectedAreas(in: 0..<3).map(\.rect)
     #expect(longer.count == 2 && longer[0].maxX > middle)
 }
 
@@ -399,7 +399,7 @@ func cellsAlign() throws {
             {
                 range = range.lowerBound..<range.upperBound - 1
             }
-            let rects = row.selectionRects(in: range).map(\.rect)
+            let rects = row.frames(of: [range])[0]
             let ink = rects.dropFirst().reduce(try #require(rects.first)) { $0.union($1) }
             let column = columns.column(nearestTo: ink.midX, among: 3)
             let left = ink.minX - columns.textEdge(ofColumn: column)
@@ -555,7 +555,7 @@ func rowWithoutLines() throws {
         height: 20
     )
     #expect(row.height == 20)
-    #expect(row.selectionRects(in: 0..<1).isEmpty)
+    #expect(row.frames(of: [0..<1]) == [[]])
     #expect(row.lineIndices(drawingIn: 0..<20, placedAt: 0).isEmpty)
 }
 

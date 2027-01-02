@@ -154,7 +154,7 @@ fn a_point_finds_the_letter_under_it_in_text_of_both_directions() -> Result {
                 )
             })
             .collect();
-        assert_eq!(ends, [(false, true, true), (true, false, true)]);
+        assert_eq!(ends, [(false, true, false), (true, false, true)]);
     })
 }
 

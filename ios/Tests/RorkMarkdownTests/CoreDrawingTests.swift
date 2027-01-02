@@ -415,6 +415,7 @@ func coreSizesFallbackBackgroundsLikeTextKit() throws {
     }
 }
 
+@MainActor
 @Test("Whitespace at the end of a code line widens the content and the selection as in TextKit 2")
 func coreCodeContentHoldsTrailingWhitespace() throws {
     let style = TextSize.standard.style
@@ -428,11 +429,12 @@ func coreCodeContentHoldsTrailingWhitespace() throws {
             style: style,
             width: LayoutSample.width
         )
-        let core = try coreLayout(of: document, fonts: fonts)
+        let text = try document.texts(fonts: fonts)[0]
+        let core = text.layout
         #expect(core.contentWidth == textKit.contentWidth, "\(count) \(space.unicodeScalars)")
         let all = 0..<core.textLength
-        let coreEnd = core.selectionRects(in: all).map(\.rect.maxX).max() ?? 0
-        let textKitEnd = textKit.selectionRects(in: all).map(\.rect.maxX).max() ?? 0
+        let coreEnd = text.selectedAreas(in: all).map(\.rect.maxX).max() ?? 0
+        let textKitEnd = textKit.selectionRects(in: all).map(\.maxX).max() ?? 0
         #expect(abs(coreEnd - textKitEnd) < 0.5, "\(count) \(space.unicodeScalars)")
     }
 }
@@ -465,7 +467,7 @@ private func gaps(in layout: CoreBlockLayout, for size: TextSize) -> [Int] {
     ) { context in
         layout.draw(lines: layout.lines.indices, in: context, for: size.traits)
     }
-    let character = layout.selectionRects(in: 0..<1)[0].rect
+    let character = layout.frames(of: [0..<1])[0][0]
     let column = Int((character.midX + InkCanvas.margin) * canvas.scale)
     let middles = layout.lines.map { Int(($0.bounds.midY + InkCanvas.margin) * canvas.scale) }
     return (middles[0]...middles[middles.count - 1]).filter { row in
@@ -544,8 +546,8 @@ func coreCharactersAreItsClusters() throws {
     #expect(layout.characterRange(containing: 0) == 0..<3)
     #expect(layout.characterRange(containing: 2) == 0..<3)
     #expect(layout.characterRange(containing: 3) == 3..<4)
-    let rects = layout.selectionRects(in: layout.characterRange(containing: 0))
-    #expect(rects.contains { $0.rect.width > 0 })
+    let frames = layout.frames(of: [layout.characterRange(containing: 0)]).joined()
+    #expect(frames.contains { $0.width > 0 })
 }
 
 @MainActor
@@ -561,18 +563,17 @@ func coreHitTestStaysOnItsLine(pointSize: CGFloat) throws {
     #expect(text.offset(closestTo: .zero) == 0)
 }
 
-@Test("A selection of text in both directions starts with the rectangle that holds its start")
+@MainActor
+@Test("The areas of a selection of text in both directions tell where it starts and ends")
 func coreSelectionEndsHoldItsEnds() throws {
-    let layout = try coreLayout(
-        of: TestDocument([.paragraph([.text("\u{05D0}\u{05D1} 12 \u{05D2}\u{05D3}")])]),
-        fonts: CoreFontState()
-    )
-    let rects = layout.selectionRects(in: 0..<layout.textLength).map(\.rect)
-    let banded = layout.selectionRects(in: 0..<layout.textLength, onLinesIn: 0..<layout.height)
-    try #require(rects.count > 1)
-    #expect(rects.first?.maxX == rects.map(\.maxX).max())
-    #expect(rects.last?.minX == rects.map(\.minX).min())
-    #expect(banded.map(\.rect) == rects)
+    let document = TestDocument([.paragraph([.text("\u{05D0}\u{05D1} 12 \u{05D2}\u{05D3}")])])
+    let text = try document.texts(fonts: CoreFontState())[0]
+    let areas = text.selectedAreas(in: 0..<text.layout.textLength)
+    try #require(areas.count > 1)
+    let starts = areas.filter(\.containsStart).map(\.rect.maxX)
+    let ends = areas.filter(\.containsEnd).map(\.rect.minX)
+    #expect(starts == [areas.map(\.rect.maxX).max()])
+    #expect(ends == [areas.map(\.rect.minX).min()])
 }
 
 /// Returns the stretches of a line that rectangles cover, with stretches that touch merged.
@@ -586,7 +587,7 @@ private func spans(of frames: [CGRect]) -> [ClosedRange<CGFloat>] {
     }
 }
 
-/// Checks that the decorations of one kind in a layout of one line cover what a selection of a range
+/// Checks that the decorations of one kind in a layout of one line cover what the text of a range
 /// covers, and that no two of them overlap by more than a distance in points.
 ///
 /// A decoration's width rounds up to whole points, so its end can lie less than a point too far.
@@ -606,7 +607,7 @@ private func expectDecorations(
         }
     }
     let covered = spans(of: frames)
-    let selected = spans(of: layout.selectionRects(in: range).map(\.rect))
+    let selected = spans(of: Array(layout.frames(of: [range]).joined()))
     #expect(covered.count == selected.count, "\(kind): \(covered), selected \(selected)")
     for (span, expected) in zip(covered, selected) {
         #expect(abs(span.lowerBound - expected.lowerBound) < 0.01, "\(kind): \(covered)")
@@ -908,8 +909,8 @@ func coreGeometryMatchesTextKit() throws {
                 let whole =
                     sequence.lowerBound..<max(sequence.upperBound, boundaries[neighbor + 1])
                 for part in textKit.selectionRects(in: whole)
-                where textKitLines.line(of: part.rect) == line {
-                    edges += [part.rect.minX, part.rect.maxX]
+                where textKitLines.line(of: part) == line {
+                    edges += [part.minX, part.maxX]
                 }
             }
             let nearest = edges.min { abs($0 - caret.minX) < abs($1 - caret.minX) } ?? 0
@@ -976,10 +977,10 @@ func coreGeometryMatchesTextKit() throws {
         }
         let units = Array(text.utf16)
         for range in ranges where !range.isEmpty {
-            let selection = core.selectionRects(in: range).map(\.rect)
+            let selection = placed.selectedAreas(in: range).map(\.rect)
             checkHeights(of: selection, "selection")
             let selected = coreLines.parts(of: selection)
-            let expected = textKitLines.parts(of: textKit.selectionRects(in: range).map(\.rect))
+            let expected = textKitLines.parts(of: textKit.selectionRects(in: range))
             var result = compareCoverage(selected, expected)
             if result == .unexplained, [0x2028, 0x85, 0x0C].contains(units[range.upperBound - 1]) {
                 result = .known(.lineSeparator)
@@ -990,7 +991,7 @@ func coreGeometryMatchesTextKit() throws {
                 result = .known(.composedSequence)
             }
             let missingParts = sequencesBeforeBreaks.filter { range.contains($0.upperBound) }
-                .flatMap { coreLines.parts(of: core.selectionRects(in: $0).map(\.rect)) }
+                .flatMap { coreLines.parts(of: placed.selectedAreas(in: $0).map(\.rect)) }
             if result == .unexplained, !missingParts.isEmpty,
                 compareCoverage(selected, expected + missingParts) != .unexplained
             {
@@ -1028,7 +1029,7 @@ func coreGeometryMatchesTextKit() throws {
                     frames,
                     expected
                         + textKitLines.parts(
-                            of: textKit.selectionRects(in: end..<(end + 1)).map(\.rect)
+                            of: textKit.selectionRects(in: end..<(end + 1))
                         )
                 ) == .match
             {

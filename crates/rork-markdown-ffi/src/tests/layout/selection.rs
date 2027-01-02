@@ -1,6 +1,6 @@
 //! Tests of the exports that find the places of a selection.
 
-use super::document::{TestDocument, output, value};
+use super::document::{EVERY_HEIGHT, TestDocument, output, value};
 use super::*;
 
 /// The texts of a selection, which are freed when this is dropped.
@@ -197,6 +197,84 @@ fn a_selection_goes_on_while_the_text_before_its_ends_stays() {
     assert_eq!(end_after("One cafe", 8, "\u{301} two"), Some(9));
     assert_eq!(end_after("One &amp", 4, "; two"), Some(4));
     assert_eq!(end_after("One &amp", 7, "; two"), None);
+}
+
+/// Returns up to `capacity` areas of a selection in all heights, with their number.
+fn areas(
+    document: &TestDocument,
+    selected: &RmdDocumentSelection,
+    cards: &[RmdTouchCard],
+    capacity: usize,
+) -> (Vec<RmdSelectedArea>, usize) {
+    let mut areas = vec![RmdSelectedArea::default(); capacity];
+    let (start, end) = (EVERY_HEIGHT.start, EVERY_HEIGHT.end);
+    // SAFETY: The document, the selection and the cards are valid, and the array has the capacity.
+    let count = value(|count| unsafe {
+        rmd_document_layout_selected_areas(
+            document.get(),
+            None,
+            Some(selected),
+            start,
+            end,
+            cards.as_ptr(),
+            cards.len(),
+            areas.as_mut_ptr(),
+            capacity,
+            count,
+        )
+    });
+    areas.truncate(count);
+    (areas, count)
+}
+
+/// The reader scrolled the code by 10 points.
+#[test]
+fn a_selection_covers_areas_on_and_beside_a_card() {
+    let document = document("ab\n\n```\ncd\n```\n\nef\n");
+    let texts = Texts::new();
+    let first = caret_at(&document, &texts, (0.0, 5.0)).position;
+    let last = caret_at(&document, &texts, (100.0, 190.0)).position;
+    let blocks = document.blocks(EVERY_HEIGHT);
+    let code = blocks[1];
+    let card = RmdTouchCard {
+        fragment: RmdFragmentId {
+            block: code.id,
+            version: code.version,
+            element: 0,
+        },
+        line: 0,
+        is_formula_part: false,
+        frame: RmdFrame {
+            left: 0.0,
+            top: code.top,
+            right: 100.0,
+            bottom: code.top + code.height,
+        },
+        left: 0.0,
+        right: 100.0,
+        offset: 5.0,
+    };
+    let selected = selection(first, last);
+    let (found, count) = areas(&document, &selected, &[card], 8);
+    let shown = |area: &RmdSelectedArea| {
+        let moved = area.uncut.right - area.frame.right;
+        let ends = (area.contains_start, area.contains_end);
+        (area.card, moved, ends)
+    };
+    let shown: Vec<_> = found.iter().map(shown).collect();
+    let expected = [
+        (1, 0.0, (true, false)),
+        (0, 5.0, (false, false)),
+        (1, 0.0, (false, true)),
+    ];
+    assert_eq!(shown, expected);
+    assert_eq!(count, 3);
+    assert_eq!(
+        areas(&document, &selected, &[card], 1),
+        (found[..1].to_vec(), 3)
+    );
+    let none = RmdDocumentSelection::default();
+    assert_eq!(areas(&document, &none, &[], 0), (Vec::new(), 3));
 }
 
 fn hold(document: &TestDocument, texts: &Texts, selected: &RmdDocumentSelection) {

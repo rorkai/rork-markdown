@@ -15,6 +15,14 @@ use crate::table::TableMeasures;
 /// How many elements stay with their lines. A screen shows fewer.
 const MOST_ELEMENTS: usize = 128;
 
+/// How many UTF-16 code units the elements that stay can have together. Their lines take about 20
+/// bytes for each, and a screen shows far fewer.
+const MOST_UNITS: usize = 100_000;
+
+/// How many elements stay whatever their length, so that two long paragraphs on one screen do not
+/// drive each other out.
+const LEAST_ELEMENTS: usize = 8;
+
 /// How many texts stay that no line was asked for, such as those of the ends of a selection that
 /// scrolled away.
 const MOST_TEXTS: usize = 4;
@@ -92,7 +100,6 @@ impl KeptTexts {
             self.elements[0].frame = self.frame;
         } else {
             let element = lay_out()?;
-            self.elements.truncate(MOST_ELEMENTS - 1);
             let frame = self.frame;
             self.elements.insert(
                 0,
@@ -102,8 +109,19 @@ impl KeptTexts {
                     element,
                 },
             );
+            self.drop_elements_past_the_limits();
         }
         Some(Arc::clone(&self.elements[0].element))
+    }
+
+    fn drop_elements_past_the_limits(&mut self) {
+        let mut units = 0;
+        let mut count = 0;
+        self.elements.retain(|kept| {
+            units += kept.element.text.text.len();
+            count += 1;
+            count <= LEAST_ELEMENTS || (count <= MOST_ELEMENTS && units <= MOST_UNITS)
+        });
     }
 
     /// Returns the text of an element, and builds it when it is not kept.

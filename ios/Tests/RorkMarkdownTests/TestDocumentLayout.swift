@@ -138,6 +138,19 @@ extension CoreBlockLayout {
     }
 }
 
+extension CoreBlockLayout {
+    /// Returns the range of the text on the lines whose heights overlap a band of heights, which is
+    /// empty when no line does.
+    func textRange(onLinesIn heights: Range<CGFloat>) -> Range<Int> {
+        let held = lines.indices.filter { self.heights(ofLine: $0).overlaps(heights) }
+        guard let first = held.first, let last = held.last else {
+            return 0..<0
+        }
+        let end = last + 1 < lines.count ? start(ofLine: last + 1) : textLength
+        return start(ofLine: first)..<end
+    }
+}
+
 extension DocumentLayout {
     /// Shows a document in a layout without blocks.
     func show(_ document: TestDocument, isComplete: Bool = false) {

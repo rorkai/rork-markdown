@@ -1,3 +1,4 @@
+import CRorkMarkdown
 import UIKit
 
 @testable import RorkMarkdown
@@ -68,6 +69,34 @@ struct PlacedText {
             .offsetBy(dx: 0, dy: -fragment.top) ?? .null
     }
 
+    /// Returns the areas that a selection of a range covers, from top to bottom.
+    ///
+    /// They reach as far as the content does, as on a card that shows all of it.
+    func selectedAreas(in range: Range<Int>) -> [SelectedArea] {
+        let formulas = layout.formulaCards.map(\.content.upperBound)
+        let right = formulas.reduce(layout.contentWidth, max)
+        let card = RmdTouchCard(
+            block: fragment.id.block,
+            frame: CGRect(x: 0, y: fragment.top, width: right, height: layout.height),
+            columns: 0..<right,
+            offset: 0
+        )
+        return document.selectedAreas(
+            from: DocumentTextPosition(fragment: fragment.id, offset: range.lowerBound),
+            to: DocumentTextPosition(fragment: fragment.id, offset: range.upperBound),
+            in: -CGFloat.infinity..<CGFloat.infinity,
+            cards: [card],
+            keeping: texts
+        ).map { area in
+            SelectedArea(
+                rect: CGRect(area.frame).offsetBy(dx: 0, dy: -fragment.top),
+                isRightToLeft: area.is_right_to_left,
+                containsStart: area.contains_start,
+                containsEnd: area.contains_end
+            )
+        }
+    }
+
     private func placed(_ point: CGPoint) -> CGPoint {
         CGPoint(x: point.x, y: point.y + fragment.top)
     }
@@ -80,6 +109,20 @@ struct PlacedText {
     private func offset(of caret: DocumentCaret?) -> Int? {
         caret.flatMap { $0.position.fragment == fragment.id ? $0.position.offset : nil }
     }
+}
+
+/// A part of a line that a selection covers.
+struct SelectedArea {
+    var rect: CGRect
+
+    /// Whether the text of the part runs right to left.
+    var isRightToLeft: Bool
+
+    /// Whether the selection starts in the part.
+    var containsStart: Bool
+
+    /// Whether the selection ends in the part.
+    var containsEnd: Bool
 }
 
 extension DocumentLayout {
