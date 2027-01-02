@@ -130,7 +130,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         if self.text.has_started && (completes || (!starts_over && !is_edit)) {
             self.text.update_count += 1;
         }
-        self.text.has_started = true;
+        self.text.has_started |= !updates.is_empty();
         let anchor = self.locate_anchor(None);
         let last_block = self
             .block_count
