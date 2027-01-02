@@ -70,11 +70,11 @@ pub fn plain_text(selection: &[SelectedText<'_>], goes_on: bool) -> String {
 
 /// What a copy has of a stretch of text.
 #[derive(Debug, Default)]
-struct Shown {
-    units: Vec<u16>,
+pub(crate) struct Shown {
+    pub(crate) units: Vec<u16>,
     /// Whether the stretch is empty. One with only the zero-width space that holds a place is not,
     /// although it has no units.
-    is_empty: bool,
+    pub(crate) is_empty: bool,
 }
 
 impl<'a> SelectedText<'a> {
@@ -117,7 +117,7 @@ impl SelectedText<'_> {
     ///
     /// Nothing stands between the marker of a list item and the card beside it, because the marker
     /// ends with a tab.
-    fn separator(&self, above: &Self) -> &'static str {
+    pub(crate) fn separator(&self, above: &Self) -> &'static str {
         const BLOCK: u64 = (1 << PART_BLOCK_BITS) - 1;
         let is_plain_text = (self.part | above.part) & PLAIN_TEXT_PART != 0;
         if self.part & above.part & PLAIN_TEXT_PART != 0 {
@@ -136,7 +136,7 @@ impl SelectedText<'_> {
     /// Returns the selected text without its thematic breaks, or `None` when it holds nothing else.
     ///
     /// A thematic break is a paragraph of one character. The line feed after it goes too.
-    fn shown_text(&self) -> Option<Shown> {
+    pub(crate) fn shown_text(&self) -> Option<Shown> {
         let text = &self.text.text;
         let end = self.range.end.min(length(text));
         let mut start = self.range.start.min(end);

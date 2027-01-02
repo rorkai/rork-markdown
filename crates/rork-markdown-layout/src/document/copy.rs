@@ -199,6 +199,36 @@ impl<T> DocumentText<'_, T> {
         elements.any(|copied| copied.selected_text().has_text())
     }
 
+    /// Returns whether the [plain text](CopiedText::plain_text) of a copy of a selection has at most
+    /// `length` UTF-16 code units.
+    ///
+    /// It looks at no element after the one that exceeds the length, so the answer costs little for a
+    /// long document, unless a single element is much longer than that.
+    pub fn copy_fits(&mut self, selection: &TextSelection, length: usize) -> bool {
+        let mut copied_length = 0;
+        let mut space_below = 0;
+        let mut above: Option<CopiedElement> = None;
+        for copied in self.copied_elements(selection) {
+            let selected = copied.selected_text();
+            let Some(shown) = selected.shown_text() else {
+                continue;
+            };
+            if let Some(above) = &above {
+                space_below += selected.separator(&above.selected_text()).len();
+            }
+            if !shown.is_empty {
+                copied_length += std::mem::take(&mut space_below) + shown.units.len();
+            }
+            if copied_length > length {
+                return false;
+            }
+            if above.is_some() || !shown.is_empty {
+                above = Some(copied);
+            }
+        }
+        true
+    }
+
     /// Returns the elements that a selection reaches, each of which is built when it is its turn.
     fn copied_elements(
         &mut self,
