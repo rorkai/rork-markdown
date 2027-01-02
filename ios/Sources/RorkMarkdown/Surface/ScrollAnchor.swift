@@ -3807,8 +3807,8 @@ final class ScrollAnchor {
             return scrollView.isDecelerating ? end + max(0, offset - lastEnd) : end
         }
         if scrollView.isTracking || scrollView.isDecelerating {
-            let farthest = max(scrollView.contentOffset.y, end + max(0, offset - lastEnd))
-            return min(offset + shift, farthest)
+            let distancePastEnd = max(0, min(offset, scrollView.contentOffset.y) - lastEnd)
+            return min(offset + shift, max(scrollView.contentOffset.y, end + distancePastEnd))
         }
         let offset = offsetWithRowOnScreen(in: scrollView, closestTo: offset + shift)
         return max(-scrollView.adjustedContentInset.top, min(offset, end))

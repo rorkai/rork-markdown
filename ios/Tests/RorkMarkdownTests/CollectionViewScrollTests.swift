@@ -2525,20 +2525,22 @@ func listStaysInPlaceWhenARowPushesADocumentBelowTheScreen() async throws {
 
 /// The row of a SwiftUI `List` takes its height for the new width before the document in it has that width.
 @MainActor
-@Test("A touched list does not scroll past its end while a document still has its earlier width")
-func touchedListStaysAboveItsEndAtANewWidth() async throws {
+@Test("A list that slows down stays above its end while a document still has its earlier width")
+func listThatSlowsDownStaysAboveItsEndAtANewWidth() async throws {
     let list = try await ListWithRowsAroundADocument()
     await list.stream(longParagraphs(8))
     list.scrollToEnd()
     list.view.contentOffset.y = list.end - 16
     list.layoutCells()
-    list.view.touchDown()
+    list.view.slowsDown = true
     list.view.frame.size.width = 600
     list.grow([2: -800], andMoveOffsetBy: 16 - 800)
-    list.returnToPlace()
-
     try #require(list.end > 0)
-    #expect(list.view.contentOffset.y <= list.end)
+
+    for _ in 0..<2 {
+        list.returnToPlace()
+        #expect(list.view.contentOffset.y <= list.end)
+    }
 }
 
 /// A collection view with a streaming document in row 2, whose other rows are empty.
@@ -3287,6 +3289,9 @@ private final class ListWithRowsAroundADocument {
 private final class TouchedCollectionView: UICollectionView {
     var isTouched = false
 
+    /// Whether the collection view slows down after a finger has lifted.
+    var slowsDown = false
+
     /// The offset that the collection view goes back to in each layout pass, or `nil` if it holds none.
     var heldOffset: CGFloat?
 
@@ -3310,6 +3315,7 @@ private final class TouchedCollectionView: UICollectionView {
     }
 
     override var isTracking: Bool { isTouched }
+    override var isDecelerating: Bool { slowsDown }
 
     /// Starts a touch that lands in the collection view and stays there.
     func touchDown() {
