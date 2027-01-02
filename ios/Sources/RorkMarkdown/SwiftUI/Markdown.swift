@@ -235,7 +235,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         let scrollAdjustment = context.environment.markdownScrollAdjustment
         view.leavesEndToHost = scrollAdjustment.leavesEndToHost
         view.keepsVisibleContentInPlace = scrollAdjustment.keepsScrollPosition
-        view.appearance = context.coordinator.appearance(in: context.environment)
+        view.appearance = context.coordinator.appearance.taken(from: context.environment)
         let document = context.coordinator.document(for: content, in: context.environment)
         let hasDocument = view.document === document
         view.document = document
@@ -243,7 +243,7 @@ private struct MarkdownSurface: UIViewRepresentable {
         if hasDocument, case .text(let text, let isComplete) = content {
             document.update(text: text, isComplete: isComplete)
         }
-        view.setRendererEnvironment(Self.rendererEnvironment(from: context.environment))
+        view.setRendererEnvironment(context.environment.forViewsOfTheApp)
         view.allowsTextSelection = context.environment.markdownAllowsTextSelection
         view.editMenu = context.environment.markdownEditMenu
         view.taskResponder = document.storage.flatMap { storage in
@@ -253,17 +253,6 @@ private struct MarkdownSurface: UIViewRepresentable {
         }
         view.showsLinkPreviews = context.environment.markdownLinkPreviewBehavior == .enabled
         view.fadesNewContent = context.environment.markdownContentTransition.fadesNewContent
-    }
-
-    /// Returns the environment that the views of renderers read.
-    ///
-    /// Those views build the elements that VoiceOver finds in them once their environment says that
-    /// an assistive technology is on. SwiftUI updates this view when one turns on only if the view
-    /// reads that value.
-    private static func rendererEnvironment(from values: EnvironmentValues) -> EnvironmentValues {
-        var environment = values
-        environment.accessibilityEnabled = values.accessibilityEnabled
-        return environment
     }
 
     func sizeThatFits(
@@ -284,15 +273,13 @@ private struct MarkdownSurface: UIViewRepresentable {
     }
 }
 
-/// The document of a ``Markdown`` view and the look that the view gave it.
+/// The document of a ``Markdown`` view and what the view takes from its environment.
 @MainActor
 private final class MarkdownSurfaceCoordinator {
     /// The document that the view shows, or `nil` before it shows content.
     private var document: MarkdownDocument?
 
-    /// The parts of the environment that ``style`` comes from.
-    private var inputs: MarkdownStyleInputs?
-    private var style: SharedLayoutStyle?
+    let appearance = EnvironmentAppearance()
     private var openURL: OpenURLAction?
 
     /// Whether ``document`` belongs to the app and not to the view.
@@ -324,23 +311,6 @@ private final class MarkdownSurfaceCoordinator {
             showsDocumentOfApp = false
             return document
         }
-    }
-
-    /// Returns the look that the environment gives a document.
-    ///
-    /// The styles run again only after a value that they depend on changed.
-    func appearance(in environment: EnvironmentValues) -> DocumentAppearance {
-        let inputs = MarkdownStyleInputs(environment)
-        let current = inputs == self.inputs ? style : nil
-        let style = current ?? SharedLayoutStyle.of(MarkdownTheme(inputs))
-        self.inputs = inputs
-        self.style = style
-        return DocumentAppearance(
-            style: style,
-            codeHighlighter: environment.markdownCodeHighlighter,
-            codeBlockRenderers: environment.markdownCodeBlockRenderers,
-            imageRenderer: environment.imageRenderer
-        )
     }
 
     func open(_ destination: String) {

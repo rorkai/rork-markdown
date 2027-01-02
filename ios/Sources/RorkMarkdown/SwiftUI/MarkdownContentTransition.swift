@@ -52,5 +52,5 @@ extension View {
 }
 
 extension EnvironmentValues {
-    @Entry var markdownContentTransition = MarkdownContentTransition.identity
+    @Entry package var markdownContentTransition = MarkdownContentTransition.identity
 }

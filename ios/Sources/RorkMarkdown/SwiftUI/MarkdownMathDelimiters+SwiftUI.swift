@@ -25,5 +25,5 @@ extension View {
 }
 
 extension EnvironmentValues {
-    @Entry var markdownMathDelimiters: MarkdownMathDelimiters = .all
+    @Entry package var markdownMathDelimiters: MarkdownMathDelimiters = .all
 }

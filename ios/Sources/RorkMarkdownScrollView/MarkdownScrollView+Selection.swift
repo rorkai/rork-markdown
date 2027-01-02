@@ -582,6 +582,7 @@ extension MarkdownScrollView {
                 copy.append(from: part.start, to: part.end, of: document)
             }
         case .view(_, _, let text): copy.append(text ?? "")
+        case .text: break
         case nil: break
         }
     }

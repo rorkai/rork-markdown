@@ -1,4 +1,5 @@
 public import RorkMarkdown
+import SwiftUI
 public import UIKit
 
 extension MarkdownScrollView {
@@ -89,20 +90,37 @@ extension MarkdownScrollView {
         /// A configuration has many parts, so an item holds it by reference. Swift writes several
         /// functions that copy each part of a value.
         enum Content {
-            indirect case document(MarkdownDocument, configuration: MarkdownView.Configuration?)
-            case view(any UIContentConfiguration, estimatedHeight: CGFloat, text: String?)
+            /// Text for which the scroll view keeps a document.
+            ///
+            /// The items that the view has already hold that document in place of the text.
+            indirect case text(String, isComplete: Bool, MarkdownView.Configuration?)
+
+            /// A document of the app, or one that the scroll view keeps for a text.
+            indirect case document(MarkdownDocument, MarkdownView.Configuration?, isOfText: Bool)
+            case view(ViewConfiguration, estimatedHeight: CGFloat, text: String?)
 
             var document: MarkdownDocument? {
-                if case .document(let document, _) = self { document } else { nil }
+                if case .document(let document, _, _) = self { document } else { nil }
             }
         }
+
+        /// Returns what makes the view of an item in an environment of SwiftUI, or in the one of the
+        /// system for `nil`.
+        typealias ViewConfiguration =
+            (_ environment: EnvironmentValues?) -> any UIContentConfiguration
 
         /// The id, which no other item of the view has, also not in another section.
         public var id: AnyHashable
 
         /// The space in points between the item and its neighbors or the edges of the background.
         public var margins: NSDirectionalEdgeInsets
-        let content: Content
+        var content: Content
+
+        init(id: AnyHashable, margins: NSDirectionalEdgeInsets, content: Content) {
+            self.id = id
+            self.margins = margins
+            self.content = content
+        }
 
         /// Creates an item that shows a document.
         ///
@@ -124,7 +142,7 @@ extension MarkdownScrollView {
         ) {
             self.id = id
             self.margins = margins
-            content = .document(document, configuration: configuration)
+            content = .document(document, configuration, isOfText: false)
         }
 
         /// Creates an item that shows a view of your app.
@@ -156,7 +174,7 @@ extension MarkdownScrollView {
         ) {
             self.id = id
             self.margins = margins
-            content = .view(view, estimatedHeight: estimatedHeight, text: text)
+            content = .view({ _ in view }, estimatedHeight: estimatedHeight, text: text)
         }
     }
 }

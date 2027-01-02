@@ -1,4 +1,6 @@
+import OSLog
 public import RorkMarkdown
+package import SwiftUI
 public import UIKit
 
 /// A scroll view that shows documents and views of your app one below the other, with one selection over
@@ -158,6 +160,26 @@ public final class MarkdownScrollView: UIScrollView {
             }
         }
     }
+
+    /// Whether the view leaves out an item or a section whose id or document comes twice, and logs a
+    /// warning, in place of stopping the app.
+    package var leavesOutRepeats = false
+
+    /// The ids that a warning has named already.
+    private var reportedIDs: Set<AnyHashable> = []
+
+    /// Called when the reader or the app scrolls, and not when the view moves the content by itself.
+    package var onOtherScroll: (() -> Void)?
+
+    /// The environment of the SwiftUI view around this one, or `nil` in an app that uses UIKit.
+    private var environment: EnvironmentValues?
+
+    /// The TeX delimiters that the texts of items read as math.
+    private var mathDelimiters = MarkdownMathDelimiters.all
+
+    /// The look that documents without a configuration take from ``environment``.
+    private var environmentLook: DocumentAppearance?
+    private lazy var environmentAppearance = EnvironmentAppearance()
 
     let layout = CoreCollectionLayout()
 
@@ -392,7 +414,7 @@ public final class MarkdownScrollView: UIScrollView {
 
     @_spi(UIKit) public override var frame: CGRect {
         get { super.frame }
-        set { resize(to: newValue.size) { super.frame = newValue } }
+        set { resize { super.frame = newValue } }
     }
 
     /// The size and the offset of the view.
@@ -412,7 +434,11 @@ public final class MarkdownScrollView: UIScrollView {
                 }
                 bounds.origin.y = super.bounds.minY
             }
-            resize(to: bounds.size) { super.bounds = bounds }
+            if bounds.size == super.bounds.size {
+                super.bounds = bounds
+            } else {
+                resize { super.bounds = bounds }
+            }
         }
     }
 
@@ -538,6 +564,7 @@ public final class MarkdownScrollView: UIScrollView {
         animatingDifferences: Bool = true,
         anchor: AnyHashable? = nil
     ) {
+        let sections = leavesOutRepeats ? withoutRepeats(sections) : sections
         updateCount += 1
         updateViewport()
         noteScroll()
@@ -595,6 +622,95 @@ public final class MarkdownScrollView: UIScrollView {
             selectionDidChange()
             inputDelegate?.selectionDidChange(self)
         }
+        for (document, text, isComplete) in update.texts {
+            document.update(text: text, isComplete: isComplete)
+        }
+    }
+
+    /// Shows the sections of a SwiftUI view in its environment.
+    ///
+    /// - Parameters:
+    ///   - sections: The sections from top to bottom.
+    ///   - areNew: Whether the SwiftUI view made them since the latest call. If not, only the environment
+    ///     can have changed.
+    ///   - environment: The environment of the SwiftUI view.
+    ///   - isAnimated: Whether new items open and items that are gone close.
+    ///   - anchor: The id of an item that stays where the reader sees it, or `nil`.
+    package func show(
+        _ sections: [Section],
+        areNew: Bool,
+        in environment: EnvironmentValues,
+        isAnimated: Bool,
+        anchor: AnyHashable?
+    ) {
+        let hasOtherMath = mathDelimiters != environment.markdownMathDelimiters
+        mathDelimiters = environment.markdownMathDelimiters
+        let environmentOfViews = environment.forViewsOfTheApp
+        self.environment = environmentOfViews
+        let look = environmentAppearance.taken(from: environment)
+        if environmentLook?.isSame(as: look) != true {
+            environmentLook = look
+            updateDocuments()
+        }
+        for view in documentViews.values {
+            view.setRendererEnvironment(environmentOfViews)
+        }
+        if areNew || hasOtherMath {
+            apply(sections, animatingDifferences: isAnimated, anchor: anchor)
+        } else {
+            showNewConfigurations(isAnimated: false)
+        }
+    }
+
+    /// Returns sections without those that come twice by their ids, and without the items that do so by
+    /// their ids or their documents.
+    ///
+    /// Ids that are the same as before come only once, and to compare them takes less time than to look
+    /// for each one.
+    private func withoutRepeats(_ sections: [Section]) -> [Section] {
+        let ids = sections.lazy.flatMap { $0.items.lazy.map(\.id) }
+        let documents = sections.lazy.flatMap { $0.items.lazy.compactMap(\.content.document) }
+        if sections.lazy.map(\.id).elementsEqual(sectionIDs.ids), ids.elementsEqual(itemIDs.ids),
+            documents.isEmpty
+        {
+            return sections
+        }
+        var knownSections: Set<AnyHashable> = []
+        var knownItems: Set<AnyHashable> = []
+        var knownDocuments: Set<ObjectIdentifier> = []
+        return sections.compactMap { section in
+            guard knownSections.insert(section.id).inserted else {
+                report(section.id, "Sections have the same id")
+                return nil
+            }
+            var section = section
+            section.items.removeAll { item in
+                let isNew = knownItems.insert(item.id).inserted
+                let hasOwnDocument =
+                    item.content.document.map {
+                        knownDocuments.insert(ObjectIdentifier($0)).inserted
+                    } ?? true
+                if !isNew {
+                    report(item.id, "Items have the same id")
+                } else if !hasOwnDocument {
+                    report(item.id, "An item has the document of another one")
+                }
+                return !isNew || !hasOwnDocument
+            }
+            return section
+        }
+    }
+
+    /// Logs a warning about an id, once for each.
+    ///
+    /// An id can hold data of a person, so only a debugger shows it.
+    private func report(_ id: AnyHashable, _ problem: String) {
+        guard reportedIDs.insert(id).inserted else {
+            return
+        }
+        let name = String(reflecting: id.base)
+        Logger(subsystem: "RorkMarkdown", category: "MarkdownScroll")
+            .warning("\(problem, privacy: .public): \(name). Only the first one shows.")
     }
 
     /// The items in their order with their views, or none while VoiceOver does not run.
@@ -765,7 +881,7 @@ public final class MarkdownScrollView: UIScrollView {
             else {
                 continue
             }
-            if !view.show(configuration) {
+            if !view.show(configuration(environment)) {
                 putAwayContentView(of: number)
                 if isAnimated, showsOrWillShow(number) {
                     itemsWithOtherContent.insert(number)
@@ -895,6 +1011,9 @@ public final class MarkdownScrollView: UIScrollView {
 
         /// The numbers of the sections that are gone.
         var goneSections: [AnyHashable: UInt64] = [:]
+
+        /// The documents whose items have another text now.
+        var texts: [(document: MarkdownDocument, text: String, isComplete: Bool)] = []
     }
 
     /// Takes the sections with their items and tells what changed.
@@ -944,7 +1063,7 @@ public final class MarkdownScrollView: UIScrollView {
             for item in section.items {
                 let number = itemIDs.numbers[place]
                 place += 1
-                take(item, number, &update)
+                take(withDocument(item, number, &update), number, &update)
                 var height: CGFloat = 0
                 if case .view(_, let estimatedHeight, _) = item.content {
                     height = estimatedHeight.inPixels(scale)
@@ -970,6 +1089,32 @@ public final class MarkdownScrollView: UIScrollView {
         return update
     }
 
+    /// Returns an item with a document in place of its text.
+    ///
+    /// The document stays the same while the item has a text, so that the text can grow in it.
+    private func withDocument(_ item: Item, _ number: UInt64, _ update: inout Update) -> Item {
+        guard case .text(let text, let isComplete, let configuration) = item.content else {
+            return item
+        }
+        var item = item
+        if case .document(let document, _, isOfText: true) = items[number]?.content,
+            document.mathDelimiters == mathDelimiters
+        {
+            if document.isComplete != isComplete || document.text != text {
+                update.texts.append((document, text, isComplete))
+            }
+            item.content = .document(document, configuration, isOfText: true)
+        } else {
+            let document = MarkdownDocument(
+                text,
+                isComplete: isComplete,
+                mathDelimiters: mathDelimiters
+            )
+            item.content = .document(document, configuration, isOfText: true)
+        }
+        return item
+    }
+
     /// Takes an item, and notes what it showed before if that was something else.
     private func take(_ item: Item, _ number: UInt64, _ update: inout Update) {
         guard let earlier = items[number] else {
@@ -979,8 +1124,8 @@ public final class MarkdownScrollView: UIScrollView {
         }
         switch (earlier.content, item.content) {
         case (
-            .document(let earlierDocument, let earlierConfiguration),
-            .document(let document, let configuration)
+            .document(let earlierDocument, let earlierConfiguration, _),
+            .document(let document, let configuration, _)
         ):
             let hasSameLook =
                 if let configuration, let earlierConfiguration {
@@ -1040,7 +1185,7 @@ public final class MarkdownScrollView: UIScrollView {
             ?? layout.items(in: -.infinity ..< .infinity)
         for place in places {
             let number = place.id
-            guard case .document(let document, let configuration) = items[number]?.content else {
+            guard case .document(let document, let configuration, _) = items[number]?.content else {
                 if let view = contentViews[number] {
                     layout.setNeedsLayout(false, of: number)
                     if view.measuredWidth != place.frame.width {
@@ -1062,7 +1207,7 @@ public final class MarkdownScrollView: UIScrollView {
                 }
             }
             document.width = place.contentFrame.width
-            updateLook(of: document, number, to: configuration ?? self.configuration, in: traits)
+            updateLook(of: document, number, to: configuration, in: traits)
             if newDocuments.remove(number) != nil {
                 document.storage?.layout.onChange = { [weak self, unowned document] shift in
                     self?.documentDidChange(document, number, movedBy: shift)
@@ -1110,19 +1255,30 @@ public final class MarkdownScrollView: UIScrollView {
         return (first.fragment, last.fragment)
     }
 
-    /// Gives a document and its view the look of a configuration, unless they have it.
+    /// Gives a document and its view the look of its configuration, or the one that all documents
+    /// without a configuration have, unless they have it.
     private func updateLook(
         of document: MarkdownDocument,
         _ number: UInt64,
-        to configuration: MarkdownView.Configuration,
+        to configuration: MarkdownView.Configuration?,
         in traits: UITraitCollection
     ) {
-        let appearance = configuration.appearance(compatibleWith: traits)
-        let hasConfiguration = configurations[number]?.isSame(as: configuration) == true
-        guard !hasConfiguration || document.appearance?.style !== appearance.style else {
-            return
+        let appearance: DocumentAppearance
+        if configuration == nil, let environmentLook {
+            guard document.appearance?.isSame(as: environmentLook) != true else {
+                return
+            }
+            appearance = environmentLook
+            configurations[number] = nil
+        } else {
+            let configuration = configuration ?? self.configuration
+            appearance = configuration.appearance(compatibleWith: traits)
+            let hasConfiguration = configurations[number]?.isSame(as: configuration) == true
+            guard !hasConfiguration || document.appearance?.style !== appearance.style else {
+                return
+            }
+            configurations[number] = configuration
         }
-        configurations[number] = configuration
         document.setAppearance(appearance)
         if let view = documentViews[number] {
             view.appearance = appearance
@@ -1462,6 +1618,7 @@ public final class MarkdownScrollView: UIScrollView {
         }
         keepsFocusVisible = false
         endAppScroll()
+        onOtherScroll?()
         let goesOnByItself = isDecelerating || isScrollAnimating
         follower.handle(goesOnByItself ? .flung(distance) : .scrolled(distance))
         showLaterContentHeight()
@@ -1704,8 +1861,10 @@ public final class MarkdownScrollView: UIScrollView {
     }
 
     /// Gives the view another size without a move of the offset.
-    private func resize(to size: CGSize, _ change: () -> Void) {
-        guard size != super.bounds.size, !isChangingSize else {
+    ///
+    /// UIKit moves the offset in every change of the frame, also if the bounds have got the size before.
+    private func resize(_ change: () -> Void) {
+        guard !isChangingSize else {
             change()
             return
         }
@@ -1713,6 +1872,9 @@ public final class MarkdownScrollView: UIScrollView {
         isChangingSize = true
         change()
         isChangingSize = false
+        if isAnimated, window != nil, latestViewport != viewport {
+            layoutIfNeeded()
+        }
     }
 
     /// Takes the size of the view and its insets.
@@ -2262,19 +2424,19 @@ public final class MarkdownScrollView: UIScrollView {
 
     private func needsView(_ number: UInt64) -> Bool {
         switch items[number]?.content {
-        case .document(let document, _):
+        case .document(let document, _, _):
             documentViews[number] == nil && document.scrollView === self
         case .view: contentViews[number] == nil
-        case nil: false
+        case .text, nil: false
         }
     }
 
     private func showView(of number: UInt64) {
         defer { fadeIn(number) }
         switch items[number]?.content {
-        case .document(let document, _): showDocument(document, of: number)
+        case .document(let document, _, _): showDocument(document, of: number)
         case .view(let configuration, _, _): showView(configuration, of: number)
-        case nil: break
+        case .text, nil: break
         }
     }
 
@@ -2341,6 +2503,9 @@ public final class MarkdownScrollView: UIScrollView {
         view.onOpenLink = { [weak self] in self?.openLink($0, of: number) }
         view.showsLinkPreviews = showsLinkPreviews
         view.fadesNewContent = contentTransition.fadesNewContent
+        if let environment {
+            view.setRendererEnvironment(environment)
+        }
         view.editMenu = MarkdownEditMenu { [weak self] in self?.menu($0, of: number, $1) }
         updateTaskResponder(of: view, number)
         view.onCardScroll = { [weak self] in
@@ -2442,12 +2607,12 @@ public final class MarkdownScrollView: UIScrollView {
     /// The code of the app can apply other sections meanwhile. The item can then be gone, have a view or
     /// show something else. A view for its latest configuration comes only once more, because an app that
     /// applies sections for each configuration would never let this end.
-    private func showView(_ configuration: any UIContentConfiguration, of number: UInt64) {
+    private func showView(_ configuration: Item.ViewConfiguration, of number: UInt64) {
         let earlierUpdates = updateCount
-        var view = newContentView(for: configuration)
+        var view = newContentView(for: configuration(environment))
         if updateCount != earlierUpdates, case .view(let latest, _, _) = items[number]?.content {
             keepForOtherItems(view)
-            view = newContentView(for: latest)
+            view = newContentView(for: latest(environment))
         }
         guard contentViews[number] == nil, case .view = items[number]?.content else {
             keepForOtherItems(view)
