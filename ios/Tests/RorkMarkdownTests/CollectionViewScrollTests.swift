@@ -1084,9 +1084,13 @@ func readerFollowsAListThatPutsItsOffsetBackAgain() async throws {
     }
 }
 
+/// UIKit can report the height of the content again in between, as a change that changes nothing.
 @MainActor
-@Test("A reader stays at the end when a list undoes a scroll by a height that its content loses")
-func readerStaysAtTheEndOfAListThatUndoesAScroll() async throws {
+@Test(
+    "A reader stays at the end when a list undoes a scroll by a height that its content loses",
+    arguments: [false, true]
+)
+func readerStaysAtTheEndOfAListThatUndoesAScroll(reportsHeightAgain: Bool) async throws {
     let list = try await ListWithRowsAroundADocument()
     list.scrollToEnd()
     let offset = list.view.contentOffset.y
@@ -1095,10 +1099,34 @@ func readerStaysAtTheEndOfAListThatUndoesAScroll() async throws {
     try #require(growth > 0)
 
     list.view.contentOffset.y = offset
+    if reportsHeightAgain {
+        list.reportHeightAgain()
+    }
     list.grow([3: -growth])
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
     await list.stream(titled(10))
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
+}
+
+/// The scroll of the app and the move of UIKit for the rows are then two moves, although the content kept its
+/// height in between.
+@MainActor
+@Test(
+    "A text stays in place when rows above grow after the app has scrolled up from the end",
+    arguments: [[0: 300], [1: 150, 2: 30]]
+)
+func textStaysInPlaceWhenRowsGrowAfterAScrollOfTheApp(growth: [Int: CGFloat]) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(titled(40))
+    list.scrollToEnd()
+    list.view.contentOffset.y -= 300
+    list.reportHeightAgain()
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+    list.grow(growth)
+    await list.stream(titled(41))
+
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
 
 @MainActor
@@ -2605,6 +2633,38 @@ func listStaysInPlaceWhenARowPushesADocumentBelowTheScreen() async throws {
     #expect(list.view.contentOffset.y == offset)
 }
 
+/// The row of a SwiftUI `List` takes its height for the new width before the document in it has that width.
+@MainActor
+@Test(
+    "A list stays above its end under a finger or in a fling while a document has its earlier width",
+    arguments: [true, false]
+)
+func scrollingListStaysAboveItsEndAtANewWidth(isTouched: Bool) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    if isTouched {
+        list.view.touchDown()
+    }
+    await list.stream(longParagraphs(8))
+    list.view.contentOffset.y = list.end - 16
+    list.layoutCells()
+    list.view.slowsDown = !isTouched
+    list.view.frame.size.width = 600
+    list.grow([2: -500], andMoveOffsetBy: 16 - 500)
+    try #require(list.end > 0)
+
+    for _ in 0..<2 {
+        list.returnToPlace()
+        #expect(list.view.contentOffset.y <= list.end)
+    }
+    if isTouched {
+        list.view.touchUp()
+        list.view.slowsDown = true
+        list.returnToPlace()
+        #expect(list.view.contentOffset.y <= list.end)
+    }
+}
+
 /// A collection view with a streaming document in row 2, whose other rows are empty.
 ///
 /// At its end, row 0 lies above the screen, row 1 at its top edge, and row 3 below the document.
@@ -2716,6 +2776,12 @@ private final class ListWithRowsAroundADocument {
     /// The largest content offset at which the collection view rests.
     var end: CGFloat {
         view.contentSize.height - view.bounds.height
+    }
+
+    /// Gives the content the height that it has, which UIKit reports as a change.
+    func reportHeightAgain() {
+        let size = view.contentSize
+        view.contentSize = size
     }
 
     /// Scrolls to the end once the document shows, so that its view sees the reader get there.
@@ -3408,6 +3474,9 @@ private final class ListWithRowsAroundADocument {
 private final class TouchedCollectionView: UICollectionView {
     var isTouched = false
 
+    /// Whether the collection view slows down after a finger has lifted.
+    var slowsDown = false
+
     /// The offset that the collection view goes back to in each layout pass, or `nil` if it holds none.
     var heldOffset: CGFloat?
 
@@ -3431,12 +3500,21 @@ private final class TouchedCollectionView: UICollectionView {
     }
 
     override var isTracking: Bool { isTouched }
+    override var isDecelerating: Bool { slowsDown }
 
     /// Starts a touch that lands in the collection view and stays there.
     func touchDown() {
         isTouched = true
         for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
             recognizer.touchesBegan([], with: UIEvent())
+        }
+    }
+
+    /// Lifts the finger.
+    func touchUp() {
+        isTouched = false
+        for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
+            recognizer.touchesEnded([], with: UIEvent())
         }
     }
 }

@@ -203,6 +203,9 @@ for try await piece in pieces {
 document.finish()
 ```
 
+Keep one document for each message, also if your app gets the whole text again with every piece. Set
+``MarkdownDocument/text`` then, and a reader at the end follows it like appended text.
+
 The view keeps the reader's place while the text grows, as
 [Showing a Conversation in a Collection View](doc:ShowingAConversationInACollectionView) describes.
 Choose what it leaves to your app with ``MarkdownView/scrollAdjustment``.

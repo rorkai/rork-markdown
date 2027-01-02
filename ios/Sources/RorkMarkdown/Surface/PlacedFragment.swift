@@ -51,43 +51,6 @@ package struct PlacedFragment {
         return
             (top + min(0, ink?.lowerBound ?? 0))...(top + max(layout.height, ink?.upperBound ?? 0))
     }
-
-    /// Returns whether a height that both of two fragments reach belongs to the upper one.
-    ///
-    /// The ink of each fragment belongs to it, and the rest of the heights that both fragments
-    /// reach go by their boxes. The ink of the two fragments can overlap by more than
-    /// ``CoreBlockLayout/inkTolerance``, as that of box-drawing characters does. The heights of
-    /// such an overlap go by the boxes too.
-    ///
-    /// - Parameters:
-    ///   - y: The height in points from the top of the document.
-    ///   - upper: The fragment above `lower`.
-    ///   - lower: The fragment below `upper`.
-    /// - Returns: `true` when the height belongs to `upper`.
-    package static func upperFragmentHolds(
-        _ y: CGFloat,
-        upper: PlacedFragment,
-        lower: PlacedFragment
-    ) -> Bool {
-        let boxBottom = upper.top + upper.layout.height
-        let (upperInk, lowerInk) = inkEdges(upper: upper, lower: lower)
-        let bottom =
-            upperInk <= lowerInk + CoreBlockLayout.inkTolerance
-            ? min(max(boxBottom, upperInk), lowerInk) : min(max(boxBottom, lowerInk), upperInk)
-        return y < bottom
-    }
-
-    /// Returns the bottom of the upper fragment's ink and the top of the lower fragment's ink, in
-    /// points from the top of the document.
-    private static func inkEdges(
-        upper: PlacedFragment,
-        lower: PlacedFragment
-    ) -> (upper: CGFloat, lower: CGFloat) {
-        (
-            upper.top + (upper.layout.verticalInkExtent?.upperBound ?? upper.layout.height),
-            lower.top + (lower.layout.verticalInkExtent?.lowerBound ?? 0)
-        )
-    }
 }
 
 /// Names a fragment of a document across the layouts of its block, until the document removes or

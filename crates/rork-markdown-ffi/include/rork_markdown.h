@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 61u
+#define RMD_ABI_VERSION 62u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -8249,6 +8249,85 @@ RmdStatus rmd_document_layout_character_at(const RmdDocumentLayout *layout,
                                            const RmdTouchCard *cards,
                                            size_t card_count,
                                            RmdDocumentSelection *out_range);
+
+/**
+ * Finds the character that a touch means when a card hides the word that was found for it.
+ *
+ * A host that finds words with the text engine of its platform asks this after a touch, and then takes
+ * the word of that character. It is the closest character on the line that shows 8 points or half of
+ * it, apart from white space.
+ *
+ * `word` is the word that the host found for the point and has both ends. The other arguments and the
+ * statuses are those of `rmd_document_layout_caret_at`, and a null `word` is an invalid argument too.
+ * `*out_range` has both ends, or none when enough of the word shows for the touch to mean it and where
+ * no card shows text on the line.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`, with storage for an `RmdDocumentSelection`. `word` is null or
+ * points to a readable selection, which nothing writes during the call and which does not overlap
+ * that storage.
+ */
+RmdStatus rmd_document_layout_shown_character(const RmdDocumentLayout *layout,
+                                              const RmdSelectedTexts *texts,
+                                              double x,
+                                              double y,
+                                              const RmdTouchCard *cards,
+                                              size_t card_count,
+                                              const RmdDocumentSelection *word,
+                                              RmdDocumentSelection *out_range);
+
+/**
+ * Returns a word that the text engine of the platform found, with each formula as a word of its own.
+ *
+ * Such an engine reads the source of a formula like other text. It finds words inside a formula and
+ * takes the signs beside one together with its first letters.
+ *
+ * `word` is the word around `position`, or the text that a move to the edge of a word passes. An end
+ * that it lacks stands for a move that finds no further word. The move then still stops at a formula
+ * in the rest of the text that is laid out.
+ *
+ * On `RMD_OK`, `*out_word` is the formula that holds the place, or that starts there with `is_forward`
+ * and ends there without it. Otherwise, it is `word` up to the closest formula on each side. It has no
+ * end when the document no longer has the place. The other arguments and the statuses are those of
+ * `rmd_document_layout_caret_at`, and a null `position` or `word` is an invalid argument too.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`, without cards and with storage for an
+ * `RmdDocumentSelection`. `position` and `word` are null or point to readable values, which nothing
+ * writes during the call and which do not overlap that storage.
+ */
+RmdStatus rmd_document_layout_word_beside_formulas(const RmdDocumentLayout *layout,
+                                                   const RmdSelectedTexts *texts,
+                                                   const RmdDocumentPosition *position,
+                                                   bool is_forward,
+                                                   const RmdDocumentSelection *word,
+                                                   RmdDocumentSelection *out_word);
+
+/**
+ * Returns the line that a caret lies on, or the paragraph around it.
+ *
+ * A line ends before the character that ends it, and a paragraph before its line feed. In a table,
+ * each cell has lines of its own and is a paragraph. A formula that wraps lies on several lines, and
+ * each of them holds all of it.
+ *
+ * `is_line` asks for the line, and for the paragraph when it is false. `*out_range` has both ends, or
+ * none when the document no longer has the place and for a line that is not laid out. The other
+ * arguments and the statuses are those of `rmd_document_layout_caret_at`, and a null `caret` is an
+ * invalid argument too.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`, without cards and with storage for an
+ * `RmdDocumentSelection`. `caret` is null or points to a readable `RmdCaret`, which nothing writes
+ * during the call and which does not overlap that storage.
+ */
+RmdStatus rmd_document_layout_text_around(const RmdDocumentLayout *layout,
+                                          const RmdSelectedTexts *texts,
+                                          const RmdCaret *caret,
+                                          bool is_line,
+                                          RmdDocumentSelection *out_range);
 
 /**
  * Returns where the caret of a place lies, as tall as its line.

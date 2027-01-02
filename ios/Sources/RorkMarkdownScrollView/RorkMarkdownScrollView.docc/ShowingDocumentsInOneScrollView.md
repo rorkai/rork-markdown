@@ -52,8 +52,9 @@ final class NotesViewController: UIViewController {
     private func section(for note: Note) -> MarkdownScrollView.Section {
         var items = [MarkdownScrollView.Item(id: note.id, document: note.document)]
         if let photo = note.photo {
-            let view = UIHostingConfiguration { AsyncImage(url: photo) }
-            items.append(.init(id: "photo \(note.id)", view: view, estimatedHeight: 200))
+            items.append(
+                .init(id: "photo \(note.id)", estimatedHeight: 200) { AsyncImage(url: photo) }
+            )
         }
         var section = MarkdownScrollView.Section(id: note.id, items: items)
         section.margins = .init(top: 8, leading: 16, bottom: 8, trailing: 16)
@@ -148,13 +149,11 @@ id of the title as the anchor. The title then stays under the finger, and the ro
 
 ```swift
 private func section(for step: Step) -> MarkdownScrollView.Section {
-    let title = UIHostingConfiguration {
-        Button(step.title) { [weak self] in
-            self?.toggle(step)
-        }
-        .accessibilityValue(step.isOpen ? "Expanded" : "Collapsed")
+    let title = MarkdownScrollView.Item(id: step.id) { [weak self] in
+        Button(step.title) { self?.toggle(step) }
+            .accessibilityValue(step.isOpen ? "Expanded" : "Collapsed")
     }
-    var items = [MarkdownScrollView.Item(id: step.id, view: title)]
+    var items = [title]
     if step.isOpen {
         items.append(.init(id: "body \(step.id)", document: step.document))
     }
@@ -166,6 +165,8 @@ private func toggle(_ step: Step) {
     scrollView.apply(steps.map(section), anchor: step.id)
 }
 ```
+
+The scroll view keeps the closure that makes a SwiftUI view, so let it hold your view controller weakly.
 
 VoiceOver reads the value of the title, so a person hears whether the row is open. In a view of UIKit,
 set `accessibilityExpandedStatus` instead.

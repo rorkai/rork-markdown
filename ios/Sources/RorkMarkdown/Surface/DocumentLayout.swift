@@ -1301,24 +1301,6 @@ package final class DocumentLayout {
         return place.left..<max(place.left, place.right)
     }
 
-    /// Checks whether a horizontal place beside some markers belongs to the card there and not to
-    /// the markers.
-    ///
-    /// - Parameters:
-    ///   - marker: The fragment of the markers.
-    ///   - x: The distance in points from the left edge of the document.
-    /// - Returns: Whether the card spans `x`.
-    func isOnCard(beside marker: PlacedFragment, at x: CGFloat) -> Bool {
-        guard marker.isMarker, let markers = core.block(of: marker.id) else {
-            return false
-        }
-        let blocks = core.blocks(in: markers.top...markers.top, neighbors: 2)
-        guard let card = blocks.first(where: { $0.index == markers.index + 1 }) else {
-            return false
-        }
-        return cardColumns(of: card).contains(x)
-    }
-
     /// Finds the code blocks that a renderer of the app draws and that overlap an area of the
     /// document.
     ///

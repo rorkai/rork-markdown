@@ -140,6 +140,33 @@ package final class TextTouch: UIGestureRecognizer {
 }
 
 extension UIView {
+    /// Keeps the gestures of the view's text interaction out of a touch on a view inside this one.
+    ///
+    /// Call it from `hitTest(_:with:)`, after which UIKit collects the gestures of the touch. These
+    /// gestures never begin on such a touch. UIKit still asks whether it is on one of its views for the
+    /// selection, and makes all of them to find out. The one for dictation loads a framework, which took
+    /// 90 ms at the first such touch in an app (iOS 27.2 simulator, 2027-01-02). Call it only without a
+    /// selection, when none of those views is on the screen.
+    ///
+    /// The gestures are back before the next touch. If one already follows a finger, all stay as they
+    /// are.
+    package func keepTextInteractionOutOfTouch() {
+        let gestures = (gestureRecognizers ?? []).filter {
+            $0.isEnabled && $0.delegate is UITextInteraction
+        }
+        guard !gestures.isEmpty, gestures.allSatisfy({ $0.numberOfTouches == 0 }) else {
+            return
+        }
+        for gesture in gestures {
+            gesture.isEnabled = false
+        }
+        DispatchQueue.main.async {
+            for gesture in gestures {
+                gesture.isEnabled = true
+            }
+        }
+    }
+
     /// Returns the first responder among the view and the views in it.
     package func findFirstResponder() -> UIView? {
         isFirstResponder ? self : Self.findFirstResponder(in: subviews)

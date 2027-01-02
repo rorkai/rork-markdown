@@ -341,6 +341,67 @@ struct CollectionViewWidthTests {
         #expect(abs(newDistance - distance - barHeight) < 1)
     }
 
+    /// UIKit moves the offset for the rows above that get shorter, and the documents report the same change.
+    @Test("A reader at the end keeps their line in a turn until they lift their finger")
+    func readerAtTheEndKeepsTheirLineUnderAFingerInATurn() async throws {
+        let list = try await ListOfDocuments(showsMarkdownViews: true)
+        try await list.scroll(toRow: 5, distanceFromTop: 0)
+        await list.scrollToEnd()
+        let line = try #require(list.firstLineBelowBar(inRow: 5))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        list.view.touchDown()
+        await list.turnWithAnimation()
+        await list.settle()
+        #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance) < 1)
+        list.view.touchUp()
+        await list.settle()
+        #expect(abs(list.end - list.view.contentOffset.y) < 1)
+    }
+
+    @Test("A reader at the end is there after a turn that begins while the list decelerates")
+    func readerAtTheEndStaysThereWhileTheListDecelerates() async throws {
+        let list = try await ListOfDocuments(showsMarkdownViews: true)
+        try await list.scroll(toRow: 5, distanceFromTop: 0)
+        await list.scrollToEnd()
+        list.view.scroll = .deceleration
+        await list.turnWithAnimation()
+        await list.settle()
+        #expect(abs(list.end - list.view.contentOffset.y) < 1)
+    }
+
+    /// The fling makes its step between the layout of the new size and the first frame of the turn.
+    @Test(
+        "A line starts a turn where the reader's scroll has taken it",
+        arguments: Scroll.allCases
+    )
+    private func lineStartsATurnWhereAScrollHasTakenIt(scroll: Scroll) async throws {
+        let list = try await ListOfDocuments(showsMarkdownViews: true)
+        try await list.scroll(toRow: 3, distanceFromTop: 700)
+        let line = try #require(list.firstLineBelowBar(inRow: 3))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        list.view.scroll = scroll
+        list.startTurn(scrollingBy: -20)
+        #expect(abs(try #require(list.distanceFromTop(of: line)).atStart - distance - 20) < 1)
+    }
+
+    /// UIKit moves the offset for the rows above only in a later layout pass of the same frame.
+    @Test(
+        "The text moves with the reader's scroll in the frame of a turn",
+        arguments: Scroll.allCases
+    )
+    private func textMovesWithAScrollInTheFrameOfATurn(scroll: Scroll) async throws {
+        let list = try await ListOfDocuments(showsMarkdownViews: true)
+        try await list.scroll(toRow: 3, distanceFromTop: 700)
+        let line = try #require(list.firstLineBelowBar(inRow: 3))
+        let distance = try #require(list.distanceFromTop(of: line)).atEnd
+        list.view.scroll = scroll
+        await list.turnWithAnimation {
+            list.view.contentOffset.y -= 20
+        }
+        await list.settle()
+        #expect(abs(try #require(list.distanceFromTop(of: line)).atEnd - distance - 20) < 1)
+    }
+
     /// Without the keyboard, the list is too tall for the line, so the end of the content is at the bottom
     /// and the line is lower on the screen.
     @Test(
@@ -725,8 +786,26 @@ private final class ScrolledCollectionView: UICollectionView {
     private let rows: Int
     private var source: UICollectionViewDiffableDataSource<Int, Int>?
 
+    private let finger = UITouch()
+
     override var isTracking: Bool { scroll == .finger }
     override var isDecelerating: Bool { scroll == .deceleration }
+
+    /// Puts a finger on the collection view.
+    func touchDown() {
+        scroll = .finger
+        for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
+            recognizer.touchesBegan([finger], with: UIEvent())
+        }
+    }
+
+    /// Lifts the finger.
+    func touchUp() {
+        scroll = nil
+        for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
+            recognizer.touchesEnded([finger], with: UIEvent())
+        }
+    }
 
     /// Creates a collection view that has no rows until ``addRows()``.
     ///
@@ -987,11 +1066,19 @@ private final class ListOfDocuments {
     ///
     /// The views replace UIKit's animations of the rows in the commit.
     ///
-    /// - Parameter change: Runs in the animation after the list has its new size.
-    func startTurn(change: @escaping @MainActor () -> Void = {}) {
+    /// - Parameters:
+    ///   - distance: The distance that the reader scrolls before the first frame of the animation.
+    ///   - change: Runs in the animation after the list has its new size.
+    func startTurn(
+        scrollingBy distance: CGFloat = 0,
+        change: @escaping @MainActor () -> Void = {}
+    ) {
         UIView.animate(withDuration: 3_600) {
             self.turn()
             change()
+        }
+        if distance != 0 {
+            view.contentOffset.y += distance
         }
         CATransaction.flush()
     }

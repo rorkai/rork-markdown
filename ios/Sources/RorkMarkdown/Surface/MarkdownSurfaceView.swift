@@ -357,7 +357,7 @@ package final class MarkdownSurfaceView: UIView {
     /// Finds words, sentences and paragraphs in the text for the selection gestures, which take a
     /// formula as one word.
     package private(set) lazy var tokenizer: any UITextInputTokenizer =
-        FormulaTokenizer(surface: self)
+        SurfaceTokenizer(surface: self)
 
     var textInteraction: UITextInteraction?
     var textTouch: TextTouch?
@@ -831,6 +831,9 @@ package final class MarkdownSurfaceView: UIView {
         }
         if let linkMenu, event?.isSecondaryClick == true, view != nil, shownLink(at: point) != nil {
             linkMenu.takeClick()
+        }
+        if let view, view !== self, selection == nil, event?.type == .touches {
+            keepTextInteractionOutOfTouch()
         }
         return view
     }

@@ -61,9 +61,11 @@ pub use selection::{
     rmd_document_layout_caret_frame, rmd_document_layout_character_at,
     rmd_document_layout_hold_selection, rmd_document_layout_kept_selection,
     rmd_document_layout_move_caret, rmd_document_layout_position_order,
-    rmd_document_layout_selected_areas, rmd_document_layout_touched_point,
+    rmd_document_layout_selected_areas, rmd_document_layout_shown_character,
+    rmd_document_layout_text_around, rmd_document_layout_touched_point,
     rmd_document_layout_touched_text, rmd_document_layout_whole_characters,
-    rmd_selected_texts_create, rmd_selected_texts_free, rmd_touched_text_free,
+    rmd_document_layout_word_beside_formulas, rmd_selected_texts_create, rmd_selected_texts_free,
+    rmd_touched_text_free,
 };
 pub use touch::{
     RmdFrame, RmdTaskReach, RmdTouchCard, RmdTouchedLink, RmdTouchedTaskBox,

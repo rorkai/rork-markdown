@@ -264,6 +264,41 @@ extension PanicChecks {
             selection("character_at") {
                 rmd_document_layout_character_at($0.layout, $0.texts, 0, 0, nil, 0, $1)
             },
+            selection("shown_character") { document, shown in
+                var word = RmdDocumentSelection()
+                return rmd_document_layout_shown_character(
+                    document.layout,
+                    document.texts,
+                    0,
+                    0,
+                    nil,
+                    0,
+                    &word,
+                    shown
+                )
+            },
+            selection("word_beside_formulas") { document, found in
+                var position = RmdDocumentPosition()
+                var word = RmdDocumentSelection()
+                return rmd_document_layout_word_beside_formulas(
+                    document.layout,
+                    document.texts,
+                    &position,
+                    true,
+                    &word,
+                    found
+                )
+            },
+            selection("text_around") { document, line in
+                var caret = RmdCaret()
+                return rmd_document_layout_text_around(
+                    document.layout,
+                    document.texts,
+                    &caret,
+                    true,
+                    line
+                )
+            },
             selection("whole_characters") { document, whole in
                 var selection = RmdDocumentSelection()
                 return rmd_document_layout_whole_characters(

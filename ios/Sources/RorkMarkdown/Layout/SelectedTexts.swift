@@ -119,6 +119,67 @@ extension CoreDocumentLayout {
         return range.textRange
     }
 
+    /// Returns the character that a touch means when a card hides the word that was found for it, or `nil`
+    /// when the touch can mean the word.
+    func shownCharacter(
+        at point: CGPoint,
+        insteadOf word: DocumentTextRange,
+        cards: [RmdTouchCard],
+        keeping texts: SelectedTexts?
+    ) -> DocumentTextRange? {
+        var word = RmdDocumentSelection(from: word.start, to: word.end)
+        return ask(RmdDocumentSelection()) {
+            rmd_document_layout_shown_character(
+                $0,
+                texts?.texts,
+                point.x,
+                point.y,
+                cards,
+                cards.count,
+                &word,
+                $1
+            )
+        }.textRange
+    }
+
+    /// Returns a word that UIKit found, with each formula as a word of its own, or `nil` when the document
+    /// no longer has the position.
+    ///
+    /// An end that is `nil` stands for a move that finds no further word.
+    func word(
+        from start: DocumentTextPosition?,
+        to end: DocumentTextPosition?,
+        around position: DocumentTextPosition,
+        isForward: Bool,
+        keeping texts: SelectedTexts?
+    ) -> (start: DocumentTextPosition?, end: DocumentTextPosition?)? {
+        var position = RmdDocumentPosition(position)
+        var word = RmdDocumentSelection(from: start, to: end)
+        return ask(RmdDocumentSelection()) {
+            rmd_document_layout_word_beside_formulas(
+                $0,
+                texts?.texts,
+                &position,
+                isForward,
+                &word,
+                $1
+            )
+        }.ends
+    }
+
+    /// Returns the line that a caret lies on or the paragraph around it, or `nil` for a place that is not
+    /// laid out.
+    func text(
+        around caret: DocumentCaret,
+        isLine: Bool,
+        keeping texts: SelectedTexts?
+    ) -> DocumentTextRange? {
+        var caret = RmdCaret(caret)
+        return ask(RmdDocumentSelection()) {
+            rmd_document_layout_text_around($0, texts?.texts, &caret, isLine, $1)
+        }.textRange
+    }
+
     /// Notes the text closest to a point where a finger landed, which ``TouchedText`` frees, or returns
     /// `nil` in a document without text.
     func touchedText(at point: CGPoint, cards: [RmdTouchCard]) -> OpaquePointer? {
@@ -257,16 +318,9 @@ extension CoreDocumentLayout {
         in texts: SelectedTexts
     ) -> (start: DocumentTextPosition?, end: DocumentTextPosition?)? {
         var selection = RmdDocumentSelection(from: start, to: end)
-        let kept = ask(RmdDocumentSelection()) {
+        return ask(RmdDocumentSelection()) {
             rmd_document_layout_kept_selection($0, texts.texts, &selection, $1)
-        }
-        guard kept.has_start || kept.has_end else {
-            return nil
-        }
-        return (
-            kept.has_start ? DocumentTextPosition(kept.start) : nil,
-            kept.has_end ? DocumentTextPosition(kept.end) : nil
-        )
+        }.ends
     }
 
     /// Returns the order of two places, or `nil` when the document no longer has one of them.
@@ -308,6 +362,17 @@ extension RmdCaret {
 }
 
 extension RmdDocumentSelection {
+    /// The ends that lie in the document, or `nil` without any.
+    fileprivate var ends: (start: DocumentTextPosition?, end: DocumentTextPosition?)? {
+        guard has_start || has_end else {
+            return nil
+        }
+        return (
+            has_start ? DocumentTextPosition(start) : nil,
+            has_end ? DocumentTextPosition(end) : nil
+        )
+    }
+
     /// The selection with both ends in the document, or `nil` for the one that stands for none.
     fileprivate var textRange: DocumentTextRange? {
         guard has_start, has_end else {

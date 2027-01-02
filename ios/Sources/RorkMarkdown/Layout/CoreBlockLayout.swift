@@ -156,7 +156,7 @@ package final class CoreBlockLayout: LayoutFragment {
     /// How many times the layout has read the grapheme clusters of a line from the core.
     ///
     /// Each read walks the whole line. So the layout reads each line at most once while it finds
-    /// the frames of several ranges, and one line for each hit test.
+    /// the frames of several ranges.
     package private(set) var clusterReadCount = 0
 
     /// The places between the grapheme clusters of ``text`` that the core keeps whole.
@@ -1152,48 +1152,6 @@ package final class CoreBlockLayout: LayoutFragment {
     private static func pixelAligned(_ y: CGFloat, in context: CGContext) -> CGFloat {
         let device = context.convertToDeviceSpace(CGPoint(x: 0, y: y))
         return context.convertToUserSpace(CGPoint(x: device.x, y: device.y.rounded())).y
-    }
-
-    /// Returns the grapheme clusters of a line without the character that ends it, unless that belongs
-    /// to a formula.
-    private func visibleClusters(ofLine index: Int) -> [CoreDisplayList.GraphemeEdges] {
-        let characters = text as NSString
-        let textStart = paragraphStart(ofLine: index)
-        return clusters(ofLine: index).filter {
-            let last = textStart + $0.textRange.upperBound - 1
-            return !Self.endsLine(characters.character(at: last))
-                || !formulas(in: last..<(last + 1)).isEmpty
-        }
-    }
-
-    package func characters(
-        in columns: ClosedRange<CGFloat>,
-        onLineAt y: CGFloat
-    ) -> [CoreDisplayList.GraphemeEdges] {
-        characters(in: columns, onLineAt: y, of: onlyStack)
-    }
-
-    /// Returns the characters on the lines of a stack that ``characters(in:onLineAt:)`` describes.
-    func characters(
-        in columns: ClosedRange<CGFloat>,
-        onLineAt y: CGFloat,
-        of stack: LineStack
-    ) -> [CoreDisplayList.GraphemeEdges] {
-        guard !stack.text.isEmpty, let index = heldLine(at: y, of: stack) else {
-            return []
-        }
-        let textStart = paragraphStart(ofLine: index)
-        return visibleClusters(ofLine: index)
-            .filter {
-                $0.extent.lowerBound < columns.upperBound
-                    && $0.extent.upperBound > columns.lowerBound
-            }
-            .map {
-                var character = $0
-                let start = textStart + $0.textRange.lowerBound
-                character.textRange = characterRange(containing: start)
-                return character
-            }
     }
 
     /// Returns the card on the line that a height finds, as ``heldLine(at:of:)`` describes, or `nil`

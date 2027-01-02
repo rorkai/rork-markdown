@@ -166,7 +166,17 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
                 isUpstream: moved.isUpstream
             )
         }
-        guard let index = index(of: position.item) else {
+        return edge(ofItemBeside: start, isForward: isForward)
+    }
+
+    /// Returns the start of the item below that of a position, or the end of the item above it.
+    ///
+    /// - Returns: The position, or `nil` in the last or the first item.
+    func edge(
+        ofItemBeside position: CollectionTextPosition,
+        isForward: Bool
+    ) -> CollectionTextPosition? {
+        guard let index = index(of: position.position.item) else {
             return nil
         }
         let next = index + (isForward ? 1 : -1)
@@ -176,6 +186,11 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
         return CollectionTextPosition(
             .init(item: order[next], position: isForward ? .start : .end)
         )
+    }
+
+    /// Returns whether an item is a document without a view, whose words nothing can find yet.
+    func waitsForView(_ item: UInt64) -> Bool {
+        items[item]?.content.document != nil && documentViews[item] == nil
     }
 
     /// Returns which of two positions comes first in the order of the items and their texts.
