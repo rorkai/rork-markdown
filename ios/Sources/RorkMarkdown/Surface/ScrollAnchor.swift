@@ -257,6 +257,26 @@ final class ScrollAnchor {
     /// of the content. The reader still follows the end then.
     private var rowsAtEnd: RowsAtEnd?
 
+    /// The rows with which a list opened at its end.
+    private struct OpenedRows {
+        let count: Int
+
+        /// Whether the last row has been on screen.
+        var hasShownLast = false
+
+        /// The document in the last row, or `nil` if it shows none.
+        weak var lastDocument: DocumentLayout?
+
+        /// Whether the app has added, removed or replaced rows since.
+        var haveChanged = false
+    }
+
+    /// The rows that the list had when the reader or the app first came to its end, or `nil` before that.
+    ///
+    /// A late height takes the reader along only while the list has these rows. A new row with a finished
+    /// document does not, and after `reloadData` the cells of all rows take their heights again.
+    private var openedRows: OpenedRows?
+
     /// The wait of a reader who stays where they are until a document grows, and follows the end then.
     private struct Wait {
         /// The documents that were there when the wait began.
@@ -295,13 +315,37 @@ final class ScrollAnchor {
         followsOtherContent || scrollsAfterContentGrows || awaitsRowHeight
     }
 
-    /// Whether the reader follows the end while a row is about to take another height.
+    /// Whether the reader follows the end while a row with which the list opened is about to take another height.
     ///
     /// The views can have scrolled to the end before that. SwiftUI measures a document before it has its lines,
     /// for example, and the row takes the rest of the height two layout passes after the document. No document
     /// changes then.
     private var awaitsRowHeight: Bool {
-        followsEnd && views.allObjects.contains { $0.awaitsRowHeight }
+        followsEnd && openedRows?.haveChanged == false
+            && views.allObjects.contains { $0.awaitsRowHeight }
+    }
+
+    /// Notes the rows of a list whose reader comes to its end for the first time, or whether it has got others
+    /// since.
+    private func noteOpenedRows(of scrollView: UIScrollView) {
+        guard followsEnd || openedRows != nil, openedRows?.haveChanged != true,
+            scrollView.isListOrTable
+        else {
+            return
+        }
+        let count = scrollView.numberOfRows
+        var rows = openedRows ?? OpenedRows(count: count)
+        rows.haveChanged = count != rows.count
+        if let cell = scrollView.cellOfLastRow {
+            let document = views.allObjects.first { $0.enclosingCell === cell }?.layout
+            if rows.hasShownLast {
+                rows.haveChanged = rows.haveChanged || document !== rows.lastDocument
+            } else {
+                rows.hasShownLast = true
+                rows.lastDocument = document
+            }
+        }
+        openedRows = rows
     }
 
     /// Where the first visible cell of a table view was at some moment.
@@ -2878,6 +2922,7 @@ final class ScrollAnchor {
     ///   - scrollView: The scroll view.
     ///   - isPrior: Whether the size is about to change. Otherwise it has changed.
     func contentSizeChanges(in scrollView: UIScrollView, isPrior: Bool) {
+        noteOpenedRows(of: scrollView)
         lookForPlaceInRow(of: scrollView)
         watchAnimatedScroll(of: scrollView)
         guard !isPrior else {
@@ -4255,6 +4300,7 @@ final class ScrollAnchor {
         wait =
             followsEnd && !followsOtherContent && Self.showsWholeContent(scrollView)
             ? Wait(views: views) : nil
+        noteOpenedRows(of: scrollView)
         if followsEnd {
             rowsAtEnd = noteRowsAtEnd(of: scrollView, count: scrollView.numberOfRows)
         } else if rowsAtEnd?.count != scrollView.numberOfRows {

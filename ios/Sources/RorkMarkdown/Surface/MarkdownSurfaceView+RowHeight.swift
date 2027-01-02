@@ -40,11 +40,14 @@ extension MarkdownSurfaceView {
         /// New text starts the count over, even if the document ends at the same height.
         var requests = 0
 
-        /// Whether the row takes another height of the document before the next check.
+        /// Whether the row takes another height of the document until the next frame.
         ///
         /// It does after the view has asked the cell, and after SwiftUI has measured the document at a new height. A
         /// touch ends this, because a tap can change the height of the row too.
         var awaitsHeight = false
+
+        /// The number of times that the view has begun to await a height.
+        var awaitedHeights = 0
 
         /// The height at which SwiftUI has measured the view last, and the document that it had then.
         var heightForSwiftUI: (document: ObjectIdentifier, height: CGFloat)?
@@ -88,10 +91,21 @@ extension MarkdownSurfaceView {
         }
         let measured = (ObjectIdentifier(layout), height)
         if rowHeightCheck.heightForSwiftUI.map({ $0 != measured }) ?? true {
-            rowHeightCheck.awaitsHeight = true
-            checkRowHeightAtNextFrame()
+            awaitHeightUntilNextFrame()
         }
         rowHeightCheck.heightForSwiftUI = measured
+    }
+
+    /// Notes that the row takes another height until the next frame.
+    private func awaitHeightUntilNextFrame() {
+        rowHeightCheck.awaitsHeight = true
+        rowHeightCheck.awaitedHeights += 1
+        let count = rowHeightCheck.awaitedHeights
+        NextFrame.main.schedule { [weak self] in
+            if self?.rowHeightCheck.awaitedHeights == count {
+                self?.rowHeightCheck.awaitsHeight = false
+            }
+        }
     }
 
     /// Compares the height of the row with the height that the content needs at the next frame, and
@@ -129,7 +143,6 @@ extension MarkdownSurfaceView {
     /// once, because the height that the list gives it is not known.
     private func checkRowHeight() {
         rowHeightCheck.earlyRequests = 0
-        rowHeightCheck.awaitsHeight = false
         let isInHeaderOrFooter = isInHeaderOrFooter
         guard rowHeightCheck.isPending, window != nil, let cell = enclosingCell,
             isInHeaderOrFooter || !isInCellWithoutRow
@@ -155,7 +168,6 @@ extension MarkdownSurfaceView {
             if asks {
                 rowHeightCheck.requests += 1
                 measureAgain(cell)
-                checkRowHeightAtNextFrame()
             }
             return
         }
@@ -217,7 +229,7 @@ extension MarkdownSurfaceView {
         let cellAround = Self.measuredCell
         Self.measuredCell = cell
         defer { Self.measuredCell = cellAround }
-        rowHeightCheck.awaitsHeight = true
+        awaitHeightUntilNextFrame()
         let isAnimated = UIView.areAnimationsEnabled && UIView.inheritedAnimationDuration > 0
         guard !isAnimated, !rowHeightCheck.isIgnored, !isReaderAboveEndInTurn else {
             cell.invalidateIntrinsicContentSize()

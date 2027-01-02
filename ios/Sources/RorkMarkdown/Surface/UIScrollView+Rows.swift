@@ -52,6 +52,12 @@ extension UIScrollView {
             ?? (self as? UITableView)?.cellForRow(at: indexPath)
     }
 
+    /// The cell that the scroll view holds for its last row, or `nil` if it holds none.
+    var cellOfLastRow: UIView? {
+        (0..<numberOfRowSections).last { rowCount(ofSection: $0) > 0 }
+            .flatMap { cellOfRow(at: IndexPath(item: rowCount(ofSection: $0) - 1, section: $0)) }
+    }
+
     /// Returns the index path of the row that a cell shows, or `nil` if it shows none.
     func indexPathOfRow(in cell: UIView) -> IndexPath? {
         if let list = self as? UICollectionView, let cell = cell as? UICollectionViewCell {
