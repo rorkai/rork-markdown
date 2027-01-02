@@ -136,7 +136,12 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
     private var dragX = 0f
     private var dragY = 0f
 
-    /** How many taps came to this place one after the other, with the press as the last of them. */
+    /**
+     * How many taps came to this place one after the other, with the press as the last of them.
+     *
+     * A finger starts anew after a double tap, as in a `TextView`, so that two double taps in a row
+     * both select a word. A mouse goes on to a triple click.
+     */
     private var tapCount = 0
 
     private val core: CoreDocument?
@@ -468,7 +473,8 @@ internal class TextSelection(private val view: MarkdownView) : SelectionToolbar.
         if (isMouse && !canSelect) return
         val isNear = hypot(event.rawX - pressX, event.rawY - pressY) <= doubleTapSlop
         val isSoon = event.eventTime - releaseTime <= ViewConfiguration.getDoubleTapTimeout()
-        tapCount = if (isOnTarget) 0 else if (isNear && isSoon) tapCount + 1 else 1
+        val goesOn = isNear && isSoon && (isMouse || tapCount < 2)
+        tapCount = if (isOnTarget) 0 else if (goesOn) tapCount + 1 else 1
         pointer = event.getPointerId(0)
         pressX = event.rawX
         pressY = event.rawY
