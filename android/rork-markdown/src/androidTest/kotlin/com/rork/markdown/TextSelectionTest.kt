@@ -70,6 +70,19 @@ internal class TextSelectionTest {
         }
     }
 
+    /** A third tap ends the selection and can start another double tap, as in a `TextView`. */
+    @Test
+    fun aFingerThatGoesOnTappingSelectsWithEverySecondTap() = onMainThread {
+        val view = viewOf("One two")
+        val line = view.line(0)
+        val time = SystemClock.uptimeMillis()
+        val selected = List(4) {
+            view.tap(line.right - 4, line.centerY(), time)
+            view.selectedText
+        }
+        assertEquals(listOf(null, "two", null, "two"), selected)
+    }
+
     /** The word beside the block would otherwise be the closest one. */
     @Test
     fun aViewOfTheAppIsNoPartOfTheSelectedText() {
@@ -806,6 +819,32 @@ internal class TextSelectionTest {
         }
     }
 
+    @Test
+    fun theMenuOfARightClickPassesTheTextOnToOtherApps() = withTranslator {
+        val view = viewInWindow("One two")
+        var menu: ContextMenu? = null
+        view.onMain { setOnCreateContextMenuListener { opened, _, _ -> menu = opened } }
+        val intents = passedOn {
+            TestScreen(view).use { screen ->
+                val line = screen.onScreen { view.line(0) }
+                screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+                screen.rest()
+                screen.onScreen {
+                    view.touch(MotionEvent.ACTION_DOWN, line.right - 4, line.centerY(), SECONDARY)
+                    val items = menu!!.let { List(it.size(), it::getItem) }
+                    val translate = items.single { "${it.title}" == "Test translator" }
+                    menu!!.performIdentifierAction(translate.itemId, 0)
+                    menu!!.close()
+                    assertFalse(view.hasSelection())
+                }
+                screen.rest()
+            }
+        }
+        val translate = intents.single()
+        assertEquals(TranslatorActivity::class.java.name, translate.component?.className)
+        assertEquals("two", translate.getStringExtra(Intent.EXTRA_PROCESS_TEXT))
+    }
+
     /** A composable passes new actions many times in a second, also while the toolbar is open. */
     @Test
     fun theToolbarRunsTheNewestActionAndChangesOnlyWithATitle() {
@@ -1295,9 +1334,9 @@ internal class TextSelectionTest {
         return ink
     }
 
-    private fun MarkdownView.tap(x: Int, y: Int) {
-        touch(MotionEvent.ACTION_DOWN, x, y)
-        touch(MotionEvent.ACTION_UP, x, y)
+    private fun MarkdownView.tap(x: Int, y: Int, time: Long = SystemClock.uptimeMillis()) {
+        touch(MotionEvent.ACTION_DOWN, x, y, time = time)
+        touch(MotionEvent.ACTION_UP, x, y, time = time)
     }
 
     /** Sends a touch at a point of the view, whose place on the screen the event has too. */
@@ -1306,9 +1345,10 @@ internal class TextSelectionTest {
         x: Int,
         y: Int,
         source: Int = InputDevice.SOURCE_TOUCHSCREEN,
+        time: Long = SystemClock.uptimeMillis(),
     ): Boolean {
         val (left, top) = IntArray(2).also(::getLocationOnScreen)
-        val event = event(action, x + left, y + top, source)
+        val event = event(action, listOf(0), listOf(x + left to y + top), source, time)
         event.offsetLocation(-left.toFloat(), -top.toFloat())
         return dispatchTouchEvent(event).also { event.recycle() }
     }
@@ -1322,8 +1362,8 @@ internal class TextSelectionTest {
         fingers: List<Int>,
         places: List<Pair<Int, Int>>,
         source: Int,
+        time: Long = SystemClock.uptimeMillis(),
     ): MotionEvent {
-        val time = SystemClock.uptimeMillis()
         val pointers = fingers.map { MotionEvent.PointerProperties().apply { id = it } }
         val points = places.map { (left, top) ->
             MotionEvent.PointerCoords().apply {
