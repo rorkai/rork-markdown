@@ -430,6 +430,8 @@ The card draws the border and the rounded corners. Each row draws the background
 
 The content of a card lies in the coordinates of the document. The columns of a table that is wider than the document go on past its right edge, and those of a right-to-left table past its left edge. A card that is not scrolled therefore shows the first column in both directions, and it keeps showing it while the table gets wider.
 
+A column can also get wider after the reader scrolled past it, for example when its pictures arrive. `TableColumns::adjusted_offset` in the core then gives the offset at which the text stays where the reader sees it, in the same way on every platform. The first column that shows at least half of its width keeps its place. If less than half of a column shows, it grows out of view instead, because it would push everything beside it. UIKit goes on with a drag and with a fling from the new offset, but it ends an animated scroll there (simulators with iOS 26.5 and 27.2, 2027-01-02). The card therefore starts a page scroll of VoiceOver again, to the same text as before.
+
 A table has no background color by default, because the color behind the document belongs to the app.
 
 ### Images

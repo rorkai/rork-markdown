@@ -94,8 +94,10 @@ package final class CardView: UIView, UIScrollViewDelegate {
     private var symbolSize: CGFloat = 0
     private var isConfiguring = false
 
-    /// Whether ``scrollByPage(_:)`` scrolls the content.
-    private var isScrollingByPage = false
+    /// The ``contentOffset`` that ``scrollByPage(_:)`` scrolls to, or `nil` after the scroll ended.
+    ///
+    /// A touch stops the scroll without a word from UIKit, so the offset can outlive it.
+    private(set) var pageTarget: CGFloat?
 
     /// The part of the card whose touches the copy button takes.
     private var copyTouchArea = CGRect.zero
@@ -212,6 +214,10 @@ package final class CardView: UIView, UIScrollViewDelegate {
 
     /// Places the card and its content.
     ///
+    /// When the columns of a table change their widths, the offset changes so that the text stays
+    /// where the reader sees it, as ``TableColumns/adjustedOffset(_:from:)`` describes. A scroll goes
+    /// on from there.
+    ///
     /// - Parameters:
     ///   - block: The card's place and content, whose style the card takes.
     ///   - frame: The card's frame in the surface's coordinates, on whole pixels.
@@ -219,6 +225,8 @@ package final class CardView: UIView, UIScrollViewDelegate {
     ///     While the reader touches, drags or flicks the content, the view keeps the offset that
     ///     the scroll gives it, past an end of the content too. The content of a card that
     ///     ``PlacedCard/lacksLines`` reaches at least as far as the offset.
+    ///   - earlierColumns: The columns that a table had at that offset, or `nil` if it has the same
+    ///     ones still.
     ///   - traits: The traits that the card's colors resolve with.
     /// - Returns: The ``contentOffset`` that the view shows.
     @discardableResult
@@ -226,11 +234,22 @@ package final class CardView: UIView, UIScrollViewDelegate {
         _ block: PlacedCard,
         frame: CGRect,
         contentOffset: CGFloat,
+        earlierColumns: ShownColumns? = nil,
         traits: UITraitCollection
     ) -> CGFloat {
         isConfiguring = true
         defer { isConfiguring = false }
-        let earlierOffset = self.contentOffset
+        func adjusted(_ offset: CGFloat) -> CGFloat {
+            guard let earlierColumns, let columns = block.tableColumns else {
+                return offset
+            }
+            return columns.adjustedOffset(offset, from: earlierColumns)
+        }
+        let earlierOffset = adjusted(self.contentOffset)
+        let contentOffset = adjusted(contentOffset)
+        let destination =
+            scrollView.isScrollAnimating ? pageTarget.map { $0 + unscrolledOffset } : nil
+        pageTarget = pageTarget.map(adjusted)
         let position = scrollView.contentOffset.x
         let end = max(0, scrollView.contentSize.width - scrollView.bounds.width)
         if self.frame != frame {
@@ -284,8 +303,16 @@ package final class CardView: UIView, UIScrollViewDelegate {
             } else {
                 min(max(0, contentOffset + unscrolledOffset), largest)
             }
-        if abs(scrollView.contentOffset.x - offset) > 0.01 {
+        let isMoved = abs(scrollView.contentOffset.x - offset) > 0.01
+        if isMoved {
             scrollView.contentOffset = CGPoint(x: offset, y: 0)
+        }
+        if let destination, let pageTarget {
+            let latest = min(max(0, pageTarget + unscrolledOffset), largest)
+            self.pageTarget = latest - unscrolledOffset
+            if isMoved || abs(latest - destination) > 0.01 {
+                scrollView.setContentOffset(CGPoint(x: latest, y: 0), animated: true)
+            }
         }
         return self.contentOffset
     }
@@ -349,7 +376,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
     /// Stops the scrolling and shows the start of the content, without telling the surface.
     func scrollToStart() {
         isConfiguring = true
-        isScrollingByPage = false
+        pageTarget = nil
         scrollView.setContentOffset(CGPoint(x: unscrolledOffset, y: 0), animated: false)
         isConfiguring = false
     }
@@ -363,7 +390,7 @@ package final class CardView: UIView, UIScrollViewDelegate {
         guard let offset = pageOffset(direction) else {
             return false
         }
-        isScrollingByPage = true
+        pageTarget = offset - unscrolledOffset
         let isAnimated = !UIAccessibility.isReduceMotionEnabled
         scrollView.setContentOffset(CGPoint(x: offset, y: 0), animated: isAnimated)
         if !isAnimated {
@@ -481,10 +508,17 @@ package final class CardView: UIView, UIScrollViewDelegate {
         onScrollStateChange?()
     }
 
+    /// Tells the surface and VoiceOver that an animated scroll ended.
+    ///
+    /// UIKit also reports the end of a scroll that the view starts again while it places the card,
+    /// and that scroll goes on.
     package func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard !isConfiguring else {
+            return
+        }
         onScrollStateChange?()
-        if isScrollingByPage {
-            isScrollingByPage = false
+        if pageTarget != nil {
+            pageTarget = nil
             UIAccessibility.post(notification: .pageScrolled, argument: pageStatus)
         }
     }

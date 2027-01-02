@@ -72,7 +72,56 @@ package struct TableColumns: Equatable, Sendable {
     }
 }
 
+/// The columns of a table while a card shows a part of them.
+struct ShownColumns {
+    let columns: TableColumns
+
+    /// How many points of the table the reader sees.
+    let visibleWidth: CGFloat
+}
+
 extension TableColumns {
+    /// Returns how far to scroll the table so that its text stays where the reader sees it, once
+    /// these columns take the place of other ones.
+    ///
+    /// The first column that shows at least half of its width keeps its place, as
+    /// `rmd_table_adjusted_offset` describes.
+    ///
+    /// - Parameters:
+    ///   - offset: How far in points the reader scrolled the table to the right from its start,
+    ///     which is negative in a right-to-left table.
+    ///   - earlier: The columns that the table had at that offset.
+    /// - Returns: The offset for these columns, which can lie past the end of the table.
+    func adjustedOffset(_ offset: CGFloat, from earlier: ShownColumns) -> CGFloat {
+        guard offset != 0, self != earlier.columns else {
+            return offset
+        }
+        let width = earlier.visibleWidth
+        var adjusted = 0.0
+        _ = earlier.columns.withContents { earlier in
+            withContents { latest in
+                rmd_table_adjusted_offset(offset, width, &earlier, &latest, &adjusted)
+            }
+        }
+        return adjusted
+    }
+
+    /// Calls a closure with the columns as the core reads them, which stay valid until it returns.
+    private func withContents<Result>(_ body: (inout RmdTableContents) -> Result) -> Result {
+        zip(textEdges, widths).map { RmdColumn(left: $0, width: $1) }
+            .withUnsafeBufferPointer { columns in
+                var contents = RmdTableContents(
+                    columns: columns.baseAddress,
+                    column_count: columns.count,
+                    left: extent.lowerBound,
+                    right: extent.upperBound,
+                    is_right_to_left: isRightToLeft,
+                    scrolls: scrolls
+                )
+                return body(&contents)
+            }
+    }
+
     /// Reads the columns that the core fitted to a table, while it keeps their measures.
     init(_ contents: RmdTableContents, padding: BlockPadding) {
         let columns = UnsafeBufferPointer(start: contents.columns, count: contents.column_count)

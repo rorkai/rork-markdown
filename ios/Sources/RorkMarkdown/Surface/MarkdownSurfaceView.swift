@@ -450,6 +450,10 @@ package final class MarkdownSurfaceView: UIView {
     /// it is, because its content can be too narrow for it.
     package var cardOffsets: [CardID: CGFloat] = [:]
 
+    /// The columns that each table had when the view last showed it, at its offset in
+    /// ``cardOffsets``.
+    var shownColumns: [CardID: ShownColumns] = [:]
+
     /// The waits that end the check marks of copy buttons, by the ids of their blocks.
     var copyConfirmations: [UInt64: Task<Void, Never>] = [:]
 

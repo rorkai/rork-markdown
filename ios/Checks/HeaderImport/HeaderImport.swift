@@ -379,7 +379,11 @@ func callTableExport(_ measures: OpaquePointer) -> RmdStatus {
     let edges: [Double] = [contents.left, contents.right, column?.left ?? 0, column?.width ?? 0]
     let count: Int = contents.column_count
     let isPlain = !contents.scrolls && !contents.is_right_to_left
-    return isPlain && count > 0 && edges.allSatisfy(\.isFinite) ? status : RMD_INVALID_ARGUMENT
+    guard isPlain, count > 0, edges.allSatisfy(\.isFinite), status == RMD_OK else {
+        return RMD_INVALID_ARGUMENT
+    }
+    var offset = 0.0
+    return rmd_table_adjusted_offset(0, 100, &contents, &contents, &offset)
 }
 
 func mathExpressionKinds() -> [RmdMathExpressionKind] {

@@ -259,7 +259,10 @@ pub use content::{
 };
 
 pub use link_address::rmd_shown_address;
-pub use table::{RmdColumn, RmdTableContents, RmdTableMeasures, rmd_table_measures_contents};
+pub use table::{
+    RmdColumn, RmdTableContents, RmdTableMeasures, rmd_table_adjusted_offset,
+    rmd_table_measures_contents,
+};
 
 #[cfg(feature = "panic-injection")]
 use injection::panic_if_selected;
@@ -311,7 +314,7 @@ pub const RMD_RECURSIVE_CALL: RmdStatus = 9_u32;
 ///
 /// The version changes whenever an export's signature or meaning changes. It is never 0, because
 /// `rmd_abi_version` returns 0 only when it fails.
-pub const RMD_ABI_VERSION: u32 = 63_u32;
+pub const RMD_ABI_VERSION: u32 = 64_u32;
 
 /// The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
 /// math, as in `$x^2$`.
@@ -446,6 +449,7 @@ enum Function {
     LayoutJobRun,
     LayoutJobFree,
     TableMeasuresContents,
+    TableAdjustedOffset,
     TextElementCopy,
     TextElementImagesWithoutText,
     DocumentUpdateCreate,
@@ -1247,6 +1251,7 @@ impl Function {
             Self::LayoutJobRun => "rmd_layout_job_run",
             Self::LayoutJobFree => "rmd_layout_job_free",
             Self::TableMeasuresContents => "rmd_table_measures_contents",
+            Self::TableAdjustedOffset => "rmd_table_adjusted_offset",
             Self::TextElementCopy => "rmd_text_element_copy",
             Self::TextElementImagesWithoutText => "rmd_text_element_images_without_text",
             Self::DocumentUpdateCreate => "rmd_document_update_create",
