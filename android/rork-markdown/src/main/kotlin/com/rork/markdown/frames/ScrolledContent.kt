@@ -45,8 +45,18 @@ internal abstract class ScrolledContent {
     /** Whether nothing is below the [distance]. */
     abstract val isExact: Boolean
 
-    /** Whether the content tells its end also after frames in which no text showed. */
-    abstract val knowsEnd: Boolean
+    /**
+     * Whether the content is a list, which lays out only its rows on the screen.
+     *
+     * It does not tell its end after frames in which no text showed.
+     */
+    abstract val isList: Boolean
+
+    /** The number of rows in a list, or `null` for other content and for a list that does not tell. */
+    abstract val rowCount: Int?
+
+    /** Whether all of the content fits on the screen. */
+    abstract val fits: Boolean
 
     /** Whether the content keeps its place when it gets another [size]. */
     abstract val keepsPlace: Boolean
@@ -135,8 +145,14 @@ internal abstract class ViewContent(final override val view: ViewGroup) : Scroll
     final override val isExact: Boolean
         get() = end.isExact
 
+    final override val rowCount: Int?
+        get() = end.rowCount
+
     final override val canScrollDown: Boolean
         get() = ScrollAnchor.canScroll(view, 1)
+
+    final override val fits: Boolean
+        get() = !canScrollDown && !ScrollAnchor.canScroll(view, -1)
 
     final override fun findEnd() = end.update()
 
@@ -164,8 +180,8 @@ private class ScrollViewContent(view: ViewGroup) : ViewContent(view) {
     /** The time at which a fling moved the content last, in milliseconds. */
     private var flingTime = 0L
 
-    override val knowsEnd: Boolean
-        get() = true
+    override val isList: Boolean
+        get() = false
 
     override val keepsPlace: Boolean
         get() = true
@@ -231,8 +247,8 @@ private class ListContent(view: ViewGroup) : ViewContent(view) {
      */
     private var room = 0
 
-    override val knowsEnd: Boolean
-        get() = false
+    override val isList: Boolean
+        get() = true
 
     /** A list with another size can lay out its rows from another one. */
     override val keepsPlace: Boolean
@@ -246,7 +262,6 @@ private class ListContent(view: ViewGroup) : ViewContent(view) {
                 .minByOrNull { it.top }
         if (row.get() !== topmost) row = WeakReference(topmost)
         rowTop = topmost?.top ?: 0
-        val fits = !ScrollAnchor.canScroll(view, 1) && !ScrollAnchor.canScroll(view, -1)
         room = if (fits) max(rowTop - view.paddingTop, 0) else 0
     }
 
@@ -292,8 +307,14 @@ internal class LayoutContent(private val layout: ScrolledLayout) : ScrolledConte
     override var isExact = true
         private set
 
-    override val knowsEnd: Boolean
-        get() = layout.isWhole
+    override val isList: Boolean
+        get() = !layout.isWhole
+
+    override val rowCount: Int?
+        get() = layout.itemCount
+
+    override val fits: Boolean
+        get() = layout.fits
 
     override val keepsPlace: Boolean
         get() = true

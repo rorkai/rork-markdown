@@ -21,6 +21,11 @@ public enum class MarkdownScrollAdjustment {
      * ended since the reader last touched one. A new row with a finished text does not move them
      * either, unless a text in the list has grown since then.
      *
+     * A scrolling view that starts at its top opens there, even if its text is still growing. A reader
+     * follows the end once the scrolling view reaches it, or once a text grows while all of the content
+     * fits on the screen. If other content than a new row of a list makes it all too tall before that,
+     * only a text that came later takes the reader to the end once it grows.
+     *
      * The reader stays where they are once they scroll up, while a finger rests on the text, and
      * while text is selected or a screen reader reads a line. They follow the end again after they
      * or the app scrolled there.

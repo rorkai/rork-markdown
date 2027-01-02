@@ -21,6 +21,15 @@ internal class ContentEnd(private val parent: ViewGroup) {
     var isExact = true
         private set
 
+    /** The number of rows in a list, or `null` for another view and for a list that does not tell. */
+    val rowCount: Int?
+        get() =
+            when (parent) {
+                is FrameLayout -> null
+                is AbsListView -> parent.count
+                else -> shownRows().count.takeIf { it >= 0 }
+            }
+
     /** The space that a list keeps below its last row beside its padding, such as for a divider. */
     private var spaceBelow = 0
 
@@ -64,7 +73,8 @@ internal class ContentEnd(private val parent: ViewGroup) {
      */
     private fun showsLastRow(): Boolean {
         if (parent is AbsListView) return parent.lastVisiblePosition == parent.count - 1
-        val rows = shownRows() ?: return true
+        val rows = shownRows()
+        if (rows.last < 0 || rows.count < 0) return true
         return if (isReversed) rows.first == 0 else rows.last == rows.count - 1
     }
 
@@ -80,19 +90,21 @@ internal class ContentEnd(private val parent: ViewGroup) {
         if (order != 0) {
             isReversed = order > 0
         } else if (!ScrollAnchor.canScroll(parent, 1)) {
-            isReversed = shownRows()?.let { it.last < it.count - 1 } == true
+            isReversed = shownRows().let { it.last >= 0 && it.last < it.count - 1 }
         }
     }
 
-    /** The first and the last row that a list shows, as it counts them, and the number of all rows. */
+    /**
+     * The first and the last row that a list shows, as it counts them, and the number of all rows.
+     *
+     * Each of them is negative if the list does not tell it.
+     */
     private class ShownRows(val first: Int, val last: Int, val count: Int)
 
-    private fun shownRows(): ShownRows? {
+    private fun shownRows(): ShownRows {
         @Suppress("DEPRECATION")
         val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_SCROLLED)
         parent.onInitializeAccessibilityEvent(event)
-        return ShownRows(event.fromIndex, event.toIndex, event.itemCount).takeIf {
-            it.last >= 0 && it.count >= 0
-        }
+        return ShownRows(event.fromIndex, event.toIndex, event.itemCount)
     }
 }

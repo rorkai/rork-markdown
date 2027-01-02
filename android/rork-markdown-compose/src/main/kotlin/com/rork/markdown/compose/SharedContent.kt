@@ -40,6 +40,9 @@ internal abstract class SharedContent<State : ScrollableState>(state: State) : S
             if (viewReference.get() !== value) viewReference = WeakReference(value)
         }
 
+    final override val fits: Boolean
+        get() = !state.canScrollForward && !state.canScrollBackward
+
     /** What the texts asked the layout to scroll. */
     val moves = OwnMoves()
 
@@ -171,6 +174,9 @@ internal class LazyListContent(state: LazyListState) : SharedContent<LazyListSta
             return last == layout.totalItemsCount - 1 && distanceToEnd > 0
         }
 
+    override val itemCount: Int
+        get() = layout.totalItemsCount
+
     override val isWhole: Boolean
         get() = false
 
@@ -274,6 +280,9 @@ internal class ColumnContent(state: ScrollState) : SharedContent<ScrollState>(st
 
     override val isDistanceExact: Boolean
         get() = true
+
+    override val itemCount: Int?
+        get() = null
 
     override val isWhole: Boolean
         get() = true
