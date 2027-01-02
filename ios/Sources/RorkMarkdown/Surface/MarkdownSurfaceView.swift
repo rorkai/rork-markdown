@@ -897,6 +897,7 @@ package final class MarkdownSurfaceView: UIView {
                 in: scrollView,
                 startsOver: startsOver && !scrollAnchor.movesWithTextOfOtherView(than: self),
                 hasSelection: hasSelection(in: scrollView),
+                document: layout,
                 isUpdate: isUpdate,
                 replacesText: replacesText,
                 showsOpenDocument: showsOpenDocument,

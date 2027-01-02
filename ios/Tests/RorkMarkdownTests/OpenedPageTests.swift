@@ -48,6 +48,30 @@ struct OpenedPageTests {
         #expect(page.view.contentOffset.y == page.top)
     }
 
+    /// A chat gets a long message and then a short answer, or only an answer that starts with a long text.
+    ///
+    /// SwiftUI scrolls such a page to its end by itself until the first drag, and after that only the views do.
+    @Test(
+        "A reader who has dragged a short page follows a later text that grows",
+        arguments: [false, true]
+    )
+    func laterTextThatGrowsIsFollowed(isLong: Bool) async throws {
+        let page = try OpenedPage(sentenceCount: 1, isComplete: true)
+        await page.settle()
+        try #require(page.end == page.top)
+        try await page.drag()
+        if !isLong {
+            page.addView(height: 1_200)
+            await page.settle()
+        }
+        page.addText(sentenceCount: isLong ? 90 : 1)
+        await page.settle()
+        try #require(page.end > 200)
+        #expect(page.view.contentOffset.y == page.top)
+        await page.grow(sentenceCount: 3)
+        #expect(abs(page.view.contentOffset.y - page.end) < 1)
+    }
+
     /// The text has its height for landscape at first when the phone turns back, and fits on the screen with it.
     @Test("A page at its top is there again after the phone turns to landscape and back")
     func topStaysInTwoTurns() async throws {
@@ -65,13 +89,15 @@ struct OpenedPageTests {
     }
 }
 
-/// A scroll view below the status bar with one text in a stack, as an app builds it.
+/// A scroll view below the status bar with its texts in a stack, as an app builds it.
 @MainActor
 private final class OpenedPage {
-    let view = UIScrollView()
+    let view = DraggedScrollView()
     private let stack: UIStackView
     private let window: UIWindow
-    private let document: MarkdownDocument
+
+    /// The last text of the page, which is the one that grows.
+    private var document: MarkdownDocument
 
     /// Creates the page and shows it.
     init(sentenceCount: Int, isComplete: Bool) throws {
@@ -118,6 +144,26 @@ private final class OpenedPage {
         stack.addArrangedSubview(other)
     }
 
+    /// Adds a text below everything else that can still grow.
+    func addText(sentenceCount: Int) {
+        document = MarkdownDocument(Self.sentences(sentenceCount), isComplete: false)
+        let text = MarkdownView()
+        text.document = document
+        stack.addArrangedSubview(text)
+    }
+
+    /// Pulls the page down with a finger and lets it go back to its top.
+    func drag() async throws {
+        let recognizer = try #require(view.gestureRecognizers?.first { $0 is TouchDownRecognizer })
+        view.isDragged = true
+        recognizer.touchesBegan([], with: UIEvent())
+        view.contentOffset.y = top - 40
+        await settle()
+        view.isDragged = false
+        view.contentOffset.y = top
+        await settle()
+    }
+
     func grow(sentenceCount: Int) async {
         document.append(Self.sentences(sentenceCount))
         await settle()
@@ -138,4 +184,11 @@ private final class OpenedPage {
     private static func sentences(_ count: Int) -> String {
         String(repeating: "The gauge was clean at the visit. ", count: count)
     }
+}
+
+/// A scroll view that the test can touch.
+private final class DraggedScrollView: UIScrollView {
+    var isDragged = false
+
+    override var isTracking: Bool { isDragged }
 }
