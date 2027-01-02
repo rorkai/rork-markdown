@@ -19,6 +19,15 @@ import com.rork.markdown.drawing.pressedColor
 import com.rork.markdown.selection.copyText
 import kotlin.math.roundToInt
 
+/** Tells the time, and runs work after some of it. A test can bring one that it moves by itself. */
+internal interface Clock {
+    /** The time in milliseconds since a start that never changes. */
+    val now: Long
+
+    /** Runs some work on the main thread after a number of milliseconds. */
+    fun runAfter(milliseconds: Long, work: () -> Unit)
+}
+
 /**
  * The buttons in the rows above code, which copy it and then show a check mark for a while.
  *
@@ -42,6 +51,9 @@ internal class CodeButtons(private val view: MarkdownView) {
     }
 
     private val checkMarks = HashMap<CodeRows.Id, CheckMark>()
+
+    /** The clock that the check marks follow. */
+    var clock: Clock = DeviceClock()
 
     /** What to do when a check mark starts to show or to go, or `null` for nothing. */
     var onChange: (() -> Unit)? = null
@@ -77,13 +89,13 @@ internal class CodeButtons(private val view: MarkdownView) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         }
-        val now = SystemClock.uptimeMillis()
+        val now = clock.now
         val shown = checkMarks[button]?.opacity(now, fade) ?: 0f
         checkMarks.values.removeAll { now >= it.end + fade }
         val time = shownTime()
         checkMarks[button] = CheckMark(now - (shown * fade).toLong(), now + time)
         showChange()
-        view.postDelayed(::showChange, time)
+        clock.runAfter(time, ::showChange)
     }
 
     private fun showChange() {
@@ -93,7 +105,7 @@ internal class CodeButtons(private val view: MarkdownView) {
 
     /** Returns whether a button shows a check mark, because it copied its code just now. */
     fun isCopied(button: CodeRows.Id): Boolean =
-        checkMarks[button]?.let { SystemClock.uptimeMillis() < it.end } == true
+        checkMarks[button]?.let { clock.now < it.end } == true
 
     /** Forgets all buttons, for a text whose blocks can have the ids of the ones so far. */
     fun startOver() {
@@ -108,7 +120,7 @@ internal class CodeButtons(private val view: MarkdownView) {
      */
     fun draw(heights: Heights, player: DrawingPlayer, fades: FadingFrame?, canvas: Canvas) {
         val rows = rows(heights) ?: return
-        val now = SystemClock.uptimeMillis()
+        val now = clock.now
         for (row in rows.rows) {
             val checkMark = checkMarks[row.id]
             val opacity = checkMark?.opacity(now, fade) ?: 0f
@@ -170,6 +182,15 @@ internal class CodeButtons(private val view: MarkdownView) {
             AccessibilityManager.FLAG_CONTENT_ICONS,
         )
         return (time ?: SHOWN_TIME).toLong()
+    }
+
+    private inner class DeviceClock : Clock {
+        override val now: Long
+            get() = SystemClock.uptimeMillis()
+
+        override fun runAfter(milliseconds: Long, work: () -> Unit) {
+            view.postDelayed(work, milliseconds)
+        }
     }
 
     private companion object {
