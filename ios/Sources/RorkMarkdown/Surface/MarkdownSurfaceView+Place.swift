@@ -148,6 +148,18 @@ extension MarkdownSurfaceView {
         }
     }
 
+    /// Whether the host has given the view at least the height that its document had after the latest layout
+    /// pass.
+    ///
+    /// It is `false` in a cell that a collection view still prepares for a row.
+    var hasTakenHeight: Bool {
+        guard let heightAfterLatestPass, !isInCellWithoutRow || isInHeaderOrFooter else {
+            return false
+        }
+        let missingHeight = heightAfterLatestPass - bounds.height
+        return missingHeight <= 1.01 / max(1, traitCollection.displayScale)
+    }
+
     /// The points that a table view adds to a row that sizes itself for its separator line, or 0 if it
     /// draws no lines.
     ///
