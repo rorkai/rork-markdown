@@ -12,12 +12,14 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
             layout.selection.map(CollectionTextRange.init)
         }
         set {
+            let earlier = layout.selection
             if let range = newValue as? CollectionTextRange {
                 select(from: range.startPosition.position, to: range.endPosition.position)
             } else {
                 layout.endSelection()
             }
             selectionDidChange()
+            showUnseenEnd(movedFrom: earlier)
             textTouch?.becomeFirstResponderAfterGesture()
         }
     }
@@ -188,11 +190,6 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
         )
     }
 
-    /// Returns whether an item is a document without a view, whose words nothing can find yet.
-    func waitsForView(_ item: UInt64) -> Bool {
-        items[item]?.content.document != nil && documentViews[item] == nil
-    }
-
     /// Returns which of two positions comes first in the order of the items and their texts.
     @_spi(UIKit) public func compare(
         _ position: UITextPosition,
@@ -281,9 +278,13 @@ extension MarkdownScrollView: DocumentScrollView, TouchedTextView, UITextInterac
         for range: UITextRange
     ) {}
 
-    /// Returns the rectangle of the first line in a range.
+    /// Returns the rectangle of the first line in a range, which can be off the screen.
+    ///
+    /// UIKit scrolls to it, but not to an empty one, which an item without lines would have.
     @_spi(UIKit) public func firstRect(for range: UITextRange) -> CGRect {
-        rects(for: range).first { !$0.rect.isEmpty }?.rect ?? caretRect(for: range.start)
+        let start = caretRect(for: range.start)
+        return rects(for: range, in: start).first { !$0.rect.isEmpty }?.rect
+            ?? start.insetBy(dx: -1, dy: 0)
     }
 
     /// Returns the rectangle of the caret at a position.
