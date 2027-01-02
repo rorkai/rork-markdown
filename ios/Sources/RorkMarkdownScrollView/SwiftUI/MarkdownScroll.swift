@@ -349,13 +349,18 @@ private final class LatestUpdate {
 
     /// Empties the position of the app after the reader scrolled, as soon as SwiftUI lets its state
     /// change.
+    ///
+    /// Until then, it stays the one that the view went to last, and an update does not go there again.
     private func forgetPosition() {
         let earlierPosition = latestPosition
         guard earlierPosition != ScrollPosition() else {
             return
         }
-        latestPosition = ScrollPosition()
         Task {
+            guard latestPosition == earlierPosition else {
+                return
+            }
+            latestPosition = ScrollPosition()
             if position?.wrappedValue == earlierPosition {
                 position?.wrappedValue = ScrollPosition()
             }

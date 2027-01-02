@@ -20,6 +20,10 @@ struct MarkdownScrollTests {
         #expect(!documents[0].isComplete)
         screen.change { $0.notes[0].isComplete = true }
         #expect(documents[0].isComplete)
+        screen.change { $0.notes[1].text = "caf\u{65}\u{301}" }
+        screen.change { $0.notes[1].text = "caf\u{e9}" }
+        #expect(documents[1].text.utf8.count == 5)
+        screen.change { $0.notes[1].text = "Two" }
         screen.change { $0.notes.swapAt(0, 1) }
         #expect(screen.documents.map(\.text) == ["Two", "One more"])
         #expect(screen.documents[1] === documents[0])
@@ -47,16 +51,18 @@ struct MarkdownScrollTests {
 
     @Test("The first of two items with the same document shows")
     func repeatedDocument() throws {
-        let document = MarkdownDocument("One")
+        let (document, other) = (MarkdownDocument("One"), MarkdownDocument("Two"))
         let screen = try ScrollScreen(
             MarkdownScroll {
                 MarkdownScrollView.Section(id: 0) {
                     MarkdownScrollView.Item(id: 0, document: document)
                     MarkdownScrollView.Item(id: 1, document: document)
+                    MarkdownScrollView.Item(id: 0, document: other)
+                    MarkdownScrollView.Item(id: 2, document: other)
                 }
             }
         )
-        #expect(screen.list.order.count == 1)
+        #expect(screen.ids == [0, 2])
     }
 
     @Test("A builder takes conditions, loops and arrays")
@@ -128,6 +134,8 @@ struct MarkdownScrollTests {
             #expect(list.frame(ofItem: 12)?.minY == list.contentOffset.y)
             list.contentOffset.y -= 300
             screen.window.layoutIfNeeded()
+            screen.change { $0.notes[29].text += " More." }
+            #expect(list.frame(ofItem: 12)?.minY != list.contentOffset.y)
             for _ in 0..<100 where screen.model.position != ScrollPosition() {
                 await Task.yield()
             }
@@ -137,6 +145,43 @@ struct MarkdownScrollTests {
         }
         screen.change { $0.position.scrollTo(edge: .top) }
         #expect(list.contentOffset.y == 0)
+    }
+
+    @Test("An update that comes while the app makes the content of an item wins")
+    func updateWhileContentIsMade() throws {
+        let screen = try ListScreen([])
+        func sections(
+            _ text: String,
+            height: CGFloat,
+            whileMade change: @escaping () -> Void = {}
+        ) -> [MarkdownScrollView.Section] {
+            [
+                MarkdownScrollView.Section(id: 0) {
+                    MarkdownScrollView.Item(id: 0, markdown: text)
+                    MarkdownScrollView.Item(id: 1) {
+                        let _ = change()
+                        Color.teal.frame(height: height)
+                    }
+                }
+            ]
+        }
+        let list = screen.list
+        list.apply(sections("One", height: 20))
+        screen.window.layoutIfNeeded()
+        var isNested = false
+        list.apply(
+            sections("Two", height: 40) {
+                if !isNested {
+                    isNested = true
+                    list.apply(sections("Three", height: 60))
+                }
+            }
+        )
+        screen.window.layoutIfNeeded()
+        screen.frames.showAll()
+        #expect(isNested)
+        #expect(list.order.first.flatMap { list.items[$0]?.content.document }?.text == "Three")
+        #expect(list.frame(ofItem: 1)?.height == 60)
     }
 
     @Test("A view starts at the end or at its first position")

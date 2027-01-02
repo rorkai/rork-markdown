@@ -116,6 +116,13 @@ public import UIKit
         set { update(text: newValue, isComplete: isComplete) }
     }
 
+    /// Returns whether the text has the same bytes as another one.
+    ///
+    /// Swift also calls two texts equal that write a letter such as é with other code points.
+    package func hasBytes(of other: String) -> Bool {
+        DocumentStorage.hasSameBytes(text, other)
+    }
+
     /// Whether the text is final.
     ///
     /// While it is `false`, the parser can hold back the end of the text, where later text may

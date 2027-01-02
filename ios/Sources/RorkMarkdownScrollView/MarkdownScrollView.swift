@@ -566,6 +566,7 @@ public final class MarkdownScrollView: UIScrollView {
     ) {
         let sections = leavesOutRepeats ? withoutRepeats(sections) : sections
         updateCount += 1
+        let updateCount = updateCount
         updateViewport()
         noteScroll()
         let earlierEnd = layout.distanceToEnd(from: contentOffset.y).height
@@ -621,6 +622,9 @@ public final class MarkdownScrollView: UIScrollView {
             inputDelegate?.selectionWillChange(self)
             selectionDidChange()
             inputDelegate?.selectionDidChange(self)
+        }
+        guard updateCount == self.updateCount else {
+            return
         }
         for (document, text, isComplete) in update.texts {
             document.update(text: text, isComplete: isComplete)
@@ -685,17 +689,17 @@ public final class MarkdownScrollView: UIScrollView {
             }
             var section = section
             section.items.removeAll { item in
-                let isNew = knownItems.insert(item.id).inserted
-                let hasOwnDocument =
-                    item.content.document.map {
-                        knownDocuments.insert(ObjectIdentifier($0)).inserted
-                    } ?? true
-                if !isNew {
+                guard knownItems.insert(item.id).inserted else {
                     report(item.id, "Items have the same id")
-                } else if !hasOwnDocument {
-                    report(item.id, "An item has the document of another one")
+                    return true
                 }
-                return !isNew || !hasOwnDocument
+                if let document = item.content.document,
+                    !knownDocuments.insert(ObjectIdentifier(document)).inserted
+                {
+                    report(item.id, "An item has the document of another one")
+                    return true
+                }
+                return false
             }
             return section
         }
@@ -874,14 +878,22 @@ public final class MarkdownScrollView: UIScrollView {
     }
 
     /// Gives the views of the app near the screen the configurations that their items have now.
+    ///
+    /// The code of the app that makes a configuration can apply other sections, which then have done the
+    /// rest.
     private func showNewConfigurations(isAnimated: Bool) {
+        let updateCount = updateCount
         for (number, view) in contentViews {
             guard !closingItems.contains(number),
                 case .view(let configuration, _, _) = items[number]?.content
             else {
                 continue
             }
-            if !view.show(configuration(environment)) {
+            let latest = configuration(environment)
+            guard updateCount == self.updateCount else {
+                return
+            }
+            if !view.show(latest) {
                 putAwayContentView(of: number)
                 if isAnimated, showsOrWillShow(number) {
                     itemsWithOtherContent.insert(number)
@@ -1100,7 +1112,7 @@ public final class MarkdownScrollView: UIScrollView {
         if case .document(let document, _, isOfText: true) = items[number]?.content,
             document.mathDelimiters == mathDelimiters
         {
-            if document.isComplete != isComplete || document.text != text {
+            if document.isComplete != isComplete || !document.hasBytes(of: text) {
                 update.texts.append((document, text, isComplete))
             }
             item.content = .document(document, configuration, isOfText: true)
