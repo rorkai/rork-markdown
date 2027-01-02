@@ -3890,7 +3890,7 @@ final class ScrollAnchor {
     ///   place moved by `shift`, which stops at the top and at the end of the content and where the
     ///   row with the text of the place would leave the screen. It stops nowhere if the reader drags
     ///   the scroll view or it decelerates. Only in a turn, the scroll view then goes no farther past the end
-    ///   than the reader took it.
+    ///   than it already is or than the reader pulled it.
     func target(
         in scrollView: UIScrollView,
         shift: CGFloat,
