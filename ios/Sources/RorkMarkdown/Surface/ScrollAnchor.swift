@@ -3757,16 +3757,17 @@ final class ScrollAnchor {
         return nil
     }
 
-    /// Whether the latest move of a collection view came before the list could lay out its rows after the move
-    /// before it.
+    /// Whether the latest move of a collection view or a table view came before it could lay out its rows after the
+    /// move before it.
     ///
-    /// Inside `reconfigureItems`, a collection view puts its offset back after the views have scrolled, even if the
-    /// row keeps its height (iOS 27.2 simulator, 2027-01-02). An app that scrolls back does so after a layout pass.
+    /// Inside `reconfigureItems` and `reconfigureRows`, UIKit puts the offset back after the views have scrolled, even
+    /// if the row keeps its height (iOS 27.2 simulator, 2027-01-02). An app that scrolls back does so after a layout
+    /// pass.
     private var movesBeforeLayout = false
 
     /// Notes ``movesBeforeLayout`` while ``offsetBeforeMove`` is known.
     ///
-    /// The collection view changes its offset only on the main actor.
+    /// UIKit changes the offset only on the main actor.
     private var moveObservation: NSKeyValueObservation?
 
     /// Remembers the offset before a move until the main actor has finished its current work.
@@ -3790,7 +3791,7 @@ final class ScrollAnchor {
             }
         }
         offsetBeforeMove = offset
-        guard moveObservation == nil, scrollView is UICollectionView else {
+        guard moveObservation == nil, scrollView.isListOrTable else {
             return
         }
         moveObservation = scrollView.observe(\.contentOffset, options: [.prior]) {
@@ -3821,7 +3822,9 @@ final class ScrollAnchor {
     ///
     /// A table view moves without a report before its content grows, sometimes twice. The views do
     /// not answer the second move at once, because that could go on forever. They scroll again
-    /// after the content has grown.
+    /// after the content has grown. Inside `reconfigureRows`, they do not answer the first one at once
+    /// either, because UIKit takes the next scroll back as well and then reports it like a scroll by the
+    /// app (iOS 27.2 simulator, 2027-01-02).
     ///
     /// UIKit reports the move of a table view that has inserted a row. An app that restores the
     /// offset looks the same, so the move counts only during the layout pass that the views ask
@@ -3857,7 +3860,9 @@ final class ScrollAnchor {
             }
             heightAtUndoneMove = scrollView.contentSize.height
             offsetOfUndoneMove = observedOffset
-            returnToEnd()
+            if isReported || !movesBeforeLayout {
+                returnToEnd()
+            }
         } else if isReported {
             return scrollView.contentOffset.y == observedOffset
         }
