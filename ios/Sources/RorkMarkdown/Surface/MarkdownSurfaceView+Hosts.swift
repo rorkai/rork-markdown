@@ -134,7 +134,7 @@ extension MarkdownSurfaceView {
         of layout: DocumentLayout,
         scale: CGFloat
     ) {
-        let images = layout.images(in: area)
+        let images = imagesWithViews(in: area, of: layout)
         guard !images.isEmpty || !imageHosts.isEmpty else {
             return
         }
@@ -160,6 +160,22 @@ extension MarkdownSurfaceView {
                 }
                 host.view.layoutIfNeeded()
             }
+        }
+    }
+
+    /// Returns the images in an area of the document that get a view.
+    ///
+    /// The lines of a text end at the edge of the screen, but the text decides how many columns a table
+    /// has. So only the images within half the card's width of what the reader sees get a view, as for
+    /// the tiles, and the others wait until the card scrolls there. The images on a card that has no
+    /// view yet wait for the layout pass that shows the card.
+    private func imagesWithViews(in area: CGRect, of layout: DocumentLayout) -> [PlacedImage] {
+        layout.images(in: area) { id in
+            guard let visible = cardViews[id]?.visibleContent else {
+                return 0..<0
+            }
+            let margin = (visible.upperBound - visible.lowerBound) / 2
+            return visible.lowerBound - margin..<visible.upperBound + margin
         }
     }
 
@@ -298,9 +314,9 @@ extension MarkdownSurfaceView {
         let visible = visibleRect()
         let area = nearArea(of: visible, in: layout)
         guard !area.isNull, !area.isEmpty,
-            let image = layout.images(in: area).filter({ imageHosts[$0.id] == nil }).min(by: {
-                distance(of: $0, from: visible) < distance(of: $1, from: visible)
-            })
+            let image = imagesWithViews(in: area, of: layout)
+                .filter({ imageHosts[$0.id] == nil })
+                .min(by: { distance(of: $0, from: visible) < distance(of: $1, from: visible) })
         else {
             return false
         }

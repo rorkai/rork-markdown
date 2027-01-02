@@ -77,9 +77,13 @@ func picturesMoveWithTheirTable(words: String) async throws {
     #expect(end > 90)
     for offset in [0, end / 2, end] {
         card.scrollView.contentOffset.x = offset
-        surface.layoutIfNeeded()
+        table.show()
         for source in ["first", "last"] {
             let placed = try table.image(source).frame
+            guard isNear(placed, on: card) else {
+                #expect(try surface.imageHosts[table.image(source).id] == nil)
+                continue
+            }
             let shown = try table.frame(of: source)
             #expect(abs(shown.minX - (placed.minX - card.contentOffset)) < 0.5)
             #expect(abs(shown.minY - placed.minY) < 0.5)
@@ -99,6 +103,44 @@ func picturesMoveWithTheirTable(words: String) async throws {
     let center = CGPoint(x: last.midX, y: last.midY)
     #expect(card.frame.contains(center))
     #expect(surface.link(at: center)?.destination == "https://example.com")
+}
+
+/// Returns whether a box lies within half the card's width of what the reader sees.
+@MainActor
+private func isNear(_ box: CGRect, on card: CardView) -> Bool {
+    let margin = card.scrollView.bounds.width / 2
+    let visible = card.visibleContent
+    return box.maxX > visible.lowerBound - margin && box.minX < visible.upperBound + margin
+}
+
+/// The text decides how many columns a table has, and each view takes time and memory.
+@MainActor
+@Test(
+    "The pictures of a column far beside the card get no views until the card scrolls there",
+    arguments: ["Words", "كلمات"]
+)
+func picturesFarBesideTheCardHaveNoViews(words: String) async throws {
+    let columns = 0..<40
+    let rows = [
+        columns.map { _ in words },
+        columns.map { _ in "---" },
+        columns.map { "![a](\($0))" },
+        columns.map { "![a](\(40 + $0))" },
+    ]
+    let table = try await ImageTable(
+        rows.map { "| \($0.joined(separator: " | ")) |" }.joined(separator: "\n")
+    )
+    let surface = table.surface
+    let card = try #require(surface.cards.first)
+    let images = try (0..<80).map { try table.image("\($0)") }
+    let start = card.scrollView.contentOffset.x
+    for offset in [start, card.scrollView.contentSize.width / 2, start] {
+        card.scrollView.contentOffset.x = offset
+        table.show()
+        let near = images.filter { isNear($0.frame, on: card) }
+        #expect(near.count > 4 && near.count < 40)
+        #expect(Set(surface.imageHosts.keys) == Set(near.map(\.id)))
+    }
 }
 
 @MainActor
@@ -180,7 +222,8 @@ func focusShowsThePictureOfAWideCell() async throws {
         element.accessibilityDataTableCellElement(forRow: 1, column: 0) as? UIAccessibilityElement
     )
     let card = try #require(table.surface.cards.first)
-    #expect(try !card.frame.intersects(table.frame(of: "first")))
+    let picture = try table.image("first").frame
+    #expect(!card.visibleContent.overlaps(picture.minX..<picture.maxX))
     cell.accessibilityElementDidBecomeFocused()
     #expect(try card.frame.contains(table.frame(of: "first")))
 }

@@ -113,6 +113,11 @@ A column is as wide as the widest frame in it, and the views of the images scrol
 text of the table. A table with many badges therefore scrolls instead of shrinking them to the
 screen.
 
+A table can have many more columns than fit on the screen. The Markdown view makes the view of an
+image in a hidden column once the reader scrolls to within half the width of the table's card, so
+the picture does not load before that. If your app returned ``MarkdownImageSize/unknown``, the column
+can then get wider.
+
 A frame never depends on how wide its column is. If your app returns
 ``MarkdownImageSize/unknown``, a badge that is alone shows at its own size, up to 16 times the size of
 the letters in width. A large picture that is alone takes an equal part of the text's width for each

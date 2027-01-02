@@ -419,10 +419,10 @@ package final class DocumentLayout {
     /// Gives the images new boxes in a layout job if a view told a size that changes any.
     ///
     /// While the columns of a table stay, each picture lays out only the rows from the first to the
-    /// last one that holds its address. Only the views near the screen tell sizes, so a long table
-    /// brings no more addresses at once than a short one. In a table of 1,000 rows, 35 pictures that
-    /// arrived together took a fifth of the instructions that one layout of all images took, and the
-    /// main thread as long (iOS 27.2 simulator, 2027-01-02).
+    /// last one that holds its address. Only the views near what the reader sees tell sizes, so a
+    /// long or a wide table brings no more addresses at once than a small one. In a table of 1,000
+    /// rows, 35 pictures that arrived together took a fifth of the instructions that one layout of all
+    /// images took, and the main thread as long (iOS 27.2 simulator, 2027-01-02).
     package func takePictureSizes() {
         guard pictureSizes.known !== callbacks.documentImageSizes,
             !putsAside({ $0.takePictureSizes() })
@@ -1038,16 +1038,26 @@ package final class DocumentLayout {
     /// Returns the images whose boxes overlap the heights of an area of the document, from top to
     /// bottom.
     ///
-    /// Those of a table count wherever its card is scrolled, so that the app can load them and the
-    /// columns get their widths before the reader scrolls there.
-    ///
     /// An image that shows its alternative text has no box.
-    package func images(in rect: CGRect) -> [PlacedImage] {
+    ///
+    /// - Parameters:
+    ///   - rect: The area to look in, in points from the top of the document.
+    ///   - content: Returns the horizontal range to look in on the card of a table, in points from the
+    ///     left edge of the document before the card scrolls. Without it, the images of all columns
+    ///     count.
+    /// - Returns: The images.
+    package func images(
+        in rect: CGRect,
+        onCards content: (CardID) -> Range<CGFloat> = { _ in -.infinity ..< .infinity }
+    ) -> [PlacedImage] {
         fragments(in: rect).flatMap { fragment in
-            fragment.layout.images.lazy.map {
+            let columns = fragment.card.map(content) ?? -.infinity ..< .infinity
+            return fragment.layout.images.lazy.filter {
+                let frame = $0.frame.offsetBy(dx: 0, dy: fragment.top)
+                return frame.maxY > rect.minY && frame.minY < rect.maxY
+                    && frame.maxX > columns.lowerBound && frame.minX < columns.upperBound
+            }.map {
                 PlacedImage($0, fragmentTop: fragment.top, card: fragment.card)
-            }.filter {
-                $0.frame.maxY > rect.minY && $0.frame.minY < rect.maxY
             }
         }
     }
