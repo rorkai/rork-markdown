@@ -225,20 +225,6 @@ package protocol LayoutFragment: AnyObject {
     /// - Returns: The offsets of the character.
     func characterRange(containing offset: Int) -> Range<Int>
 
-    /// Returns the characters between two horizontal places on the line that holds a height.
-    ///
-    /// In a table row, that is a line of each column. The layout reads each line once.
-    ///
-    /// - Parameters:
-    ///   - columns: Distances in points from the left edge of the fragment.
-    ///   - y: A distance in points from the top of the fragment.
-    /// - Returns: The edges of each character that overlaps the places, with its offsets in ``text``. A
-    ///   formula can have several parts.
-    func characters(
-        in columns: ClosedRange<CGFloat>,
-        onLineAt y: CGFloat
-    ) -> [CoreDisplayList.GraphemeEdges]
-
     /// Returns whether the paragraph that holds an offset runs right to left.
     func isRightToLeft(at offset: Int) -> Bool
 
