@@ -152,6 +152,15 @@ func lineBreakLeavesAPictureAlone() async throws {
 }
 
 @MainActor
+@Test("A linked picture without an alternative text opens its link in a cell")
+func linkOpensWithoutAnAlternativeText() async throws {
+    let table = try await ImageTable("| [![](first)](https://example.com) |\n| - |\n| Words |")
+    let frame = try table.frame(of: "first")
+    let center = CGPoint(x: frame.midX, y: frame.midY)
+    #expect(table.surface.link(at: center)?.destination == "https://example.com")
+}
+
+@MainActor
 @Test("A table that leaves the screen takes the views of its pictures along")
 func picturesLeaveWithTheirTable() async throws {
     let paragraphs = Array(repeating: "Words", count: 80).joined(separator: "\n\n")
