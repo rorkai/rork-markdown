@@ -4136,11 +4136,12 @@ final class ScrollAnchor {
     ///
     /// If such a row is shorter than its estimate, the offset is past the end for a moment, and UIKit starts an
     /// animated scroll back. That scroll would go on by the same height once more, so it ends here (iOS 26.5 and
-    /// 27.2 simulators, 2027-01-02).
+    /// 27.2 simulators, 2027-01-02). UIKit can also go back to the end at once and report that, and then move by the
+    /// same height (iOS 26.5 simulator, 2027-01-02). So the move counts from the offset that it reported last.
     private func movedForNewRows(_ scrollView: UIScrollView) -> Bool {
         let movesWithContent =
             latestGrowthInTurn != 0
-            && abs(scrollView.contentOffset.y - offset - latestGrowthInTurn) < 1
+            && abs(scrollView.contentOffset.y - (observedOffset ?? offset) - latestGrowthInTurn) < 1
             && scrollView.contentOffset.y < Self.end(of: scrollView, growth: 0) - 1
         guard scrollView is UITableView, followsEnd, !isTouched(scrollView),
             !scrollView.isDecelerating, movesWithContent || hasNewRowsBelowText(in: scrollView)
@@ -4489,6 +4490,9 @@ final class ScrollAnchor {
     /// the offset before the first of them, and without a notification (iOS 26.5 and 27.2 simulators,
     /// 2026-12-31). That does not count as a scroll.
     ///
+    /// In `reconfigureRows`, a table view also moves past its end for a row that gets taller, before its content
+    /// does (iOS 26.5 simulator, 2027-01-02). A reader who follows the end still does then.
+    ///
     /// Before the place has seen the scroll view, it only notes the offset, because the first
     /// change of a document sets the place.
     func takeUnobservedScroll(in scrollView: UIScrollView) {
@@ -4506,7 +4510,8 @@ final class ScrollAnchor {
             !offsetsBeforeScrolls.contains(scrollView.contentOffset.y)
                 || !movedInTurnOfTable(scrollView),
             !undidMove(scrollView, isReported: false), !movedForNewRows(scrollView),
-            !movedWithEstimates(scrollView), !movedAfterReload(scrollView)
+            !movedWithEstimates(scrollView), !movedAfterReload(scrollView),
+            !(followsEnd && scrollView is UITableView && isPastEnd(of: scrollView))
         {
             take(from: scrollView)
         }
