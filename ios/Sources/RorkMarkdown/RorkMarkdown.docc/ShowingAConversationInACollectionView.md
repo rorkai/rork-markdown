@@ -147,6 +147,11 @@ If your app scrolls a table view away from the end with an animation, add new ro
 it has ended. A row that arrives as the scroll begins can make UIKit end the scroll, and the table
 view then rests at its end (iOS 26.5 and 27.2 simulators, 2026-12-25).
 
+To scroll a table view to a new row with an animation, call `scrollToRow(at:at:animated:)` instead of
+`setContentOffset(_:animated:)`. The rows take their heights during the animation, and the end moves
+with them, also in a table of labels. A scroll to the earlier offset then stops above the end, and
+the chat does not follow the reply (iOS 26.5 and 27.2 simulators, 2027-01-02).
+
 ### Set styles inside the configuration
 
 Put the modifiers of a Markdown view inside the `UIHostingConfiguration`. In a UIKit app, no SwiftUI
