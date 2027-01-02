@@ -88,8 +88,10 @@ import android.util.Size
  * A document keeps the sizes of its images while the loaders of its views are equal. Give the rows
  * of a list the same loader, because the document lays out its images again for each new one.
  *
- * Images in the cells of tables load in the same way, also in columns that the reader has to scroll
- * to. The columns make room for them.
+ * Images in the cells of tables load in the same way, and the columns make room for them. A table can
+ * have many more columns than fit on the screen. An image in a hidden column loads once it is no
+ * farther from the visible columns than half their width. If its size is not known, the column can
+ * then get wider.
  */
 public fun interface MarkdownImageLoader {
     /**
