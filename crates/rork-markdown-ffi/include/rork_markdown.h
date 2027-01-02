@@ -292,11 +292,13 @@ typedef struct RmdRecentLayouts RmdRecentLayouts;
  * A document keeps no lines, so it lays an element out again when a finger asks for a place there.
  * The results stay here for the next question. They are those of at most 128 elements, of any
  * number of documents. The texts of the elements with the two ends stay here too, because a change
- * of the text before an end ends the selection.
+ * of the text before an end ends the selection. So do the lines of these elements from the latest
+ * job, so that text that still arrives there needs no second layout.
  *
  * A view creates one with `rmd_selected_texts_create` when a selection starts and frees it with
- * `rmd_selected_texts_free` when the selection ends. One thread at a time can use it, with the
- * documents that it is passed along with. The host never reads its fields.
+ * `rmd_selected_texts_free` when the selection ends, also while a job of a document runs. One thread
+ * at a time can use it, with the documents that it is passed along with. The host never reads its
+ * fields.
  */
 typedef struct RmdSelectedTexts RmdSelectedTexts;
 
@@ -8271,7 +8273,7 @@ RmdStatus rmd_document_layout_whole_characters(const RmdDocumentLayout *layout,
 
 /**
  * Remembers the texts of the elements that hold the ends of a selection, for
- * `rmd_document_layout_kept_selection`.
+ * `rmd_document_layout_kept_selection`, and keeps the lines of their next layouts.
  *
  * An end outside the document leaves what `texts` holds for that end. A selection that goes over
  * several documents therefore holds its start with one call and its end with another.

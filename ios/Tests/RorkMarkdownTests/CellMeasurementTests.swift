@@ -65,7 +65,7 @@ private final class EstimatedDocumentInACell {
 
 @MainActor
 @Test(
-    "A cell measures its document once more at the next frame if layout passes changed its height"
+    "A cell measures each height that a layout pass gives its document, and once more at the next frame"
 )
 func cellMeasuresAHeightThatALayoutPassChanged() throws {
     let row = try EstimatedDocumentInACell()
@@ -73,13 +73,13 @@ func cellMeasuresAHeightThatALayoutPassChanged() throws {
 
     #expect(row.show(height: 300))
     #expect(row.show(height: 600))
-    #expect(row.cell.measurements == earlier)
+    #expect(row.cell.measurements == earlier + 2)
     row.frames.run()
-    #expect(row.cell.measurements == earlier + 1)
+    #expect(row.cell.measurements == earlier + 3)
 
     #expect(!row.show(height: 599))
     row.frames.run()
-    #expect(row.cell.measurements == earlier + 1)
+    #expect(row.cell.measurements == earlier + 3)
 }
 
 @MainActor
@@ -96,11 +96,11 @@ func cellMeasuresAHeightThatReturnedToItsOldValue() throws {
     let height = row.surface.intrinsicContentSize.height
 
     for number in 0..<12 {
-        let earlier = row.cell.measurements
         row.setText(texts[number % 2])
         try #require(row.surface.intrinsicContentSize.height != height)
         #expect(row.show(height: 300))
         try #require(row.surface.intrinsicContentSize.height == height)
+        let earlier = row.cell.measurements
         row.frames.run()
         #expect(row.cell.measurements == earlier + 1)
     }
@@ -112,11 +112,11 @@ func onlyTheCellThatHoldsTheDocumentMeasuresIt() throws {
     let row = try EstimatedDocumentInACell()
     let other = MeasuredCell(frame: row.cell.frame)
     row.cell.superview?.addSubview(other)
-    let earlier = (row.cell.measurements, other.measurements)
 
     #expect(row.show(height: 300))
     other.contentView.addSubview(row.surface)
     #expect(row.show(height: 600))
+    let earlier = (row.cell.measurements, other.measurements)
     row.frames.run()
     #expect(row.cell.measurements == earlier.0)
     #expect(other.measurements == earlier.1 + 1)
@@ -138,6 +138,8 @@ private final class DocumentCell: UICollectionViewListCell {
     /// Whether the cell lays the document out at its own width again before the measurement ends.
     var restoresWidthAtOnce = true
     private(set) var requests = 0
+    /// The requests after which UIKit animates the new height.
+    private(set) var animatedRequests = 0
     private(set) var measurements = 0
 
     override func preferredLayoutAttributesFitting(
@@ -163,6 +165,7 @@ private final class DocumentCell: UICollectionViewListCell {
 
     override func invalidateIntrinsicContentSize() {
         requests += 1
+        animatedRequests += UIView.areAnimationsEnabled ? 1 : 0
         if !ignoresRequests {
             super.invalidateIntrinsicContentSize()
         } else if triesAnotherWidth {
@@ -269,6 +272,21 @@ private final class DocumentInAList {
         showFrames()
     }
 
+    /// Adds a paragraph to the document and lays the list out, without the work of the next frame.
+    func grow() async {
+        let text = storage.text + "\n\nThe gauge was clean at the visit."
+        storage.update(text: text, isComplete: true)
+        await storage.layout.waitForLayout()
+        window.layoutIfNeeded()
+    }
+
+    /// Gives the document its exact height at once and lays the list out, without the work of the next
+    /// frame.
+    func layoutAtOnce() {
+        storage.layout.ensureLayout(in: 0..<storage.layout.height)
+        window.layoutIfNeeded()
+    }
+
     /// Gives the document its exact height.
     func layoutRest() async {
         jobs.isHolding = false
@@ -307,11 +325,11 @@ func rowMeasuredAtAnEstimateGetsTheExactHeight() async throws {
 func rowOnScreenGetsALaterExactHeight() async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
+    let estimate = try row.cell.frame.height
     await row.layoutRest()
-    try #require(abs(row.extraHeight) > 10)
-
     row.showFrame()
     row.showFrames()
+    #expect(abs(try row.cell.frame.height - estimate) > 10)
     #expect(abs(try row.extraHeight) < 1)
 }
 
@@ -319,12 +337,10 @@ func rowOnScreenGetsALaterExactHeight() async throws {
 @Test("A header that is a list cell gets the exact height of its document")
 func headerOfAListCellGetsTheExactHeight() async throws {
     let header = try await DocumentInAList(inHeader: true)
-    header.comeOnScreen()
     await header.layoutRest()
     try #require(abs(header.extraHeight) > 10)
 
-    header.showFrame()
-    header.showFrames()
+    header.comeOnScreen()
     #expect(abs(try header.extraHeight) < 1)
 }
 
@@ -333,8 +349,8 @@ func headerOfAListCellGetsTheExactHeight() async throws {
 func rowGetsTheExactHeightAfterAnIgnoredRequest() async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
-    await row.layoutRest()
     try row.cell.ignoresRequests = true
+    await row.layoutRest()
     row.showFrame()
     row.showFrame()
     try #require(abs(row.extraHeight) > 10)
@@ -349,10 +365,10 @@ func rowGetsTheExactHeightAfterAnIgnoredRequest() async throws {
 func viewAcceptsTheSpaceThatACellAdds() async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
-    await row.layoutRest()
     let cell = try row.cell
     cell.extraHeight = 40
     let earlier = cell.requests
+    await row.layoutRest()
     row.showFrame()
     row.showFrames()
     #expect(abs(try row.extraHeight - 40) < 1)
@@ -367,9 +383,9 @@ func viewAcceptsTheSpaceThatACellAdds() async throws {
 func rowGetsTheExactHeightFromACellThatTriesAnotherWidth(restoresAtOnce: Bool) async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
-    await row.layoutRest()
     try row.cell.triesAnotherWidth = true
     try row.cell.restoresWidthAtOnce = restoresAtOnce
+    await row.layoutRest()
     row.showFrame()
     row.showFrames()
     await row.layoutRest()
@@ -385,13 +401,83 @@ func rowGetsTheExactHeightFromACellThatTriesAnotherWidth(restoresAtOnce: Bool) a
 func viewStopsAskingACellThatKeepsAnotherHeight(triesAnotherWidth: Bool) async throws {
     let row = try await DocumentInAList()
     row.comeOnScreen()
-    await row.layoutRest()
     let cell = try row.cell
     cell.ignoresRequests = true
     cell.triesAnotherWidth = triesAnotherWidth
+    await row.layoutRest()
     let earlier = (requests: cell.requests, measurements: cell.measurements)
     row.showFrame()
     row.showFrames()
     #expect(cell.requests == earlier.requests + 10)
     #expect(cell.measurements == earlier.measurements + 10)
+}
+
+@MainActor
+@Test("A row takes the new height of a text in the layout pass after it, without an animation")
+func rowTakesTheHeightOfAGrownTextAtOnce() async throws {
+    let row = try await DocumentInAList()
+    await row.layoutRest()
+    row.comeOnScreen()
+    let (cell, height) = (try row.cell, try row.cell.frame.height)
+    let earlier = cell.animatedRequests
+
+    await row.grow()
+    #expect(cell.frame.height > height + 10)
+    #expect(abs(try row.extraHeight) < 1)
+    #expect(cell.animatedRequests == earlier)
+    #expect(cell.layer.animationKeys() == nil)
+}
+
+@MainActor
+@Test("A row takes a new height with the animation that runs around the layout of its document")
+func rowTakesANewHeightWithTheAnimationAroundIt() async throws {
+    let row = try await DocumentInAList()
+    row.comeOnScreen()
+    let cell = try row.cell
+    let earlier = cell.animatedRequests
+
+    UIView.animate(withDuration: 3_600) {
+        row.layoutAtOnce()
+    }
+    #expect(cell.animatedRequests == earlier + 1)
+    #expect(cell.layer.animationKeys() != nil)
+}
+
+/// The layout of an app that sets the heights of the rows itself would otherwise get more questions.
+@MainActor
+@Test("A cell that keeps another height gets no request before the next frame when its text grows")
+func cellThatKeepsAnotherHeightGetsNoEarlyRequest() async throws {
+    let row = try await DocumentInAList()
+    row.comeOnScreen()
+    let cell = try row.cell
+    cell.ignoresRequests = true
+    await row.layoutRest()
+    row.showFrame()
+    row.showFrames()
+
+    let earlier = (requests: cell.requests, animated: cell.animatedRequests)
+    await row.grow()
+    #expect(cell.requests == earlier.requests)
+    row.showFrame()
+    #expect(cell.requests == earlier.requests + 1)
+    #expect(cell.animatedRequests == earlier.animated + 1)
+}
+
+/// A text can get a line in every frame, before the view has compared the heights for the line before it.
+@MainActor
+@Test("A row that is behind a text in every frame still gets each height without an animation")
+func rowBehindAGrowingTextStillGetsItsHeightAtOnce() async throws {
+    let row = try await DocumentInAList()
+    await row.layoutRest()
+    row.comeOnScreen()
+    let cell = try row.cell
+    cell.ignoresRequests = true
+
+    for _ in 0..<5 {
+        await row.grow()
+        let earlier = (requests: cell.requests, animated: cell.animatedRequests)
+        row.showFrame()
+        #expect(cell.requests == earlier.requests + 1)
+        #expect(cell.animatedRequests == earlier.animated)
+    }
 }

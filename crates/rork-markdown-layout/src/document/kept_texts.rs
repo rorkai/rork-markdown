@@ -84,14 +84,14 @@ impl KeptTexts {
     pub fn element(
         &mut self,
         serial: u64,
-        lay_out: impl FnOnce() -> Option<LaidOutElement>,
+        lay_out: impl FnOnce() -> Option<Arc<LaidOutElement>>,
     ) -> Option<Arc<LaidOutElement>> {
         let index = self.elements.iter().position(|kept| kept.serial == serial);
         if let Some(index) = index {
             self.elements[..=index].rotate_right(1);
             self.elements[0].frame = self.frame;
         } else {
-            let element = Arc::new(lay_out()?);
+            let element = lay_out()?;
             self.elements.truncate(MOST_ELEMENTS - 1);
             let frame = self.frame;
             self.elements.insert(

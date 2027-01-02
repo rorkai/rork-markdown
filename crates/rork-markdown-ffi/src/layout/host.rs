@@ -12,7 +12,8 @@ use rork_markdown_core::RecordKind;
 use rork_markdown_layout::block_text::{Attachment, CodeColor, ImageRequest};
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
-    BlockRequest, CodeViewKind, ElementRequest, FragmentMetrics, TouchTargets,
+    BlockRequest, CodeViewKind, ElementRequest, FragmentMetrics, HeldSelection, SelectionLines,
+    TouchTargets,
 };
 use rork_markdown_layout::element_layout::{
     ElementHost, LaidOutElement, Simplification, TextSources,
@@ -342,6 +343,13 @@ pub(super) struct Drawn {
     images: Option<Box<[(u32, ImageBox)]>>,
 }
 
+/// The host moves a job to another thread as a pointer, which hides from the compiler that both
+/// threads share the lines of a selection.
+const _: () = {
+    const fn is_shared_by_threads<T: Send + Sync>() {}
+    is_shared_by_threads::<SelectionLines<Drawn>>();
+};
+
 /// The width and the height of the box of an image.
 pub(super) type ImageBox = (f32, f32);
 
@@ -491,6 +499,8 @@ pub(super) struct Platform<'a> {
     code_colors: Vec<CodeColor>,
     /// The measures that the rows of a table lie in, in the form that the host reads.
     table: Option<RmdTableMeasures>,
+    /// The selection with an end in the document, which keeps the lines of the element there.
+    selection: Option<HeldSelection<Drawn>>,
 }
 
 impl<'a> Platform<'a> {
@@ -512,7 +522,14 @@ impl<'a> Platform<'a> {
             gives_boxes: false,
             code_colors: Vec::new(),
             table: None,
+            selection: None,
         }
+    }
+
+    /// Lets a selection keep the lines of the elements that hold its ends.
+    pub(super) fn with_selection(mut self, selection: Option<HeldSelection<Drawn>>) -> Self {
+        self.selection = selection;
+        self
     }
 
     /// Returns the host of a document.
@@ -654,6 +671,10 @@ impl ElementHost for Platform<'_> {
         metrics: &FragmentMetrics,
     ) -> Fragment {
         let table = table.map_or(ptr::null(), |table| ptr::from_ref(self.table(table)));
+        let id = element.id();
+        let selection = self.selection.clone();
+        let selection = selection.filter(|selection| selection.has_end_in(id));
+        let selected = selection.and_then(|selection| Some((selection, laid_out.clone()?)));
         let mut drawn = Drawn {
             lines: Arc::default(),
             paragraphs: Arc::default(),
@@ -700,11 +721,15 @@ impl ElementHost for Platform<'_> {
                 &raw mut byte_count,
             )
         };
+        let drawn = Arc::new(drawn);
+        if let Some((selection, lines)) = selected {
+            selection.keep(id, &drawn, &Arc::new(lines));
+        }
         Fragment(Arc::new(Object {
             pointer,
             release: self.functions.release,
             byte_count,
-            drawn: Arc::new(drawn),
+            drawn,
             touch_targets,
         }))
     }

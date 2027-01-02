@@ -44,10 +44,14 @@ impl LaidOutText for SelectedTexts<'_> {
         let place = self.layout.fragment(id)?;
         self.kept.element(place.serial, || {
             let shown = place.fragment.value.as_ref()?;
+            let known = self.elements.selected_lines(shown);
+            if known.is_some() {
+                return known;
+            }
             let mut as_shown = self.elements.with_boxes_of(shown, self.layout.element(id)?);
             let mut lines = LineHost(as_shown.as_mut().unwrap_or(self.elements));
-            self.layout
-                .lay_out_again(id, &mut ElementLayouts::new(&mut lines))?
+            let mut layouts = ElementLayouts::new(&mut lines);
+            self.layout.lay_out_again(id, &mut layouts)?.map(Arc::new)
         })
     }
 
