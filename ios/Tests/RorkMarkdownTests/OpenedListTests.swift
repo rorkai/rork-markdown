@@ -34,6 +34,32 @@ func openedListStaysAtItsEnd(_ opened: OpenedList) async throws {
     #expect(abs(page.list.contentOffset.y - end) < 1)
 }
 
+/// SwiftUI measures each text before it has its lines, and the rows take the rest of their heights after the last
+/// scroll of a text.
+@MainActor
+@Test(
+    "A list opens at its end although its rows take their heights only on screen",
+    arguments: [(8, 6), (20, 10), (40, 6)]
+)
+func listWithoutHeightsOpensAtItsEnd(rowCount: Int, lineCount: Int) async throws {
+    let window = try makeWindow()
+    let page = PageWithList(
+        OpenedList(
+            cells: .document,
+            rowCount: rowCount,
+            lineCount: lineCount,
+            hasTextBehindBar: true
+        )
+    )
+    window.rootViewController = page
+    window.isHidden = false
+    await page.settle()
+
+    let end = page.list.contentSize.height - page.list.bounds.height
+    try #require(end > page.list.bounds.height / 2)
+    #expect(abs(page.list.contentOffset.y - end) < 1)
+}
+
 /// The estimated rows fit on the screen, and only their real heights do not.
 @MainActor
 @Test("A list that its app does not scroll opens at its top")
