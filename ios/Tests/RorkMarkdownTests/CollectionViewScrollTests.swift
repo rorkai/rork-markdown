@@ -1108,6 +1108,40 @@ func readerStaysAtTheEndOfAListThatUndoesAScroll(reportsHeightAgain: Bool) async
     #expect(abs(list.view.contentOffset.y - list.end) < 1)
 }
 
+/// UIKit does so inside `reconfigureItems`, before the list lays out its rows again.
+///
+/// An app scrolls back after that layout pass, and a reader does so with a finger on the list.
+@MainActor
+@Test(
+    "A reader follows a growing text if the list takes a scroll back, but not if the app or the reader does",
+    arguments: [(false, false, CGFloat(50)), (true, false, 0), (false, true, 0)]
+)
+func readerFollowsAListThatTakesItsScrollBack(
+    laysOutRows: Bool,
+    isTouched: Bool,
+    distance: CGFloat
+) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.scrollToEnd()
+    await list.stream(titled(9))
+    await showFrames(1)
+    let offset = list.view.contentOffset.y
+    list.view.contentInset.bottom += 50
+    list.returnToPlace(laysOutRows: laysOutRows)
+    try #require(list.view.contentOffset.y == offset + 50)
+    if isTouched {
+        list.view.touchDown()
+    }
+    list.view.contentOffset.y = offset
+    if isTouched {
+        list.view.touchUp()
+    }
+    await showFrames(2)
+    await list.stream(titled(9) + " a")
+
+    #expect(list.view.contentOffset.y == offset + distance)
+}
+
 /// The scroll of the app and the move of UIKit for the rows are then two moves, although the content kept its
 /// height in between.
 @MainActor
@@ -2267,6 +2301,9 @@ func readerStaysIfUIKitStartsToReturnToTheEnd() async throws {
 
 /// The document gets shorter in a turn by more than the reader's distance from the top, and the list moves
 /// the offset by that height, so to above the content.
+///
+/// UIKit animates the turn of the phone, so the turn goes on until the row has its height, also if a frame passes
+/// before that.
 @MainActor
 @Test("A reader stays in place if UIKit starts to return to the top of shorter content")
 func readerStaysIfUIKitStartsToReturnToTheTop() async throws {
@@ -2277,12 +2314,14 @@ func readerStaysIfUIKitStartsToReturnToTheTop() async throws {
     let text = try #require(list.firstTextOnScreen)
     let distance = try #require(list.distanceFromTop(ofText: text))
 
-    list.setWidth(480)
+    list.startTurn(toWidth: 480)
     await list.layoutDocument { _ in }
     try #require(-list.growthOfDocumentBeforeItsRow > list.view.contentOffset.y)
     list.resizeDocument()
     #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
     #expect(!list.view.isScrollAnimating)
+    await list.endTurn()
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
 
 /// UIKit makes no step of an animation in the test runner, so the test makes the first one, unless the content
@@ -3230,9 +3269,15 @@ private final class ListWithRowsAroundADocument {
 
     /// Lets the view of the document scroll to the reader's place, as the view of a new row does once it has
     /// laid out its text.
-    func returnToPlace() {
+    ///
+    /// - Parameter laysOutRows: Whether the list then lays out its rows, which UIKit does not do inside
+    ///   `reconfigureItems`.
+    func returnToPlace(laysOutRows: Bool = true) {
         surface.returnToScrollAnchor()
-        window.layoutIfNeeded()
+        surface.layoutIfNeeded()
+        if laysOutRows {
+            window.layoutIfNeeded()
+        }
     }
 
     /// Gives the view of the document the height of its layout, but not its row.

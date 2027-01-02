@@ -3746,6 +3746,18 @@ final class ScrollAnchor {
         return nil
     }
 
+    /// Whether the latest move of a collection view came before the list could lay out its rows after the move
+    /// before it.
+    ///
+    /// Inside `reconfigureItems`, a collection view puts its offset back after the views have scrolled, even if the
+    /// row keeps its height (iOS 27.2 simulator, 2027-01-02). An app that scrolls back does so after a layout pass.
+    private var movesBeforeLayout = false
+
+    /// Notes ``movesBeforeLayout`` while ``offsetBeforeMove`` is known.
+    ///
+    /// The collection view changes its offset only on the main actor.
+    private var moveObservation: NSKeyValueObservation?
+
     /// Remembers the offset before a move until the main actor has finished its current work.
     ///
     /// A list that undoes a move does so in the same work (iOS 27.2 simulator, 2026-12-24). The app
@@ -3762,9 +3774,23 @@ final class ScrollAnchor {
                 self?.heightAtUndoneMove = nil
                 self?.offsetOfUndoneMove = nil
                 self?.rowCountAtUndoneMove = nil
+                self?.moveObservation = nil
+                self?.movesBeforeLayout = false
             }
         }
         offsetBeforeMove = offset
+        guard moveObservation == nil, scrollView is UICollectionView else {
+            return
+        }
+        moveObservation = scrollView.observe(\.contentOffset, options: [.prior]) {
+            [weak self] scrollView, change in
+            let isPrior = change.isPrior
+            MainActor.assumeIsolated {
+                if isPrior {
+                    self?.movesBeforeLayout = scrollView.layer.needsLayout()
+                }
+            }
+        }
     }
 
     /// Returns whether a list or a table view has put its offset back to where it was before the last
@@ -3810,7 +3836,7 @@ final class ScrollAnchor {
         }
         guard
             scrollView is UITableView || hasGrowthBeforeRow || hasChangedRows(in: scrollView)
-                || isForRows
+                || isForRows || movesBeforeLayout
         else {
             return false
         }
