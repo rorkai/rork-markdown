@@ -588,7 +588,7 @@ extension MarkdownSurfaceView {
 /// A position in the text of a ``MarkdownSurfaceView``.
 package final class SurfaceTextPosition: UITextPosition {
     /// The position with the line of its caret, or `nil` in a document without laid-out text.
-    let caret: DocumentCaret?
+    package let caret: DocumentCaret?
 
     /// The point in the view that UIKit found the position for, or `nil` for one that it found in the
     /// text.
@@ -599,7 +599,7 @@ package final class SurfaceTextPosition: UITextPosition {
         caret?.position
     }
 
-    init(_ caret: DocumentCaret?, touch: CGPoint? = nil) {
+    package init(_ caret: DocumentCaret?, touch: CGPoint? = nil) {
         self.caret = caret
         self.touch = touch
     }

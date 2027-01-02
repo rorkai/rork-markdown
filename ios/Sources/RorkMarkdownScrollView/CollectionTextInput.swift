@@ -128,6 +128,10 @@ final class CollectionSelectionRect: UITextSelectionRect {
 ///
 /// The view of the document finds them, because it takes a formula as one word. No unit goes from one
 /// item into the next, and none is found in a document without a view.
+///
+/// A move that finds no further word or paragraph in an item ends at the closest edge of the next one
+/// with text. Without a position there, UIKit selects everything up to the end of the last item. It asks
+/// twice for each press of a key and then finds the word (iOS 26.5 and 27.2 simulators, 2027-01-02).
 final class CollectionTokenizer: NSObject, UITextInputTokenizer {
     private weak var scrollView: MarkdownScrollView?
 
@@ -183,16 +187,28 @@ final class CollectionTokenizer: NSObject, UITextInputTokenizer {
         toBoundary granularity: UITextGranularity,
         inDirection direction: UITextDirection
     ) -> UITextPosition? {
-        ask(position) { item, tokenizer, position in
+        let boundary: CollectionTextPosition? = ask(position) { item, tokenizer, position in
             let boundary = tokenizer.position(
                 from: position,
                 toBoundary: granularity,
                 inDirection: direction
             )
-            return (boundary as? SurfaceTextPosition)?.position.map {
-                CollectionTextPosition(.init(item: item, position: .text($0)))
+            return (boundary as? SurfaceTextPosition)?.caret.map {
+                CollectionTextPosition(
+                    .init(item: item, position: .text($0.position)),
+                    isUpstream: $0.isUpstream
+                )
             }
         }
+        guard boundary == nil, granularity != .line, granularity != .document, let scrollView else {
+            return boundary
+        }
+        let isForward = [.storage(.forward), .layout(.right), .layout(.down)].contains(direction)
+        var next = position as? CollectionTextPosition
+        repeat {
+            next = next.flatMap { scrollView.edge(ofItemBeside: $0, isForward: isForward) }
+        } while next.map { scrollView.hasNoText($0.position.item) } == true
+        return next
     }
 
     private func ask<Answer>(
@@ -205,7 +221,8 @@ final class CollectionTokenizer: NSObject, UITextInputTokenizer {
         else {
             return nil
         }
-        let position = SurfaceTextPosition(place, touch: asked.touch)
+        let caret = DocumentCaret(place, isUpstream: asked.isUpstream)
+        let position = SurfaceTextPosition(caret, touch: asked.touch)
         return question(asked.position.item, view.tokenizer, position)
     }
 }
