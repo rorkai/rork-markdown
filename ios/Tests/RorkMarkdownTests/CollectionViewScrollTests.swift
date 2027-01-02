@@ -1400,6 +1400,64 @@ func lineBelowABarStaysIfTheDocumentGetsTextBetweenTwoWidths() async throws {
     #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
 }
 
+/// The margins of a list can change until the turn ends.
+///
+/// New text makes the place an offset in between.
+@MainActor
+@Test(
+    "A line below a bar stays there if its document gets text in a turn and then another width",
+    arguments: [1_160, 1_140, 1_120] as [CGFloat]
+)
+func lineBelowABarStaysIfItsDocumentGetsTextAndThenAnotherWidth(showing: CGFloat) async throws {
+    let list = try await ListWithRowsAroundADocument()
+    list.view.contentInset.top = 80
+    await list.stream(longParagraphs(20))
+    list.scrollToEnd(of: 2, showing: showing)
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.setWidth(640)
+    await list.change { _ in }
+    for count in 21...22 {
+        await list.layoutDocument { $0.update(text: longParagraphs(count), isComplete: false) }
+        list.resizeDocumentView()
+        list.grow([2: list.growthOfDocumentBeforeItsRow])
+        list.layoutCells()
+    }
+    for width in [560, 480] as [CGFloat] {
+        list.setDocumentWidth(width)
+        await list.change { _ in }
+    }
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+}
+
+/// The margins of a list can change with its width, and its rows then get a width in between first.
+@MainActor
+@Test("A line stays in place if its document gets text after its cell centered it at another width")
+func lineStaysAfterItsCellCenteredTheDocumentAtAnotherWidth() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(longParagraphs(20))
+    list.scrollToEnd(of: 2, showing: 1_200)
+    let text = try #require(list.firstTextOnScreen)
+    let distance = try #require(list.distanceFromTop(ofText: text))
+
+    list.layoutSynchronously()
+    let heightInBetween = await heightOfLongParagraphs(20, atWidth: 400)
+    let height = await heightOfLongParagraphs(20, atWidth: 440)
+    list.centerDocument(atWidth: 400, height: heightInBetween, rowHeight: height)
+    list.takeWidth(440, rowHeight: height)
+    list.centerDocument(atWidth: 440, height: height, rowHeight: height)
+    list.layoutCells()
+    await mainRunLoopSleeps(times: 1)
+    await list.layoutDocument { $0.update(text: longParagraphs(21), isComplete: false) }
+    list.resizeDocumentViewInCenter()
+    let heightAfter = await heightOfLongParagraphs(21, atWidth: 440)
+    list.grow([2: heightAfter - height])
+    list.centerDocument(atWidth: 440, height: heightAfter, rowHeight: heightAfter)
+    list.layoutCells()
+    #expect(abs(try #require(list.distanceFromTop(ofText: text)) - distance) < 1)
+}
+
 /// The document above gets taller at the smaller width, as in a turn to portrait, and shorter at the larger one.
 @MainActor
 @Test(
@@ -2978,6 +3036,25 @@ private final class ListWithRowsAroundADocument {
         change()
         surface.frame.size = CGSize(width: width, height: height)
         surface.layoutIfNeeded()
+    }
+
+    /// Gives the document another width in a collection view that keeps its own.
+    func setDocumentWidth(_ width: CGFloat) {
+        surface.frame.size.width = width
+        window.layoutIfNeeded()
+    }
+
+    /// Gives the collection view another width and the row of the document a height, but leaves the document as
+    /// it is.
+    func takeWidth(_ width: CGFloat, rowHeight height: CGFloat) {
+        view.frame.size.width = width
+        grow([2: height - layout.heights[2]])
+    }
+
+    /// Gives the view of the document another size in its row, and centers it as a cell with a hosting
+    /// configuration does.
+    func centerDocument(atWidth width: CGFloat, height: CGFloat, rowHeight: CGFloat) {
+        surface.frame = CGRect(x: 0, y: (rowHeight - height) / 2, width: width, height: height)
     }
 
     /// Adds rows with the given heights above and below the others, and moves the offset in the same update.

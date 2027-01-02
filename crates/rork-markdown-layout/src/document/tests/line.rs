@@ -401,6 +401,42 @@ fn an_anchor_that_a_list_moves_away_and_back_keeps_the_line() {
     assert_near(page.layout.anchor(), anchor);
 }
 
+/// A list moves its offset for the new height of a row before it moves the rows below, and the
+/// document can change in between.
+#[test]
+fn a_change_while_a_list_has_moved_the_anchor_away_keeps_the_line() {
+    let mut page = Page::of_paragraphs(3);
+    page.scroll(1, 125.0);
+    let anchor = page.layout.anchor();
+    page.turn(MIDDLE);
+    let moved = page.layout.anchor();
+    page.layout.set_visible_area(moved + SCREEN, SCREEN);
+    page.push(LINES);
+    page.layout.set_visible_area(moved, SCREEN);
+    page.turn(WIDE);
+    page.finish_every_job();
+    assert_near(page.layout.anchor(), anchor);
+}
+
+/// The paragraph above the line gets its exact height while the anchor is away, and the line moves with it.
+#[test]
+fn a_new_height_above_while_a_list_has_moved_the_anchor_away_keeps_the_line() {
+    let mut page = Page::of_paragraphs(4);
+    page.scroll(2, 125.0);
+    let anchor = page.layout.anchor();
+    page.set_width_alone(MIDDLE);
+    page.show_at_anchor();
+    let estimated = page.layout.anchor();
+    page.layout.set_visible_area(estimated + SCREEN, SCREEN);
+    page.finish_every_job();
+    let moved = page.layout.anchor() - SCREEN;
+    assert!((moved - estimated).abs() > 1.0, "{moved}");
+    page.layout.set_visible_area(moved, SCREEN);
+    page.turn(WIDE);
+    page.finish_every_job();
+    assert_near(page.layout.anchor(), anchor);
+}
+
 #[test]
 fn a_new_style_after_a_new_width_chooses_another_line() {
     let mut page = Page::of_paragraphs(3);

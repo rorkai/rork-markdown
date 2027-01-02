@@ -163,7 +163,7 @@ final class ScrollAnchor {
         /// The frame that the row with the text had before the move, or `nil` if no row showed one.
         let rowWithText: CGRect?
 
-        let isAnchorBelowBar: Bool
+        let isAnchorFromNewWidth: Bool
         let anchor: CGFloat
         let rowCount: Int
         var followedRow: IndexPath?
@@ -710,13 +710,10 @@ final class ScrollAnchor {
     /// them too, and an offset taken then would be wrong once the cell has its height.
     private weak var viewWithText: MarkdownSurfaceView?
 
-    /// Whether the text that the place moves with is the one at the lower edge of the bar that covers
-    /// the top of a collection view, and not the one behind the bar.
-    ///
-    /// The reader sees no text behind a bar. At a new width, the bar can get another height too, as
-    /// a status bar does when the phone turns.
-    private var isTextBelowBar: Bool {
-        viewWithText?.layout?.isAnchorBelowBar ?? false
+    /// Whether the text that the place moves with is the one that the scroll view kept in place at its latest
+    /// new width.
+    private var isTextFromNewWidth: Bool {
+        viewWithText?.layout?.isAnchorFromNewWidth ?? false
     }
 
     /// The height of the bar at the top of a collection view when the place last saw it at ``width``,
@@ -769,14 +766,23 @@ final class ScrollAnchor {
         scrollView.isListOrTable ? scrollView.adjustedContentInset.top : 0
     }
 
+    /// Returns the height of the bars that cover the text above the reader's place.
+    ///
+    /// The reader sees no text behind a bar, so the place is the first line below it. Before a list takes a new
+    /// width, its rows still have their earlier places. The bar then counts with the height that it had at the
+    /// earlier width, because a status bar can get another one when the phone turns.
+    func barHeightAbovePlace(in scrollView: UIScrollView) -> CGFloat {
+        scrollView.isListOrTable && isAtOtherWidth(than: scrollView)
+            ? barHeightAtWidth : scrollView.adjustedContentInset.top
+    }
+
     /// Returns the content offset at which the text that the place moves with is where it belongs.
     private func offset(
         ofTextIn view: MarkdownSurfaceView,
         in scrollView: UIScrollView
     ) -> CGFloat {
-        let isBelowBar = view.layout?.isAnchorBelowBar == true
-        return view.offsetOfScrollAnchor(in: scrollView) + nextMoveOfRow(with: view, in: scrollView)
-            - (isBelowBar ? Self.barHeight(of: scrollView) : 0)
+        view.offsetOfScrollAnchor(in: scrollView) + nextMoveOfRow(with: view, in: scrollView)
+            - barHeightAbovePlace(in: scrollView)
     }
 
     /// Returns the distance by which a table view in a turn will move the row with a view down in its next
@@ -1114,22 +1120,21 @@ final class ScrollAnchor {
         }
         followedEndAtEarlierWidth = followsEnd
         let distances = views.allObjects.compactMap { view in
-            view.distanceOfText(belowAnchor: distanceToText(of: view, from: earlierBarHeight))
+            view.distanceOfText(belowAnchor: 0)
                 .map { (view: view, distance: $0) }
         }
-        let known = distances.first { $0.view === viewWithText && isTextBelowBar }
+        let known = distances.first { $0.view === viewWithText && isTextFromNewWidth }
         let nearest = known ?? distances.min { $0.distance < $1.distance }
         viewAtEarlierWidth = nearest?.view
         if returnToPlaceInRow(of: scrollView) {
             viewAtEarlierWidth = nil
             takesNextChange = false
         } else if let nearest {
-            nearest.view.moveAnchor(by: distanceToText(of: nearest.view, from: earlierBarHeight))
             offset =
                 nearest.view.offsetOfScrollAnchor(in: scrollView) - Self.barHeight(of: scrollView)
             viewWithText =
                 returnsToEnd(of: scrollView, hasSelection: false) ? nil : nearest.view
-            nearest.view.layout?.isAnchorBelowBar = scrollView.isListOrTable
+            nearest.view.layout?.isAnchorFromNewWidth = scrollView.isListOrTable
             rowCount = Self.rowCount(of: scrollView)
             followedRow = nil
             nearest.view.returnToScrollAnchor()
@@ -1190,7 +1195,7 @@ final class ScrollAnchor {
         }
         guard !followsEnd,
             wasAtEnd != true || !takesNextChange && scrollView is UICollectionView,
-            viewWithText == nil || !isTextBelowBar
+            viewWithText == nil || !isTextFromNewWidth
         else {
             return
         }
@@ -1709,11 +1714,6 @@ final class ScrollAnchor {
         barHeightAtWidth = Self.barHeight(of: scrollView)
     }
 
-    /// Returns the distance from the anchor of a view down to the lower edge of a bar with a height.
-    private func distanceToText(of view: MarkdownSurfaceView, from barHeight: CGFloat) -> CGFloat {
-        view.layout?.isAnchorBelowBar == true ? 0 : barHeight
-    }
-
     /// Returns whether the place moves with the text of a view.
     func movesWithText(of view: MarkdownSurfaceView) -> Bool {
         viewWithText === view
@@ -2044,10 +2044,7 @@ final class ScrollAnchor {
         } else {
             let nearest = views.allObjects
                 .compactMap { view in
-                    view.distanceOfText(
-                        belowAnchor: distanceToText(of: view, from: barHeightAtWidth)
-                    )
-                    .map { (view, $0) }
+                    view.distanceOfText(belowAnchor: 0).map { (view, $0) }
                 }
                 .min { $0.1 < $1.1 }
             guard let (view, _) = nearest, let layout = view.layout, let cell = view.enclosingCell
@@ -2055,7 +2052,7 @@ final class ScrollAnchor {
                 return
             }
             let newWidth = view.bounds.width + table.bounds.width - width
-            let place = layout.anchor + distanceToText(of: view, from: barHeightAtWidth)
+            let place = layout.anchor
             guard newWidth > 0, place > 0 else {
                 return
             }
@@ -2647,7 +2644,7 @@ final class ScrollAnchor {
             takesNextChange: takesNextChange,
             viewWithText: view,
             rowWithText: view?.enclosingCell?.frame,
-            isAnchorBelowBar: view?.layout?.isAnchorBelowBar ?? false,
+            isAnchorFromNewWidth: view?.layout?.isAnchorFromNewWidth ?? false,
             anchor: view?.layout?.anchor ?? 0,
             rowCount: viewWithText == nil ? Self.rowCount(of: scrollView) : rowCount,
             followedRow: viewWithText == nil ? nil : followedRow,
@@ -2978,7 +2975,7 @@ final class ScrollAnchor {
                 }
                 takesNextChange = earlier.takesNextChange
                 viewWithText = earlier.viewWithText
-                viewWithText?.layout?.isAnchorBelowBar = earlier.isAnchorBelowBar
+                viewWithText?.layout?.isAnchorFromNewWidth = earlier.isAnchorFromNewWidth
                 viewWithText?.layout?.anchor = earlier.anchor
                 rowCount = earlier.rowCount
                 followedRow = earlier.followedRow
@@ -4181,7 +4178,7 @@ final class ScrollAnchor {
 
     /// Notes the line of text that a turn kept before the place leaves it for an offset.
     private func noteLineInTurn() {
-        if let viewWithText, isTextBelowBar, let anchor = viewWithText.layout?.anchor {
+        if let viewWithText, isTextFromNewWidth, let anchor = viewWithText.layout?.anchor {
             lineInTurn = LineInTurn(view: viewWithText, distance: max(0, -anchor))
         }
     }
