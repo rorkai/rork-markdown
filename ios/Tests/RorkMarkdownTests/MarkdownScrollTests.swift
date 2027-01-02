@@ -268,6 +268,10 @@ struct MarkdownScrollTests {
         loaded.change { $0.notes = notes }
         #expect(loaded.list.contentOffset.y > 0)
         #expect(loaded.list.frame(ofItem: 10)?.minY == loaded.list.contentOffset.y)
+        let loadedAtEnd = try NotesScreen([], position: ScrollPosition(edge: .bottom))
+        loadedAtEnd.change { $0.notes = notes }
+        #expect(loadedAtEnd.list.contentOffset.y > 0)
+        #expect(abs(loadedAtEnd.restBelow) < 1)
     }
 
     @Test("Rows open in an animation of the app and are there at once without one")

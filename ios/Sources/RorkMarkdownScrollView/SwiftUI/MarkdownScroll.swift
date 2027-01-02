@@ -335,21 +335,22 @@ private final class LatestUpdate {
         return control
     }
 
-    /// Goes to the position that the app set since the latest update, or to an item as soon as the view has
-    /// it.
+    /// Goes to the position that the app set since the latest update, as soon as the view has the item or
+    /// any content at all.
     func scroll(_ view: MarkdownScrollView, isAnimated: Bool) {
         guard let position = position?.wrappedValue, position != latestPosition else {
             return
         }
-        if let id = position.viewID, view.frame(ofItem: AnyHashable(id)) == nil {
+        let item = position.viewID.map { AnyHashable($0) }
+        guard item.map({ view.frame(ofItem: $0) != nil }) ?? !view.order.isEmpty else {
             return
         }
         latestPosition = position
         positionCount += 1
         if position.edge == .bottom {
             view.scrollToEnd(animated: isAnimated)
-        } else if let id = position.viewID {
-            view.scrollToItem(AnyHashable(id), at: .top, animated: isAnimated)
+        } else if let item {
+            view.scrollToItem(item, at: .top, animated: isAnimated)
         } else if let top = position.edge == .top ? 0 : position.point?.y ?? position.y {
             let offset = CGPoint(x: 0, y: top - view.adjustedContentInset.top)
             view.setContentOffset(offset, animated: isAnimated)
