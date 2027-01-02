@@ -138,17 +138,18 @@ extension Transaction {
     /// `nil` to keep the text at the top of the screen or the end.
     ///
     /// Set it to the id of the title when a row opens or closes. The title then stays under the finger,
-    /// and the rows below it move. An item off the screen has no effect.
+    /// and the other rows move. An item off the screen has no effect.
     ///
     /// ```swift
     /// Button(step.title) {
-    ///     withAnimation {
-    ///         withTransaction(\.markdownScrollAnchor, step.id) {
-    ///             step.isOpen.toggle()
-    ///         }
-    ///     }
+    ///     var transaction = Transaction(animation: .default)
+    ///     transaction.markdownScrollAnchor = step.id
+    ///     withTransaction(transaction) { step.isOpen.toggle() }
     /// }
     /// ```
+    ///
+    /// Set the animation and the anchor in one transaction. In an app built with Xcode 26, a
+    /// `withTransaction(_:_:_:)` inside `withAnimation(_:_:)` takes the animation away (2027-01-02).
     @Entry public var markdownScrollAnchor: AnyHashable?
 }
 

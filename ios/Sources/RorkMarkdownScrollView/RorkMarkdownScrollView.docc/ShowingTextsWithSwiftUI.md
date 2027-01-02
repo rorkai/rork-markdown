@@ -166,10 +166,10 @@ private func section(for step: Step) -> MarkdownScrollView.Section {
 }
 
 private func toggle(_ step: Step) {
-    withAnimation {
-        withTransaction(\.markdownScrollAnchor, step.id) {
-            step.isOpen.toggle()
-        }
+    var transaction = Transaction(animation: .default)
+    transaction.markdownScrollAnchor = step.id
+    withTransaction(transaction) {
+        step.isOpen.toggle()
     }
 }
 ```

@@ -287,21 +287,14 @@ struct MarkdownScrollTests {
             try #require(list.frame(ofItem: 28)).minY - list.contentOffset.y
         }
         let place = try top()
+        var transaction = Transaction(animation: .default)
+        transaction.markdownScrollAnchor = 28
         screen.change { model in
-            withAnimation {
-                withTransaction(\.markdownScrollAnchor, 28) {
-                    model.notes.insert(Note(40, NotesScreen.text), at: 29)
-                }
+            withTransaction(transaction) {
+                model.notes.insert(Note(40, NotesScreen.text), at: 29)
             }
         }
-        #expect(
-            list.layout.isAnimating,
-            """
-            \(screen.model.transactions) \(String(describing: list.frame(ofItem: 40))) \
-            \(UIView.areAnimationsEnabled) \(UIAccessibility.isReduceMotionEnabled) \
-            \(list.contentOffset) \(list.contentSize)
-            """
-        )
+        #expect(list.layout.isAnimating)
         screen.frames.showAll()
         #expect(try abs(top() - place) < 1)
         #expect(screen.restBelow > 1)
@@ -315,11 +308,11 @@ struct MarkdownScrollTests {
             try #require(list.frame(ofItem: 28)).minY - list.contentOffset.y
         }
         let place = try top()
+        var transaction = Transaction(animation: .default)
+        transaction.markdownScrollAnchor = 28
         screen.change { model in
-            withAnimation {
-                withTransaction(\.markdownScrollAnchor, 28) {
-                    model.notes[29].text += "\n\n" + NotesScreen.text
-                }
+            withTransaction(transaction) {
+                model.notes[29].text += "\n\n" + NotesScreen.text
             }
         }
         await screen.documents.last?.storage?.layout.waitForLayout()
@@ -409,6 +402,93 @@ struct MarkdownScrollTests {
         #expect(tops.allSatisfy { abs($0 - place) < 1 })
         #expect(tops.count > (isAnimated && !hasTexts ? 10 : 0))
         #expect(try #require(list.frame(ofItem: 32)).height > 100)
+    }
+
+    @Test(
+        "The anchor stays at the end of the content while one row closes and another one opens",
+        arguments: [false, true]
+    )
+    func anchorStaysAtTheEnd(isAnimated: Bool) throws {
+        let screen = try ListScreen([])
+        let list = screen.list
+        list.opensAtEnd = true
+        list.apply(Self.rows(0..<30, bodyBelow: 29), animatingDifferences: false)
+        screen.window.layoutIfNeeded()
+        let place = try #require(list.frame(ofItem: 28)).minY - list.contentOffset.y
+        list.apply(
+            Self.rows(0..<30, bodyBelow: 28),
+            animatingDifferences: isAnimated,
+            anchor: 28
+        )
+        screen.window.layoutIfNeeded()
+        screen.frames.showAll()
+        #expect(try abs(#require(list.frame(ofItem: 28)).minY - list.contentOffset.y - place) < 1)
+    }
+
+    @Test(
+        "The anchor stays where the reader sees it while a row opens above it",
+        arguments: [false, true]
+    )
+    func anchorStaysBelowANewView(isAnimated: Bool) throws {
+        let screen = try ListScreen([])
+        let list = screen.list
+        list.apply(Self.rows(0..<60, bodyBelow: nil), animatingDifferences: false)
+        screen.window.layoutIfNeeded()
+        list.contentOffset.y = 410
+        screen.window.layoutIfNeeded()
+        let place = try #require(list.frame(ofItem: 30)).minY - list.contentOffset.y
+        list.apply(
+            Self.rows(0..<60, bodyBelow: 25),
+            animatingDifferences: isAnimated,
+            anchor: 30
+        )
+        screen.window.layoutIfNeeded()
+        screen.frames.showAll()
+        #expect(try abs(#require(list.frame(ofItem: 30)).minY - list.contentOffset.y - place) < 1)
+    }
+
+    /// Returns titles of 20 points, one of them with a body of 200 points below it.
+    private static func rows(
+        _ ids: Range<Int>,
+        bodyBelow open: Int?
+    ) -> [MarkdownScrollView.Section] {
+        ids.map { (id: Int) in
+            MarkdownScrollView.Section(id: id) {
+                MarkdownScrollView.Item(id: id) { Color.teal.frame(height: 20) }
+                if id == open {
+                    MarkdownScrollView.Item(id: "body \(id)") { Color.red.frame(height: 200) }
+                }
+            }
+        }
+    }
+
+    @Test("A scroll of the reader wins over an anchor whose row is not ready")
+    func scrollEndsTheAnchor() async throws {
+        let screen = try ListScreen([])
+        let list = screen.list
+        func show(open: Int?, anchor: AnyHashable? = nil) {
+            let sections = (0..<60).map { (id: Int) in
+                MarkdownScrollView.Section(id: id) {
+                    let text = id == open ? "Title\n\n" + ListScreen.text(id) : "Title"
+                    MarkdownScrollView.Item(id: id, markdown: text)
+                }
+            }
+            list.apply(sections, animatingDifferences: false, anchor: anchor)
+            screen.window.layoutIfNeeded()
+        }
+        show(open: nil)
+        list.contentOffset.y = 200
+        screen.window.layoutIfNeeded()
+        let top = try #require(list.visibleItemIDs.first)
+        show(open: 15, anchor: 20)
+        list.contentOffset.y += 5
+        let place = try #require(list.frame(ofItem: top)).minY - list.contentOffset.y
+        for document in list.order.compactMap({ list.items[$0]?.content.document }) {
+            await document.storage?.layout.waitForLayout()
+        }
+        screen.window.layoutIfNeeded()
+        #expect(try #require(list.frame(ofItem: 15)).height > 100)
+        #expect(try abs(#require(list.frame(ofItem: top)).minY - list.contentOffset.y - place) < 1)
     }
 
     @Test("The texts and the views take the environment of the view around them")
@@ -598,7 +678,6 @@ private final class NotesScreen: ScrollScreen {
         var height: CGFloat = 20
         var direction = LayoutDirection.leftToRight
         @ObservationIgnored var latestName = ""
-        @ObservationIgnored var transactions: [String] = []
 
         init(_ notes: [Note], _ position: ScrollPosition) {
             self.notes = notes
@@ -652,11 +731,6 @@ private struct NotesView: View {
         .environment(\.markdownAllowsTextSelection, model.isSelectable)
         .environment(\.noteName, model.name)
         .environment(\.layoutDirection, model.direction)
-        .transaction { transaction in
-            let hasAnimation = transaction.animation != nil
-            let anchor = String(describing: transaction.markdownScrollAnchor)
-            model.transactions.append("\(hasAnimation) \(transaction.disablesAnimations) \(anchor)")
-        }
     }
 }
 

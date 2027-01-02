@@ -320,9 +320,9 @@ public final class MarkdownScrollView: UIScrollView {
     /// measured, and the items below then go on to it.
     private var itemsWithOtherContent: Set<UInt64> = []
 
-    /// The items that stay where the reader sees them once the new texts of other items have their heights,
-    /// by the numbers of those.
-    private var textAnchors: [UInt64: UInt64] = [:]
+    /// The items that stay where the reader sees them until the new texts of other items have their
+    /// heights, by the numbers of those.
+    private var textAnchors: [UInt64: Anchor] = [:]
 
     /// The new items whose views fade in, for a reader who turned animations off.
     private var fadingItems: Set<UInt64> = []
@@ -583,8 +583,7 @@ public final class MarkdownScrollView: UIScrollView {
         }
         let hadSelection = layout.selection != nil
         let update = takeSections(sections)
-        let anchorNumber = anchor.flatMap { itemIDs[$0] }
-            .flatMap { isVisible(layout.place(of: $0)?.shownFrame) ? $0 : nil }
+        let anchor = anchor.flatMap { itemIDs[$0] }.flatMap(visibleAnchor)
         let last = follower.followsEnd && order.last == earlierLast ? earlierLast : nil
         let isAnimated = animatingDifferences && window != nil && !wasEmpty
         let opensItems = isAnimated && !reducesMotion()
@@ -593,7 +592,7 @@ public final class MarkdownScrollView: UIScrollView {
         }
         let change = layout.setSections(
             placedSections,
-            anchor: anchorNumber ?? last,
+            anchor: anchor?.item ?? last,
             followsEnd: follower.followsEnd,
             isAnimated: opensItems
         )
@@ -615,8 +614,9 @@ public final class MarkdownScrollView: UIScrollView {
         forgetItemsWithKnownHeights()
         noteVersions()
         noteElements(after: earlierElements, read: read)
-        if let anchorNumber {
-            measureViews(keeping: anchorNumber, among: update.newItems)
+        if let anchor {
+            measureViews(keeping: anchor, among: update.newItems)
+            keepInPlace(anchor)
         }
         if hadSelection {
             inputDelegate?.selectionWillChange(self)
@@ -626,14 +626,14 @@ public final class MarkdownScrollView: UIScrollView {
         guard updateCount == self.updateCount else {
             return
         }
-        if let anchorNumber {
+        if anchor != nil {
             let end = layout.distanceToEnd(from: contentOffset.y).height
             if end > max(1, earlierEnd + 1) {
                 follower.handle(.rowOpened)
             }
-            for text in update.texts where text.document.isComplete {
-                textAnchors[text.item] = anchorNumber
-            }
+        }
+        for text in update.texts {
+            textAnchors[text.item] = text.document.isComplete ? anchor : nil
         }
         for text in update.texts {
             text.document.update(text: text.text, isComplete: text.isComplete)
@@ -689,6 +689,7 @@ public final class MarkdownScrollView: UIScrollView {
         if sections.lazy.map(\.id).elementsEqual(sectionIDs.ids), ids.elementsEqual(itemIDs.ids),
             documents.isEmpty
         {
+            reportedIDs = []
             return sections
         }
         var repeatedIDs: Set<AnyHashable> = []
@@ -910,13 +911,40 @@ public final class MarkdownScrollView: UIScrollView {
         }
     }
 
-    /// Gives the views of the app their new heights at once, and makes the new views below an item, as far
-    /// as a screen reaches.
+    /// Returns an item with its place on the screen, or `nil` if the reader does not see it.
+    private func visibleAnchor(_ number: UInt64) -> Anchor? {
+        guard let frame = layout.place(of: number)?.shownFrame, isVisible(frame) else {
+            return nil
+        }
+        return Anchor(item: number, top: frame.minY - contentOffset.y)
+    }
+
+    /// Scrolls an item back to its place on the screen, as far as the ends of the content allow it.
     ///
-    /// The item stays where the reader sees it, also below a row that gets lower. Only the real heights tell
-    /// whether the end stays on the screen.
-    private func measureViews(keeping anchor: UInt64, among newItems: Set<UInt64>) {
-        guard viewport.width > 0, let first = index(of: anchor) else {
+    /// The content can be shorter for a moment while one row closes and another one opens.
+    private func keepInPlace(_ anchor: Anchor) {
+        guard let frame = layout.place(of: anchor.item)?.shownFrame else {
+            return
+        }
+        let distance = frame.minY - contentOffset.y - anchor.top
+        guard abs(distance) > 0.5 / pixelScale else {
+            return
+        }
+        let above = contentOffset.y + viewport.topInset
+        let below = layout.distanceToEnd(from: contentOffset.y).height
+        moveContent(by: max(min(distance, below), -above))
+    }
+
+    /// Gives the views of the app their new heights at once, and makes the new views on the screen and up
+    /// to a screen below it.
+    ///
+    /// The anchor stays where the reader sees it, also below a row that gets lower. Only the real heights
+    /// tell whether the end stays on the screen.
+    private func measureViews(keeping anchor: Anchor, among newItems: Set<UInt64>) {
+        let top = contentOffset.y + viewport.topInset
+        let shown = layout.items(in: top..<max(top, bounds.maxY)).lazy
+        guard viewport.width > 0, let first = shown.compactMap({ self.index(of: $0.id) }).first
+        else {
             return
         }
         var sizes: [(id: UInt64, size: CoreCollectionLayout.Size)] = []
@@ -931,7 +959,7 @@ public final class MarkdownScrollView: UIScrollView {
         if !layout.isAnimating {
             _ = secondsSinceLastFrame()
         }
-        setSizes(sizes, anchor: anchor, animating: Set(sizes.map(\.id).filter(movesHeight)))
+        setSizes(sizes, anchor: anchor.item, animating: Set(sizes.map(\.id).filter(movesHeight)))
         forgetItemsWithKnownHeights()
         var height: CGFloat = 0
         for number in order[first...] where height < bounds.height {
@@ -1438,26 +1466,28 @@ public final class MarkdownScrollView: UIScrollView {
         if !closingItems.contains(number) {
             noteVersion(of: document, number)
         }
-        let anchor = textAnchors[number].flatMap { anchor in
-            isVisible(layout.place(of: anchor)?.shownFrame) ? anchor : nil
-        }
-        if !document.isHeightEstimated {
-            textAnchors[number] = nil
-        }
-        if anchor != nil {
-            follower.handle(.rowOpened)
-        }
         if collectedShifts != nil {
             collectedShifts?[number, default: 0] += shift
             return
         }
+        if !textAnchors.isEmpty {
+            noteScroll()
+        }
+        let anchor = textAnchors[number]
         let hasOtherContent = itemsWithOtherContent.contains(number)
         setSize(
             size(of: document, number, after: .moved(shift)),
             of: number,
-            anchor: anchor,
+            anchor: anchor?.item,
             isAnimated: hasOtherContent
         )
+        if let anchor {
+            keepInPlace(anchor)
+            follower.handle(.rowOpened)
+        }
+        if !document.isHeightEstimated {
+            textAnchors[number] = nil
+        }
         forgetItemsWithKnownHeights()
         if documentViews[number] == nil && document.isComplete || follower.needsFrame {
             setNeedsLayout()
@@ -1671,6 +1701,7 @@ public final class MarkdownScrollView: UIScrollView {
             return
         }
         keepsFocusVisible = false
+        textAnchors = [:]
         endAppScroll()
         onOtherScroll?()
         let goesOnByItself = isDecelerating || isScrollAnimating
@@ -2775,6 +2806,14 @@ public final class MarkdownScrollView: UIScrollView {
             spareContentViews.removeFirst().removeFromSuperview()
         }
     }
+}
+
+/// An item that stays where the reader sees it.
+private struct Anchor {
+    let item: UInt64
+
+    /// The distance of the item from the top of the screen.
+    let top: CGFloat
 }
 
 /// A scroll to an item that the app asked for.
