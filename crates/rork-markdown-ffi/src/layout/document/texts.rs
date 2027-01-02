@@ -10,6 +10,7 @@ use rork_markdown_layout::document::{
 use rork_markdown_layout::element_layout::{ElementLayouts, LaidOutElement, Simplification};
 
 use super::super::host::{Drawn, Fragment, Platform};
+use super::super::selection_lines::SelectionLines;
 
 /// The texts of a document for a copy, which needs no lines.
 pub(super) struct CopiedTexts<'a> {
@@ -37,6 +38,8 @@ pub(super) struct SelectedTexts<'a> {
     pub(super) layout: &'a DocumentLayout<Fragment>,
     pub(super) platform: Platform<'a>,
     pub(super) kept: &'a mut KeptTexts,
+    /// The lines that the latest layouts left for the selection.
+    pub(super) lines: Option<&'a SelectionLines>,
 }
 
 impl LaidOutText for SelectedTexts<'_> {
@@ -45,11 +48,15 @@ impl LaidOutText for SelectedTexts<'_> {
         let shown = place.fragment.value.as_ref()?;
         let element = self.layout.element(id)?;
         self.kept.element(place.serial, || {
+            let known = self.lines.and_then(|lines| lines.of(shown.drawn()));
+            if known.is_some() {
+                return known;
+            }
             self.platform
                 .keep_images_of(Some(&**shown.drawn()), element);
             let mut lines = LineHost(&mut self.platform);
             let mut layouts = ElementLayouts::new(&mut lines);
-            self.layout.lay_out_again(id, &mut layouts)?
+            self.layout.lay_out_again(id, &mut layouts)?.map(Arc::new)
         })
     }
 

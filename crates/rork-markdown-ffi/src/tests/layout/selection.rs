@@ -199,6 +199,65 @@ fn a_selection_goes_on_while_the_text_before_its_ends_stays() {
     assert_eq!(end_after("One &amp", 7, "; two"), None);
 }
 
+fn hold(document: &TestDocument, texts: &Texts, selected: &RmdDocumentSelection) {
+    let (layout, selected) = (document.get(), Some(selected));
+    // SAFETY: The document, the texts and the selection are valid.
+    let status = unsafe { rmd_document_layout_hold_selection(layout, texts.get(), selected) };
+    assert_eq!(status, RMD_OK);
+}
+
+/// Returns the edges of the carets at the first offsets of an element.
+fn carets(
+    document: &TestDocument,
+    texts: Option<&RmdSelectedTexts>,
+    element: RmdDocumentPosition,
+) -> Vec<[f64; 4]> {
+    let carets = (0..8).map(|offset| {
+        let caret = RmdCaret {
+            position: RmdDocumentPosition { offset, ..element },
+            is_upstream: false,
+        };
+        let mut has_frame = MaybeUninit::uninit();
+        // SAFETY: The document, the texts and the caret are valid, and there are no cards.
+        let frame: RmdFrame = value(|frame| unsafe {
+            let (layout, cards, out) = (document.get(), ptr::null(), Some(&mut has_frame));
+            rmd_document_layout_caret_frame(layout, texts, Some(&caret), 2.0, cards, 0, frame, out)
+        });
+        [frame.left, frame.top, frame.right, frame.bottom]
+    });
+    carets.collect()
+}
+
+#[test]
+fn a_selection_keeps_the_lines_around_its_ends_while_text_arrives() {
+    for arriving in [
+        "One two",
+        "- One *two* $x$",
+        "| a | b |\n|---|---|\n| One | two",
+        "```\nlet one",
+    ] {
+        let mut document = document(&format!("First\n\n{arriving}"));
+        let texts = Texts::new();
+        let first = caret_at(&document, &texts, (0.0, 5.0)).position;
+        let last = caret_at(&document, &texts, (100.0, 190.0)).position;
+        assert_ne!(first.fragment, last.fragment);
+        for (end, keeps_lines) in [(last, true), (first, false)] {
+            hold(&document, &texts, &selection(first, end));
+            document.append(" and more words");
+            let job = document.take_job(false);
+            document.run(job);
+            document.host().requests.clear();
+            let found = carets(&document, texts.get(), last);
+            assert_eq!(
+                document.host().requests.is_empty(),
+                keeps_lines,
+                "{arriving}"
+            );
+            assert_eq!(found, carets(&document, None, last), "{arriving}");
+        }
+    }
+}
+
 #[test]
 fn a_finger_stays_on_the_character_that_it_landed_on() {
     let mut document = document("One two");
