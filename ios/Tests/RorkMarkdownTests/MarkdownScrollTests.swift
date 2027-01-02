@@ -162,6 +162,24 @@ struct MarkdownScrollTests {
         #expect(list.frame(ofItem: 12)?.minY == list.contentOffset.y)
     }
 
+    @Test(
+        "A place that the app sets again after it loaded its items again counts",
+        arguments: [nil, Edge.top]
+    )
+    func positionAfterAReload(edge: Edge?) throws {
+        let notes = (0..<30).map { Note($0, NotesScreen.text) }
+        let screen = try NotesScreen(notes)
+        screen.change { $0.position.scrollTo(id: 12) }
+        screen.change {
+            $0.notes = []
+            $0.position = edge.map { ScrollPosition(edge: $0) } ?? ScrollPosition()
+        }
+        screen.change { $0.position.scrollTo(id: 12) }
+        screen.change { $0.notes = notes }
+        #expect(screen.list.contentOffset.y > 0)
+        #expect(screen.list.frame(ofItem: 12)?.minY == screen.list.contentOffset.y)
+    }
+
     @Test("An update that comes while the app makes the content of an item wins")
     func updateWhileContentIsMade() throws {
         let screen = try ListScreen([])

@@ -261,7 +261,7 @@ private final class LatestUpdate {
     private var refresh: RefreshAction?
     private var position: Binding<ScrollPosition>?
 
-    /// The position that the scroll view went to last.
+    /// The position that the scroll view went to last, or an empty one while a newer one waits.
     private var latestPosition = ScrollPosition()
 
     /// How often ``latestPosition`` changed, which tells two equal ones apart.
@@ -341,12 +341,13 @@ private final class LatestUpdate {
         guard let position = position?.wrappedValue, position != latestPosition else {
             return
         }
+        latestPosition = ScrollPosition()
+        positionCount += 1
         let item = position.viewID.map { AnyHashable($0) }
         guard item.map({ view.frame(ofItem: $0) != nil }) ?? !view.order.isEmpty else {
             return
         }
         latestPosition = position
-        positionCount += 1
         if position.edge == .bottom {
             view.scrollToEnd(animated: isAnimated)
         } else if let item {
