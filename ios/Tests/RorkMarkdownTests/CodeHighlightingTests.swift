@@ -248,12 +248,14 @@ func overlappingHighlightsKeepVisibleRuns() {
 /// Returns the characters whose glyphs draw in red, without the ends of lines.
 private func redText(of layout: CoreBlockLayout) -> String {
     let characters = Array(layout.text.utf16)
+    let frames = layout.frames(of: characters.indices.map { $0..<($0 + 1) })
     let offsets = layout.glyphRuns(lines: layout.lines.indices)
         .filter { $0.color == UIColor(Color(uiColor: .systemRed)) }
         .flatMap(\.positions)
         .compactMap { place in
-            layout.characters(in: (place.x + 1)...(place.x + 1), onLineAt: place.y)
-                .first?.textRange.lowerBound
+            frames.firstIndex { rects in
+                rects.contains { $0.contains(CGPoint(x: place.x + 1, y: place.y)) }
+            }
         }
     return String(decoding: offsets.map { characters[$0] }, as: UTF16.self)
 }

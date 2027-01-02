@@ -313,6 +313,134 @@ pub unsafe extern "C" fn rmd_document_layout_character_at(
     )
 }
 
+/// Finds the character that a touch means when a card hides the word that was found for it.
+///
+/// A host that finds words with the text engine of its platform asks this after a touch, and then takes
+/// the word of that character. It is the closest character on the line that shows 8 points or half of
+/// it, apart from white space.
+///
+/// `word` is the word that the host found for the point and has both ends. The other arguments and the
+/// statuses are those of `rmd_document_layout_caret_at`, and a null `word` is an invalid argument too.
+/// `*out_range` has both ends, or none when enough of the word shows for the touch to mean it and where
+/// no card shows text on the line.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_caret_at`, with storage for an `RmdDocumentSelection`. `word` is null or
+/// points to a readable selection, which nothing writes during the call and which does not overlap
+/// that storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_shown_character(
+    layout: Option<&RmdDocumentLayout>,
+    texts: Option<&RmdSelectedTexts>,
+    x: f64,
+    y: f64,
+    cards: *const RmdTouchCard,
+    card_count: usize,
+    word: Option<&RmdDocumentSelection>,
+    out_range: Option<&mut MaybeUninit<RmdDocumentSelection>>,
+) -> RmdStatus {
+    // SAFETY: The caller guarantees that `cards` points to `card_count` readable cards, unless the
+    // count is 0.
+    let cards = unsafe { values(cards, card_count) };
+    ask(
+        Function::DocumentLayoutShownCharacter,
+        layout.filter(|_| word.is_some()),
+        texts,
+        cards,
+        out_range,
+        |document| {
+            let word = TextSelection::from(word?);
+            let shown = document.shown_character(x, y, &(word.start?..word.end?))?;
+            Some(TextSelection::from(shown).into())
+        },
+    )
+}
+
+/// Returns a word that the text engine of the platform found, with each formula as a word of its own.
+///
+/// Such an engine reads the source of a formula like other text. It finds words inside a formula and
+/// takes the signs beside one together with its first letters.
+///
+/// `word` is the word around `position`, or the text that a move to the edge of a word passes. An end
+/// that it lacks stands for a move that finds no further word. The move then still stops at a formula
+/// in the rest of the text that is laid out.
+///
+/// On `RMD_OK`, `*out_word` is the formula that holds the place, or that starts there with `is_forward`
+/// and ends there without it. Otherwise, it is `word` up to the closest formula on each side. It has no
+/// end when the document no longer has the place. The other arguments and the statuses are those of
+/// `rmd_document_layout_caret_at`, and a null `position` or `word` is an invalid argument too.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_caret_at`, without cards and with storage for an
+/// `RmdDocumentSelection`. `position` and `word` are null or point to readable values, which nothing
+/// writes during the call and which do not overlap that storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_word_beside_formulas(
+    layout: Option<&RmdDocumentLayout>,
+    texts: Option<&RmdSelectedTexts>,
+    position: Option<&RmdDocumentPosition>,
+    is_forward: bool,
+    word: Option<&RmdDocumentSelection>,
+    out_word: Option<&mut MaybeUninit<RmdDocumentSelection>>,
+) -> RmdStatus {
+    ask(
+        Function::DocumentLayoutWordBesideFormulas,
+        layout.filter(|_| position.is_some() && word.is_some()),
+        texts,
+        Some(&[]),
+        out_word,
+        |document| {
+            let position = TextPosition::from(*position?);
+            let word = document.word_beside_formulas(position, is_forward, &word?.into())?;
+            Some(word.into())
+        },
+    )
+}
+
+/// Returns the line that a caret lies on, or the paragraph around it.
+///
+/// A line ends before the character that ends it, and a paragraph before its line feed. In a table,
+/// each cell has lines of its own and is a paragraph. A formula that wraps lies on several lines, and
+/// each of them holds all of it.
+///
+/// `is_line` asks for the line, and for the paragraph when it is false. `*out_range` has both ends, or
+/// none when the document no longer has the place and for a line that is not laid out. The other
+/// arguments and the statuses are those of `rmd_document_layout_caret_at`, and a null `caret` is an
+/// invalid argument too.
+///
+/// # Safety
+///
+/// As for `rmd_document_layout_caret_at`, without cards and with storage for an
+/// `RmdDocumentSelection`. `caret` is null or points to a readable `RmdCaret`, which nothing writes
+/// during the call and which does not overlap that storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_document_layout_text_around(
+    layout: Option<&RmdDocumentLayout>,
+    texts: Option<&RmdSelectedTexts>,
+    caret: Option<&RmdCaret>,
+    is_line: bool,
+    out_range: Option<&mut MaybeUninit<RmdDocumentSelection>>,
+) -> RmdStatus {
+    ask(
+        Function::DocumentLayoutTextAround,
+        layout.filter(|_| caret.is_some()),
+        texts,
+        Some(&[]),
+        out_range,
+        |document| {
+            let caret = Caret::from(*caret?);
+            let range = if is_line {
+                document.line_at(caret)
+            } else {
+                document.paragraph_at(caret.position)
+            }?;
+            Some(TextSelection::from(range).into())
+        },
+    )
+}
+
 /// Returns where the caret of a place lies, as tall as its line.
 ///
 /// The frame starts at the caret and is `width` points wide. It counts from the top left corner of

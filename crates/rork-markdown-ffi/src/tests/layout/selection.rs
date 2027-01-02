@@ -395,3 +395,97 @@ fn the_places_of_a_selection_need_their_arguments() {
         rmd_selected_texts_free(ptr::null_mut());
     }
 }
+
+/// The line of the paragraph holds 20 letters. The formula of the last text lies between the offsets 3
+/// and 6.
+#[test]
+fn a_line_a_paragraph_and_a_word_lie_around_a_place() {
+    let document = document("aaaaaaaaa aaaaaaaaa aaa\n\nb ($z$)\n");
+    let texts = Texts::new();
+    let first = caret_at(&document, &texts, (25.0, 5.0)).position;
+    let around = |offset, is_upstream, is_line| -> RmdDocumentSelection {
+        let caret = RmdCaret {
+            position: RmdDocumentPosition { offset, ..first },
+            is_upstream,
+        };
+        // SAFETY: The document, the texts and the caret are valid.
+        value(|range| unsafe {
+            let (layout, texts) = (document.get(), texts.get());
+            rmd_document_layout_text_around(layout, texts, Some(&caret), is_line, range)
+        })
+    };
+    assert_eq!(offsets(around(5, false, true)), Some((0, 20)));
+    assert_eq!(offsets(around(20, true, true)), Some((0, 20)));
+    assert_eq!(offsets(around(20, false, true)), Some((20, 23)));
+    assert_eq!(offsets(around(20, false, false)), Some((0, 23)));
+
+    let last = caret_at(&document, &texts, (0.0, 190.0)).position;
+    let at = |offset| RmdDocumentPosition { offset, ..last };
+    for (place, is_forward, word, found) in [
+        (2, true, (2, 5), (2, 3)),
+        (3, true, (2, 5), (3, 6)),
+        (6, false, (4, 7), (3, 6)),
+    ] {
+        let word = selection(at(word.0), at(word.1));
+        // SAFETY: The document, the texts, the place and the word are valid.
+        let range = value(|range| unsafe {
+            rmd_document_layout_word_beside_formulas(
+                document.get(),
+                texts.get(),
+                Some(&at(place)),
+                is_forward,
+                Some(&word),
+                range,
+            )
+        });
+        assert_eq!(offsets(range), Some(found), "{place}");
+    }
+}
+
+fn offsets(range: RmdDocumentSelection) -> Option<(u32, u32)> {
+    (range.has_start && range.has_end).then_some((range.start.offset, range.end.offset))
+}
+
+/// Each letter is 5 points wide. The card starts 10 points from the left, and the reader scrolled the
+/// code by 5 points.
+#[test]
+fn a_touch_finds_a_character_that_shows_for_a_hidden_word() {
+    let document = document("```\naa bb\n```\n");
+    let texts = Texts::new();
+    let first = caret_at(&document, &texts, (0.0, 15.0)).position;
+    let code = document.blocks(EVERY_HEIGHT)[0];
+    let card = RmdTouchCard {
+        fragment: first.fragment,
+        line: 0,
+        is_formula_part: false,
+        frame: RmdFrame {
+            left: 0.0,
+            top: code.top,
+            right: 100.0,
+            bottom: code.top + code.height,
+        },
+        left: 10.0,
+        right: 100.0,
+        offset: 5.0,
+    };
+    let at = |offset| RmdDocumentPosition { offset, ..first };
+    for (word, shown) in [((0, 2), Some((3, 4))), ((3, 5), None)] {
+        let word = selection(at(word.0), at(word.1));
+        // SAFETY: The document, the texts, the card and the word are valid.
+        let range = value(|range| unsafe {
+            let (layout, texts) = (document.get(), texts.get());
+            let word = Some(&word);
+            rmd_document_layout_shown_character(
+                layout,
+                texts,
+                10.0,
+                15.0,
+                &raw const card,
+                1,
+                word,
+                range,
+            )
+        });
+        assert_eq!(offsets(range), shown);
+    }
+}

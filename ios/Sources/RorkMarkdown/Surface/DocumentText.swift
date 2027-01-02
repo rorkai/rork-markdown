@@ -392,77 +392,6 @@ extension DocumentLayout {
         text.document === self ? core.point(on: text, keeping: texts) : nil
     }
 
-    /// Returns whether a touch can mean the text between two positions.
-    ///
-    /// - Parameters:
-    ///   - start: The start of the text.
-    ///   - end: The end of the text.
-    ///   - point: A point in points from the top-left corner of the document.
-    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
-    ///     distance is negative, by its id.
-    /// - Returns: Whether some of the text shows at the point, or 8 points or half of the text or of a
-    ///   character at one of its ends show anywhere. A card can hide the rest.
-    func shows(
-        from start: DocumentTextPosition,
-        to end: DocumentTextPosition,
-        at point: CGPoint,
-        scrolledBy offsets: [CardID: CGFloat]
-    ) -> Bool {
-        let first = position(start, movedByCharacters: 1) ?? end
-        let last = position(end, movedByCharacters: -1) ?? start
-        return [(start, end), (start, first), (last, end)].contains { start, end in
-            selectionRects(from: start, to: end, scrolledBy: offsets).contains {
-                let shown = $0.rect
-                let isAtPoint = shown.minX <= point.x && point.x <= shown.maxX
-                return shown.width > 0
-                    && (isAtPoint || shown.width >= min($0.unscrolledRect.width / 2, 8))
-            }
-        }
-    }
-
-    /// Returns what a closure finds first at the characters that a card shows on the line of a point,
-    /// from the closest one on.
-    ///
-    /// White space does not count.
-    ///
-    /// - Parameters:
-    ///   - point: A point in points from the top-left corner of the document.
-    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
-    ///     distance is negative, by its id.
-    ///   - find: Takes the start of a character.
-    /// - Returns: What the closure found, or `nil` when it found nothing or the line has no card.
-    func firstFound<Found>(
-        around point: CGPoint,
-        scrolledBy offsets: [CardID: CGFloat],
-        _ find: (DocumentTextPosition) -> Found?
-    ) -> Found? {
-        guard let fragment = fragment(nearestTo: point) else {
-            return nil
-        }
-        let local = local(point, in: fragment, scrolledBy: offsets)
-        guard let card = card(of: fragment, at: local.y) else {
-            return nil
-        }
-        let shown = shownColumns(of: card, scrolledBy: offsets)
-        let text = fragment.layout.text as NSString
-        let characters = fragment.layout.characters(in: shown, onLineAt: local.y)
-            .filter { character in
-                let unit = Unicode.Scalar(text.character(at: character.textRange.lowerBound))
-                return unit?.properties.isWhitespace != true && Self.shows(character, in: shown)
-            }
-            .sorted { $0.distance(to: local.x) < $1.distance(to: local.x) }
-        for character in characters {
-            let start = DocumentTextPosition(
-                fragment: fragment.id,
-                offset: character.textRange.lowerBound
-            )
-            if let found = find(start) {
-                return found
-            }
-        }
-        return nil
-    }
-
     /// Returns the character nearest to a point.
     ///
     /// A formula counts as one character. At the edge of a card, this is the closest character that
@@ -485,71 +414,93 @@ extension DocumentLayout {
         }
     }
 
-    /// Returns the formula that a position lies in, or that starts or ends there.
+    /// Returns the character that a touch means when a card hides the word that UIKit found for it.
     ///
     /// - Parameters:
-    ///   - position: A position.
-    ///   - isForward: Whether a formula that starts at the position counts, and not one that ends
-    ///     there.
-    /// - Returns: The start and the end of the formula, or `nil` without one and once the document
-    ///   removed or replaced the fragment's block.
-    package func formula(
-        at position: DocumentTextPosition,
-        isForward: Bool
-    ) -> (start: DocumentTextPosition, end: DocumentTextPosition)? {
-        guard let (fragment, offset) = resolve(position) else {
+    ///   - point: The point of the touch in points from the top-left corner of the document.
+    ///   - word: The word at the position closest to the point.
+    ///   - offsets: How far in points each card is scrolled to the right, or to the left when the
+    ///     distance is negative, by its id.
+    ///   - texts: The texts of the selection, which keep what the core lays out again.
+    /// - Returns: The start and the end of the closest character on the line that shows, or `nil` if the
+    ///   touch can mean the word.
+    func shownCharacter(
+        at point: CGPoint,
+        insteadOf word: DocumentTextRange,
+        scrolledBy offsets: [CardID: CGFloat],
+        keeping texts: SelectedTexts?
+    ) -> DocumentTextRange? {
+        guard let start = laidOut(word.start), let (fragment, offset) = resolve(word.end) else {
             return nil
         }
-        let start = isForward ? offset : offset - 1
-        guard let range = fragment.layout.formulas(in: start..<(start + 1)).first?.range else {
+        let cards = touchCards(
+            from: min(point.y, fragment.top),
+            to: max(point.y, fragment.bottom),
+            scrolledBy: offsets
+        )
+        guard !cards.isEmpty else {
             return nil
         }
-        return (
-            DocumentTextPosition(fragment: fragment.id, offset: range.lowerBound),
-            DocumentTextPosition(fragment: fragment.id, offset: range.upperBound)
+        let end = DocumentTextPosition(fragment: fragment.id, offset: offset)
+        return core.shownCharacter(
+            at: point,
+            insteadOf: (start, end),
+            cards: cards,
+            keeping: texts
         )
     }
 
-    /// Returns the edge of the first formula that a move through the text comes to.
+    /// Returns a word that UIKit found, with each formula as a word of its own.
     ///
     /// - Parameters:
-    ///   - position: The position that the move starts from, outside the formulas.
-    ///   - limit: The position where the move ends, or `nil` for a move to the end of the document
-    ///     or back to its start.
-    ///   - isForward: Whether the move goes forward.
-    /// - Returns: The start of a formula in a move forward and the end of one in a move backward,
-    ///   which can be `position` itself, or `nil` if the move passes no formula.
-    package func formulaEdge(
-        from position: DocumentTextPosition,
-        to limit: DocumentTextPosition?,
-        isForward: Bool
-    ) -> DocumentTextPosition? {
-        guard var (fragment, offset) = resolve(position) else {
+    ///   - start: The start of the word, or of the text that a move to the edge of a word passes. It is
+    ///     `nil` for a move back that finds no further word.
+    ///   - end: The end, or `nil` for a move forward that finds no further word.
+    ///   - position: The position that UIKit asks about.
+    ///   - isForward: Whether a formula that starts at the position counts, and not one that ends there.
+    ///   - texts: The texts of the selection, which keep what the core builds again.
+    /// - Returns: The formula at the position, or the word up to the closest formula on each side, or
+    ///   `nil` once the document removed or replaced the block of a position.
+    func word(
+        from start: DocumentTextPosition?,
+        to end: DocumentTextPosition?,
+        around position: DocumentTextPosition,
+        isForward: Bool,
+        keeping texts: SelectedTexts?
+    ) -> (start: DocumentTextPosition?, end: DocumentTextPosition?)? {
+        guard let position = laidOut(position) else {
             return nil
         }
-        while true {
-            let formulas = fragment.layout.formulas
-            let next = formulas.partitioningIndex {
-                isForward ? $0.range.lowerBound >= offset : $0.range.upperBound > offset
-            }
-            if isForward ? next < formulas.count : next > 0 {
-                let edge = DocumentTextPosition(
-                    fragment: fragment.id,
-                    offset: isForward
-                        ? formulas[next].range.lowerBound : formulas[next - 1].range.upperBound
-                )
-                let past: ComparisonResult = isForward ? .orderedDescending : .orderedAscending
-                return limit.map { compare(edge, $0) == past } == true ? nil : edge
-            }
-            guard fragment.id != limit?.fragment,
-                let neighbor = isForward
-                    ? self.fragment(after: fragment.id) : self.fragment(before: fragment.id)
-            else {
-                return nil
-            }
-            fragment = neighbor
-            offset = isForward ? 0 : fragment.layout.textLength
+        return core.word(
+            from: start.flatMap(laidOut),
+            to: end.flatMap(laidOut),
+            around: position,
+            isForward: isForward,
+            keeping: texts
+        )
+    }
+
+    /// Returns the line that a caret lies on or the paragraph around it, without the character that ends
+    /// it.
+    ///
+    /// - Parameters:
+    ///   - caret: The caret. The end of a wrapped line and the start of the next one are the same
+    ///     position, and the caret tells the line.
+    ///   - isLine: Whether to return the line, and not the paragraph. Each cell of a table has lines of
+    ///     its own and is a paragraph.
+    ///   - texts: The texts of the selection, which keep what the core lays out again.
+    /// - Returns: The start and the end, or `nil` once the document removed or replaced the block of the
+    ///   caret.
+    func text(
+        around caret: DocumentCaret,
+        isLine: Bool,
+        keeping texts: SelectedTexts?
+    ) -> DocumentTextRange? {
+        guard let position = laidOut(caret.position) else {
+            return nil
         }
+        let caret = DocumentCaret(position, isUpstream: caret.isUpstream)
+        return core.text(around: caret, isLine: isLine, keeping: texts)
     }
 
     /// Returns a range whose ends lie between characters.
@@ -770,50 +721,6 @@ extension DocumentLayout {
         card.flatMap { offsets[$0] } ?? 0
     }
 
-    /// Returns the card that a fragment draws on at a height in points from the top of the
-    /// fragment.
-    private func card(of fragment: PlacedFragment, at y: CGFloat) -> CardInterior? {
-        card(of: fragment, formulaCard: fragment.layout.formulaCard(at: y))
-    }
-
-    /// Returns a point of the document in a fragment's coordinates, moved by the scroll offset of
-    /// the card that the fragment draws on at the height of the point.
-    ///
-    /// The space beside a card does not scroll, so a point there counts as one at the nearest edge
-    /// of the card.
-    private func local(
-        _ point: CGPoint,
-        in fragment: PlacedFragment,
-        scrolledBy offsets: [CardID: CGFloat]
-    ) -> CGPoint {
-        let y = point.y - fragment.top
-        guard let card = card(of: fragment, at: y) else {
-            return CGPoint(x: point.x, y: y)
-        }
-        let x = min(max(point.x, card.columns.lowerBound), card.columns.upperBound)
-        return CGPoint(x: x + offset(of: card.id, in: offsets), y: y)
-    }
-
-    /// Returns the horizontal places in the coordinates of a fragment that a card shows.
-    private func shownColumns(
-        of card: CardInterior,
-        scrolledBy offsets: [CardID: CGFloat]
-    ) -> ClosedRange<CGFloat> {
-        let offset = offset(of: card.id, in: offsets)
-        return (card.columns.lowerBound + offset)...(card.columns.upperBound + offset)
-    }
-
-    /// Returns whether a card shows 8 points or half of a character.
-    private static func shows(
-        _ character: CoreDisplayList.GraphemeEdges,
-        in shown: ClosedRange<CGFloat>
-    ) -> Bool {
-        let extent = character.extent
-        let width =
-            min(extent.upperBound, shown.upperBound) - max(extent.lowerBound, shown.lowerBound)
-        return width > 0 && width >= min((extent.upperBound - extent.lowerBound) / 2, 8)
-    }
-
     /// Moves a rectangle by the scroll offset of its card and cuts it to the inside of the card,
     /// or returns it as it is without a card.
     ///
@@ -861,47 +768,5 @@ extension DocumentLayout {
             lower = 0
         }
         _ = body(fragment, lower..<max(lower, last.offset), true)
-    }
-
-    /// Returns the laid-out fragment nearest to the height of a point in the document.
-    ///
-    /// A fragment reaches as far as its box and its ink. Of two fragments that both reach the
-    /// height, the one that ``PlacedFragment/upperFragmentHolds(_:upper:lower:)`` gives it to wins.
-    /// Markers beside a card win over the code only outside the card.
-    private func fragment(nearestTo point: CGPoint) -> PlacedFragment? {
-        let y = point.y
-        var reach: CGFloat = 64
-        while true {
-            var nearest: PlacedFragment?
-            for fragment in fragments(
-                drawingIn: CGRect(x: 0, y: y - reach, width: 0, height: 2 * reach)
-            )
-            where !isOnCard(beside: fragment, at: point.x) {
-                guard let best = nearest else {
-                    nearest = fragment
-                    continue
-                }
-                let distance = Self.distance(from: y, to: fragment)
-                let bestDistance = Self.distance(from: y, to: best)
-                if distance < bestDistance
-                    || (distance == 0 && bestDistance == 0 && !best.isMarker
-                        && !PlacedFragment.upperFragmentHolds(y, upper: best, lower: fragment))
-                {
-                    nearest = fragment
-                }
-            }
-            if let nearest {
-                return nearest
-            }
-            if y - reach < 0, y + reach > height {
-                return nil
-            }
-            reach *= 4
-        }
-    }
-
-    private static func distance(from y: CGFloat, to fragment: PlacedFragment) -> CGFloat {
-        let extent = fragment.verticalExtent
-        return max(0, extent.lowerBound - y, y - extent.upperBound)
     }
 }

@@ -904,10 +904,10 @@ enum LineOfSpans: String, CaseIterable, Sendable {
 }
 
 @Test(
-    "The layout reads a line's clusters from the core only for a hit test, and then once",
+    "The layout reads a line's clusters from the core only for the frames of text, and then once",
     arguments: LineOfSpans.allCases
 )
-func layoutReadsTheClustersOfALineForAHitTest(line: LineOfSpans) throws {
+func layoutReadsTheClustersOfALineForFrames(line: LineOfSpans) throws {
     let document = line.document(pairs: 200)
     let core = try CoreBlockLayout.layout(
         of: document,
@@ -918,9 +918,8 @@ func layoutReadsTheClustersOfALineForAHitTest(line: LineOfSpans) throws {
     try #require(core.lines.count == 1)
     #expect(core.clusterReadCount == 0)
 
-    let shown = core.lines[0]
-    let end = shown.bounds.maxX - 1
-    let last = core.characters(in: end...end, onLineAt: shown.baseline).first
-    #expect(last?.textRange.upperBound == core.textLength)
+    let ends = [0..<1, core.textLength - 1..<core.textLength]
+    let frames = core.frames(of: ends)
+    #expect(frames.map(\.count) == [1, 1])
     #expect(core.clusterReadCount == 1)
 }
