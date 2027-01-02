@@ -39,6 +39,7 @@ import com.rork.markdown.brightView
 import com.rork.markdown.longText
 import com.rork.markdown.onMainThread
 import com.rork.markdown.passedOn
+import com.rork.markdown.selection.LONGEST_SHARED_TEXT
 import com.rork.markdown.selection.placeFromScreen
 import com.rork.markdown.sharedText
 import com.rork.markdown.withWorkers
@@ -316,6 +317,20 @@ internal class TextNodesTest {
             for (action in listOf(R.id.markdown_copy, android.R.id.shareText)) {
                 assertFalse(stops[0].performAction(action))
             }
+        }
+    }
+
+    @Test
+    fun aStopThatIsTooLongForOtherAppsCanOnlyBeCopied() {
+        val view = viewInWindow("One\n\n" + "two ".repeat(LONGEST_SHARED_TEXT / 4 + 1))
+        TestScreen(view).use { screen ->
+            screen.waitUntil { screen.stops().size == 2 }
+            val stops = screen.stops()
+            assertEquals(listOf(true, true), stops.map { it.canCopy })
+            val share = android.R.id.shareText
+            val canShare = stops.map { stop -> stop.actionList.any { it.id == share } }
+            assertEquals(listOf(true, false), canShare)
+            assertFalse(stops[1].performAction(share))
         }
     }
 

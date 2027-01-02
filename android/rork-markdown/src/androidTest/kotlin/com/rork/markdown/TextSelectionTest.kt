@@ -819,6 +819,32 @@ internal class TextSelectionTest {
         }
     }
 
+    @Test
+    fun theMenuOfARightClickPassesTheTextOnToOtherApps() = withTranslator {
+        val view = viewInWindow("One two")
+        var menu: ContextMenu? = null
+        view.onMain { setOnCreateContextMenuListener { opened, _, _ -> menu = opened } }
+        val intents = passedOn {
+            TestScreen(view).use { screen ->
+                val line = screen.onScreen { view.line(0) }
+                screen.onScreen { repeat(2) { view.tap(line.right - 4, line.centerY()) } }
+                screen.rest()
+                screen.onScreen {
+                    view.touch(MotionEvent.ACTION_DOWN, line.right - 4, line.centerY(), SECONDARY)
+                    val items = menu!!.let { List(it.size(), it::getItem) }
+                    val translate = items.single { "${it.title}" == "Test translator" }
+                    menu!!.performIdentifierAction(translate.itemId, 0)
+                    menu!!.close()
+                    assertFalse(view.hasSelection())
+                }
+                screen.rest()
+            }
+        }
+        val translate = intents.single()
+        assertEquals(TranslatorActivity::class.java.name, translate.component?.className)
+        assertEquals("two", translate.getStringExtra(Intent.EXTRA_PROCESS_TEXT))
+    }
+
     /** A composable passes new actions many times in a second, also while the toolbar is open. */
     @Test
     fun theToolbarRunsTheNewestActionAndChangesOnlyWithATitle() {
