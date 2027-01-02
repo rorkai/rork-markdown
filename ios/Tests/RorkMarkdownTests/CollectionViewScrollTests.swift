@@ -2523,6 +2523,24 @@ func listStaysInPlaceWhenARowPushesADocumentBelowTheScreen() async throws {
     #expect(list.view.contentOffset.y == offset)
 }
 
+/// The row of a SwiftUI `List` takes its height for the new width before the document in it has that width.
+@MainActor
+@Test("A touched list does not scroll past its end while a document still has its earlier width")
+func touchedListStaysAboveItsEndAtANewWidth() async throws {
+    let list = try await ListWithRowsAroundADocument()
+    await list.stream(longParagraphs(8))
+    list.scrollToEnd()
+    list.view.contentOffset.y = list.end - 16
+    list.layoutCells()
+    list.view.touchDown()
+    list.view.frame.size.width = 600
+    list.grow([2: -800], andMoveOffsetBy: 16 - 800)
+    list.returnToPlace()
+
+    try #require(list.end > 0)
+    #expect(list.view.contentOffset.y <= list.end)
+}
+
 /// A collection view with a streaming document in row 2, whose other rows are empty.
 ///
 /// At its end, row 0 lies above the screen, row 1 at its top edge, and row 3 below the document.
