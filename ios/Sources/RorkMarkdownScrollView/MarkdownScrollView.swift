@@ -2402,7 +2402,13 @@ public final class MarkdownScrollView: UIScrollView {
             }
             return self
         }
-        return isAtHandle(point) ? self : view
+        if isAtHandle(point) {
+            return self
+        }
+        if layout.selection == nil, event?.type == .touches {
+            keepTextInteractionOutOfTouch()
+        }
+        return view
     }
 
     /// Whether the view can become the first responder, which it can while the reader can select
