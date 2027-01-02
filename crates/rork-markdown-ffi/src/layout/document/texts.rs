@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use rork_markdown_layout::block_text::BlockText;
 use rork_markdown_layout::document::{
-    DocumentLayout, FragmentId, KeptTexts, LaidOutText, LineHost, TextLook, TouchedText,
+    DocumentLayout, FragmentId, KeptTexts, LaidOutText, LineHost, SelectionLines, TextLook,
+    TouchedText,
 };
 use rork_markdown_layout::element_layout::{ElementLayouts, LaidOutElement, Simplification};
 
@@ -37,6 +38,8 @@ pub(super) struct SelectedTexts<'a> {
     pub(super) layout: &'a DocumentLayout<Fragment>,
     pub(super) platform: Platform<'a>,
     pub(super) kept: &'a mut KeptTexts,
+    /// The lines that the latest layouts left for the selection.
+    pub(super) lines: Option<&'a SelectionLines<Drawn>>,
 }
 
 impl LaidOutText for SelectedTexts<'_> {
@@ -44,12 +47,16 @@ impl LaidOutText for SelectedTexts<'_> {
         let place = self.layout.fragment(id)?;
         let shown = place.fragment.value.as_ref()?;
         let element = self.layout.element(id)?;
+        let known = self.lines.and_then(|lines| lines.of(shown.drawn()));
+        if known.is_some() {
+            return known;
+        }
         self.kept.element(place.serial, || {
             self.platform
                 .keep_images_of(Some(&**shown.drawn()), element);
             let mut lines = LineHost(&mut self.platform);
             let mut layouts = ElementLayouts::new(&mut lines);
-            self.layout.lay_out_again(id, &mut layouts)?
+            self.layout.lay_out_again(id, &mut layouts)?.map(Arc::new)
         })
     }
 

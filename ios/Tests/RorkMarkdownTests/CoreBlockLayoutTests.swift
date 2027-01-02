@@ -613,8 +613,8 @@ func codeLinesKeepTheirGeometry() throws {
             #expect(abs(caret.minX - aloneText.caretRect(at: offset).minX) < 0.01)
             #expect(whole.lines[index].bounds.minY < caret.midY)
             #expect(whole.lines[index].bounds.maxY > caret.midY)
-            let selection = whole.selectionRects(in: start..<start + offset).map(\.rect)
-            let expected = alone.selectionRects(in: 0..<offset).map(\.rect)
+            let selection = wholeText.selectedAreas(in: start..<start + offset).map(\.rect)
+            let expected = aloneText.selectedAreas(in: 0..<offset).map(\.rect)
             #expect(selection.map(\.minX) == expected.map(\.minX))
             #expect(selection.map(\.maxX) == expected.map(\.maxX))
         }
@@ -839,7 +839,7 @@ func strikethroughOnALineThatStartsInsideAClusterStaysClearOfTheGutter() throws 
     let second = try #require(core.lines.dropFirst().first)
     let secondLine = core.textRange(onLinesIn: second.baseline..<(second.baseline + 0.01))
     try #require(secondLine.lowerBound == mark)
-    let gutter = try #require(core.selectionRects(in: letter..<letter + 1).first).rect.minX
+    let gutter = try #require(core.frames(of: [letter..<letter + 1])[0].first).minX
     let strikes = core.rectangles(lines: core.lines.indices, scale: 2).filter {
         $0.kind == .strikethrough
     }

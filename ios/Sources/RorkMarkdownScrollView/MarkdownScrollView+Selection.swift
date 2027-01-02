@@ -49,7 +49,7 @@ extension MarkdownScrollView {
         return rects
     }
 
-    /// Returns the rectangles of a selection in an area, with those of its ends first and last.
+    /// Returns the rectangles of a selection in an area, with one for each of its ends.
     ///
     /// An end at an item without a rectangle there, such as the upper edge of a view, lies at the
     /// closest rectangle inside the selection.
@@ -65,33 +65,37 @@ extension MarkdownScrollView {
         known = [:]
         let places = layout.items(in: area.minY..<area.maxY)
         for place in places {
-            guard let part = layout.part(of: selection, in: place.id) else {
+            guard layout.part(of: selection, in: place.id) != nil else {
                 continue
             }
             var knownInItem = earlier[place.id] ?? KnownSelectionRects()
-            rects += self.rects(of: part, at: place, in: area, known: &knownInItem)
+            rects += self.rects(of: selection, at: place, in: area, known: &knownInItem)
             known[place.id] = knownInItem
         }
         func isNear(_ end: CoreCollectionLayout.Position) -> Bool {
             places.contains { $0.id == end.item }
         }
-        if let first = rects.first, first.item == start.item || isNear(start) {
-            rects[0].isStart = true
-        } else {
-            let rect = isNear(start) ? caret(at: start) : edge(of: start)
-            rects.insert(CollectionSelectionRect(start.item, rect, isStart: true), at: 0)
+        if !rects.contains(where: \.isStart) {
+            if let first = rects.first, first.item == start.item || isNear(start) {
+                rects[0].isStart = true
+            } else {
+                let rect = isNear(start) ? caret(at: start) : edge(of: start)
+                rects.insert(CollectionSelectionRect(start.item, rect, isStart: true), at: 0)
+            }
         }
-        if let last = rects.last, last.item == end.item || isNear(end) {
-            rects[rects.count - 1].isEnd = true
-        } else {
-            let rect = isNear(end) ? caret(at: end, isUpstream: true) : edge(of: end)
-            rects.append(CollectionSelectionRect(end.item, rect, isEnd: true))
+        if !rects.contains(where: \.isEnd) {
+            if let last = rects.last, last.item == end.item || isNear(end) {
+                rects[rects.count - 1].isEnd = true
+            } else {
+                let rect = isNear(end) ? caret(at: end, isUpstream: true) : edge(of: end)
+                rects.append(CollectionSelectionRect(end.item, rect, isEnd: true))
+            }
         }
         return rects
     }
 
     private func rects(
-        of part: CoreCollectionLayout.SelectedItem,
+        of selection: CoreCollectionLayout.Selection,
         at place: CoreCollectionLayout.Place,
         in area: CGRect,
         known: inout KnownSelectionRects
@@ -103,15 +107,14 @@ extension MarkdownScrollView {
             }
             return [CollectionSelectionRect(place.id, place.currentFrame, color: color)]
         }
-        guard let start = part.start ?? document.textStart, let end = part.end ?? document.textEnd
-        else {
-            return []
-        }
         let origin = origin(of: place)
         let columns = place.currentFrame.offsetBy(dx: -origin.x, dy: -origin.y)
+        func ownPlace(of end: CoreCollectionLayout.Position) -> DocumentTextPosition? {
+            end.item == place.id ? self.place(of: end, in: document) : nil
+        }
         return document.selectionRects(
-            from: start,
-            to: end,
+            from: ownPlace(of: selection.start),
+            to: ownPlace(of: selection.end),
             in: area.offsetBy(dx: -origin.x, dy: -origin.y),
             scrolledBy: documentViews[place.id]?.cardOffsets ?? [:],
             keeping: selectedTexts,
@@ -127,7 +130,9 @@ extension MarkdownScrollView {
                 part.rect.offsetBy(dx: origin.x, dy: origin.y),
                 color: color,
                 part: part,
-                isRightToLeft: part.isRightToLeft
+                isRightToLeft: part.isRightToLeft,
+                isStart: part.containsStart,
+                isEnd: part.containsEnd
             )
         }
     }
@@ -303,11 +308,12 @@ extension MarkdownScrollView {
     /// Where the handles are, or `nil` without a selection.
     var handles: (start: CGRect, end: CGRect)? {
         guard let shownSelection, shownSelection.selection.start != shownSelection.selection.end,
-            let first = shownSelection.rects.first, let last = shownSelection.rects.last
+            let start = shownSelection.rects.first(where: \.isStart),
+            let end = shownSelection.rects.last(where: \.isEnd)
         else {
             return nil
         }
-        return (first.edge(ofStart: true).rect, last.edge(ofStart: false).rect)
+        return (start.edge(ofStart: true).rect, end.edge(ofStart: false).rect)
     }
 
     /// Returns whether a point lies where a finger takes a handle of the selection.

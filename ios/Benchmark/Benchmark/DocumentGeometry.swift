@@ -341,13 +341,27 @@ enum DocumentGeometry {
         to rows: inout Rows
     ) {
         let layout = fragment.layout
+        let texts = SelectedTexts()
+        let extent = fragment.verticalExtent
+        let area = CGRect(
+            x: 0,
+            y: extent.lowerBound,
+            width: document.width,
+            height: extent.upperBound - extent.lowerBound
+        )
         for (line, range) in lineRanges(of: layout).enumerated() {
-            for (index, selection) in layout.selectionRects(in: range).enumerated() {
+            let selection = document.selectionRects(
+                from: DocumentTextPosition(fragment: fragment.id, offset: range.lowerBound),
+                to: DocumentTextPosition(fragment: fragment.id, offset: range.upperBound),
+                in: area,
+                keeping: texts
+            )
+            for (index, part) in selection.enumerated() {
+                let placed = part.unscrolledRect.offsetBy(dx: 0, dy: -fragment.top)
                 rows.add(
                     "selection",
                     "\(element)/\(range.lowerBound)/\(index)",
-                    [("right-to-left", .name("\(selection.isRightToLeft)"))]
-                        + Rows.fields(of: selection.rect)
+                    [("right-to-left", .name("\(part.isRightToLeft)"))] + Rows.fields(of: placed)
                 )
             }
             for (index, glyph) in glyphs(of: layout, onLine: line).enumerated() {
@@ -364,7 +378,6 @@ enum DocumentGeometry {
                 )
             }
         }
-        let texts = SelectedTexts()
         func addCaret(at offset: Int) {
             let position = DocumentTextPosition(fragment: fragment.id, offset: offset)
             let caret = document.caretRect(at: position, keeping: texts) ?? .null
