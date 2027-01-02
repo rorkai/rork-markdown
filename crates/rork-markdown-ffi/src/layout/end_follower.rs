@@ -34,6 +34,9 @@ pub struct RmdEndDistance {
     /// The height in points from the lower edge of the part that no bar covers down to the end, or 0
     /// when the content ends in that part.
     pub height: f64,
+    /// How much of that height the scroll view can scroll in this frame, which is less while a row below
+    /// opens.
+    pub reachable_height: f64,
     /// Whether that height is final, which it is not while it holds estimates or while more content
     /// without a layout lies below it.
     pub is_exact: bool,
@@ -75,6 +78,9 @@ pub const RMD_SCROLL_EVENT_RESIZED: RmdScrollEvent = 9_u8;
 
 /// The reader opened a row that stays in place, and what it shows takes the end off the screen.
 pub const RMD_SCROLL_EVENT_ROW_OPENED: RmdScrollEvent = 10_u8;
+/// The app scrolls to the end for the reader, who follows it from then on, also if they selected text
+/// before. The content glides there, but from far away only over the last two screens.
+pub const RMD_SCROLL_EVENT_SENT_TO_END: RmdScrollEvent = 11_u8;
 
 /// Creates a follower for a scroll view that nobody has seen yet.
 ///
@@ -231,7 +237,7 @@ pub unsafe extern "C" fn rmd_end_follower_step(
         let (Some(follower), Some(out_distance)) = (follower, out_distance) else {
             return RMD_INVALID_ARGUMENT;
         };
-        if ![end.height, height, seconds]
+        if ![end.height, end.reachable_height, height, seconds]
             .iter()
             .all(|number| number.is_finite())
         {
@@ -239,11 +245,57 @@ pub unsafe extern "C" fn rmd_end_follower_step(
         }
         let end = EndDistance {
             height: end.height,
+            reachable_height: end.reachable_height,
             is_exact: end.is_exact,
         };
         write(
             follower.run(Function::EndFollowerStep, |follower| {
                 follower.step(end, height, seconds)
+            }),
+            out_distance,
+        )
+    })
+}
+
+/// Gives how far the host scrolls in this frame on the way to an item that the app scrolls to, which is
+/// a whole number of pixels.
+///
+/// The content moves as it does to the end. It glides over the last two screens, and goes there at once
+/// from farther away or for a reader who turned animations off. The host reports the start with
+/// `RMD_SCROLL_EVENT_ROW_OPENED`, and calls this in each frame before `rmd_end_follower_step` until it is
+/// there. After a touch or another scroll, the next call starts from rest.
+///
+/// `distance` is how far down the item is in this frame, or a negative distance up, and so is
+/// `*out_distance`. `height` and `seconds` are those of `rmd_end_follower_step`.
+///
+/// The call returns the same statuses as `rmd_end_follower_step`. Any other status than `RMD_OK` leaves
+/// `*out_distance` at 0.
+///
+/// # Safety
+///
+/// As for `rmd_end_follower_step`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_end_follower_step_to_item(
+    follower: Option<&RmdEndFollower>,
+    distance: f64,
+    height: f64,
+    seconds: f64,
+    out_distance: Option<&mut MaybeUninit<f64>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_distance = clear(out_distance, 0.0);
+        let (Some(follower), Some(out_distance)) = (follower, out_distance) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        if ![distance, height, seconds]
+            .iter()
+            .all(|number| number.is_finite())
+        {
+            return RMD_INVALID_ARGUMENT;
+        }
+        write(
+            follower.run(Function::EndFollowerStepToItem, |follower| {
+                follower.step_to_item(distance, height, seconds)
             }),
             out_distance,
         )
@@ -351,6 +403,7 @@ fn event_of(event: RmdScrollEvent, distance: f64) -> Option<ScrollEvent> {
         RMD_SCROLL_EVENT_DOCUMENT_REPLACED => ScrollEvent::DocumentReplaced,
         RMD_SCROLL_EVENT_RESIZED => ScrollEvent::Resized,
         RMD_SCROLL_EVENT_ROW_OPENED => ScrollEvent::RowOpened,
+        RMD_SCROLL_EVENT_SENT_TO_END => ScrollEvent::SentToEnd,
         _ => return None,
     })
 }

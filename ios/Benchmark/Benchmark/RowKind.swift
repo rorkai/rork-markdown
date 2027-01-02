@@ -18,7 +18,7 @@ enum RowKind: String {
     /// A ``Markdown`` view in a hosting configuration, whose cells size themselves too.
     case swiftUI = "swiftui"
 
-    /// The package's internal `MarkdownScrollView` in place of the collection view.
+    /// A `MarkdownScrollView` in place of the collection view.
     ///
     /// It takes the scenarios that stream, scroll and fling.
     case scrollView = "scroll-view"

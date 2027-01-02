@@ -220,6 +220,7 @@ struct ScrollViewVoiceOverTests {
     @Test("VoiceOver offers Copy for a text in a list whose text the reader can select")
     func textHasCopy() throws {
         let screen = try ListScreen([1])
+        screen.list.isSelectable = false
         let view = try #require(screen.list.documentViews.values.first)
         let element = try #require(self.element(in: view, kind: "text"))
         #expect(element.accessibilityCustomActions == nil)

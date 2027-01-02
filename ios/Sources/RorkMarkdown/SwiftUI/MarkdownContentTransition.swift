@@ -2,7 +2,7 @@ public import SwiftUI
 
 /// How a Markdown view shows the content that it gains while its text grows.
 public struct MarkdownContentTransition: Equatable, Sendable {
-    let fadesNewContent: Bool
+    package let fadesNewContent: Bool
 
     /// New content appears at once.
     public static let identity = MarkdownContentTransition(fadesNewContent: false)

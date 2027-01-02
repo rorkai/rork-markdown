@@ -28,6 +28,9 @@ final class CoreEndFollower {
         /// The reader opened a row that stays in place, and what it shows takes the end off the screen.
         case rowOpened
 
+        /// The app scrolls to the end, which the reader follows from then on.
+        case sentToEnd
+
         /// Other documents took the place of the ones that the reader saw.
         case documentReplaced
 
@@ -39,9 +42,15 @@ final class CoreEndFollower {
     struct Distance: Equatable {
         var height: CGFloat = 0
 
+        /// How much of the height the scroll view can scroll now, which is less while a row below opens.
+        var reachableHeight: CGFloat = 0
+
         /// Whether the height holds no estimates.
         var isExact = false
     }
+
+    /// The shortest length in points by which the follower moves the content.
+    let pixel: CGFloat
 
     private var follower: OpaquePointer?
 
@@ -49,6 +58,7 @@ final class CoreEndFollower {
     ///
     /// - Parameter pixel: The shortest length in points by which the scroll view can scroll.
     init(pixel: CGFloat) {
+        self.pixel = pixel
         _ = rmd_end_follower_create(pixel, &follower)
     }
 
@@ -107,6 +117,7 @@ final class CoreEndFollower {
             case .textSelected: (RMD_SCROLL_EVENT_TEXT_SELECTED, 0)
             case .selectionEnded: (RMD_SCROLL_EVENT_SELECTION_ENDED, 0)
             case .rowOpened: (RMD_SCROLL_EVENT_ROW_OPENED, 0)
+            case .sentToEnd: (RMD_SCROLL_EVENT_SENT_TO_END, 0)
             case .documentReplaced: (RMD_SCROLL_EVENT_DOCUMENT_REPLACED, 0)
             case .resized: (RMD_SCROLL_EVENT_RESIZED, 0)
             }
@@ -118,6 +129,23 @@ final class CoreEndFollower {
         _ = rmd_end_follower_return_to_end(follower)
     }
 
+    /// Returns how far to scroll in this frame on the way to an item that the app scrolls to.
+    ///
+    /// - Parameters:
+    ///   - distance: How far down the item is in this frame, or a negative distance up.
+    ///   - height: The height of the part of the scroll view that no bar covers.
+    ///   - seconds: The time since the frame of the call before.
+    /// - Returns: A whole number of pixels, which is never more than the distance.
+    func step(
+        toItemAt distance: CGFloat,
+        height: CGFloat,
+        seconds: CFTimeInterval
+    ) -> CGFloat {
+        var step = 0.0
+        _ = rmd_end_follower_step_to_item(follower, distance, height, seconds, &step)
+        return step
+    }
+
     /// Returns how far to scroll down in this frame.
     ///
     /// - Parameters:
@@ -126,7 +154,11 @@ final class CoreEndFollower {
     ///   - seconds: The time since the frame of the call before.
     /// - Returns: A whole number of pixels, which can be more than is left to an end that is not exact.
     func step(to end: Distance, height: CGFloat, seconds: CFTimeInterval) -> CGFloat {
-        let end = RmdEndDistance(height: end.height, is_exact: end.isExact)
+        let end = RmdEndDistance(
+            height: end.height,
+            reachable_height: end.reachableHeight,
+            is_exact: end.isExact
+        )
         var distance = 0.0
         _ = rmd_end_follower_step(follower, end, height, seconds, &distance)
         return distance

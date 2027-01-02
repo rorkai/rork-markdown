@@ -603,13 +603,13 @@ extension MarkdownScrollView {
     }
 
     /// Copies the selected text to the general pasteboard, as HTML and as plain text.
-    package override func copy(_ sender: Any?) {
+    @_spi(UIKit) public override func copy(_ sender: Any?) {
         layoutIfNeeded()
         copiedItems().putOnPasteboard()
     }
 
     /// Selects the text of all items.
-    package override func selectAll(_ sender: Any?) {
+    @_spi(UIKit) public override func selectAll(_ sender: Any?) {
         inputDelegate?.selectionWillChange(self)
         layout.selectAll()
         selectionDidChange()

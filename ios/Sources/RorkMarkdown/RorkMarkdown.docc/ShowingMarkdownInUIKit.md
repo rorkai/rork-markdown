@@ -215,6 +215,14 @@ a row before it lets go of the old one, and a row shows its document again when 
 closes. The row is empty while the page slides in or the reader swipes it back. If your app shows
 both at once, during such a transition or side by side, give each view a document of its own.
 
+### Let people select over several documents
+
+A selection ends at the edge of its view, and so at the edge of its cell. If people have to select from
+one document into the next, use the `MarkdownScrollView` of the `RorkMarkdownScrollView` module in
+place of the list.
+[Showing Documents in One Scroll View](https://rorkai.github.io/rork-markdown/documentation/rorkmarkdownscrollview/showingdocumentsinonescrollview/)
+explains it.
+
 ### Change the look
 
 ``MarkdownView/Configuration`` has a property for each modifier that changes the look of a

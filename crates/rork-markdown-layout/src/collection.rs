@@ -353,13 +353,21 @@ impl CollectionLayout {
     /// Returns how far the end of the content is below what the view shows at an offset.
     ///
     /// The distance is not exact while an item in the view or below it has an estimated height. While
-    /// items open or close, it is the distance after that. A host asks an
+    /// items open or close, it is the distance after that, and the reachable height is what the content
+    /// allows now. A host asks an
     /// [`EndFollower`](crate::end_follower::EndFollower) with it how far to scroll.
     #[must_use]
     pub fn distance_to_end(&self, offset: f64) -> EndDistance {
         let first = self.first_below(offset + self.viewport.top_inset);
+        let height = self.coming_distance_to_end(offset).max(0.0);
+        let reachable_height = if self.is_animating() {
+            (self.largest_offset() - offset).min(height).max(0.0)
+        } else {
+            height
+        };
         EndDistance {
-            height: self.coming_distance_to_end(offset).max(0.0),
+            height,
+            reachable_height,
             is_exact: !self.items[first..]
                 .iter()
                 .any(|item| item.is_estimated && !item.closes()),

@@ -39,9 +39,14 @@ extension PanicChecks {
             },
             FollowerCall("return_to_end") { (rmd_end_follower_return_to_end($0), true) },
             FollowerCall("step") { follower in
-                let end = RmdEndDistance(height: 100, is_exact: true)
+                let end = RmdEndDistance(height: 100, reachable_height: 100, is_exact: true)
                 var distance = 1.0
                 let status = rmd_end_follower_step(follower, end, 600, 0, &distance)
+                return (status, distance == 0)
+            },
+            FollowerCall("step_to_item") { follower in
+                var distance = 1.0
+                let status = rmd_end_follower_step_to_item(follower, 100, 600, 0, &distance)
                 return (status, distance == 0)
             },
             question("follows_end") { rmd_end_follower_follows_end($0, $1) },

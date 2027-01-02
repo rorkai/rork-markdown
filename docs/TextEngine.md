@@ -576,7 +576,7 @@ A platform need not keep the lines of a document for this. `DocumentText` asks f
 
 A copy builds the text of an element between its two ends only when something reads it, and asks the platform for no font then. Two kinds of elements are built at once, because their characters depend on the platform or on the width. An image has a box or shows its alternative text, and an item that starts with another list leaves out its marker when that has no room. Both come from the lines on the screen, so a copy is right while a new width or a new image renderer still waits for its layout. The copy keeps the elements until something reads it, so it still has the text of the moment when it was made, and any thread can read it. In a list of 1,338 documents and views with 540 KB of text, a copy of everything takes 2 ms to make and 14 ms to read (iOS 27.2 simulator, 2027-01-01). The menu of selected text therefore opens without waiting for the text of a long list or document, and an entry reads it when the reader chooses it.
 
-In the internal scroll view on iOS, one selection goes over all documents and views, so the text interaction belongs to the scroll view and not to the view of a document. While the reader can select the text, that view gets a touch only on a link or on the box of a task. Every other touch stays with the scroll view, because UIKit selects only for a touch on the view with the text interaction itself (iOS 27.2, 2026-12-29). So a long press right beside a link selects the word there. The tap of each document then belongs to the scroll view too, which is how a tap beside a link still opens it.
+In `MarkdownScrollView` on iOS, one selection goes over all documents and views, so the text interaction belongs to the scroll view and not to the view of a document. While the reader can select the text, that view gets a touch only on a link or on the box of a task. Every other touch stays with the scroll view, because UIKit selects only for a touch on the view with the text interaction itself (iOS 27.2, 2026-12-29). So a long press right beside a link selects the word there. The tap of each document then belongs to the scroll view too, which is how a tap beside a link still opens it.
 
 On an iPad, a right click selects the word below it and opens the menu there, and on a link it opens the menu of the link. The scroll view selects that word itself. The text interaction would look for it by its offset in the text of the whole view, which the view would have to build from every document for one click (iPadOS 27.2, 2027-01-01).
 
@@ -835,7 +835,7 @@ The offset stops at the top and at the end of the content while the place keeps 
 
 ### Following the end
 
-The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. On Android, `MarkdownView` uses it in every scrolling view, and the composable uses it in a `LazyColumn` and in a `Column` with `verticalScroll`. On iOS, only the internal scroll view that places several documents itself uses it. `MarkdownView` and `Markdown` still decide this with code of their own there, as described above, and go to a new end at once.
+The `end_follower` module of the core decides who follows the end of a scrolling view and how the content moves there. The host tells it what happens in the scrolling view and asks it in each frame how far to scroll. The module knows no views, so its rules are the same on every platform, and its tests are lists of events. On Android, `MarkdownView` uses it in every scrolling view, and the composable uses it in a `LazyColumn` and in a `Column` with `verticalScroll`. On iOS, only `MarkdownScrollView` uses it, which places several documents itself. `MarkdownView` and `Markdown` still decide this with code of their own there, as described above, and go to a new end at once.
 
 | What happens | What the reader gets |
 | --- | --- |
@@ -851,8 +851,9 @@ The `end_follower` module of the core decides who follows the end of a scrolling
 | On Android, a fling goes past the end while a text grows, and settles back | It is no scroll up while the content stays at or past the end that it had when the fling began. |
 | The app and the module scroll in the same frame | The scroll of the app wins. |
 | The reader selects text, or a screen reader reads a line | The reader no longer follows the end, and the text stays where it is. |
-| The reader opens a row that stays in place, and its body takes the end off the screen | The reader stays with the row. They follow the end again once they are there. Only the internal scroll view on iOS reports this. |
-| Another document takes the place of the one on the screen, or the document gets another text | The reader no longer follows the end. In a collection view or a table view on iOS, another text of the same document still counts like one that grows. So does another document in a row of a collection view if it is still open. In the internal scroll view on iOS, another document in the same row counts like a new row. |
+| The app scrolls to the end with the call for it, as `scrollToEnd(animated:)` of `MarkdownScrollView` | The reader follows the end from then on, also if text is selected. What comes in below while the content glides takes them along. From more than two screens away, the content first goes to two screens before the end at once. |
+| The reader opens a row that stays in place, and its body takes the end off the screen | The reader stays with the row. They follow the end again once they are there. Only `MarkdownScrollView` on iOS reports this. |
+| Another document takes the place of the one on the screen, or the document gets another text | The reader no longer follows the end. In a collection view or a table view on iOS, another text of the same document still counts like one that grows. So does another document in a row of a collection view if it is still open. In `MarkdownScrollView` on iOS, another document in the same row counts like a new row. |
 | The view gets another size, for example when the phone turns or a keyboard comes up | A reader who follows the end is there again in the same frame. Any other reader keeps their text. So does one who is at the end only because of the size, while nobody has scrolled and no text has grown since. |
 
 A host that cannot see a finger rest on a view of the app reports the touch when that finger first moves. The content then stops in that frame, without a jump.
@@ -861,13 +862,15 @@ A scroll view on iOS has no fixed target once a finger lifts, so only Android ne
 
 Only iOS needs the exception for a document that gets another text. A table view there can take the real heights of the rows above only after that, and left the reader above the end. A list on Android keeps no heights for rows far above the reader, so it has none to correct later, and the views keep the reader's line while heights change. The reader therefore ends in the same place however late the new layouts come, also if a row comes in with the new text (Android 10 and 16 emulators, 2026-12-31).
 
-On Android and in the internal scroll view on iOS, the rule is about the topmost document on the screen, which is the one that the reader reads. A document below it that gets another text counts like one that grows.
+On Android and in `MarkdownScrollView` on iOS, the rule is about the topmost document on the screen, which is the one that the reader reads. A document below it that gets another text counts like one that grows.
 
 A `RecyclerView` chooses the target when it lays out the last row, up to one screen before that row shows. The text can grow until then, and the host learns of the end only once the row shows. If a text grew during such a scroll, it therefore counts even if it stops up to a quarter of a screen above the first end that the host knew. A busy device can draw a frame late, so up to one second between the text and the scroll is no rest.
 
 `smoothScrollToPosition` of a `ListView` can stop for good before its target if rows get higher in the first frames that show them, also in a list without any Markdown (Android 10 and 16 emulators, 2026-12-31). `setSelection` has no such problem, because it goes there at once.
 
 The content moves like a critically damped spring, which never goes past the end. A text arrives in lines, and a spring that aims at the end would slow down before each new one. While a text grows, the module therefore measures the speed of the end and aims ahead of it, so the content trails a fast text by about one line at a steady speed. Once the text ends, the spring gets shorter and the content comes to rest. If the end is more than two screens away, or the reader has turned animations off, the content goes there at once.
+
+A scroll of the app to an item uses the same spring, up and down. The host looks for the item in each frame, because the rows on the way get their heights only then, and the module says how far to go in that frame. From more than two screens away, the content first goes to two screens before the item at once. `scrollToItem(_:at:animated:)` of `MarkdownScrollView` on iOS works this way.
 
 This table shows the motion for lines of 45 characters and 24 points, on a screen with three pixels to a point that shows 60 frames a second. The numbers come from the module and not from a device. The last row is a text of 500 characters a second that arrives in pieces of 250.
 
@@ -878,7 +881,7 @@ This table shows the motion for lines of 45 characters and 24 points, on a scree
 | 600 | 24 points | 0.7 points | 78% | 0% | 26 points |
 | 500 in pieces | 144 points | 2.3 points | 97% | 7% | 48 points |
 
-The module counts in the distance to the end and not in offsets, because a list on Android has no offset. A list may not have laid out its last rows yet, and the distance to the last row with a layout is then not the distance to the end. The host says so, and the content does not slow down until the list has laid out the last row. A reader who goes there at once goes one screen farther in each frame until then. The host asks for frames of its own only while the content moves, so nothing runs while the text rests.
+The module counts in the distance to the end and not in offsets, because a list on Android has no offset. A list may not have laid out its last rows yet, and the distance to the last row with a layout is then not the distance to the end. The host says so, and the content does not slow down until the list has laid out the last row. A reader who goes there at once goes one screen farther in each frame until then. A row that opens at the end counts with all of its height from the start, although the content cannot scroll that far yet. The host also says how far it can scroll now, so a reader whom the app sends to the end stays there until the row is open. The host asks for frames of its own only while the content moves, so nothing runs while the text rests.
 
 On Android, all texts in a scrolling view share one follower, which stays with that view. Android has few events for what the module needs to know, so the texts compare each frame with the one before. A `ScrollView` has an offset. In a list, the topmost row and the topmost text tell whether somebody scrolled. If neither is left, it counts as a scroll up, because nothing tells the direction. A list keeps the top of its topmost row while others change their heights, and it uses the view of a row again for another one, so neither of the two is enough alone. A view learns when a finger lifts only if it takes the touch, as `MarkdownView` does for selectable text, links and buttons. It notices any other finger once that moves the content.
 
@@ -902,7 +905,7 @@ Android 10 to 14 have no such request. A glide or a fade moves there in every fr
 
 ### Rows that open
 
-The internal scroll view on iOS can show a row that opens under a tap, such as a step of some work with a title and a log. The row is a section. Its first item is the title, and the body comes in as the second one when the app applies the section again. No type stands for such a row. The body can be a document with selectable text or any view of the app, and both can change while the row is open.
+`MarkdownScrollView` on iOS can show a row that opens under a tap, such as a step of some work with a title and a log. The row is a section. Its first item is the title, and the body comes in as the second one when the app applies the section again. No type stands for such a row. The body can be a document with selectable text or any view of the app, and both can change while the row is open.
 
 An update with an animation opens each new item and closes each one that is gone. What ends up off the screen is there at once. New items have no height yet, so thousands of them would otherwise be on the screen together. [Rows that move](#rows-that-move) describes the rest of such an update. The app can also name the item that stays in place, such as the title that a person tapped. The view cannot know it. A button of SwiftUI can change its state one turn of the run loop after the touch, and VoiceOver, a keyboard and Switch Control open a row without a touch.
 
@@ -925,7 +928,7 @@ A `UIHostingConfiguration` keeps its content in the middle of the view, and Swif
 
 ### Rows that move
 
-An update with an animation takes each row of the internal scroll view on iOS from where the reader sees it to its new place.
+An update with an animation takes each row of `MarkdownScrollView` on iOS from where the reader sees it to its new place.
 
 | What changes | What the reader sees |
 | --- | --- |
@@ -948,7 +951,7 @@ The core keeps a list of what moves, and a frame of the animation looks at nothi
 
 ### Reading with VoiceOver
 
-VoiceOver reads the internal scroll view on iOS item by item, and inside a document as [Selection, hit testing and accessibility](#selection-hit-testing-and-accessibility) describes. A view that adopts `UITextInput` counts as one element as soon as an assistive technology runs, so the scroll view says that it is none (iOS 27.2, 2026-12-31). A view of the app keeps its own elements and its own words.
+VoiceOver reads `MarkdownScrollView` on iOS item by item, and inside a document as [Selection, hit testing and accessibility](#selection-hit-testing-and-accessibility) describes. A view that adopts `UITextInput` counts as one element as soon as an assistive technology runs, so the scroll view says that it is none (iOS 27.2, 2026-12-31). A view of the app keeps its own elements and its own words.
 
 VoiceOver goes on to an element only once its view is there. While it runs, the items up to a screen beside those on the screen therefore have views, as the cells of a collection view do (iOS 27.2 simulator, 2026-12-31). The item after a paragraph that is taller than the screen has one too. The rotor finds a heading up to there, also as in a collection view. To find one farther away, the scroll view would have to lay out documents that nobody has scrolled to.
 
