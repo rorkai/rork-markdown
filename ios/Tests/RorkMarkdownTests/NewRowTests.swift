@@ -176,6 +176,24 @@ func readerFollowsATextBelowAQuestionInATableView(
     #expect(abs(list.end - list.view.contentOffset.y) < 1)
 }
 
+/// The app shows the whole text again with `reconfigureRows` for each piece, and does not say that it grows.
+///
+/// UIKit takes two scrolls of the views back while it does that, and reports only the second one.
+@MainActor
+@Test("A reader follows a growing text that an app shows again for each piece in a table view")
+func readerFollowsATextThatTheAppShowsAgain() async throws {
+    let list = try await ListOfDocuments(kind: .tableView, barHeight: 120, cells: .text)
+    let answer = MarkdownDocument("The gauge", isComplete: false)
+    await list.addRows([answer])
+    for visit in 0..<8 {
+        answer.append(" was clean at visit \(visit).\n\nIt")
+        list.showLastRowAgain()
+        await list.settle()
+    }
+
+    #expect(abs(list.end - list.view.contentOffset.y) < 1)
+}
+
 /// The app adds a finished question, and UIKit measures rows above the screen before the answer comes.
 ///
 /// UIKit does so once the app is idle, which the test runner never is. The test therefore calls the private method
@@ -869,6 +887,12 @@ private final class ListOfDocuments: NSObject, UITableViewDataSource, UICollecti
         let growth = table.contentSize.height - height
         await settle()
         return growth
+    }
+
+    /// Lets a table view show the last row again without another cell.
+    func showLastRowAgain() {
+        let path = IndexPath(row: documents.count - 1, section: 0)
+        (view as? UITableView)?.reconfigureRows(at: [path])
     }
 
     /// Adds a row with a text that is still being written, and lets it grow by several paragraphs.

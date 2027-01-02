@@ -507,6 +507,28 @@ func readerStaysAtTheEndOfATableViewThatScrollsByItself() async throws {
     #expect(abs(table.view.contentOffset.y - table.end) < 1)
 }
 
+/// UIKit goes back to the end at once, and then moves by the height that the content has lost once more (iOS 26.5
+/// simulator, 2027-01-02).
+@MainActor
+@Test("A reader follows a growing text after a table view has moved twice for a shorter row")
+func readerFollowsATableViewThatMovesTwiceForARow() async throws {
+    let table = try await TableWithDocumentInARow(
+        text: paragraphs(30),
+        documentFillsScreen: true
+    )
+    table.view.contentOffset.y = table.end
+    await table.stream(paragraphs(31))
+    await Task {}.value
+    try #require(abs(table.view.contentOffset.y - table.end) < 1)
+    table.view.contentSize.height -= 100
+    table.view.contentOffset.y = table.end
+    table.view.contentOffset.y -= 100
+    await table.stream(paragraphs(32))
+    await Task {}.value
+
+    #expect(abs(table.view.contentOffset.y - table.end) < 1)
+}
+
 /// UIKit rounds the offset to a pixel, which can be a fraction of a point past the end.
 @MainActor
 @Test("A reader whom a table view scrolls back to its end stays there", arguments: [0, 0.1])
