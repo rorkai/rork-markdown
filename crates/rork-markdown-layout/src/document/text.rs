@@ -29,6 +29,10 @@ const FIRST_REACH: f64 = 64.0;
 /// rounded.
 const TOLERANCE: f64 = 0.01;
 
+/// How far in points an area reaches on a card where the selection goes on outside the line, which is
+/// past the content of any card.
+const PAST_CONTENT: f64 = 100_000.0;
+
 /// The width in points of a character or another unit of text that has to show for a point beside it to
 /// find it, unless half of it is less.
 const SHOWN_WIDTH: f64 = 8.0;
@@ -56,6 +60,33 @@ pub struct TextSelection {
     pub start: Option<TextPosition>,
     /// Where the selection ends, or `None` when it ends below the document.
     pub end: Option<TextPosition>,
+}
+
+/// The part of a selection on one line of a document, in one direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SelectedArea {
+    /// The area that the reader sees, as high as what the line holds.
+    ///
+    /// An area that its card hides has no width and lies at the closest edge of the card.
+    pub frame: Frame,
+    /// Where the area lies before its card scrolls, with the parts that the card hides. Without a
+    /// card, it is the same as `frame`.
+    ///
+    /// On a card, it can reach far past the content on a side where the selection goes on outside the
+    /// line. The highlight then ends where the content does.
+    pub uncut: Frame,
+    /// The index of its card among those that [`DocumentText::new`] got, or `None` for text on no
+    /// card.
+    pub card: Option<usize>,
+    /// Whether the text of the area runs from right to left.
+    ///
+    /// A selection that starts in such text starts at the right edge of the area, and one that ends
+    /// there ends at the left edge. In other text it is the other way round.
+    pub is_right_to_left: bool,
+    /// Whether the selection starts in the area, at a place that the reader sees.
+    pub contains_start: bool,
+    /// Whether the selection ends in the area, at a place that the reader sees.
+    pub contains_end: bool,
 }
 
 impl TextSelection {
@@ -371,7 +402,28 @@ impl<'a, T> DocumentText<'a, T> {
         &mut self,
         selection: &TextSelection,
         heights: Range<f64>,
-    ) -> Vec<SelectionArea> {
+    ) -> Vec<SelectedArea> {
+        let mut areas = self.selection_areas_with_hidden(selection, heights);
+        areas.retain(|area| {
+            area.card.is_none_or(|index| {
+                let card = &self.cards[index];
+                let shown = area.uncut.moved(-card.offset, 0.0).within(&card.columns);
+                shown.left <= shown.right
+            })
+        });
+        areas
+    }
+
+    /// Returns what [`selection_areas`](Self::selection_areas) returns, and the areas that a card
+    /// hides.
+    ///
+    /// A host that draws the highlight into the content of a card does not ask again while the reader
+    /// scrolls the card.
+    pub fn selection_areas_with_hidden(
+        &mut self,
+        selection: &TextSelection,
+        heights: Range<f64>,
+    ) -> Vec<SelectedArea> {
         let mut areas = Vec::new();
         if !self.has_ends(selection) {
             return areas;
@@ -397,9 +449,29 @@ impl<'a, T> DocumentText<'a, T> {
             let shown = heights.start - place.top..heights.end - place.top;
             let is_row = !element.text.cells.is_empty();
             let found = geometry.selection_areas(&(first..last), &shown);
-            areas.extend(found.into_iter().filter_map(|area| {
-                let mut frame = area.frame.moved(0.0, place.top);
-                let card = self.card_of(place.id, Some(area.line));
+            areas.extend(found.iter().enumerate().flat_map(|(number, area)| {
+                let mut uncut = area.frame.moved(0.0, place.top);
+                let index = self.index_of_card(place.id, Some(area.line));
+                let card = index.map(|index| &self.cards[index]);
+                let line = &element.layout.fragment.lines[area.line];
+                let indent = card
+                    .filter(|card| matches!(card.content, CardContent::Line { .. }))
+                    .and_then(|card| {
+                        let next = element.layout.fragment.lines.get(area.line + 1);
+                        let starts_above = first < line.text_start;
+                        let goes_on = next.is_some_and(|next| last >= next.text_start);
+                        let [left, right] = if line.is_right_to_left {
+                            [goes_on, starts_above]
+                        } else {
+                            [starts_above, goes_on]
+                        };
+                        let [leftmost, rightmost] = outer_areas(&found, area.line);
+                        let passes = [
+                            left && leftmost == Some(number),
+                            right && rightmost == Some(number),
+                        ];
+                        self.cover_beside_line(card, &mut uncut, line.is_right_to_left, passes)
+                    });
                 let is_seen = |end: Option<TextPosition>, affinity| {
                     let caret = end.and_then(|end| {
                         let offset = end.offset;
@@ -413,20 +485,73 @@ impl<'a, T> DocumentText<'a, T> {
                         })
                     })
                 };
-                if let Some(card) = card {
-                    frame = frame.moved(-card.offset, 0.0).within(&card.columns);
-                } else if !is_row {
-                    frame.right = frame.right.min(self.document.width()).max(frame.left);
-                }
-                (frame.left <= frame.right).then_some(SelectionArea {
+                let frame = if let Some(card) = card {
+                    let moved = uncut.moved(-card.offset, 0.0);
+                    let Range { start, end } = card.columns;
+                    Frame {
+                        left: moved.left.min(end).max(start),
+                        right: moved.right.min(end).max(start),
+                        ..moved
+                    }
+                } else {
+                    if !is_row {
+                        uncut.right = uncut.right.min(self.document.width()).max(uncut.left);
+                    }
+                    uncut
+                };
+                let indent = indent.map(|frame| SelectedArea {
                     frame,
+                    uncut: frame,
+                    is_right_to_left: line.is_right_to_left,
+                    ..SelectedArea::default()
+                });
+                let area = SelectedArea {
+                    frame,
+                    uncut,
+                    card: index,
+                    is_right_to_left: area.is_right_to_left,
                     contains_start: area.contains_start && is_seen(start, Affinity::Downstream),
                     contains_end: area.contains_end && is_seen(end, Affinity::Upstream),
-                    ..area
-                })
+                };
+                let (left, right) = if line.is_right_to_left {
+                    (None, indent)
+                } else {
+                    (indent, None)
+                };
+                left.into_iter().chain([area]).chain(right)
             }));
         }
         areas
+    }
+
+    /// Returns what a selection covers beside a card with a single line, and runs the area on the card
+    /// past its content on the sides where the selection goes on outside the line.
+    ///
+    /// The card with a wide part of a formula starts after the indent, which does not scroll with the
+    /// card. A selection that started above the line covers it.
+    fn cover_beside_line(
+        &self,
+        card: &PlacedCard,
+        area: &mut Frame,
+        is_right_to_left: bool,
+        [passes_left, passes_right]: [bool; 2],
+    ) -> Option<Frame> {
+        let (starts_above, indent) = if is_right_to_left {
+            (passes_right, card.columns.end..self.document.width())
+        } else {
+            (passes_left, 0.0..card.columns.start)
+        };
+        if passes_left {
+            area.left = area.left.min(-PAST_CONTENT);
+        }
+        if passes_right {
+            area.right = area.right.max(PAST_CONTENT);
+        }
+        (starts_above && indent.end - indent.start > TOLERANCE).then_some(Frame {
+            left: indent.start,
+            right: indent.end,
+            ..*area
+        })
     }
 
     /// Returns a selection that holds each character and each formula that it touches as a whole, or
@@ -711,7 +836,12 @@ impl<'a, T> DocumentText<'a, T> {
     /// Returns the card that a line of an element lies on, which is that of the line itself or that
     /// of the whole block.
     fn card_of(&self, fragment: FragmentId, line: Option<usize>) -> Option<&'a PlacedCard> {
-        let card_with = |content| self.cards.iter().find(|card| card.content == content);
+        self.cards.get(self.index_of_card(fragment, line)?)
+    }
+
+    /// Returns the index of the card that [`card_of`](Self::card_of) returns.
+    fn index_of_card(&self, fragment: FragmentId, line: Option<usize>) -> Option<usize> {
+        let card_with = |content| self.cards.iter().position(|card| card.content == content);
         line.and_then(|line| card_with(CardContent::Line { fragment, line }))
             .or_else(|| card_with(CardContent::Block(fragment.block)))
     }
@@ -945,6 +1075,22 @@ fn is_white_space(text: &BlockText, range: &Range<u32>) -> bool {
     let units = text.text.get(range.start as usize..range.end as usize);
     let units = units.unwrap_or_default().iter().copied();
     char::decode_utf16(units).all(|character| character.is_ok_and(char::is_whitespace))
+}
+
+/// Returns the numbers of the areas that reach furthest to the left and to the right on a line.
+///
+/// The space behind a formula can be an area without a width inside the line, so the order of the
+/// areas does not tell.
+fn outer_areas(areas: &[SelectionArea], line: usize) -> [Option<usize>; 2] {
+    let on_line = || {
+        let areas = areas.iter().enumerate();
+        areas.filter(move |(_, area)| area.line == line)
+    };
+    let left = |area: &(usize, &SelectionArea)| area.1.frame.left;
+    let right = |area: &(usize, &SelectionArea)| area.1.frame.right;
+    let leftmost = on_line().min_by(|first, second| left(first).total_cmp(&left(second)));
+    let rightmost = on_line().max_by(|first, second| right(first).total_cmp(&right(second)));
+    [leftmost, rightmost].map(|area| area.map(|(number, _)| number))
 }
 
 /// A point on a card in the coordinates of the element that the card shows a part of.

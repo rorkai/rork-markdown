@@ -282,6 +282,21 @@ extension PanicChecks {
                     kept
                 )
             },
+            read("selected_areas", from: 9, to: 0) { document, count in
+                var selection = RmdDocumentSelection()
+                return rmd_document_layout_selected_areas(
+                    document.layout,
+                    document.texts,
+                    &selection,
+                    0,
+                    700,
+                    nil,
+                    0,
+                    nil,
+                    0,
+                    count
+                )
+            },
             record("hold_selection") { document in
                 var selection = RmdDocumentSelection()
                 return rmd_document_layout_hold_selection(

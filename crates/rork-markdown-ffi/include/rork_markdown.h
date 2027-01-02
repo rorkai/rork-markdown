@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 59u
+#define RMD_ABI_VERSION 60u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -3894,6 +3894,46 @@ typedef struct {
    */
   bool is_upstream;
 } RmdCaret;
+
+/**
+ * The part of a selection on one line of a document, in one direction.
+ */
+typedef struct {
+  /**
+   * The area that the reader sees, in points from the top left corner of the document.
+   *
+   * An area that its card hides has no width and lies at the closest edge of the card.
+   */
+  RmdFrame frame;
+  /**
+   * Where the area lies before its card scrolls, with the parts that the card hides. Without a
+   * card, it is the same as `frame`.
+   *
+   * On a card, it can reach far past the content on a side where the selection goes on outside the
+   * line. The highlight then ends where the content does.
+   */
+  RmdFrame uncut;
+  /**
+   * The index of its card among those of the call, or the number of these cards for text on none
+   * of them.
+   */
+  size_t card;
+  /**
+   * Whether the text of the area runs from right to left.
+   *
+   * A selection that starts in such text starts at the right edge of the area, and one that ends
+   * there ends at the left edge. In other text it is the other way round.
+   */
+  bool is_right_to_left;
+  /**
+   * Whether the selection starts in the area, at a place that the reader sees.
+   */
+  bool contains_start;
+  /**
+   * Whether the selection ends in the area, at a place that the reader sees.
+   */
+  bool contains_end;
+} RmdSelectedArea;
 
 /**
  * The link under a touch.
@@ -8252,6 +8292,47 @@ RmdStatus rmd_document_layout_move_caret(const RmdDocumentLayout *layout,
                                          const RmdTouchCard *cards,
                                          size_t card_count,
                                          RmdCaret *out_caret);
+
+/**
+ * Finds what a selection covers in some heights of a document.
+ *
+ * The areas come element by element from top to bottom, and those of a table row cell by cell. Each
+ * one is as high as what its line holds, so the space between two elements has none. An area on a
+ * card ends at the edges of the card. Those that the card hides come too, so that a highlight in the
+ * content of the card needs no other call while the reader scrolls the card. An end of the selection
+ * that the reader does not see, or that lies in text without lines, is in no area. A selection whose
+ * start or end lies in another document covers all text up to that side.
+ *
+ * `start` and `end` are heights in points from the top of the document, and `cards` holds the cards
+ * between them. `texts` holds the texts of the selection, or is null to keep nothing for the next
+ * question.
+ *
+ * The call writes up to `capacity` areas to `out_areas` and sets `*out_count` to the number of areas
+ * that there are, which can exceed `capacity`. A caller whose array was too small calls again with a
+ * larger one. `out_areas` may be null when `capacity` is 0. There is no area when the document no
+ * longer has an end that lies inside it.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` for null `layout`, `selection` or `out_count`, for a null
+ * array with a nonzero count or capacity, and when a height is not a number. The other statuses are
+ * those of `rmd_document_layout_caret_at`, and each of them leaves `*out_count` at 0.
+ *
+ * # Safety
+ *
+ * As for `rmd_document_layout_caret_at`. `selection` is null or points to a readable selection.
+ * `out_areas` points to `capacity` writable areas unless `capacity` is 0, and they may be
+ * uninitialized. Nothing else uses the arguments during the call, and the outputs do not overlap
+ * them.
+ */
+RmdStatus rmd_document_layout_selected_areas(const RmdDocumentLayout *layout,
+                                             const RmdSelectedTexts *texts,
+                                             const RmdDocumentSelection *selection,
+                                             double start,
+                                             double end,
+                                             const RmdTouchCard *cards,
+                                             size_t card_count,
+                                             RmdSelectedArea *out_areas,
+                                             size_t capacity,
+                                             size_t *out_count);
 
 /**
  * Moves the ends of a selection to the edges of the characters and the formulas that hold them.
