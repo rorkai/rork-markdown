@@ -42,8 +42,7 @@ extension MarkdownSurfaceView {
 
         /// Whether the row takes another height of the document until the next frame.
         ///
-        /// It does after the view has asked the cell, and after SwiftUI has measured the document at a new height. A
-        /// touch ends this, because a tap can change the height of the row too.
+        /// It does after the view has asked the cell, and after SwiftUI has measured the document at a new height.
         var awaitsHeight = false
 
         /// The number of times that the view has begun to await a height.
