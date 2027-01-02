@@ -3807,7 +3807,8 @@ final class ScrollAnchor {
     ) -> CGFloat {
         let end = Self.end(of: scrollView, growth: growth)
         if returnsToEnd(of: scrollView, hasSelection: hasSelection) {
-            return scrollView.isDecelerating ? end + max(0, offset - lastEnd) : end
+            let bounce = min(distancePastEnd, max(0, offset - lastEnd))
+            return scrollView.isDecelerating ? end + bounce : end
         }
         if scrollView.isTracking || scrollView.isDecelerating {
             return min(offset + shift, max(scrollView.contentOffset.y, end + distancePastEnd))

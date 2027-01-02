@@ -2547,6 +2547,12 @@ func scrollingListStaysAboveItsEndAtANewWidth(isTouched: Bool) async throws {
         list.returnToPlace()
         #expect(list.view.contentOffset.y <= list.end)
     }
+    if isTouched {
+        list.view.touchUp()
+        list.view.slowsDown = true
+        list.returnToPlace()
+        #expect(list.view.contentOffset.y <= list.end)
+    }
 }
 
 /// A collection view with a streaming document in row 2, whose other rows are empty.
@@ -3328,6 +3334,14 @@ private final class TouchedCollectionView: UICollectionView {
         isTouched = true
         for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
             recognizer.touchesBegan([], with: UIEvent())
+        }
+    }
+
+    /// Lifts the finger.
+    func touchUp() {
+        isTouched = false
+        for case let recognizer as TouchDownRecognizer in gestureRecognizers ?? [] {
+            recognizer.touchesEnded([], with: UIEvent())
         }
     }
 }
