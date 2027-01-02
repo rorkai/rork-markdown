@@ -645,13 +645,15 @@ func caretOnAWrappedHebrewLineStandsAtItsLetter() async throws {
         isComplete: true
     )
     await document.layout.waitForLayout()
-    let layout = try #require(document.layout.allFragments().first).layout
+    let fragment = try #require(document.layout.allFragments().first)
+    let text = document.layout.text(of: fragment)
+    let layout = fragment.layout
     try #require(layout.lines.count > 2)
     var checked = 0
     for index in layout.text.indices where !layout.text[index].isWhitespace {
         let offset = index.utf16Offset(in: layout.text)
         let letter = try #require(layout.selectionRects(in: offset..<(offset + 1)).first).rect
-        let caret = layout.caretRect(at: offset)
+        let caret = text.caretRect(at: offset)
         #expect(caret.minY == letter.minY && abs(caret.minX - letter.maxX) <= 0.5, "\(offset)")
         checked += 1
     }
@@ -958,8 +960,8 @@ func lineMovesCountBlankLinesUnderInk() async throws {
         "a\u{2028}\u{2028}A\(String(repeating: "\u{0301}", count: 12))"
     )
     let start = try #require(documentLayout.textStart)
-    #expect(documentLayout.position(start, movedByLines: 1)?.offset == 2)
-    #expect(documentLayout.position(start, movedByLines: 2)?.offset == 3)
+    #expect(documentLayout.caret(DocumentCaret(start), movedByLines: 1)?.position.offset == 2)
+    #expect(documentLayout.caret(DocumentCaret(start), movedByLines: 2)?.position.offset == 3)
 }
 
 @MainActor
@@ -1628,7 +1630,7 @@ func linkOnACoveredLineGivesWayToTheInkOverIt() async throws {
     let box = layout.lines[0].bounds
     let point = CGPoint(x: box.minX + 1, y: box.midY)
     try #require(layout.heights(ofLine: 0) == box.minY..<box.maxY)
-    let character = try #require(layout.characterRange(at: point))
+    let character = try #require(documentLayout.text(of: fragment).characterRange(at: point))
     try #require(character.lowerBound >= layout.start(ofLine: 1))
     #expect(documentLayout.link(at: CGPoint(x: point.x, y: fragment.top + point.y)) == nil)
 }
@@ -1647,7 +1649,8 @@ func caretsAndSelectionsCoverRisingInk() async throws {
     let ink = try ink(of: fragment)
     let area = CGRect(x: 0, y: 0, width: LayoutSample.width, height: 320)
     try #require(ink.lowerBound < area.maxY && fragment.top + box.minY > area.maxY)
-    #expect(abs(fragment.top + fragment.layout.caretRect(at: 0).minY - ink.lowerBound) < 0.01)
+    let caret = documentLayout.text(of: fragment).caretRect(at: 0)
+    #expect(abs(fragment.top + caret.minY - ink.lowerBound) < 0.01)
     let shown = documentLayout.selectionRects(
         from: DocumentTextPosition(fragment: fragment.id, offset: 0),
         to: DocumentTextPosition(fragment: fragment.id, offset: fragment.layout.textLength),

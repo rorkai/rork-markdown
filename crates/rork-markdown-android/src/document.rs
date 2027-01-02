@@ -28,7 +28,7 @@ use rork_markdown_layout::content::{
 };
 use rork_markdown_layout::document::{
     self, BlockPlace, CardInsets, CardKind, DocumentLayout, DocumentLayoutChange, KeptFragments,
-    VisibleAreaOptions,
+    KeptTexts, VisibleAreaOptions,
 };
 use rork_markdown_layout::element_layout::ElementLayouts;
 use rork_markdown_layout::images::ImageSizes;
@@ -49,7 +49,7 @@ use highlights::Highlights;
 use images::SentImages;
 use reading::Reading;
 pub use reading::ReadingJob;
-use selection::{KeptTexts, Selected};
+use selection::Selected;
 use touch::PressedTask;
 
 /// Returns the functions that `CoreLibrary` declares for a document.

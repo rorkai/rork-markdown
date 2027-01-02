@@ -120,6 +120,24 @@ impl<'a> ElementGeometry<'a> {
             .map_or_else(Position::default, |stack| self.position_on(stack, line, x))
     }
 
+    /// Returns where a caret that moves up or down arrives on a line, which is never inside a character.
+    ///
+    /// A line can start or end inside a character, such as before an accent that has no room beside its
+    /// letter. The caret then goes to the end of that character that lies on the line. When neither
+    /// does, it goes past the character.
+    pub(crate) fn position_moved_to(&self, line: usize, x: f64, is_below: bool) -> Position {
+        let place = self.position_on_line(line, x);
+        let character = self.units.character_with(place.offset);
+        let Some(held) = character.filter(|held| held.start < place.offset) else {
+            return place;
+        };
+        let [start, end] = [held.start, held.end].map(downstream);
+        let on_line = [start, end]
+            .into_iter()
+            .find(|edge| self.line_of(*edge) == Some(line));
+        on_line.unwrap_or(if is_below { end } else { start })
+    }
+
     /// Returns the grapheme cluster or the formula under a point, or the closest one on the line that
     /// the height of the point finds.
     ///
@@ -474,7 +492,8 @@ impl<'a> ElementGeometry<'a> {
             return position;
         }
         let end = if line + 1 < stack.lines.end {
-            self.lines()[line + 1].text_start
+            let next = self.lines()[line + 1].text_start;
+            next - u32::from(self.ends_line(next - 1))
         } else {
             stack.text.end
         };

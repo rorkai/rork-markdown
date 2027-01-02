@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use rork_markdown_layout::analysis::BreakIterator;
+use rork_markdown_layout::analysis::{BreakIterator, grapheme_cluster_ends};
 use rork_markdown_layout::block_text::{BlockText, CellText, Formula, FormulaKind};
 use rork_markdown_layout::fragment::TextRun;
 use rork_markdown_layout::table::{CellAlignment, MeasuredWords};
@@ -227,6 +227,78 @@ fn a_character_is_a_grapheme_cluster_or_a_formula() {
         characters.push(character);
     }
     assert_eq!(characters, [0..2, 2..3, 3..7, 7..14, 14..15, 15..16]);
+}
+
+/// A platform that finds no words and that nothing asks about characters.
+struct Unasked;
+
+impl BreakIterator for Unasked {
+    fn line_breaks(&self, _: &str, _: &mut Vec<usize>) {
+        unreachable!("a character needs no line breaks");
+    }
+
+    fn word_breaks(&self, _: &str, _: &mut Vec<usize>) {
+        unreachable!("a character needs no word breaks");
+    }
+}
+
+/// Returns the characters of a text, found in one search from the start of the text and of each
+/// part after a formula.
+fn all_characters(block: &BlockText) -> Vec<Range<u32>> {
+    let mut characters = Vec::new();
+    let mut start = 0;
+    let index = |offset: u32| usize::try_from(offset).unwrap_or(usize::MAX);
+    let formulas = block.formulas.iter();
+    let formulas = formulas.map(|formula| index(formula.range.start)..index(formula.range.end));
+    let end = block.text.len()..block.text.len();
+    for formula in formulas.chain([end]) {
+        let text = String::from_utf16_lossy(&block.text[start..formula.start]);
+        let mut last = 0;
+        for end in grapheme_cluster_ends(&text) {
+            let next = start + text[last..end].encode_utf16().count();
+            characters.push(offset(start)..offset(next));
+            (start, last) = (next, end);
+        }
+        if !formula.is_empty() {
+            characters.push(offset(formula.start)..offset(formula.end));
+        }
+        start = formula.end;
+    }
+    characters
+}
+
+#[test]
+fn a_character_is_the_same_in_a_search_from_the_start_of_the_text() {
+    const PARTS: &str = concat!(
+        "a|b| | |\n|\r|\r\n|é|©|$x$|$\u{301}$|\u{301}|\u{200D}|\u{FE0F}|\u{FFFC}|\u{AD}|",
+        "\u{600}|\u{6DD}|\u{70F}|\u{D4E}|\u{110BD}|\u{11A3A}|س|\u{64B}|क|ष|\u{94D}|ि|ก|",
+        "\u{E33}|中|が|か\u{3099}|가|\u{1100}|\u{1161}|🇩|👩|🏽|👩\u{200D}🚀",
+    );
+    let parts: Vec<&str> = PARTS.split('|').collect();
+    let mut state = 7_u32;
+    let mut random = move |below: usize| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        usize::try_from(state >> 16).unwrap() % below
+    };
+    for _ in 0..4_000 {
+        let most = 1 + random(parts.len());
+        let first = random(parts.len());
+        let source: String = (0..random(40))
+            .map(|_| parts[(first + random(most)) % parts.len()])
+            .collect();
+        let block = block(&source);
+        let characters = all_characters(&block);
+        for units in [
+            TextUnits::new(&block, None),
+            TextUnits::new(&block, Some(&Unasked)),
+        ] {
+            for at in 0..=offset(block.text.len()) {
+                let expected = characters.iter().find(|character| character.contains(&at));
+                let found = units.character_with(at);
+                assert_eq!(found.as_ref(), expected, "{at} in {source:?}");
+            }
+        }
+    }
 }
 
 #[test]

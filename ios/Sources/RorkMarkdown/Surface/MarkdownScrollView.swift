@@ -318,8 +318,9 @@ package final class MarkdownScrollView: UIScrollView {
     /// Whether UIKit asks which entries the menu gets.
     var isCheckingMenu = false
 
-    /// The texts of the fragments with the ends of the selection, by the items that hold them.
-    var textsOfEnds: [UInt64: (start: FragmentText?, end: FragmentText?)] = [:]
+    /// What the core keeps for the selection, or `nil` without a selection and without a gesture that
+    /// selects text.
+    var selectedTexts: SelectedTexts?
 
     /// The height of all items after text below the screen grew, until the scroll view needs it.
     private var laterContentHeight: CGFloat?

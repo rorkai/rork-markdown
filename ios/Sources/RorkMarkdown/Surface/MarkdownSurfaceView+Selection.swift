@@ -2,25 +2,18 @@ package import UIKit
 
 /// How the view selects text and finds the link under a finger.
 extension MarkdownSurfaceView {
-    /// Remembers the current texts of the fragments that hold the two ends of the selection.
-    func holdSelectedFragmentTexts() {
-        guard let selection, let start = layout?.fragmentText(at: selection.start),
-            let end = layout?.fragmentText(at: selection.end)
-        else {
-            selectedFragmentTexts = nil
+    /// Remembers the texts that hold the ends of the selection, or lets go of all texts once there is no
+    /// selection and no gesture selects text.
+    func holdSelectedTexts() {
+        guard selection != nil || isInTextInteraction else {
+            selectedTexts = nil
             return
         }
-        selectedFragmentTexts = (start, end)
-    }
-
-    /// Returns whether the text before both ends of the selection is the text that the selection
-    /// last matched.
-    func selectionKeepsItsText() -> Bool {
-        guard let selection, let layout, let texts = selectedFragmentTexts else {
-            return false
+        let texts = selectedTexts ?? SelectedTexts()
+        selectedTexts = texts
+        if let selection {
+            layout?.holdSelection(from: selection.start, to: selection.end, in: texts)
         }
-        return layout.hasSameText(before: selection.start, as: texts.start)
-            && layout.hasSameText(before: selection.end, as: texts.end)
     }
 
     /// Returns the part of the view where it highlights selected text, which is the part that the

@@ -208,17 +208,10 @@ package protocol LayoutFragment: AnyObject {
     /// - Returns: The indices in ``lines``, which are empty when no line draws into the band.
     func lineIndices(drawingIn heights: Range<CGFloat>, placedAt top: CGFloat) -> RangeSet<Int>
 
-    /// Returns the offset of the caret position nearest to a point.
-    ///
-    /// - Parameter point: A point in the fragment's coordinates. A point above or below the lines
-    ///   finds a position on the nearest line.
-    /// - Returns: An offset from 0 to ``textLength``.
-    func offset(closestTo point: CGPoint) -> Int
-
     /// Returns the card on the line that a height finds.
     ///
     /// - Parameter y: A distance in points from the top of the fragment. A height above or below
-    ///   the lines finds the nearest line, as it does for ``offset(closestTo:)``.
+    ///   the lines finds the nearest line.
     /// - Returns: One of ``formulaCards``, or `nil` when the line has none.
     func formulaCard(at y: CGFloat) -> FormulaCard?
 
@@ -227,40 +220,6 @@ package protocol LayoutFragment: AnyObject {
     /// - Parameter line: An index in ``lines``.
     /// - Returns: An offset from 0 to ``textLength``, which grows with the line's index.
     func start(ofLine line: Int) -> Int
-
-    /// Returns the line right above or below a line.
-    ///
-    /// - Parameters:
-    ///   - line: An index in ``lines``.
-    ///   - below: Whether to look below the line instead of above it.
-    /// - Returns: An index in ``lines``, or `nil` when the line lies in another fragment.
-    func line(besideLine line: Int, below: Bool) -> Int?
-
-    /// Returns the line that a caret reaches first when it moves into the fragment.
-    ///
-    /// - Parameters:
-    ///   - fromAbove: Whether the caret comes from the fragment above instead of the one below.
-    ///   - x: The horizontal place of the caret, in points from the left of the fragment.
-    /// - Returns: An index in ``lines``, or `nil` without lines.
-    func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int?
-
-    /// Returns the offset of the caret position on a line nearest to a horizontal place.
-    ///
-    /// The offset never splits a character. Its caret lies on the line, also where the line
-    /// wraps, apart from the cases that each layout names.
-    ///
-    /// - Parameters:
-    ///   - x: A distance in points from the left of the fragment.
-    ///   - line: An index in ``lines``.
-    /// - Returns: An offset from 0 to ``textLength``.
-    func offset(closestTo x: CGFloat, onLine line: Int) -> Int
-
-    /// Returns the caret at an offset, as tall as the heights that ``heights(ofLine:)`` gives for
-    /// the line that holds it.
-    ///
-    /// - Parameter offset: An offset from 0 to ``textLength``.
-    /// - Returns: A rectangle 2 points wide.
-    func caretRect(at offset: Int) -> CGRect
 
     /// Returns the heights that the carets, the selection rectangles and the link frames of a
     /// line cover.
@@ -324,12 +283,6 @@ package protocol LayoutFragment: AnyObject {
     /// - Parameter offset: An offset smaller than ``textLength``.
     /// - Returns: The offsets of the character.
     func characterRange(containing offset: Int) -> Range<Int>
-
-    /// Returns the character of ``text`` under a point, or the one nearest to it.
-    ///
-    /// - Parameter point: A point in the fragment's coordinates.
-    /// - Returns: The offsets of the character, or `nil` if ``text`` is empty.
-    func characterRange(at point: CGPoint) -> Range<Int>?
 
     /// Returns the characters between two horizontal places on the line that holds a height.
     ///
@@ -405,15 +358,6 @@ package protocol LayoutFragment: AnyObject {
 }
 
 extension LayoutFragment {
-    package func line(besideLine line: Int, below: Bool) -> Int? {
-        let target = below ? line + 1 : line - 1
-        return lines.indices.contains(target) ? target : nil
-    }
-
-    package func line(enteredFromAbove fromAbove: Bool, at x: CGFloat) -> Int? {
-        fromAbove ? lines.indices.first : lines.indices.last
-    }
-
     /// The images of a layout that has none.
     package var images: [ImageAttachment] {
         []
@@ -535,70 +479,6 @@ extension LayoutFragment {
     /// Returns the formulas that a range of ``text`` touches.
     package func formulas(in range: Range<Int>) -> ArraySlice<FormulaAttachment> {
         formulas.touching(range)
-    }
-
-    /// Returns the index of the line that holds the caret at a UTF-16 offset.
-    ///
-    /// Where a line starts at the offset, the caret lies on that line or at the end of the line
-    /// before it, and the place of the caret decides. Line boxes can overlap, as after a lone
-    /// U+2028, so the offset finds the line and not the height of the caret.
-    ///
-    /// - Parameter offset: An offset from 0 to ``textLength``.
-    /// - Returns: An index in ``lines``, or `nil` without lines.
-    package func line(ofCaretAt offset: Int) -> Int? {
-        guard !lines.isEmpty else {
-            return nil
-        }
-        var low = 1
-        var high = lines.count
-        while low < high {
-            let middle = (low + high) / 2
-            if start(ofLine: middle) > offset {
-                high = middle
-            } else {
-                low = middle + 1
-            }
-        }
-        let line = low - 1
-        guard line > 0, start(ofLine: line) == offset else {
-            return line
-        }
-        let caret = caretRect(at: offset).midY
-        return heights(ofLine: line).contains(caret) ? line : line - 1
-    }
-
-    /// Returns an offset that a place on a line found, moved to the edge of a character and back
-    /// into the line if its caret lies on the next line.
-    ///
-    /// An offset inside a character moves to the character's start, or to its end where the line
-    /// starts inside the character. On a line that holds only the middle of a formula, a place
-    /// finds an offset before the line, which moves to the formula's end.
-    ///
-    /// The offset where a line wraps has its caret at the start of the next line, so a place at the
-    /// end of the line finds the character before it instead. Where the line starts inside that
-    /// character, the line holds no whole character before the offset, so the offset stays. No
-    /// offset that this returns splits a character.
-    ///
-    /// - Parameters:
-    ///   - offset: An offset from 0 to ``textLength``.
-    ///   - line: An index in ``lines``.
-    ///   - start: The offset where the line starts.
-    /// - Returns: An offset from 0 to ``textLength``.
-    package func offset(_ offset: Int, keptOnLine line: Int, startingAt start: Int) -> Int {
-        var offset = offset
-        if offset < start, start < textLength {
-            offset = characterRange(containing: start).upperBound
-        } else if offset > 0, offset < textLength {
-            let character = characterRange(containing: offset)
-            if character.lowerBound < offset {
-                offset = character.lowerBound >= start ? character.lowerBound : character.upperBound
-            }
-        }
-        guard offset > start, let caretLine = self.line(ofCaretAt: offset), caretLine > line else {
-            return offset
-        }
-        let previous = characterRange(containing: offset - 1).lowerBound
-        return previous >= start ? previous : offset
     }
 
     /// Splits the lines into runs that each span at most a given height, so that a tall fragment

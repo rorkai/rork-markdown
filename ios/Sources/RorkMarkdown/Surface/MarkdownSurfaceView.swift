@@ -312,7 +312,7 @@ package final class MarkdownSurfaceView: UIView {
     /// The selected text, from its start to its end.
     var selection: (start: DocumentTextPosition, end: DocumentTextPosition)? {
         didSet {
-            holdSelectedFragmentTexts()
+            holdSelectedTexts()
             layout?.selectedFragments = selection.map { ($0.start.fragment, $0.end.fragment) }
             if selection != nil {
                 let takesHold = Self.selectingView !== self
@@ -335,9 +335,9 @@ package final class MarkdownSurfaceView: UIView {
     /// Whether the view updates the handles of the selection at the next frame.
     var waitsToUpdateHandles = false
 
-    /// The texts of the fragments that hold the two ends of the selection, from the layout that the
-    /// selection last matched.
-    var selectedFragmentTexts: (start: FragmentText, end: FragmentText)?
+    /// What the core keeps for the selection, or `nil` without a selection and without a gesture that
+    /// selects text.
+    var selectedTexts: SelectedTexts?
 
     /// The part of the view that ``highlightedRects`` cover, or `.null` before there are any.
     ///

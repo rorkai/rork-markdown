@@ -114,6 +114,7 @@ mod estimate;
 mod fades;
 mod first;
 mod install;
+mod kept_texts;
 mod lines;
 mod off_screen;
 mod place;
@@ -127,12 +128,14 @@ mod style;
 mod tests;
 mod text;
 mod touch;
+mod touched_text;
 mod view;
 mod visible;
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rork_markdown_core::{RecordKind, TextCounts};
 
@@ -149,6 +152,7 @@ pub use fades::{
 };
 pub use first::RecentLayouts;
 pub use install::BlockLayoutResult;
+pub use kept_texts::{KeptTexts, LineHost, TextLook};
 pub use queue::LayoutJob;
 pub use received::NewCode;
 pub use request::{BlockRequest, ElementRequest, FrameHost, LayoutElements};
@@ -160,6 +164,7 @@ pub use touch::{
     CardContent, Frame, PlacedCard, TaskBox, TaskReach, TouchTargets, Touchable, TouchedLink,
     TouchedTaskBox,
 };
+pub use touched_text::TouchedText;
 pub use view::{CodeEvent, CodeViewKind};
 pub use visible::VisibleAreaOptions;
 
@@ -312,7 +317,7 @@ pub struct CardPlace {
 pub struct FragmentPlace<'a, T> {
     /// The element that the fragment shows.
     pub id: FragmentId,
-    /// Tells the fragment apart from every other one of the document.
+    /// Tells the fragment apart from every other one, also of other documents.
     pub serial: u64,
     /// The distance in points from the top of the document.
     pub top: f64,
@@ -384,7 +389,6 @@ pub struct DocumentLayout<T> {
     /// Tells the results of jobs apart that started before a new width, style or document.
     generation: u64,
     changed: ChangedBlocks,
-    next_serial: u64,
     next_version: u64,
     revision: u64,
     reset_count: u64,
@@ -527,7 +531,6 @@ impl<T> DocumentLayout<T> {
             first_screen: FirstScreen::default(),
             generation: 0,
             changed: ChangedBlocks::default(),
-            next_serial: 1,
             next_version: 1,
             revision: 0,
             reset_count: 0,
@@ -975,12 +978,6 @@ impl<T> DocumentLayout<T> {
         low
     }
 
-    fn take_serial(&mut self) -> u64 {
-        let serial = self.next_serial;
-        self.next_serial += 1;
-        serial
-    }
-
     /// Returns whether a later block or the end of the document closed a block.
     fn is_finished(&self, index: usize) -> bool {
         index + 1 < self.block_count || self.text.is_complete
@@ -1002,6 +999,12 @@ impl<T> DocumentLayout<T> {
         }
         change
     }
+}
+
+/// Returns a number that no other fragment or view has, also not one of another document.
+fn take_serial() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Returns the fragments of a block at some positions that have their lines, from top to bottom.

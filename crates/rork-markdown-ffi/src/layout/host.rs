@@ -8,8 +8,8 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::Arc;
 
-use rork_markdown_core::{Record, RecordKind};
-use rork_markdown_layout::block_text::{CodeColor, ImageRequest};
+use rork_markdown_core::RecordKind;
+use rork_markdown_layout::block_text::{Attachment, CodeColor, ImageRequest};
 use rork_markdown_layout::content::TextElement;
 use rork_markdown_layout::document::{
     BlockRequest, CodeViewKind, ElementRequest, FragmentMetrics, TouchTargets,
@@ -337,17 +337,20 @@ pub(super) struct Drawn {
     /// The number of UTF-16 code units in the text of the lines.
     pub(super) text_length: usize,
     pub(super) simplification: Simplification,
-    /// The offsets in the source of the images that have boxes, in increasing order, or `None` for
-    /// text that was laid out without any renderer of images.
-    images: Option<Box<[u32]>>,
+    /// The boxes of images by the offsets of the images in the source, in increasing order, or `None`
+    /// for text that was laid out without any renderer of images.
+    images: Option<Box<[(u32, ImageBox)]>>,
 }
+
+/// The width and the height of the box of an image.
+pub(super) type ImageBox = (f32, f32);
 
 /// What the images show in the text of a fragment that the core builds again.
 enum ShownImages {
     /// Every image shows its alternative text, also one whose address is still arriving.
     AlternativeTexts,
     /// The images of these records have boxes, in increasing order.
-    Boxes(Arc<[usize]>),
+    Boxes(Arc<[(usize, ImageBox)]>),
 }
 
 // SAFETY: `make_fragment` promises that `release` takes its objects on any thread. The core reads
@@ -525,22 +528,23 @@ impl<'a> Platform<'a> {
         }
     }
 
-    /// Gives boxes to the images of an element that have them in its fragment, or asks the host
-    /// again without one.
+    /// Gives boxes to the images of an element that have them in its lines on the screen, or asks the
+    /// host again without lines there.
     ///
     /// The host can know a picture by now whose place still holds its alternative text, or the other
     /// way round. Offsets in the text that shows would then point to other characters.
-    pub(super) fn keep_images_of(&mut self, fragment: Option<&Fragment>, element: &TextElement) {
-        self.shown_images = fragment.map(|fragment| {
-            let Some(images) = &fragment.drawn().images else {
+    pub(super) fn keep_images_of(&mut self, drawn: Option<&Drawn>, element: &TextElement) {
+        self.shown_images = drawn.map(|drawn| {
+            let Some(images) = &drawn.images else {
                 return ShownImages::AlternativeTexts;
             };
             let records = element.records.iter().enumerate();
-            let has_box = |record: &Record| {
-                record.kind == RecordKind::Image && images.binary_search(&record.start).is_ok()
-            };
-            let shown = records.filter(|(_, record)| has_box(record));
-            ShownImages::Boxes(shown.map(|(index, _)| index).collect())
+            let images_of_text = records.filter(|(_, record)| record.kind == RecordKind::Image);
+            let shown = images_of_text.filter_map(|(index, record)| {
+                let image = images.binary_search_by_key(&record.start, |(start, _)| *start);
+                Some((index, images[image.ok()?].1))
+            });
+            ShownImages::Boxes(shown.collect())
         });
     }
 
@@ -669,7 +673,8 @@ impl ElementHost for Platform<'_> {
                 simplification: laid_out.simplification,
                 images: self.gives_boxes.then(|| {
                     let images = laid_out.text.attachments.iter();
-                    images.map(|image| image.identity).collect()
+                    let size = |image: &Attachment| (image.width, image.height + image.depth);
+                    images.map(|image| (image.identity, size(image))).collect()
                 }),
             };
             text = Box::into_raw(Box::new(RmdAttributedText::new(laid_out.text)));

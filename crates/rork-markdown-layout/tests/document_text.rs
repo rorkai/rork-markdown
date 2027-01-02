@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use rork_markdown_layout::document::{
-    CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, PlacedCard,
+    CardContent, Caret, DocumentLayout, DocumentText, Frame, KeptFragments, LineHost, PlacedCard,
     TextPosition, TextSelection, TextUnit,
 };
 use rork_markdown_layout::element_geometry::SelectionArea;
@@ -528,6 +528,47 @@ fn a_selection_stays_while_the_text_before_its_ends_does() -> Result {
     Ok(())
 }
 
+/// Returns where a finger on a point of a text lies once a piece arrived, and how often that laid out
+/// the text before it.
+fn moved_finger(
+    text: &str,
+    (x, y): (f64, f64),
+    piece: &str,
+) -> Result<(Option<(f64, f64)>, usize)> {
+    let mut document = WrittenDocument::new(None)?;
+    document.push(text, false);
+    let mut shown = KeptText(&document.layout);
+    let landed = DocumentText::new(&document.layout, &[], &mut shown).touched_text(x, y);
+    let mut touched = landed.ok_or("no text")?;
+    document.push(piece, false);
+    let mut shown = KeptText(&document.layout);
+    let mut moved = DocumentText::new(&document.layout, &[], &mut shown);
+    let mut platform = Platform::new(None)?;
+    let mut count = 0;
+    let mut point = None;
+    for _ in 0..2 {
+        point = moved.touched_point(&mut touched, |touched| {
+            count += 1;
+            touched.lay_out(&mut ElementLayouts::new(&mut LineHost(&mut platform)))
+        });
+    }
+    Ok((point, count))
+}
+
+#[test]
+fn a_finger_stays_on_the_character_that_it_landed_on() -> Result {
+    let long = "a".repeat(30);
+    for (text, point, piece, moved) in [
+        ("aa aa", (7.0, 5.0), "\n\nb", (Some((7.0, 5.0)), 0)),
+        ("aa aa", (20.0, 5.0), &long, (Some((5.0, 15.0)), 1)),
+        ("aa &am", (2.0, 5.0), "p; c", (Some((2.0, 5.0)), 1)),
+        ("aa &am", (25.0, 5.0), "p; c", (None, 1)),
+    ] {
+        assert_eq!(moved_finger(text, point, piece)?, moved, "{text:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_selection_that_goes_on_in_the_next_document_holds_the_text_that_arrives() -> Result {
     let mut document = WrittenDocument::new(None)?;
@@ -568,6 +609,20 @@ fn a_caret_passes_a_formula_that_wraps() -> Result {
     };
     let lines = [5.0, 15.0, 25.0, 35.0].map(&mut line_at);
     assert_eq!(lines, [0..61, 2..61, 2..61, 2..63].map(Some));
+    Ok(())
+}
+
+/// The space and the joiner after it are one character, and the next line starts between them.
+#[test]
+fn a_caret_moves_by_a_line_to_a_whole_character() -> Result {
+    let layout = lay_out("a \u{200D}aaaaaaaaaaaaaaaaaaa", true, None)?;
+    let mut kept = KeptText(&layout);
+    let mut text = DocumentText::new(&layout, &[], &mut kept);
+    let start = caret(&layout, 0, 0)?;
+    let below = text.caret_below(start, 0.0).ok_or("no line")?;
+    assert_eq!(below, caret(&layout, 0, 3)?);
+    let above = text.caret_above(below, 1000.0).ok_or("no line")?;
+    assert_eq!(above, caret(&layout, 0, 1)?);
     Ok(())
 }
 

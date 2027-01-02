@@ -36,7 +36,7 @@ use rork_markdown_layout::font_state::{
     self, CheckedLineGroups, DisplayList, FontFallback, FontState, Host, ParagraphFormula,
     ParagraphText,
 };
-use rork_markdown_layout::geometry::{Affinity, LineGroups, Point, Position, Rect};
+use rork_markdown_layout::geometry::{Affinity, LineGroups, Position, Rect};
 use rork_markdown_layout::language::Languages;
 use rork_markdown_layout::shape::{FeatureSetting, FontInstance, FontMatrix, FontMetrics};
 use rork_markdown_layout::typesetter::{
@@ -93,14 +93,16 @@ pub use document::{
     RMD_CODE_EVENT_CODE_CHANGED, RMD_CODE_EVENT_COLORS_DROPPED, RMD_CODE_EVENT_VIEW_ADDED,
     RMD_CODE_EVENT_VIEW_REMOVED, RMD_FADE_DURATION, RMD_FADING_BLOCK, RMD_FADING_FORMULA,
     RMD_FADING_IMAGE, RMD_KEPT_FRAGMENTS_ALL, RMD_KEPT_FRAGMENTS_NONE,
-    RMD_KEPT_FRAGMENTS_SELECTED_OR_LONG, RmdCardKind, RmdCardPlace, RmdCodeEvent, RmdCodeEventKind,
-    RmdDocumentExtent, RmdDocumentLayout, RmdDocumentLayoutChange, RmdDocumentLayoutState,
-    RmdDroppedLayouts, RmdFadeArea, RmdFades, RmdFadesUpdate, RmdFadingKind, RmdFragmentId,
-    RmdFrame, RmdKeptFragments, RmdPlacedBlock, RmdPlacedFragment, RmdQuoteRule, RmdRecentLayouts,
-    RmdTaskReach, RmdTouchCard, RmdTouchedLink, RmdTouchedTaskBox, RmdViewHeight, RmdVisibleArea,
-    RmdVisibleAreaOptions, rmd_document_layout_apply, rmd_document_layout_awaits_heights_for_width,
+    RMD_KEPT_FRAGMENTS_SELECTED_OR_LONG, RmdCardKind, RmdCardPlace, RmdCaret, RmdCodeEvent,
+    RmdCodeEventKind, RmdDocumentExtent, RmdDocumentLayout, RmdDocumentLayoutChange,
+    RmdDocumentLayoutState, RmdDroppedLayouts, RmdFadeArea, RmdFades, RmdFadesUpdate,
+    RmdFadingKind, RmdFragmentId, RmdFrame, RmdKeptFragments, RmdPlacedBlock, RmdPlacedFragment,
+    RmdQuoteRule, RmdRecentLayouts, RmdSelectedTexts, RmdTaskReach, RmdTouchCard, RmdTouchedLink,
+    RmdTouchedTaskBox, RmdTouchedText, RmdViewHeight, RmdVisibleArea, RmdVisibleAreaOptions,
+    rmd_document_layout_apply, rmd_document_layout_awaits_heights_for_width,
     rmd_document_layout_block, rmd_document_layout_block_fragments, rmd_document_layout_blocks,
-    rmd_document_layout_card_place, rmd_document_layout_code,
+    rmd_document_layout_card_place, rmd_document_layout_caret_at, rmd_document_layout_caret_frame,
+    rmd_document_layout_character_at, rmd_document_layout_code,
     rmd_document_layout_code_colors_changed, rmd_document_layout_code_views_changed,
     rmd_document_layout_create, rmd_document_layout_did_draw,
     rmd_document_layout_did_show_first_screen, rmd_document_layout_discard_lines,
@@ -108,22 +110,26 @@ pub use document::{
     rmd_document_layout_fragment_above, rmd_document_layout_fragment_below,
     rmd_document_layout_fragments, rmd_document_layout_free,
     rmd_document_layout_has_current_layout, rmd_document_layout_has_link,
-    rmd_document_layout_height_at_width, rmd_document_layout_images_changed,
-    rmd_document_layout_install, rmd_document_layout_is_height_estimated,
-    rmd_document_layout_keep_heights_off_screen, rmd_document_layout_layout_from_top,
+    rmd_document_layout_height_at_width, rmd_document_layout_hold_selection,
+    rmd_document_layout_images_changed, rmd_document_layout_install,
+    rmd_document_layout_is_height_estimated, rmd_document_layout_keep_heights_off_screen,
+    rmd_document_layout_kept_selection, rmd_document_layout_layout_from_top,
     rmd_document_layout_layout_visible, rmd_document_layout_link_at,
-    rmd_document_layout_measure_views_again, rmd_document_layout_needs_layout,
+    rmd_document_layout_measure_views_again, rmd_document_layout_move_caret,
+    rmd_document_layout_needs_layout, rmd_document_layout_position_order,
     rmd_document_layout_restore_lines, rmd_document_layout_set_highlighted_lines,
     rmd_document_layout_set_view_heights, rmd_document_layout_set_visible_area,
     rmd_document_layout_set_width_and_style, rmd_document_layout_share_blocks,
     rmd_document_layout_state, rmd_document_layout_take_dropped, rmd_document_layout_take_events,
     rmd_document_layout_take_job, rmd_document_layout_task_box_at,
+    rmd_document_layout_touched_point, rmd_document_layout_touched_text,
     rmd_document_layout_update_heights_off_screen, rmd_document_layout_view_is_ready,
     rmd_document_layout_wait_for_blocks, rmd_document_layout_wait_for_edit,
-    rmd_document_layout_wait_for_growth, rmd_dropped_layouts_free,
-    rmd_dropped_layouts_release_next, rmd_fades_areas, rmd_fades_create, rmd_fades_forget,
-    rmd_fades_free, rmd_fades_start, rmd_fades_update, rmd_recent_layouts_add,
-    rmd_recent_layouts_create, rmd_recent_layouts_free,
+    rmd_document_layout_wait_for_growth, rmd_document_layout_whole_characters,
+    rmd_dropped_layouts_free, rmd_dropped_layouts_release_next, rmd_fades_areas, rmd_fades_create,
+    rmd_fades_forget, rmd_fades_free, rmd_fades_start, rmd_fades_update, rmd_recent_layouts_add,
+    rmd_recent_layouts_create, rmd_recent_layouts_free, rmd_selected_texts_create,
+    rmd_selected_texts_free, rmd_touched_text_free,
 };
 pub use document_style::{
     RmdBlockStyle, RmdDocumentStyle, RmdDocumentStyleValues, rmd_document_style_create,
@@ -870,16 +876,6 @@ pub struct RmdTextPosition {
     pub affinity: RmdAffinity,
 }
 
-/// A point in a paragraph's coordinates, in points from its top left corner, with y growing down.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[repr(C)]
-pub struct RmdPoint {
-    /// The distance from the paragraph's left edge.
-    pub x: f32,
-    /// The distance from the paragraph's top.
-    pub y: f32,
-}
-
 /// A rectangle in a paragraph's coordinates, in points from its top left corner, with y growing
 /// down.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1577,62 +1573,6 @@ pub unsafe extern "C" fn rmd_display_list_line_group_bytes(
         panic_if_selected(Function::DisplayListLineGroupBytes);
         *out_bytes = line_group.as_ptr();
         *out_len = line_group.len();
-        RMD_OK
-    })
-}
-
-/// Finds the text position whose caret lies nearest a point.
-///
-/// The point's height picks a line, the one whose band holds it, or the first or last line when the
-/// point lies above or below them all. A line's band reaches from the top of its box to the top of
-/// the next line, or to the bottom of its box for the last line. The caret on that line nearest the
-/// point's x wins. When several lie as near, the smallest offset wins, and of one offset's two
-/// positions the downstream one does. At the end of a line that wraps, the position is upstream,
-/// because only that position puts its caret on the line. No position falls inside a formula, and a
-/// point over a formula gives the nearer of the formula's outer edges that its line holds, or the
-/// formula's start when the line holds neither. A display list without lines gives offset 0,
-/// downstream.
-///
-/// The call returns `RMD_INVALID_ARGUMENT` when `display_list` or `out_position` is null, and
-/// when a coordinate of the point is not a number. It borrows `display_list` only while it runs.
-/// A panic leaves `*out_position` at offset 0, downstream.
-///
-/// # Safety
-///
-/// `display_list` is null or a display list from the core that is not being freed. `out_position`
-/// is null or points to aligned storage for a text position, which may be uninitialized and which
-/// nothing else reads or writes during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rmd_display_list_closest_position(
-    display_list: Option<&RmdDisplayList>,
-    point: RmdPoint,
-    out_position: Option<&mut MaybeUninit<RmdTextPosition>>,
-) -> RmdStatus {
-    guarded(RMD_PANIC, || {
-        let out_position = clear(out_position, RmdTextPosition::default());
-        let (Some(display_list), Some(out_position)) = (display_list, out_position) else {
-            return RMD_INVALID_ARGUMENT;
-        };
-        if point.x.is_nan() || point.y.is_nan() {
-            return RMD_INVALID_ARGUMENT;
-        }
-        panic_if_selected(Function::DisplayListClosestPosition);
-        let point = Point {
-            x: point.x,
-            y: point.y,
-        };
-        if let Some(position) = CheckedLineGroups::new(&display_list.display_list)
-            .geometry()
-            .closest_position(point)
-        {
-            *out_position = RmdTextPosition {
-                offset: position.offset,
-                affinity: match position.affinity {
-                    Affinity::Downstream => RMD_AFFINITY_DOWNSTREAM,
-                    Affinity::Upstream => RMD_AFFINITY_UPSTREAM,
-                },
-            };
-        }
         RMD_OK
     })
 }

@@ -27,7 +27,7 @@ enum PanicChecks {
             + [fontStateSetFallbackProvider(), fontStateSetBreakIterator()]
             + [graphemeClusterEnds(), displayListCreate()]
             + [displayListLineGroupCount(), displayListLineGroupBytes()]
-            + [displayListClosestPosition(), displayListCaretRect()]
+            + [displayListCaretRect()]
             + [displayListSelectionRects(), displayListLineRects()]
             + [displayListGraphemeEdges(), displayListFormulasShownAsSource()]
             + [displayListFree()]
@@ -434,31 +434,6 @@ enum PanicChecks {
             rmd_display_list_line_group_bytes(displayList, 0, &bytes, &length) == RMD_OK
                 && bytes != nil && length >= 56,
             "left a line group that could not be read once the panic was over"
-        )
-        _ = rmd_display_list_free(&displayList)
-        return check.result
-    }
-
-    private static func displayListClosestPosition() -> PanicCheck {
-        var check = Expectations(export: "rmd_display_list_closest_position")
-        var displayList = layoutDisplayList()
-        guard displayList != nil else {
-            return check.failing("could not lay out a paragraph before the check")
-        }
-        let point = RmdPoint(x: 1_000, y: 1)
-        var position = RmdTextPosition(offset: 99, affinity: RMD_AFFINITY_UPSTREAM)
-        let status = panicking(in: check.export) {
-            rmd_display_list_closest_position(displayList, point, &position)
-        }
-        check.expect(status, RMD_PANIC)
-        check.expect(
-            position.offset == 0 && position.affinity == RMD_AFFINITY_DOWNSTREAM,
-            "left the offset \(position.offset) in its output"
-        )
-        check.expect(
-            rmd_display_list_closest_position(displayList, point, &position) == RMD_OK
-                && position.offset == UInt32(paragraphText.utf16.count),
-            "found the offset \(position.offset) once the panic was over"
         )
         _ = rmd_display_list_free(&displayList)
         return check.result

@@ -8,6 +8,7 @@ use super::block::Block;
 use super::request::LARGEST_SAMPLED_SCREEN;
 use super::{
     BlockLayoutResult, DocumentLayout, Fragment, FragmentId, FrameHost, LARGEST_FRAME_ELEMENT,
+    take_serial,
 };
 use crate::fragment::FragmentLines;
 
@@ -151,7 +152,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
         placed.fragment = fragment;
         block.lacking_count -= 1;
         if has_moved {
-            let serial = self.take_serial();
+            let serial = take_serial();
             self.changed.add(index);
             let block = &mut self.blocks[index];
             block.fragments[position].serial = serial;

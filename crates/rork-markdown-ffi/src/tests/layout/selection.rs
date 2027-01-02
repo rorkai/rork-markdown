@@ -1,0 +1,256 @@
+//! Tests of the exports that find the places of a selection.
+
+use super::document::{TestDocument, output, value};
+use super::*;
+
+/// The texts of a selection, which are freed when this is dropped.
+struct Texts(*mut RmdSelectedTexts);
+
+impl Texts {
+    fn new() -> Self {
+        Self(rmd_selected_texts_create())
+    }
+
+    fn get(&self) -> Option<&RmdSelectedTexts> {
+        // SAFETY: The texts live until this is dropped.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl Drop for Texts {
+    fn drop(&mut self) {
+        // SAFETY: The texts come from this library, and nothing uses them afterward.
+        unsafe { rmd_selected_texts_free(self.0) };
+    }
+}
+
+fn document(markdown: &str) -> TestDocument {
+    let document = TestDocument::new(markdown);
+    assert_eq!(document.layout_visible(0.0..200.0).0, RMD_OK);
+    document
+}
+
+fn caret_at(document: &TestDocument, texts: &Texts, (x, y): (f64, f64)) -> RmdCaret {
+    // SAFETY: The document and the texts are valid, and there are no cards.
+    value(|caret| unsafe {
+        rmd_document_layout_caret_at(document.get(), texts.get(), x, y, ptr::null(), 0, caret)
+    })
+}
+
+fn moved(document: &TestDocument, caret: RmdCaret, count: i64, is_by_lines: bool) -> RmdCaret {
+    // SAFETY: The document and the caret are valid, and there are no cards and no texts.
+    value(|moved| unsafe {
+        let (layout, cards) = (document.get(), ptr::null());
+        rmd_document_layout_move_caret(
+            layout,
+            None,
+            Some(&caret),
+            count,
+            is_by_lines,
+            cards,
+            0,
+            moved,
+        )
+    })
+}
+
+const fn selection(start: RmdDocumentPosition, end: RmdDocumentPosition) -> RmdDocumentSelection {
+    RmdDocumentSelection {
+        start,
+        end,
+        has_start: true,
+        has_end: true,
+    }
+}
+
+#[test]
+fn a_caret_lies_at_a_point_and_moves() {
+    let document = document("ab cd\n\nef\n");
+    let texts = Texts::new();
+    let first = caret_at(&document, &texts, (11.0, 5.0));
+    assert_eq!(first.position.offset, 2);
+    let (mut frame, mut has_frame) = (MaybeUninit::uninit(), MaybeUninit::uninit());
+    // SAFETY: The document, the texts and the caret are valid, and there are no cards.
+    let status = unsafe {
+        rmd_document_layout_caret_frame(
+            document.get(),
+            texts.get(),
+            Some(&first),
+            2.0,
+            ptr::null(),
+            0,
+            Some(&mut frame),
+            Some(&mut has_frame),
+        )
+    };
+    // SAFETY: The call wrote both outputs.
+    let (frame, has_frame) = unsafe { (frame.assume_init(), has_frame.assume_init()) };
+    assert_eq!((status, has_frame), (RMD_OK, true));
+    assert_eq!((frame.left, frame.right), (10.0, 12.0));
+
+    let below = moved(&document, first, 1, true);
+    assert_ne!(below.position.fragment, first.position.fragment);
+    assert_eq!(below.position.offset, 2);
+    assert_eq!(moved(&document, below, -1, true), first);
+    assert_eq!(moved(&document, first, 2, true), RmdCaret::default());
+    assert_eq!(moved(&document, first, 4, false).position.offset, 0);
+    assert_eq!(moved(&document, below, -3, false).position.offset, 5);
+
+    // SAFETY: The document is valid, and there are no cards and no texts.
+    let range: RmdDocumentSelection = value(|range| unsafe {
+        rmd_document_layout_character_at(document.get(), None, 7.0, 5.0, ptr::null(), 0, range)
+    });
+    assert_eq!((range.start.offset, range.end.offset), (1, 2));
+    assert!(range.has_start && range.has_end);
+
+    let (mut order, mut has_order) = (MaybeUninit::uninit(), MaybeUninit::uninit());
+    for (one, other, expected) in [(first, below, (-1, true)), (below, first, (1, true))] {
+        // SAFETY: The document is valid, and the outputs point to storage.
+        let order = unsafe {
+            let (one, other) = (one.position, other.position);
+            let (out, has_out) = (Some(&mut order), Some(&mut has_order));
+            rmd_document_layout_position_order(document.get(), one, other, out, has_out);
+            (order.assume_init(), has_order.assume_init())
+        };
+        assert_eq!(order, expected);
+    }
+}
+
+/// The paragraph in the middle is too long for a frame and waits for a job.
+#[test]
+fn a_caret_passes_text_that_is_not_laid_out() {
+    let document = TestDocument::new(&format!("ab\n\n{}\n\ncd\n", "word ".repeat(600)));
+    assert_eq!(document.layout_visible(0.0..10_000.0).0, RMD_OK);
+    let texts = Texts::new();
+    let first = caret_at(&document, &texts, (0.0, 5.0));
+    let last = caret_at(&document, &texts, (100.0, 9_000.0));
+    assert_eq!(last.position.offset, 2);
+    for (count, is_by_lines) in [(3, false), (1, true)] {
+        let below = moved(&document, first, count, is_by_lines);
+        assert_eq!(below.position.fragment, last.position.fragment);
+        assert_eq!(moved(&document, below, -count, is_by_lines), first);
+    }
+    assert_eq!(moved(&document, last, 1, false), RmdCaret::default());
+}
+
+/// The document keeps the lines of its long paragraph, and a view shows only its first one again.
+#[test]
+fn a_caret_passes_text_whose_lines_are_gone() {
+    let mut document = TestDocument::new(&format!("ab\n\ncd\n\n{}\n", "word ".repeat(600)));
+    assert_eq!(document.layout_visible(0.0..10_000.0).0, RMD_OK);
+    let job = document.take_job(false);
+    document.run(job);
+    // SAFETY: The document is valid.
+    let status = unsafe { rmd_document_layout_discard_lines(document.get()) };
+    assert_eq!(status, RMD_OK);
+    assert_eq!(document.layout_visible(0.0..5.0).0, RMD_OK);
+    let first = caret_at(&document, &Texts::new(), (0.0, 5.0));
+    for (count, is_by_lines) in [(3, false), (1, true)] {
+        let below = moved(&document, first, count, is_by_lines);
+        assert_eq!(below.position.fragment.block, 3);
+        assert_eq!(moved(&document, below, -count, is_by_lines), first);
+    }
+}
+
+/// Holds the text of a document up to an offset, adds text and returns where the selection ends then.
+fn end_after(markdown: &str, end: u32, more: &str) -> Option<u32> {
+    let mut document = document(markdown);
+    let texts = Texts::new();
+    let start = caret_at(&document, &texts, (0.0, 5.0)).position;
+    let selected = selection(
+        start,
+        RmdDocumentPosition {
+            offset: end,
+            ..start
+        },
+    );
+    // SAFETY: The document, the texts and the selection are valid.
+    let ask = |document: &TestDocument, is_held: bool| unsafe {
+        let (layout, selected) = (document.get(), Some(&selected));
+        value(|found| {
+            if is_held {
+                rmd_document_layout_kept_selection(layout, texts.get(), selected, found)
+            } else {
+                rmd_document_layout_whole_characters(layout, texts.get(), selected, found)
+            }
+        })
+    };
+    assert_eq!(ask(&document, false), selected);
+    assert!(!ask(&document, true).has_end);
+    let (layout, held) = (document.get(), Some(&selected));
+    // SAFETY: The document, the texts and the selection are valid.
+    let status = unsafe { rmd_document_layout_hold_selection(layout, texts.get(), held) };
+    assert_eq!(status, RMD_OK);
+    assert_eq!(ask(&document, true), selected);
+
+    document.append(more);
+    let job = document.take_job(false);
+    document.run(job);
+    let kept = ask(&document, true);
+    assert_eq!(kept.has_start, kept.has_end);
+    kept.has_end.then_some(kept.end.offset)
+}
+
+#[test]
+fn a_selection_goes_on_while_the_text_before_its_ends_stays() {
+    assert_eq!(end_after("One two", 7, " three"), Some(7));
+    assert_eq!(end_after("One cafe", 8, "\u{301} two"), Some(9));
+    assert_eq!(end_after("One &amp", 4, "; two"), Some(4));
+    assert_eq!(end_after("One &amp", 7, "; two"), None);
+}
+
+#[test]
+fn a_finger_stays_on_the_character_that_it_landed_on() {
+    let mut document = document("One two");
+    // SAFETY: The document is valid, and there are no cards.
+    let touched = value(|touched| unsafe {
+        rmd_document_layout_touched_text(document.get(), 22.0, 5.0, ptr::null(), 0, touched)
+    });
+    document.append("three four five six seven");
+    let job = document.take_job(false);
+    document.run(job);
+    let (mut y, mut has_point) = (MaybeUninit::uninit(), MaybeUninit::uninit());
+    // SAFETY: The document and the touch are valid, and the call writes its outputs.
+    let (x, y, has_point) = unsafe {
+        let x = value(|x| {
+            let (layout, touched) = (document.get(), touched.as_ref());
+            let outputs = (Some(&mut y), Some(&mut has_point));
+            rmd_document_layout_touched_point(layout, None, touched, x, outputs.0, outputs.1)
+        });
+        (x, y.assume_init(), has_point.assume_init())
+    };
+    assert_eq!((x, y, has_point), (22.0, 5.0, true));
+    // SAFETY: The touch comes from this library, and nothing uses it afterward.
+    unsafe { rmd_touched_text_free(touched) };
+}
+
+#[test]
+fn the_places_of_a_selection_need_their_arguments() {
+    let document = document("ab\n");
+    let (layout, cards) = (document.get(), ptr::null());
+    let none = (RMD_INVALID_ARGUMENT, RmdCaret::default());
+    // SAFETY: Null arguments need nothing else, and the other ones are valid.
+    unsafe {
+        let caret =
+            output(|caret| rmd_document_layout_caret_at(None, None, 0.0, 0.0, cards, 0, caret));
+        assert_eq!(caret, none);
+        let caret =
+            output(|caret| rmd_document_layout_caret_at(layout, None, 0.0, 0.0, cards, 1, caret));
+        assert_eq!(caret, none);
+        let caret = output(|caret| {
+            rmd_document_layout_caret_at(layout, None, f64::NAN, 0.0, cards, 0, caret)
+        });
+        assert_eq!(caret, (RMD_OK, RmdCaret::default()));
+        let caret = output(|caret| {
+            rmd_document_layout_move_caret(layout, None, None, 1, false, cards, 0, caret)
+        });
+        assert_eq!(caret, none);
+        let selected = RmdDocumentSelection::default();
+        let kept =
+            output(|kept| rmd_document_layout_kept_selection(layout, None, Some(&selected), kept));
+        assert_eq!(kept, (RMD_INVALID_ARGUMENT, selected));
+        let status = rmd_document_layout_hold_selection(layout, None, Some(&selected));
+        assert_eq!(status, RMD_INVALID_ARGUMENT);
+        rmd_selected_texts_free(ptr::null_mut());
+    }
+}

@@ -167,20 +167,22 @@ func offsetsWithoutATextKitStopShareTheStartCaret(sample: CaretSample) throws {
     #expect(inside.isEmpty, "the core has a caret stop at \(inside)")
 }
 
+@MainActor
 @Test(
-    "The position nearest a caret at the middle of its line has that caret",
+    "The place closest to a caret at the middle of its line has that caret",
     arguments: CaretSample.all + [CaretSample.burmese]
 )
-func closestPositionToACaretHasThatCaret(sample: CaretSample) throws {
-    let displayList = try coreDisplayList(sample.text)
-    let lines = displayList.lineGroups.flatMap(\.lines)
-    try #require(lines.count == 1)
-    let middle = CGFloat(lines[0].top + lines[0].height / 2)
+func placeClosestToACaretHasThatCaret(sample: CaretSample) throws {
+    let document = TestDocument([.paragraph([.text(sample.text)])])
+    let text = try document.texts(width: lineWidth, fonts: CoreFontState())[0]
+    try #require(text.layout.lines.count == 1)
+    let middle = text.layout.lines[0].bounds.midY
     for caret in try textKitCarets(sample.text) {
-        let rect = try displayList.caretRect(for: caret.position)
-        let closest = try displayList.closestPosition(to: CGPoint(x: rect.midX, y: middle))
+        let (offset, affinity) = (caret.position.offset, caret.position.affinity)
+        let rect = text.caretRect(at: offset, isUpstream: affinity == .upstream)
+        let closest = try #require(text.caret(closestTo: CGPoint(x: rect.minX, y: middle)))
         #expect(
-            try displayList.caretRect(for: closest) == rect,
+            text.caretRect(at: closest.offset, isUpstream: closest.isUpstream) == rect,
             "\(caret.position) found \(closest)"
         )
     }

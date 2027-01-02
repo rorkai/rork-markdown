@@ -8,7 +8,7 @@ use rork_markdown_core::RecordKind;
 
 use super::block::Block;
 use super::elements::CodeExcerpt;
-use super::{DocumentLayout, DocumentLayoutChange, Host};
+use super::{DocumentLayout, DocumentLayoutChange, Host, take_serial};
 use crate::content::{LINES_PER_ELEMENT, TextElement};
 use crate::fragment::FragmentLines;
 
@@ -316,7 +316,7 @@ impl<T: FragmentLines> DocumentLayout<T> {
             return height_changed;
         }
         let view = CodeView {
-            serial: self.take_serial(),
+            serial: take_serial(),
             kind,
             language: self.blocks[index].elements.code_language().map(Box::from),
             is_ready: false,

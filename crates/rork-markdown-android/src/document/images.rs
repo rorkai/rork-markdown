@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use rork_markdown_layout::document::KeptTexts;
 use rork_markdown_layout::element_layout::ElementLayouts;
 use rork_markdown_layout::images::{Image, ImageSizes};
 
-use super::selection::KeptTexts;
 use super::{Document, count, text, with_document};
 use crate::call;
 use crate::drawing::whole;

@@ -467,9 +467,22 @@ pub fn grapheme_cluster_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
 ///
 /// The answer takes no search. It is `true` for two characters that never share a cluster with a
 /// character like them, such as the letters of most alphabets, Chinese and Japanese characters and
-/// syllables of Hangul. For all others it is `false`, and only
-/// [`grapheme_cluster_ends`] can tell.
+/// syllables of Hangul. It is also `true` before a space, even after a letter that can join the next
+/// one, as in Devanagari. Only a prepended character, such as an Arabic number sign, takes the space
+/// into its own cluster. For all others it is `false`, and only [`grapheme_cluster_ends`] can tell.
 pub(crate) const fn always_divides(before: char, after: char) -> bool {
+    const fn may_take_a_space(character: char) -> bool {
+        matches!(
+            character,
+            '\u{600}'..='\u{605}'
+                | '\u{6DD}'
+                | '\u{70F}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8E2}'
+                | '\u{D4E}'
+                | '\u{11000}'..='\u{11FFF}'
+        )
+    }
     const fn stands_alone(character: char) -> bool {
         matches!(
             character,
@@ -487,7 +500,7 @@ pub(crate) const fn always_divides(before: char, after: char) -> bool {
                 | '\u{FF01}'..='\u{FF9D}'
         )
     }
-    stands_alone(before) && stands_alone(after)
+    stands_alone(before) && stands_alone(after) || after == ' ' && !may_take_a_space(before)
 }
 
 /// U+FFFC OBJECT REPLACEMENT CHARACTER, which holds the place of an attachment in the text, as
@@ -1271,5 +1284,17 @@ mod tests {
         }
         assert!(always_divides('。', '今'));
         assert!(!always_divides('e', '\u{301}'));
+    }
+
+    #[test]
+    fn a_space_shares_a_cluster_only_with_a_prepended_character() {
+        let others = ('\0'..=char::MAX).filter(|&character| always_divides(character, ' '));
+        for character in others {
+            let text = format!("{character} ");
+            let ends: Vec<usize> = grapheme_cluster_ends(&text).collect();
+            assert_eq!(ends, [text.len() - 1, text.len()], "{character:?}");
+        }
+        assert!(always_divides('\u{94D}', ' '));
+        assert!(!always_divides('\u{600}', ' '));
     }
 }

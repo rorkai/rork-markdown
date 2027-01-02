@@ -403,11 +403,10 @@ func mixedDirectionQuoteRuleFollowsEachParagraph() throws {
     }
     for (index, (rules, text)) in zip(layouts[0], layouts[1]).enumerated() {
         var directions: Set<Bool> = []
-        for (lineIndex, line) in text.lines.enumerated() {
+        for lineIndex in text.lines.indices {
             let rule = try #require(InkCanvas(rules, line: lineIndex).inkBounds)
             let ink = try #require(InkCanvas(text, line: lineIndex).inkBounds)
-            let middle = CGPoint(x: text.width / 2, y: line.bounds.midY)
-            let isRightToLeft = text.isRightToLeft(at: text.offset(closestTo: middle))
+            let isRightToLeft = text.isRightToLeft(at: text.start(ofLine: lineIndex))
             directions.insert(isRightToLeft)
             #expect(
                 isRightToLeft ? rule.minX >= ink.maxX : rule.maxX <= ink.minX,

@@ -153,33 +153,6 @@ package struct CoreDisplayList: Sendable {
         self.owner = owner
     }
 
-    /// Returns the position whose caret lies nearest a point.
-    ///
-    /// The point's height picks a line, the one whose band holds it, or the first or last line
-    /// when the point lies above or below them all. A line's band reaches from the top of its box
-    /// to the top of the next line. The caret on that line nearest the point's x wins. When several
-    /// lie as near, the smallest offset wins, and of one offset's two positions the downstream one
-    /// does. At the end of a line that wraps, the position is upstream. A paragraph without lines
-    /// gives offset 0.
-    ///
-    /// - Throws: ``CoreFontState/Failure/status(_:)`` if a coordinate of the point is not a
-    ///   number.
-    package func closestPosition(to point: CGPoint) throws(CoreFontState.Failure) -> TextPosition {
-        var position = RmdTextPosition()
-        let status = rmd_display_list_closest_position(
-            displayList,
-            RmdPoint(x: Float(point.x), y: Float(point.y)),
-            &position
-        )
-        guard status == RMD_OK else {
-            throw .status(status)
-        }
-        return TextPosition(
-            offset: Int(position.offset),
-            affinity: position.affinity == RMD_AFFINITY_UPSTREAM ? .upstream : .downstream
-        )
-    }
-
     /// Returns the caret of a position, a rectangle 0 points wide that crosses its line's band and
     /// ink.
     ///
