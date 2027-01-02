@@ -346,10 +346,16 @@ internal class TextTapsTest {
         assertTrue(opened.all { it.hasCategory(Intent.CATEGORY_BROWSABLE) })
     }
 
-    /** Android throws an exception for each of these addresses, which the view has to catch. */
+    /**
+     * Android throws an exception for each of these addresses, which the view has to catch.
+     *
+     * An intent holds less than 1 MB. A letter of the address takes one byte of it on Android 14 and two
+     * bytes on Android 10. The address is not longer than that needs, because the heap of a test can
+     * end at 16 MB.
+     */
     @Test
     fun anAddressThatAndroidRefusesDoesNothing() = onMainThread {
-        val long = "https://example.com/" + "a".repeat(2_000_000)
+        val long = "https://example.com/" + "a".repeat(1_100_000)
         for (address in listOf("no-such-app:address", long)) {
             val view = viewOf("[Address]($address)")
             view.setOnLinkClickListener { _, uri -> uris.add(uri.toString()) && false }
