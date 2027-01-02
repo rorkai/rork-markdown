@@ -1046,20 +1046,28 @@ package final class DocumentLayout {
     ///     left edge of the document before the card scrolls. Without it, the images of all columns
     ///     count.
     /// - Returns: The images.
+    /// - Note: A text can have thousands of images on a screen. The method uses loops, because Swift
+    ///   checks the main actor in each call of a closure here. Without them, a frame with 10,000
+    ///   images took twice the instructions (iOS 27.2 simulator, 2027-01-02).
     package func images(
         in rect: CGRect,
         onCards content: (CardID) -> Range<CGFloat> = { _ in -.infinity ..< .infinity }
     ) -> [PlacedImage] {
-        fragments(in: rect).flatMap { fragment in
+        var placed: [PlacedImage] = []
+        for fragment in fragments(in: rect) {
             let columns = fragment.card.map(content) ?? -.infinity ..< .infinity
-            return fragment.layout.images.lazy.filter {
-                let frame = $0.frame.offsetBy(dx: 0, dy: fragment.top)
-                return frame.maxY > rect.minY && frame.minY < rect.maxY
-                    && frame.maxX > columns.lowerBound && frame.minX < columns.upperBound
-            }.map {
-                PlacedImage($0, fragmentTop: fragment.top, card: fragment.card)
+            for image in fragment.layout.images {
+                let frame = image.frame.offsetBy(dx: 0, dy: fragment.top)
+                if frame.maxY > rect.minY, frame.minY < rect.maxY,
+                    frame.maxX > columns.lowerBound, frame.minX < columns.upperBound
+                {
+                    placed.append(
+                        PlacedImage(image, fragmentTop: fragment.top, card: fragment.card)
+                    )
+                }
             }
         }
+        return placed
     }
 
     /// Finds the block backgrounds that overlap an area of the document.

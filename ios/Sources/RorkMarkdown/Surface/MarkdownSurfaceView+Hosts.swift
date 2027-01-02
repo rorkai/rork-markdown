@@ -125,26 +125,47 @@ extension MarkdownSurfaceView {
 
     /// Shows the views of the images near the visible area over their boxes and drops the others.
     ///
-    /// The pass makes the views of all images on screen that lack one, so that an image whose
-    /// content is at hand, such as in a cache of the app, never shows an empty box first. The views
-    /// of the other images wait for the ``idleQueue``.
+    /// The pass makes the views of the images that came on screen, so that an image whose content is
+    /// at hand, such as in a cache of the app, does not show an empty box first. The views of the
+    /// other images wait for the ``idleQueue``.
+    ///
+    /// If more images come on screen than the ``ImageViewLimit`` allows for a frame, the others wait
+    /// for the queue as well. Only the images nearest to what the reader sees get a view, as many as
+    /// the limit leaves for the surface.
     func updateImages(
         in area: CGRect,
         visible: CGRect,
         of layout: DocumentLayout,
         scale: CGFloat
     ) {
-        let images = imagesWithViews(in: area, of: layout)
-        guard !images.isEmpty || !imageHosts.isEmpty else {
+        let near = nearImages(in: area, of: layout)
+        let putOff = imagesPutOff
+        imagesPutOff = []
+        waitsForImageRoom = false
+        let earlierInSight = imagesInSight
+        imagesInSight = 0
+        if !isInHiddenView {
+            for image in near where isInSight(image, in: visible) {
+                imagesInSight += 1
+            }
+        }
+        if imagesInSight < earlierInSight {
+            idleQueue.imageViewLimit.giveRoom()
+        }
+        guard !near.isEmpty || !imageHosts.isEmpty else {
             return
         }
-        for id in Set(imageHosts.keys).subtracting(images.map(\.id)) {
-            removeImageHost(of: id)
-        }
+        let share = idleQueue.imageViewLimit.share(of: self)
+        let images = nearest(share, of: near, to: visible)
+        removeImageHosts(except: Set(images.map(\.id)))
+        var waits = false
         for image in images {
-            guard let host = imageHosts[image.id] ?? makeImageHost(for: image, in: visible) else {
-                hasWaitingImages = true
-                idleQueue.add(self)
+            let isPutOff = putOff.contains(image.id)
+            guard
+                let host = imageHosts[image.id]
+                    ?? (isPutOff ? nil : makeImageHost(for: image, in: visible))
+            else {
+                waits = true
                 continue
             }
             host.show(image)
@@ -161,15 +182,43 @@ extension MarkdownSurfaceView {
                 host.view.layoutIfNeeded()
             }
         }
+        if waits {
+            hasWaitingImages = true
+            idleQueue.add(self)
+        }
+        waitsForImageRoom = images.count < near.count && share < ImageViewLimit.perSurface
+        if waits || images.count < near.count {
+            for image in near where imageHosts[image.id] == nil && isInSight(image, in: visible) {
+                imagesPutOff.insert(image.id)
+            }
+        }
     }
 
-    /// Returns the images in an area of the document that get a view.
+    /// Returns at most a number of images, which are the nearest to what the reader sees, in the order
+    /// of the document.
+    private func nearest(
+        _ limit: Int,
+        of images: [PlacedImage],
+        to visible: CGRect
+    ) -> [PlacedImage] {
+        guard images.count > limit else {
+            return images
+        }
+        var order: [(distance: CGFloat, index: Int)] = []
+        for (index, image) in images.enumerated() {
+            order.append((distance(of: image, from: visible), index))
+        }
+        order.sort(by: <)
+        return order.prefix(limit).map(\.index).sorted().map { images[$0] }
+    }
+
+    /// Returns the images in an area of the document that can get a view.
     ///
     /// The lines of a text end at the edge of the screen, but the text decides how many columns a table
-    /// has. So only the images within half the card's width of what the reader sees get a view, as for
-    /// the tiles, and the others wait until the card scrolls there. The images on a card that has no
-    /// view yet wait for the layout pass that shows the card.
-    private func imagesWithViews(in area: CGRect, of layout: DocumentLayout) -> [PlacedImage] {
+    /// has. So only the images within half the card's width of what the reader sees can get a view, as
+    /// for the tiles, and the others wait until the card scrolls there. The images on a card that has
+    /// no view yet wait for the layout pass that shows the card.
+    private func nearImages(in area: CGRect, of layout: DocumentLayout) -> [PlacedImage] {
         layout.images(in: area) { id in
             guard let visible = cardViews[id]?.visibleContent else {
                 return 0..<0
@@ -205,22 +254,37 @@ extension MarkdownSurfaceView {
         )
     }
 
-    /// Makes the view of an image that the reader sees, or returns `nil` for any other image.
+    /// Makes the view of an image that came on screen, or returns `nil` for any other image and after
+    /// the last view that the layout of the current frame makes.
     private func makeImageHost(for image: PlacedImage, in visible: CGRect) -> ImageHost? {
-        let card = image.card.flatMap { cardViews[$0] }
-        let isBesideScreen =
-            card.map { !$0.visibleContent.overlaps(image.frame.minX..<image.frame.maxX) } ?? false
-        return Self.isOnScreen(image.frame, in: visible) && !isBesideScreen
-            ? makeImageHost(for: image) : nil
+        let isMade =
+            isInSight(image, in: visible)
+            && idleQueue.imageViewLimit.takesView(in: idleQueue.currentFrame)
+        return isMade ? makeImageHost(for: image) : nil
     }
 
-    /// Returns how far in points an image lies from what the reader sees, above, below or beside it.
+    /// Returns whether the reader sees any part of an image, also if its card is scrolled.
+    private func isInSight(_ image: PlacedImage, in visible: CGRect) -> Bool {
+        let content = image.card.flatMap { cardViews[$0]?.visibleContent }
+        return Self.isOnScreen(image.frame, in: visible)
+            && content?.overlaps(image.frame.minX..<image.frame.maxX) ?? true
+    }
+
+    /// Returns how far in points an image lies from what the reader sees, above, below or beside it, or
+    /// 0 only if the reader sees a part of it.
     private func distance(of image: PlacedImage, from visible: CGRect) -> CGFloat {
+        guard !isInSight(image, in: visible) else {
+            return 0
+        }
         let content = image.card.flatMap { cardViews[$0]?.visibleContent }
         let beside = content.map {
             max(0, $0.lowerBound - image.frame.maxX, image.frame.minX - $0.upperBound)
         }
-        return max(Self.distance(of: image.frame, from: visible), beside ?? 0)
+        return max(
+            .leastNonzeroMagnitude,
+            Self.distance(of: image.frame, from: visible),
+            beside ?? 0
+        )
     }
 
     private func makeImageHost(for image: PlacedImage) -> ImageHost {
@@ -236,11 +300,17 @@ extension MarkdownSurfaceView {
         return host
     }
 
-    func removeImageHost(of id: UInt32) {
-        guard let host = imageHosts.removeValue(forKey: id) else {
+    /// Removes the views of the images other than some, which gives their room to other images.
+    func removeImageHosts(except kept: Set<UInt32> = []) {
+        let removed = imageHosts.filter { !kept.contains($0.key) }
+        guard !removed.isEmpty else {
             return
         }
-        remove(host.view, of: host.controller)
+        for (id, host) in removed {
+            imageHosts[id] = nil
+            remove(host.view, of: host.controller)
+        }
+        idleQueue.imageViewLimit.giveRoom()
     }
 
     /// The hosting controllers of the SwiftUI views that renderers draw.
@@ -306,18 +376,32 @@ extension MarkdownSurfaceView {
 
     /// Makes the view of the nearest image that waits for one and lays it out hidden.
     ///
-    /// - Returns: `false` if no image waits.
+    /// The images with a view are always the nearest ones. So while the ``ImageViewLimit`` leaves the
+    /// surface another view, the nearest image without one is the next to get it.
+    ///
+    /// - Returns: `false` if no image waits, or if one waits for room.
     private func makeNextImageHost() -> Bool {
         guard let layout, window != nil else {
             return false
         }
-        let visible = visibleRect()
+        let share = idleQueue.imageViewLimit.share(of: self)
+        guard imageHosts.count < share else {
+            waitsForImageRoom = share < ImageViewLimit.perSurface
+            return false
+        }
+        let visible = shownRect()
         let area = nearArea(of: visible, in: layout)
-        guard !area.isNull, !area.isEmpty,
-            let image = imagesWithViews(in: area, of: layout)
-                .filter({ imageHosts[$0.id] == nil })
-                .min(by: { distance(of: $0, from: visible) < distance(of: $1, from: visible) })
-        else {
+        guard !area.isNull, !area.isEmpty else {
+            return false
+        }
+        var nearest: (image: PlacedImage, distance: CGFloat)?
+        for image in nearImages(in: area, of: layout) where imageHosts[image.id] == nil {
+            let distance = distance(of: image, from: visible)
+            if distance < nearest?.distance ?? .infinity {
+                nearest = (image, distance)
+            }
+        }
+        guard let image = nearest?.image else {
             return false
         }
         let scale = max(1, traitCollection.displayScale)
