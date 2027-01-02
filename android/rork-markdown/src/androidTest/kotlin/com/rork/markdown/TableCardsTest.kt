@@ -115,6 +115,47 @@ internal class TableCardsTest {
         }
     }
 
+    @Test
+    fun aDragGoesOnWithTheSameTextWhenAColumnBesideItGetsWider() {
+        for ((table, direction) in listOf(TABLE to 1, ARABIC_TABLE to -1)) {
+            val view = viewOf(table)
+            val workers = TestWorkers()
+            onMainThread { view.document!!.withWorkers(workers) }
+            TestScreen(view).use { screen ->
+                screen.touch(MotionEvent.ACTION_DOWN, 360f, 40f)
+                screen.touch(MotionEvent.ACTION_MOVE, 360f - 300 * direction, 40f)
+                val offset = screen.onScreen { view.offset() }
+                val growth = screen.widenFirstColumn(view, workers)
+                assertEquals(offset + growth * direction, screen.onScreen { view.offset() })
+
+                screen.touch(MotionEvent.ACTION_MOVE, 360f - 310 * direction, 40f)
+                val moved = screen.onScreen { view.offset() }
+                assertEquals(offset + (growth + 10) * direction, moved)
+            }
+        }
+    }
+
+    /** The speed of the finger alone decides how far a fling goes, so two flings go equally far. */
+    @Test
+    fun aFlingGoesOnWithTheSameTextWhenAColumnBesideItGetsWider() {
+        for ((table, direction) in listOf(TABLE to 1, ARABIC_TABLE to -1)) {
+            fun end(grows: Boolean): Int {
+                val view = viewOf(table)
+                val workers = TestWorkers()
+                onMainThread { view.document!!.withWorkers(workers) }
+                TestScreen(view).use { screen ->
+                    screen.drag(-200f * direction, 0f, steps = 40)
+                    screen.rest()
+                    screen.frame { screen.sendDrag(-60f * direction, 0f, steps = 4) }
+                    val growth = if (grows) screen.widenFirstColumn(view, workers) else 0
+                    screen.rest()
+                    return screen.onScreen { view.offset() } - growth * direction
+                }
+            }
+            assertEquals(end(grows = false), end(grows = true))
+        }
+    }
+
     /** One slow frame can end a fling, so what follows the lift of the finger shares its frame. */
     @Test
     fun aFlingGoesOnAndATouchStopsIt() {
@@ -585,6 +626,15 @@ internal class TableCardsTest {
         lateinit var view: MarkdownView
         onMainThread { view = brightView().apply { document = MarkdownDocument(text) } }
         return view
+    }
+
+    /** Appends a row with a long first cell, and returns how many pixels wider the table gets. */
+    private fun TestScreen<*>.widenFirstColumn(view: MarkdownView, workers: TestWorkers): Int {
+        fun reach() = onScreen { view.card().offsets.run { last - first } }
+        val before = reach()
+        frame { view.document!!.append("| ${"A long first cell ".repeat(2)} |") }
+        frames { workers.runJob() }
+        return (reach() - before).also { assertTrue(it > 0) }
     }
 
     private fun MarkdownView.card(): Card = document!!.core.places(0, height).cards.first()

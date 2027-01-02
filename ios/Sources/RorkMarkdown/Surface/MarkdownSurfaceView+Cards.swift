@@ -22,10 +22,17 @@ extension MarkdownSurfaceView {
                     placed,
                     frame: frame,
                     contentOffset: cardOffsets[placed.id] ?? 0,
+                    earlierColumns: shownColumns[placed.id],
                     traits: traitCollection
                 )
                 if !placed.lacksLines, offset != cardOffsets[placed.id] ?? 0 {
                     cardOffsets[placed.id] = offset
+                }
+                if let columns = placed.tableColumns {
+                    shownColumns[placed.id] = ShownColumns(
+                        columns: columns,
+                        visibleWidth: placed.frame.width
+                    )
                 }
             }
         }
@@ -302,6 +309,7 @@ extension MarkdownSurfaceView {
     func forgetCards() {
         cardResets = layout?.resets ?? 0
         cardOffsets = [:]
+        shownColumns = [:]
         for confirmation in copyConfirmations.values {
             confirmation.cancel()
         }

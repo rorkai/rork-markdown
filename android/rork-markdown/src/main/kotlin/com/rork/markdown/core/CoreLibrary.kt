@@ -582,4 +582,20 @@ internal object CoreLibrary {
     external fun endFollowerReturnToEnd(follower: Long)
 
     external fun endFollowerFree(follower: Long)
+
+    /**
+     * Returns how far to scroll a table with other columns so that its text stays where the reader
+     * sees it.
+     *
+     * @param offset How far the table is scrolled, in pixels.
+     * @param visibleWidth How many pixels of the table the reader sees.
+     * @param earlier The columns that the [DocumentPlaces.Card] of the table had at that offset.
+     * @param latest The columns that the card has now.
+     */
+    external fun tableAdjustedOffset(
+        offset: Int,
+        visibleWidth: Int,
+        earlier: ByteArray,
+        latest: ByteArray,
+    ): Int
 }

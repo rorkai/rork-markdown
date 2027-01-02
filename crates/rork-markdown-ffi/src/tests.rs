@@ -11,6 +11,7 @@ mod code_highlights;
 mod content;
 mod layout;
 mod link_address;
+mod table;
 
 /// A parser from `rmd_parser_create`, which is freed when the host is dropped.
 struct Host {

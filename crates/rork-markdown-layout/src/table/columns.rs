@@ -140,6 +140,48 @@ impl TableColumns {
         Self::placing(widths, is_right_to_left, metrics, room)
     }
 
+    /// Returns how far to scroll the table so that its text stays where the reader sees it, once
+    /// these columns take the place of the `earlier` ones.
+    ///
+    /// An offset is how far the reader scrolled the table to the right from its start, which makes
+    /// it negative in a right-to-left table. The reader sees `visible_width` of the table from there
+    /// on. The result can lie past the end of the table, so the caller limits it to what the table
+    /// can scroll.
+    ///
+    /// The first column that shows at least half of its width keeps its place, so columns before it
+    /// that get wider or narrower move nothing after them. A column that covers the view keeps its
+    /// place too. A table that is not scrolled stays at its start, and one that turned its
+    /// direction keeps the offset.
+    #[must_use]
+    pub fn adjusted_offset(&self, offset: f64, visible_width: f64, earlier: &Self) -> f64 {
+        let sign = if earlier.is_right_to_left { -1.0 } else { 1.0 };
+        let distance = offset * sign;
+        if distance <= 0.0 || self.is_right_to_left != earlier.is_right_to_left {
+            return offset;
+        }
+        let mut moved = 0.0;
+        for (column, latest) in earlier.columns.iter().zip(&self.columns) {
+            let start = earlier.distance_to(column);
+            if start >= distance + visible_width {
+                break;
+            }
+            moved = self.distance_to(latest) - start;
+            if start + column.width / 2.0 >= distance {
+                break;
+            }
+        }
+        (distance + moved).max(0.0) * sign
+    }
+
+    /// Returns the distance from the edge where the table starts to where a column's text starts.
+    fn distance_to(&self, column: &ColumnPlace) -> f64 {
+        if self.is_right_to_left {
+            self.right - (column.left + column.width)
+        } else {
+            column.left - self.left
+        }
+    }
+
     /// Places columns side by side.
     ///
     /// Columns that are wider than their room start at its left edge, or at its right edge in a

@@ -98,6 +98,7 @@ impl WideFormula {
             top_radius: 0.0,
             offsets: 0.0..self.farthest,
             lacks_lines: false,
+            columns: Vec::new(),
         }
     }
 }

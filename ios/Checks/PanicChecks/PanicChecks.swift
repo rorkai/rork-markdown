@@ -45,7 +45,7 @@ enum PanicChecks {
             + [formulaAccessibilityCreate(), formulaAccessibilityExpression()]
             + [formulaAccessibilitySpokenForm(), formulaAccessibilityText()]
             + [formulaAccessibilityFree(), textCounts()]
-            + [tableMeasuresContents()]
+            + [tableMeasuresContents(), tableAdjustedOffset()]
             + [codeLanguageName(), codeHeaderMeasure(), codeHeaderPlace(), codeLineColors()]
             + documentLayoutChecks() + collectionLayoutChecks() + endFollowerChecks()
     }
@@ -1436,6 +1436,22 @@ enum PanicChecks {
             columns?.status == RMD_OK && columns?.count == 1,
             "failed once the panic was over"
         )
+        return check.result
+    }
+
+    private static func tableAdjustedOffset() -> PanicCheck {
+        var check = Expectations(export: "rmd_table_adjusted_offset")
+        var columns = RmdTableContents()
+        columns.scrolls = true
+        var offset = 0.0
+        let status = panicking(in: check.export) {
+            rmd_table_adjusted_offset(20, 100, &columns, &columns, &offset)
+        }
+        check.expect(status, RMD_PANIC)
+        check.expect(offset == 20, "gave the offset \(offset)")
+        offset = 0
+        check.expect(rmd_table_adjusted_offset(20, 100, &columns, &columns, &offset), RMD_OK)
+        check.expect(offset == 20, "gave the offset \(offset) once the panic was over")
         return check.result
     }
 

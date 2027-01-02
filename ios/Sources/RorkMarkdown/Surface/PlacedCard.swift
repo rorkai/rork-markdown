@@ -108,6 +108,10 @@ package struct PlacedCard {
     /// edge, or past its left edge in a right-to-left table.
     package let content: Range<CGFloat>
 
+    /// The columns of a table, or `nil` for another card and for a table without a row that has its
+    /// lines.
+    package let tableColumns: TableColumns?
+
     /// The language that the info string of a code block names, or `nil` if it names none.
     package let language: String?
 

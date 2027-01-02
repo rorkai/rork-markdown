@@ -4,8 +4,9 @@ use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::Arc;
 
-use rork_markdown_layout::table::TableMeasures;
+use rork_markdown_layout::table::{ColumnPlace, TableColumns, TableMeasures};
 
+use crate::layout::values;
 use crate::{
     Function, RMD_INVALID_ARGUMENT, RMD_OK, RMD_PANIC, RmdStatus, clear, guarded, panic_if_selected,
 };
@@ -77,6 +78,52 @@ pub unsafe extern "C" fn rmd_table_measures_contents(
     })
 }
 
+/// Returns how far to scroll a table so that its text stays where the reader sees it, once the
+/// `latest` columns take the place of the `earlier` ones.
+///
+/// An offset is how far in points the reader scrolled the table to the right from its start, which
+/// makes it negative in a right-to-left table. The reader sees `visible_width` points of the table
+/// from there on. `*out_offset` can lie past the end of the table, so the host limits it to what the
+/// table can scroll.
+///
+/// The first column that shows at least half of its width keeps its place, so columns before it that
+/// get wider or narrower move nothing after them. A column that covers the view keeps its place too.
+/// A table that is not scrolled stays at its start, and one that turned its direction keeps the
+/// offset.
+///
+/// The call returns `RMD_INVALID_ARGUMENT` when an argument is null, and when columns are null
+/// although their count is not 0. It reads the columns only while it runs, and it may run on any
+/// thread. A call that fails leaves `offset` in `*out_offset`.
+///
+/// # Safety
+///
+/// `earlier` and `latest` are null or point to contents whose `columns` point to `column_count`
+/// readable columns, unless that is 0. They stay unchanged during the call. `out_offset` is null or
+/// points to aligned storage for a `double`, which may be uninitialized and which nothing else reads
+/// or writes until the call returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rmd_table_adjusted_offset(
+    offset: f64,
+    visible_width: f64,
+    earlier: Option<&RmdTableContents>,
+    latest: Option<&RmdTableContents>,
+    out_offset: Option<&mut MaybeUninit<f64>>,
+) -> RmdStatus {
+    guarded(RMD_PANIC, || {
+        let out_offset = clear(out_offset, offset);
+        // SAFETY: The caller guarantees that the columns of `earlier` are readable.
+        let earlier = earlier.and_then(|earlier| unsafe { earlier.to_columns() });
+        // SAFETY: The caller guarantees that the columns of `latest` are readable.
+        let latest = latest.and_then(|latest| unsafe { latest.to_columns() });
+        let (Some(earlier), Some(latest), Some(out_offset)) = (earlier, latest, out_offset) else {
+            return RMD_INVALID_ARGUMENT;
+        };
+        panic_if_selected(Function::TableAdjustedOffset);
+        *out_offset = latest.adjusted_offset(offset, visible_width, &earlier);
+        RMD_OK
+    })
+}
+
 impl RmdTableContents {
     const EMPTY: Self = Self {
         columns: ptr::null(),
@@ -86,6 +133,27 @@ impl RmdTableContents {
         is_right_to_left: false,
         scrolls: false,
     };
+
+    /// Copies the columns, or returns `None` when they are null although their count is not 0.
+    ///
+    /// # Safety
+    ///
+    /// `columns` points to `column_count` readable columns unless that is 0.
+    unsafe fn to_columns(&self) -> Option<TableColumns> {
+        // SAFETY: The caller guarantees readable columns, and `values` checks the null pointer.
+        let columns = unsafe { values(self.columns, self.column_count) }?;
+        let places = columns.iter().map(|column| ColumnPlace {
+            left: column.left,
+            width: column.width,
+        });
+        Some(TableColumns {
+            columns: places.collect(),
+            left: self.left,
+            right: self.right,
+            scrolls: self.scrolls,
+            is_right_to_left: self.is_right_to_left,
+        })
+    }
 }
 
 impl RmdTableMeasures {

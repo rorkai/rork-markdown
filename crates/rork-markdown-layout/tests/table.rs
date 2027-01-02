@@ -8,9 +8,9 @@ use rork_markdown_layout::analysis::{Analysis, Analyzer};
 use rork_markdown_layout::content::DocumentContent;
 use rork_markdown_layout::display_list::WritingDirection;
 use rork_markdown_layout::table::{
-    AvailableTableWidth, CellMetrics, CellWidths, Error, MeasureCells, MeasuredWords, RowWidths,
-    TableColumns, TableMeasures, TableMetrics, TableOptions, column_widths, row_direction,
-    word_ranges,
+    AvailableTableWidth, CellMetrics, CellWidths, ColumnPlace, Error, MeasureCells, MeasuredWords,
+    RowWidths, TableColumns, TableMeasures, TableMetrics, TableOptions, column_widths,
+    row_direction, word_ranges,
 };
 
 const PHONE: TableMetrics = TableMetrics {
@@ -571,6 +571,65 @@ fn columns_at_fractions_of_a_point_keep_their_text_apart_and_off_the_line_at_the
             assert!(left <= table.right - padding + 0.01, "{table:?}");
         }
     }
+}
+
+/// Places columns with texts of these widths and 5 points of padding beside them in a room of 100
+/// points.
+fn placed(widths: &[f64], is_right_to_left: bool) -> TableColumns {
+    let mut edge = 0.0;
+    let places = widths.iter().map(|&width| {
+        let start = edge + 5.0;
+        edge = start + width + 5.0;
+        let left = if is_right_to_left {
+            100.0 - start - width
+        } else {
+            start
+        };
+        ColumnPlace { left, width }
+    });
+    let columns = places.collect();
+    TableColumns {
+        columns,
+        left: if is_right_to_left { 100.0 - edge } else { 0.0 },
+        right: if is_right_to_left { 100.0 } else { edge },
+        scrolls: edge > 100.0,
+        is_right_to_left,
+    }
+}
+
+#[test]
+fn the_first_column_that_shows_half_of_its_width_keeps_its_place() {
+    let samples = [
+        (0.0, [84.0, 60.0, 80.0], 0.0),
+        (25.0, [84.0, 60.0, 80.0], 25.0),
+        (26.0, [84.0, 60.0, 80.0], 70.0),
+        (55.0, [84.0, 60.0, 80.0], 99.0),
+        (55.0, [30.0, 60.0, 80.0], 45.0),
+        (70.0, [40.0, 90.0, 80.0], 70.0),
+        (90.0, [40.0, 90.0, 80.0], 120.0),
+        (90.0, [84.0, 40.0, 80.0], 114.0),
+        (130.0, [50.0, 84.0, 99.0], 164.0),
+    ];
+    for is_right_to_left in [false, true] {
+        let earlier = placed(&[40.0, 60.0, 80.0], is_right_to_left);
+        let sign = if is_right_to_left { -1.0 } else { 1.0 };
+        for (offset, widths, expected) in samples {
+            let latest = placed(&widths, is_right_to_left);
+            let adjusted = latest.adjusted_offset(offset * sign, 100.0, &earlier) * sign;
+            assert!(
+                (adjusted - expected).abs() < 0.01,
+                "{offset} {widths:?}: {adjusted}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_column_that_covers_the_view_keeps_its_place() {
+    let earlier = placed(&[40.0, 400.0, 80.0], false);
+    let latest = placed(&[84.0, 500.0, 80.0], false);
+    let adjusted = latest.adjusted_offset(300.0, 100.0, &earlier);
+    assert!((adjusted - 344.0).abs() < 0.01, "{adjusted}");
 }
 
 #[test]

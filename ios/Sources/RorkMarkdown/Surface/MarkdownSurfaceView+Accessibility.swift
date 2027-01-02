@@ -245,19 +245,24 @@ extension MarkdownSurfaceView {
     /// Scrolls the card of a code block or a table sideways, as little as it takes to show a
     /// rectangle of its content.
     ///
-    /// A card that is far from the visible area takes the offset once the view shows it.
+    /// A card that is far from the visible area takes the offset once the view shows it. The offset
+    /// then counts in the latest columns of a table, as the rectangle does.
     ///
     /// - Parameters:
     ///   - card: The card that the rectangle lies on.
     ///   - rect: The rectangle in the view's coordinates while the card is not scrolled.
     func scroll(_ card: CardInterior, toShow rect: CGRect) {
+        let view = cardViews[card.id]
+        if view == nil {
+            shownColumns[card.id] = nil
+        }
         let current = cardOffsets[card.id] ?? 0
         guard let offset = layout?.offset(toShow: rect, on: card, scrolledBy: current),
             abs(offset - current) > 0.5
         else {
             return
         }
-        if let view = cardViews[card.id] {
+        if let view {
             view.scrollView.contentOffset.x += offset - current
         } else {
             cardOffsets[card.id] = offset

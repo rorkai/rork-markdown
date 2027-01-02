@@ -13,7 +13,7 @@
  * The version changes whenever an export's signature or meaning changes. It is never 0, because
  * `rmd_abi_version` returns 0 only when it fails.
  */
-#define RMD_ABI_VERSION 63u
+#define RMD_ABI_VERSION 64u
 
 /**
  * The option of `rmd_parser_create` that reads a single `$` on each side of an inline formula as
@@ -9290,6 +9290,37 @@ RmdStatus rmd_shown_address(const uint8_t *address, size_t length, RmdBuffer **o
  */
 RmdStatus rmd_table_measures_contents(const RmdTableMeasures *measures,
                                       RmdTableContents *out_contents);
+
+/**
+ * Returns how far to scroll a table so that its text stays where the reader sees it, once the
+ * `latest` columns take the place of the `earlier` ones.
+ *
+ * An offset is how far in points the reader scrolled the table to the right from its start, which
+ * makes it negative in a right-to-left table. The reader sees `visible_width` points of the table
+ * from there on. `*out_offset` can lie past the end of the table, so the host limits it to what the
+ * table can scroll.
+ *
+ * The first column that shows at least half of its width keeps its place, so columns before it that
+ * get wider or narrower move nothing after them. A column that covers the view keeps its place too.
+ * A table that is not scrolled stays at its start, and one that turned its direction keeps the
+ * offset.
+ *
+ * The call returns `RMD_INVALID_ARGUMENT` when an argument is null, and when columns are null
+ * although their count is not 0. It reads the columns only while it runs, and it may run on any
+ * thread. A call that fails leaves `offset` in `*out_offset`.
+ *
+ * # Safety
+ *
+ * `earlier` and `latest` are null or point to contents whose `columns` point to `column_count`
+ * readable columns, unless that is 0. They stay unchanged during the call. `out_offset` is null or
+ * points to aligned storage for a `double`, which may be uninitialized and which nothing else reads
+ * or writes until the call returns.
+ */
+RmdStatus rmd_table_adjusted_offset(double offset,
+                                    double visible_width,
+                                    const RmdTableContents *earlier,
+                                    const RmdTableContents *latest,
+                                    double *out_offset);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -430,6 +430,8 @@ The card draws the border and the rounded corners. Each row draws the background
 
 The content of a card lies in the coordinates of the document. The columns of a table that is wider than the document go on past its right edge, and those of a right-to-left table past its left edge. A card that is not scrolled therefore shows the first column in both directions, and it keeps showing it while the table gets wider.
 
+A column can also get wider after the reader scrolled past it, for example when its pictures arrive. `TableColumns::adjusted_offset` in the core then gives the offset at which the text stays where the reader sees it, in the same way on every platform. The first column that shows at least half of its width keeps its place. If less than half of a column shows, it grows out of view instead, because it would push everything beside it. UIKit goes on with a drag and with a fling from the new offset, but it ends an animated scroll there (simulators with iOS 26.5 and 27.2, 2027-01-02). The card therefore starts a page scroll of VoiceOver again, to the same text as before.
+
 A table has no background color by default, because the color behind the document belongs to the app.
 
 ### Images
@@ -494,7 +496,7 @@ A reader can ask Android for outlines around letters. The system then draws them
 
 A `MarkdownStyle` holds only what an app sets. The view fills in the rest and gives the core one list with all sizes, weights and distances in pixels, so the core knows nothing of the style itself. When a new style changes a number in that list, the text is laid out again as after a change of the text size in the settings, and the line at the top of the screen stays in its place.
 
-Tables lie on the same cards as on iOS, which [Tables](#tables) describes. For each card, the core tells the view its frame and how far the rows can move sideways. The view clips the rows to the card and moves their nodes, so a sideways scroll draws no row again. The document keeps the offset of each table by the id of its block. An offset counts from the first column, so the table keeps its place while it grows, at another width and in the next view that shows the document.
+Tables lie on the same cards as on iOS, which [Tables](#tables) describes. For each card, the core tells the view its frame and how far the rows can move sideways. The view clips the rows to the card and moves their nodes, so a sideways scroll draws no row again. The document keeps the offset of each table by the id of its block, together with the columns that the table had at that offset. When the columns change, the offset follows the rule in [Tables](#tables), and a drag or a fling goes on from there. So the table keeps its place while it grows, at another width and in the next view that shows the document.
 
 A display formula or a part of a formula that does not fit its line lies on a card too, without a border or a background, as on iOS. The line has a list and a node of its own, so it can move while the text around it stays. The document keeps its offset by the id of the block and by the place of the formula in the source of the block.
 

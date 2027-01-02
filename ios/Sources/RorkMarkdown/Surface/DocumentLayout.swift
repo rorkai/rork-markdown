@@ -1214,6 +1214,7 @@ package final class DocumentLayout {
                         height: block.paddedHeight
                     ),
                     content: card.content,
+                    tableColumns: card.tableColumns,
                     language: card.language,
                     hasCode: card.hasCode,
                     lacksLines: card.lacksLines,
@@ -1245,6 +1246,7 @@ package final class DocumentLayout {
                     kind: .formulaPiece,
                     frame: card.frame.offsetBy(dx: 0, dy: fragment.top),
                     content: card.content,
+                    tableColumns: nil,
                     language: nil,
                     hasCode: false,
                     lacksLines: false,
@@ -1262,6 +1264,9 @@ package final class DocumentLayout {
 
         /// Where the card lies, in points from the left edge of the document.
         let extent: Range<CGFloat>
+
+        /// The columns of a table.
+        let tableColumns: TableColumns?
 
         /// The language of a code block.
         let language: String?
@@ -1296,7 +1301,8 @@ package final class DocumentLayout {
         let formula = isFormula ? fragments.first?.layout as? CoreBlockLayout : nil
         let left = formula?.drawingBounds.minX ?? columns.lowerBound
         let content =
-            table ?? left..<fragments.reduce(columns.upperBound) { max($0, $1.layout.contentWidth) }
+            table?.extent
+            ?? left..<fragments.reduce(columns.upperBound) { max($0, $1.layout.contentWidth) }
         let showsInkBesideDocument =
             formula != nil && block.coreStyle?.text.style.mathBlockBackground == nil
         let edge = showsInkBesideDocument ? content.lowerBound : columns.lowerBound
@@ -1304,6 +1310,7 @@ package final class DocumentLayout {
         return Card(
             content: content,
             extent: content.clamped(to: edge..<columns.upperBound),
+            tableColumns: table,
             language: isCode ? core.elements(of: block)?.codeLanguage : nil,
             hasCode: isCode && (shownFirstElement(of: block)?.records.count ?? 0) > 1,
             lacksLines: table == nil && fragments.count < block.fragment_count
@@ -1319,9 +1326,9 @@ package final class DocumentLayout {
         return core.laidOutElement(id)?.element ?? core.element(0, ofBlock: block.id)
     }
 
-    /// Returns where the columns of a table lie, or `nil` for another block and for a table that has
-    /// no row with its lines.
-    private func tableColumns(of block: RmdPlacedBlock) -> Range<CGFloat>? {
+    /// Returns the columns of a table, or `nil` for another block and for a table that has no row
+    /// with its lines.
+    private func tableColumns(of block: RmdPlacedBlock) -> TableColumns? {
         guard block.card == RMD_CARD_TABLE else {
             return nil
         }
@@ -1332,7 +1339,7 @@ package final class DocumentLayout {
         )
         let row =
             core.laidOutElement(first)?.layout ?? core.fragments(ofBlock: block.id).first?.layout
-        return (row as? TableRowLayout)?.columns.extent
+        return (row as? TableRowLayout)?.columns
     }
 
     /// Returns the part of the document's width that the card of a block can take, in points from

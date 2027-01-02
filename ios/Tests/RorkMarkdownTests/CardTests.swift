@@ -1,4 +1,4 @@
-import RorkMarkdown
+@testable import RorkMarkdown
 import Testing
 import UIKit
 
@@ -160,6 +160,160 @@ func wideTableStaysInPlaceWhileItGrows(isRightToLeft: Bool) async throws {
         #expect(scroll.contentSize.width > width)
         card.touchDown()
     }
+}
+
+@MainActor
+@Test(
+    "A column that gets wider beside a scrolled table leaves the text in its place",
+    arguments: [false, true],
+    [false, true]
+)
+func widerColumnLeavesTheTextInItsPlace(isRightToLeft: Bool, isTouched: Bool) async throws {
+    let hosted = try await HostedSurface(
+        text: wideTable(isRightToLeft: isRightToLeft),
+        isComplete: false
+    )
+    let card = try #require(firstCard(of: hosted))
+    if isTouched {
+        card.touchDown()
+    }
+    card.scrollView.contentOffset.x += isRightToLeft ? -200 : 200
+    hosted.layoutSurface()
+    let growth = await widenFirstColumn(of: card, in: hosted, isRightToLeft: isRightToLeft)
+    #expect(growth > 20)
+    #expect(card.contentOffset == (isRightToLeft ? -200 - growth : 200 + growth))
+}
+
+@MainActor
+@Test(
+    "A page scroll of VoiceOver goes on to the same page when a column beside it gets wider",
+    arguments: [UIAccessibilityScrollDirection.left, .right]
+)
+func pageScrollGoesOnBesideAWiderColumn(direction: UIAccessibilityScrollDirection) async throws {
+    let table = try await TableThatGrows()
+    try #require(table.card.scrollByPage(direction))
+    guard let target = table.card.pageTarget else {
+        #expect(UIAccessibility.isReduceMotionEnabled)
+        return
+    }
+    table.grow()
+    #expect(table.card.contentOffset == 200 + table.growth)
+    #expect(table.card.pageTarget == (direction == .left ? target + table.growth : 0))
+    #expect(table.card.scrollView.isScrollAnimating)
+}
+
+@MainActor
+@Test("A page scroll that a touch stopped stays where it is when a column beside it gets wider")
+func stoppedPageScrollStaysBesideAWiderColumn() async throws {
+    let table = try await TableThatGrows()
+    let scrollView = table.card.scrollView
+    try #require(table.card.scrollByPage(.left))
+    scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+    let offset = table.card.contentOffset
+    table.grow()
+    #expect(table.card.contentOffset == offset + table.growth)
+    #expect(!scrollView.isScrollAnimating)
+}
+
+/// A wide table that the reader scrolled by 200 points, and the same table with a wider first
+/// column.
+///
+/// Both are laid out before a test starts, so no frame comes between its steps.
+@MainActor
+private struct TableThatGrows {
+    let hosted: HostedSurface
+    let card: CardView
+    let latest: PlacedCard
+    let earlierColumns: ShownColumns
+
+    /// How many points wider the table gets.
+    let growth: CGFloat
+
+    init() async throws {
+        let text = wideTable(isRightToLeft: false)
+        hosted = try await HostedSurface(text: text)
+        card = try #require(firstCard(of: hosted))
+        card.scrollView.contentOffset.x = 200
+        func placed(in hosted: HostedSurface) throws -> PlacedCard {
+            try #require(hosted.document.layout.cards(in: hosted.surface.bounds).first)
+        }
+        let earlier = try placed(in: hosted)
+        latest = try await placed(
+            in: HostedSurface(text: "\(text)\n| \(longCell(isRightToLeft: false)) |")
+        )
+        earlierColumns = ShownColumns(
+            columns: try #require(earlier.tableColumns),
+            visibleWidth: earlier.frame.width
+        )
+        growth = latest.content.upperBound - earlier.content.upperBound
+        try #require(growth > 20)
+    }
+
+    /// Shows the table with the wider column.
+    func grow() {
+        card.configure(
+            latest,
+            frame: card.frame,
+            contentOffset: card.contentOffset,
+            earlierColumns: earlierColumns,
+            traits: hosted.surface.traitCollection
+        )
+    }
+}
+
+@MainActor
+@Test("A table whose column gets wider while it is off the screen comes back with the same text")
+func tableComesBackWithTheSameText() async throws {
+    let paragraphs = String(repeating: "A line of text.\n\n", count: 100)
+    let hosted = try await HostedSurface(
+        text: paragraphs + wideTable(isRightToLeft: false),
+        isComplete: false
+    )
+    func scroll(to offset: CGFloat) {
+        hosted.scrollView.contentOffset.y = offset
+        hosted.surface.setNeedsLayout()
+        hosted.layoutSurface()
+    }
+    let end = hosted.scrollView.contentSize.height - hosted.scrollView.bounds.height
+    scroll(to: end)
+    let card = try #require(firstCard(of: hosted))
+    card.scrollView.contentOffset.x = 200
+    let width = card.scrollView.contentSize.width
+    scroll(to: 0)
+    try #require(hosted.surface.cards.isEmpty)
+    await widenFirstColumn(of: card, in: hosted, isRightToLeft: false, above: paragraphs)
+    scroll(to: end)
+    let latest = try #require(firstCard(of: hosted))
+    #expect(latest.scrollView.contentSize.width > width + 20)
+    #expect(latest.contentOffset == 200 + latest.scrollView.contentSize.width - width)
+}
+
+/// Returns a cell that is wider than every cell of ``wideTable(isRightToLeft:)``.
+private func longCell(isRightToLeft: Bool) -> String {
+    String(repeating: isRightToLeft ? "מחירים" : "Prices", count: 3)
+}
+
+/// Streams a row whose first cell is wider than the others of its column.
+///
+/// - Parameters:
+///   - card: The card of the table.
+///   - hosted: The surface that shows the table.
+///   - isRightToLeft: Whether the table runs from right to left.
+///   - paragraphs: The text above the table.
+/// - Returns: How many points wider the table on the card is then.
+@MainActor
+@discardableResult
+private func widenFirstColumn(
+    of card: CardView,
+    in hosted: HostedSurface,
+    isRightToLeft: Bool,
+    above paragraphs: String = ""
+) async -> CGFloat {
+    let width = card.scrollView.contentSize.width
+    let table = wideTable(isRightToLeft: isRightToLeft)
+    let row = "| \(longCell(isRightToLeft: isRightToLeft)) |"
+    await hosted.update(text: "\(paragraphs)\(table)\n\(row)\n", isComplete: false)
+    return card.scrollView.contentSize.width - width
 }
 
 @MainActor
